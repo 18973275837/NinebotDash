@@ -11,6 +11,9 @@
     <img src="https://img.shields.io/badge/Android-8.0%2B%20(APK)-3ddc84?style=flat-square" alt="Android 8.0+" />
     <img src="https://img.shields.io/badge/Ninebot-5%E5%AF%B8%20%7C%204.3%E5%AF%B8%20%7C%207%E5%AF%B8-f59e0b?style=flat-square" alt="Ninebot 5-inch / 4.3-inch / 7-inch" />
     <img src="https://img.shields.io/badge/BLE-%E9%BB%98%E8%AE%A4%E7%BA%AF%E5%8F%AA%E8%AF%BB%E4%B8%8D%E6%94%B9%E8%BD%A6-38bdf8?style=flat-square" alt="BLE Read-Only by Default" />
+    <a href="#作者与交流">
+      <img src="https://img.shields.io/badge/Author-%40Fancy-111827?style=flat-square" alt="Author @Fancy" />
+    </a>
   </p>
 
   <p>
@@ -25,6 +28,8 @@
     <a href="#进阶可选离线蓝牙遥测与电量配置">蓝牙与电量配置</a>
     ·
     <a href="#常见问题答疑">常见问题</a>
+    ·
+    <a href="#作者与交流">作者</a>
     ·
     <a href="#致谢与参考项目">致谢</a>
     ·
@@ -258,6 +263,17 @@
 在 App 底部点 **「导出日志 (.txt)」**（日志中不含任何凭证或密钥信息，不会泄露隐私），然后到本仓库的 [Issues 页面](https://github.com/zyfzsi/NinebotDash/issues) 描述现象并贴上日志内容即可。
 
 </details>
+
+---
+
+## 作者与交流
+
+- **作者**：**@Fancy**（GitHub：[@zyfzsi](https://github.com/zyfzsi)）
+- **抖音**：**`@Fancy`** · 抖音号：**`83193588408`**（打开抖音扫一扫下方名片，交流仪表主题、实车体验与更新动态）
+
+<div align="center">
+  <img src="assets/author-douyin.jpg" alt="作者 @Fancy 抖音名片（抖音号 83193588408）" width="260" />
+</div>
 
 ---
 
