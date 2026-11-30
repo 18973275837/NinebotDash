@@ -49,6 +49,7 @@ ENUM_CASE_MAP = {
         "none": "NONE",
         "demo": "DEMO",
         "vehicleBLE": "VEHICLE_BLE",
+        "smartBMS": "SMART_BMS",
         "xiaohaBLE": "XIAOHA_BLE",
         "voltageEstimated": "VOLTAGE_ESTIMATED",
     },

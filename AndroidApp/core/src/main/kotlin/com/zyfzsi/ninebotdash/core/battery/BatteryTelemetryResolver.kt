@@ -1,18 +1,21 @@
 package com.zyfzsi.ninebotdash.core.battery
 
+import com.zyfzsi.ninebotdash.core.bms.BMSTelemetry
 import kotlin.math.max
 
 /**
  * Exact 1:1 Kotlin port of Swift `BatteryTelemetryResolver`.
- * Arbitrates Demo, Xiaoha BLE broadcast, Ninebot BLE native SOC, and voltage + Ah simulated SOC.
+ * Arbitrates Demo, Smart BMS, Xiaoha BLE broadcast, Ninebot BLE native SOC, and voltage + Ah simulated SOC.
  * Never falls back to phone battery when disconnected!
  */
 class BatteryTelemetryResolver(
     xiaohaStaleTimeoutSec: Double = 180.0,
-    xiaohaBackgroundHoldTimeoutSec: Double = 1800.0
+    xiaohaBackgroundHoldTimeoutSec: Double = 1800.0,
+    bmsStaleTimeoutSec: Double = 15.0
 ) {
     val xiaohaStaleTimeoutSec: Double = max(30.0, xiaohaStaleTimeoutSec)
     val xiaohaBackgroundHoldTimeoutSec: Double = max(this.xiaohaStaleTimeoutSec, xiaohaBackgroundHoldTimeoutSec)
+    val bmsStaleTimeoutSec: Double = max(5.0, bmsStaleTimeoutSec)
     private val estimator = VoltageBatteryEstimator()
     private var wasBleConnected = false
 
@@ -31,7 +34,11 @@ class BatteryTelemetryResolver(
         xiaohaReading: XiaohaBatteryReading?,
         config: BatterySettingsConfig,
         uptimeSec: Double,
-        allowStaleXiaohaHold: Boolean = false
+        allowStaleXiaohaHold: Boolean = false,
+        bmsEnabled: Boolean = false,
+        bmsConnected: Boolean = false,
+        bmsTelemetry: BMSTelemetry? = null,
+        bmsDeviceName: String? = null
     ): ResolvedBatteryState {
         if (isDemoMode) {
             return ResolvedBatteryState(
@@ -57,6 +64,30 @@ class BatteryTelemetryResolver(
 
         val voltageEstimate = validBleVoltage?.let { v ->
             estimator.update(v, blePowerWatts, config, uptimeSec)
+        }
+
+        // Priority 1: Direct Smart BMS (coulomb-counted SOC + direct pack voltage)
+        if (bmsEnabled && bmsConnected && bmsTelemetry != null && bmsTelemetry.hasValidBatteryData) {
+            val age = bmsTelemetry.lastUpdatedUptimeSec?.let { max(0.0, uptimeSec - it) } ?: 0.0
+            if (age <= bmsStaleTimeoutSec) {
+                val validBmsVoltage = bmsTelemetry.packVoltageVolts?.takeIf { it in 10.0..130.0 }
+                val resolvedVoltage = validBmsVoltage ?: validBleVoltage
+                val nominal = resolvedVoltage?.let {
+                    VoltageBatteryEstimator.detectNominalVoltage(it, config.batteryChemistry)
+                } ?: voltageEstimate?.nominalVoltage
+                return ResolvedBatteryState(
+                    percent = bmsTelemetry.socPercent?.coerceIn(0, 100),
+                    voltageVolts = resolvedVoltage,
+                    sourceKind = BatterySourceKind.SMART_BMS,
+                    nominalVoltage = nominal,
+                    isEstimated = false,
+                    alwaysShowVoltage = resolvedVoltage != null,
+                    bmsDeviceName = bmsDeviceName,
+                    bmsProtocolLabel = bmsTelemetry.detectedProtocolLabel,
+                    bmsCurrentAmps = bmsTelemetry.currentAmps,
+                    bmsDeltaCellMv = bmsTelemetry.deltaCellMillivolts
+                )
+            }
         }
 
         val xiaohaAgeSec: Double? = if (config.xiaohaEnabled && xiaohaReading != null) {

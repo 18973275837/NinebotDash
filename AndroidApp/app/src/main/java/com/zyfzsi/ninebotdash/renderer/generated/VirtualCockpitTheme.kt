@@ -713,7 +713,9 @@ private fun drawCockpitLowerRightStack(canvas: DashCanvas, fx: VirtualCockpitFXS
             }
         } else {
             col2Label = "状态"
-            if (s.batterySourceKind == BatterySourceKind.XIAOHA_BLE) {
+            if (s.batterySourceKind == BatterySourceKind.SMART_BMS) {
+                col2Val = "BMS"
+            } else if (s.batterySourceKind == BatterySourceKind.XIAOHA_BLE) {
                 col2Val = "锂电"
             } else {
                 col2Val = if (lowBat) "偏低" else "充足"

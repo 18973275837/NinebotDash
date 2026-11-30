@@ -29,7 +29,7 @@ public func resolveBatteryPresentation(s: TelemetrySnapshot) -> BatteryPresentat
 
     let volt: Double?
     if let v = s.vehicleBatteryVoltage {
-        if v >= 20.0 && v <= 120.0 {
+        if v >= 10.0 && v <= 130.0 {
             volt = v
         } else {
             volt = nil
@@ -39,7 +39,9 @@ public func resolveBatteryPresentation(s: TelemetrySnapshot) -> BatteryPresentat
     }
 
     let tag: String
-    if s.batterySourceKind == BatterySourceKind.xiaohaBLE {
+    if s.batterySourceKind == BatterySourceKind.smartBMS {
+        tag = "BMS"
+    } else if s.batterySourceKind == BatterySourceKind.xiaohaBLE {
         tag = "小哈"
     } else if s.batterySourceKind == BatterySourceKind.voltageEstimated {
         tag = "估算"

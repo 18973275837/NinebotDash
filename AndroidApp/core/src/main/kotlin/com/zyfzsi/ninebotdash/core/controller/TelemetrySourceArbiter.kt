@@ -44,6 +44,7 @@ object TelemetrySourceArbiter {
         controllerTelemetry: ExternalControllerTelemetry,
         controllerSpeedHz: Double,
         controllerImuDeltaKmh: Double = 0.0,
+        bmsPowerFallbackWatts: Double? = null,
         speedHistory: MutableList<Double>,
         lastHistoryUptimeSec: Double
     ): Result {
@@ -63,6 +64,18 @@ object TelemetrySourceArbiter {
                 vehiclePowerWatts = controllerTelemetry.powerWatts,
                 peakPowerWatts = max(controllerTelemetry.peakPowerWatts, ninebotTelemetry.peakPowerWatts),
                 peakRegenWatts = min(controllerTelemetry.peakRegenWatts, ninebotTelemetry.peakRegenWatts)
+            )
+        } else if (ninebotConnected && ninebotTelemetry.powerWatts != null) {
+            snap = snap.copy(
+                vehiclePowerWatts = ninebotTelemetry.powerWatts,
+                peakPowerWatts = ninebotTelemetry.peakPowerWatts,
+                peakRegenWatts = ninebotTelemetry.peakRegenWatts
+            )
+        } else if (bmsPowerFallbackWatts != null) {
+            snap = snap.copy(
+                vehiclePowerWatts = bmsPowerFallbackWatts,
+                peakPowerWatts = max(snap.peakPowerWatts, max(0.0, bmsPowerFallbackWatts)),
+                peakRegenWatts = min(snap.peakRegenWatts, min(0.0, bmsPowerFallbackWatts))
             )
         } else if (ninebotConnected) {
             snap = snap.copy(

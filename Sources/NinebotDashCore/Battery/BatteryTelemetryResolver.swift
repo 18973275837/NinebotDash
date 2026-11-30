@@ -2,22 +2,26 @@ import Foundation
 
 /// Single source of truth arbitrating all vehicle battery sources:
 /// 1. Demo ride simulator (when `isDemoMode == true`)
-/// 2. Xiaoha lithium BLE broadcast (`HBB...SOCxxx`, works with or without Ninebot BLE)
-/// 3. Ninebot BLE without metering module (`0xB5 == 0` / unavailable + live pack voltage -> mandatory voltage + Ah-simulated SOC)
-/// 4. Ninebot BLE native SOC (`0xB5 > 0`, optionally accompanied by live pack voltage)
-/// 5. Disconnected & Xiaoha disabled -> `.none` (`percent == nil`, `voltage == nil`; NEVER falls back to phone battery!)
+/// 2. Direct Bluetooth Smart BMS (JK / JBD / ANT / Daly / TianPower, coulomb-counted SOC + pack voltage)
+/// 3. Xiaoha lithium BLE broadcast (`HBB...SOCxxx`, works with or without Ninebot BLE)
+/// 4. Ninebot BLE without metering module (`0xB5 == 0` / unavailable + live pack voltage -> mandatory voltage + Ah-simulated SOC)
+/// 5. Ninebot BLE native SOC (`0xB5 > 0`, optionally accompanied by live pack voltage)
+/// 6. Disconnected & no independent battery -> `.none` (`percent == nil`, `voltage == nil`; NEVER falls back to phone battery!)
 public final class BatteryTelemetryResolver {
     public let xiaohaStaleTimeoutSec: TimeInterval
     public let xiaohaBackgroundHoldTimeoutSec: TimeInterval
+    public let bmsStaleTimeoutSec: TimeInterval
     private let estimator = VoltageBatteryEstimator()
     private var wasBLEConnected = false
 
     public init(
         xiaohaStaleTimeoutSec: TimeInterval = 180.0,
-        xiaohaBackgroundHoldTimeoutSec: TimeInterval = 1800.0
+        xiaohaBackgroundHoldTimeoutSec: TimeInterval = 1800.0,
+        bmsStaleTimeoutSec: TimeInterval = 15.0
     ) {
         self.xiaohaStaleTimeoutSec = max(30.0, xiaohaStaleTimeoutSec)
         self.xiaohaBackgroundHoldTimeoutSec = max(self.xiaohaStaleTimeoutSec, xiaohaBackgroundHoldTimeoutSec)
+        self.bmsStaleTimeoutSec = max(5.0, bmsStaleTimeoutSec)
     }
 
     public func resetEstimator() {
@@ -35,7 +39,11 @@ public final class BatteryTelemetryResolver {
         xiaohaReading: XiaohaBatteryReading?,
         config: BatterySettingsConfig,
         uptime: TimeInterval,
-        allowStaleXiaohaHold: Bool = false
+        allowStaleXiaohaHold: Bool = false,
+        bmsEnabled: Bool = false,
+        bmsConnected: Bool = false,
+        bmsTelemetry: BMSTelemetry? = nil,
+        bmsDeviceName: String? = nil
     ) -> ResolvedBatteryState {
         if isDemoMode {
             return ResolvedBatteryState(
@@ -64,6 +72,30 @@ public final class BatteryTelemetryResolver {
         // Keep estimator warm whenever live BLE voltage is available
         let voltageEstimate: VoltageBatteryEstimator.Estimate? = validBleVoltage.map { v in
             estimator.update(voltageVolts: v, powerWatts: blePowerWatts, config: config, uptime: uptime)
+        }
+
+        // Priority 1: Direct Smart BMS (coulomb-counted SOC + real pack voltage, works independently or alongside BLE)
+        if bmsEnabled, bmsConnected, let bms = bmsTelemetry, bms.hasValidBatteryData {
+            let age = bms.lastUpdatedUptime.map { max(0.0, uptime - $0) } ?? 0.0
+            if age <= bmsStaleTimeoutSec {
+                let validBmsVoltage: Double? = bms.packVoltageVolts.flatMap { ($0 >= 10.0 && $0 <= 130.0) ? $0 : nil }
+                let resolvedVoltage = validBmsVoltage ?? validBleVoltage
+                let nominal = resolvedVoltage.map {
+                    VoltageBatteryEstimator.detectNominalVoltage(voltage: $0, chemistry: config.batteryChemistry)
+                } ?? voltageEstimate?.nominalVoltage
+                return ResolvedBatteryState(
+                    percent: bms.socPercent,
+                    voltageVolts: resolvedVoltage,
+                    sourceKind: .smartBMS,
+                    nominalVoltage: nominal,
+                    isEstimated: false,
+                    alwaysShowVoltage: resolvedVoltage != nil,
+                    bmsDeviceName: bmsDeviceName,
+                    bmsProtocolLabel: bms.detectedProtocolLabel,
+                    bmsCurrentAmps: bms.currentAmps,
+                    bmsDeltaCellMv: bms.deltaCellMillivolts
+                )
+            }
         }
 
         // Check Xiaoha reading freshness

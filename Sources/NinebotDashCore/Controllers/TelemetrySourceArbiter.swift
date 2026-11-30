@@ -34,6 +34,7 @@ public enum TelemetrySourceArbiter {
         controllerTelemetry: ExternalControllerTelemetry,
         controllerSpeedHz: Double,
         controllerImuDeltaKmh: Double = 0,
+        bmsPowerFallbackWatts: Double? = nil,
         speedHistory: inout [Double],
         lastHistoryUptime: inout TimeInterval
     ) -> Result {
@@ -48,11 +49,19 @@ public enum TelemetrySourceArbiter {
             snap.vehicleMainPowerOn = ninebotTelemetry.effectiveVehiclePoweredOn
         }
 
-        // Power priority: External Controller (accurate modified high-power & regen) > Ninebot BLE
+        // Power priority: External Controller (accurate modified high-power & regen) > Ninebot BLE > Smart BMS fallback
         if activeControllerConnected, let ctrlWatts = controllerTelemetry.powerWatts {
             snap.vehiclePowerWatts = ctrlWatts
             snap.peakPowerWatts = max(controllerTelemetry.peakPowerWatts, ninebotTelemetry.peakPowerWatts)
             snap.peakRegenWatts = min(controllerTelemetry.peakRegenWatts, ninebotTelemetry.peakRegenWatts)
+        } else if ninebotConnected, let nbWatts = ninebotTelemetry.powerWatts {
+            snap.vehiclePowerWatts = nbWatts
+            snap.peakPowerWatts = ninebotTelemetry.peakPowerWatts
+            snap.peakRegenWatts = ninebotTelemetry.peakRegenWatts
+        } else if let bmsWatts = bmsPowerFallbackWatts {
+            snap.vehiclePowerWatts = bmsWatts
+            snap.peakPowerWatts = max(snap.peakPowerWatts, max(0.0, bmsWatts))
+            snap.peakRegenWatts = min(snap.peakRegenWatts, min(0.0, bmsWatts))
         } else if ninebotConnected {
             snap.vehiclePowerWatts = ninebotTelemetry.powerWatts
             snap.peakPowerWatts = ninebotTelemetry.peakPowerWatts

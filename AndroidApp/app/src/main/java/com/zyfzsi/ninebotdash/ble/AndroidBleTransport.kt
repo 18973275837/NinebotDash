@@ -29,6 +29,10 @@ import com.zyfzsi.ninebotdash.core.ble.BLEAdapterState
 import com.zyfzsi.ninebotdash.core.ble.BLEDiscoveredDevice
 import com.zyfzsi.ninebotdash.core.ble.BLETransport
 import com.zyfzsi.ninebotdash.core.ble.NinebotNUSConstants
+import com.zyfzsi.ninebotdash.core.bms.AutoDetectBMSDriver
+import com.zyfzsi.ninebotdash.core.bms.BMSBLEProfile
+import com.zyfzsi.ninebotdash.core.bms.BMSBLETransport
+import com.zyfzsi.ninebotdash.core.bms.BMSDriverRegistry
 import com.zyfzsi.ninebotdash.core.controller.ControllerBLEProfile
 import com.zyfzsi.ninebotdash.core.controller.ControllerBLETransport
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerRegistry
@@ -289,6 +293,108 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
     private val controllerChannelAdapter = ControllerChannelAdapter()
     val controllerChannel: ControllerBLETransport get() = controllerChannelAdapter
 
+    // Independent tertiary GATT slot for smart BMS protection boards (runs simultaneously with Ninebot NUS & controller)
+    @Volatile
+    private var bmsGatt: BluetoothGatt? = null
+    @Volatile
+    private var bmsWriteChar: BluetoothGattCharacteristic? = null
+    @Volatile
+    private var bmsNotifyChar: BluetoothGattCharacteristic? = null
+    @Volatile
+    private var bmsActiveServiceUuid: String? = null
+    @Volatile
+    private var bmsProfile: BMSBLEProfile? = null
+    @Volatile
+    private var bmsUserScanning = false
+    @Volatile
+    private var bmsPendingAddress: String? = null
+    @Volatile
+    private var bmsPendingNameHint: String? = null
+    @Volatile
+    private var bmsConnectedAddress: String? = null
+    @Volatile
+    private var bmsNotifiedReady = false
+    @Volatile
+    private var bmsServicesDiscoveryStarted = false
+    @Volatile
+    private var bmsServicesDiscovered = false
+    @Volatile
+    private var bmsCccdWriteStarted = false
+    @Volatile
+    private var bmsFallbackScanWhileConnecting = false
+    private var bmsServiceDiscoveryBusyRetries = 0
+    private var bmsServiceDiscoveryTimeouts = 0
+    private var bmsSavedMacFallbackFuture: ScheduledFuture<*>? = null
+    private var bmsServiceDiscoveryWatchdogFuture: ScheduledFuture<*>? = null
+
+    private inner class BmsChannelAdapter : BMSBLETransport {
+        override val adapterState: BLEAdapterState
+            get() = this@AndroidBleTransport.adapterState
+        override var onDiscoveredDevice: ((BLEDiscoveredDevice) -> Unit)? = null
+        override var onConnected: ((deviceName: String, deviceID: String, activeServiceUUID: String?) -> Unit)? = null
+        override var onDisconnected: ((String?) -> Unit)? = null
+        override var onNotification: ((ByteArray) -> Unit)? = null
+        override var onLog: ((String) -> Unit)? = null
+
+        override fun startScan() {
+            worker.execute {
+                bmsUserScanning = true
+                emitConnectedBmsDevicesOnWorker()
+                syncUnderlyingScanOnWorker()
+            }
+        }
+
+        override fun stopScan() {
+            worker.execute {
+                bmsUserScanning = false
+                syncUnderlyingScanOnWorker()
+            }
+        }
+
+        override fun connect(deviceID: String?, nameHint: String, profile: BMSBLEProfile) {
+            worker.execute {
+                cleanupBmsGatt(closeGatt = true)
+                bmsProfile = profile
+                bmsPendingAddress = deviceID?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+                bmsPendingNameHint = nameHint.trim().takeIf { it.isNotEmpty() }
+                attemptBmsConnectOnWorker()
+            }
+        }
+
+        override fun disconnect() {
+            worker.execute {
+                bmsPendingAddress = null
+                bmsPendingNameHint = null
+                bmsProfile = null
+                cleanupBmsGatt(closeGatt = true)
+                syncUnderlyingScanOnWorker()
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun write(data: ByteArray, preferWithResponse: Boolean) {
+            worker.execute {
+                val gatt = bmsGatt ?: return@execute
+                val ch = bmsWriteChar ?: return@execute
+                if (!hasPermissions(appContext)) return@execute
+                val maxChunk = 20
+                var offset = 0
+                while (offset < data.size) {
+                    val end = min(offset + maxChunk, data.size)
+                    val chunk = if (offset == 0 && end == data.size) data else data.copyOfRange(offset, end)
+                    writeBmsCharCompat(gatt, ch, chunk, preferWithResponse)
+                    offset = end
+                    if (offset < data.size) {
+                        LockSupport.parkNanos(12_000_000L)
+                    }
+                }
+            }
+        }
+    }
+
+    private val bmsChannelAdapter = BmsChannelAdapter()
+    val bmsChannel: BMSBLETransport get() = bmsChannelAdapter
+
     override val adapterState: BLEAdapterState
         get() {
             val adapter = btAdapter ?: return BLEAdapterState.UNSUPPORTED
@@ -315,8 +421,10 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                     stopXiaohaCycleOnWorker()
                     cleanupGatt(closeGatt = true)
                     cleanupControllerGatt(closeGatt = true)
+                    cleanupBmsGatt(closeGatt = true)
                     onDisconnected?.invoke("系统蓝牙已关闭")
                     controllerChannelAdapter.onDisconnected?.invoke("系统蓝牙已关闭")
+                    bmsChannelAdapter.onDisconnected?.invoke("系统蓝牙已关闭")
                 }
             } else {
                 worker.execute {
@@ -350,6 +458,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         worker.execute { stopXiaohaCycleOnWorker() }
         disconnect()
         controllerChannelAdapter.disconnect()
+        bmsChannelAdapter.disconnect()
         if (receiverRegistered) {
             runCatching { appContext.unregisterReceiver(btStateReceiver) }
             receiverRegistered = false
@@ -577,6 +686,10 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
     private val needsScanForControllerConnect: Boolean
         get() = (controllerGatt == null || controllerFallbackScanWhileConnecting) && !controllerPendingNameHint.isNullOrEmpty()
 
+    private val needsScanForBmsConnect: Boolean
+        get() = (bmsGatt == null || bmsFallbackScanWhileConnecting) &&
+            (!bmsPendingNameHint.isNullOrEmpty() || !bmsPendingAddress.isNullOrEmpty())
+
     private fun rebuildXiaohaCycleOnWorker(fireImmediately: Boolean) {
         xiaohaCycleFuture?.cancel(false)
         xiaohaCycleFuture = null
@@ -652,7 +765,9 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
 
     @SuppressLint("MissingPermission")
     private fun syncUnderlyingScanOnWorker() {
-        val wantScan = userScanning || needsScanForNinebotConnect || controllerUserScanning || needsScanForControllerConnect || xiaohaWindowActive
+        val wantScan = userScanning || needsScanForNinebotConnect ||
+            controllerUserScanning || needsScanForControllerConnect ||
+            bmsUserScanning || needsScanForBmsConnect || xiaohaWindowActive
         if (!wantScan) {
             stopUnderlyingScan()
             return
@@ -663,7 +778,9 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
 
         // Use explicit ScanFilter whenever only scanning for Xiaoha in background so Android 8.1+
         // continues delivering broadcasts with the screen completely off (even when unbound).
-        val xiaohaOnly = !userScanning && !needsScanForNinebotConnect && !controllerUserScanning && !needsScanForControllerConnect
+        val xiaohaOnly = !userScanning && !needsScanForNinebotConnect &&
+            !controllerUserScanning && !needsScanForControllerConnect &&
+            !bmsUserScanning && !needsScanForBmsConnect
         val boundMac = xiaohaBoundDeviceID?.takeIf { xiaohaOnly && BluetoothAdapter.checkBluetoothAddress(it) }
         val autoLockedMac = if (boundMac == null && xiaohaOnly && appInBackground) {
             lastPublishedXiaohaDeviceId?.takeIf { BluetoothAdapter.checkBluetoothAddress(it) }
@@ -847,25 +964,46 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             record?.serviceUuids?.let { parcelUuids.addAll(it) }
             record?.serviceData?.keys?.let { parcelUuids.addAll(it) }
             val serviceUuids = parcelUuids.map { it.uuid.toString().uppercase() }
+            val mfgIds = ArrayList<Int>()
+            record?.manufacturerSpecificData?.let { sparse ->
+                for (i in 0 until sparse.size()) {
+                    mfgIds.add(sparse.keyAt(i) and 0xFFFF)
+                }
+            }
             val hasNus = parcelUuids.contains(ParcelUuid(NUS_SERVICE_UUID))
             val isPendingMac = !pendingDeviceAddress.isNullOrEmpty() &&
                 dev.address.equals(pendingDeviceAddress, ignoreCase = true)
+            val isPendingBmsMac = !bmsPendingAddress.isNullOrEmpty() &&
+                dev.address.equals(bmsPendingAddress, ignoreCase = true)
             val ctrlCandidateUuids = ExternalControllerRegistry.allCandidateServiceUUIDs
             val hasControllerService = serviceUuids.any { uuid ->
                 ctrlCandidateUuids.any { cand -> uuidMatches(uuid, cand) }
             }
-            if (localName.isEmpty() && !hasNus && !isPendingMac && !hasControllerService) return
+            val bmsCandidateUuids = BMSDriverRegistry.allCandidateServiceUUIDs
+            val hasBmsService = serviceUuids.any { uuid ->
+                bmsCandidateUuids.any { cand -> uuidMatches(uuid, cand) }
+            }
+            val hasBmsMfg = mfgIds.any { it in AutoDetectBMSDriver.BLE_PROFILE.manufacturerIds }
+            if (localName.isEmpty() && !hasNus && !isPendingMac && !isPendingBmsMac && !hasControllerService && !hasBmsService && !hasBmsMfg) return
 
             discoveredDevices[dev.address] = dev
             val discovered = BLEDiscoveredDevice(
                 id = dev.address,
-                name = localName.ifEmpty { if (hasNus || isPendingMac) "Ninebot BLE" else "Controller BLE" },
+                name = localName.ifEmpty {
+                    when {
+                        hasNus || isPendingMac -> "Ninebot BLE"
+                        hasBmsService || hasBmsMfg || isPendingBmsMac -> "BMS 保护板"
+                        else -> "Controller BLE"
+                    }
+                },
                 rssi = result.rssi,
                 advertisesNUS = hasNus,
-                advertisedServiceUUIDs = serviceUuids
+                advertisedServiceUUIDs = serviceUuids,
+                manufacturerIds = mfgIds
             )
             onDiscoveredDevice?.invoke(discovered)
             controllerChannelAdapter.onDiscoveredDevice?.invoke(discovered)
+            bmsChannelAdapter.onDiscoveredDevice?.invoke(discovered)
 
             val xh = XiaohaAdvertisementParser.parse(
                 name = localName,
@@ -953,18 +1091,42 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             val ctrlNameMatched = !ctrlTargetName.isNullOrEmpty() &&
                 (matchesControllerNameHint(advName, ctrlTargetName) || matchesControllerNameHint(devName, ctrlTargetName))
             val notNinebotDevice = activeGatt?.device?.address != dev.address
+            val notBmsDevice = bmsGatt?.device?.address != dev.address
             val ctrlCanSwitchFromStaleMac = controllerFallbackScanWhileConnecting &&
                 controllerConnectedAddress == null &&
                 controllerGatt?.device?.address != dev.address
-            if (notNinebotDevice && (controllerGatt == null || ctrlCanSwitchFromStaleMac) && ctrlNameMatched) {
+            if (notNinebotDevice && notBmsDevice && (controllerGatt == null || ctrlCanSwitchFromStaleMac) && ctrlNameMatched) {
                 worker.execute {
                     val stillEligible = activeGatt?.device?.address != dev.address &&
+                        bmsGatt?.device?.address != dev.address &&
                         controllerProfile != null &&
                         (controllerGatt == null ||
                             (controllerFallbackScanWhileConnecting && controllerConnectedAddress == null && controllerGatt?.device?.address != dev.address))
                     if (stillEligible) {
                         controllerChannelAdapter.onLog?.invoke("扫描命中目标外接控制器 $localName (RSSI=${result.rssi} dBm, ${dev.address})，正在建链…")
                         initiateControllerGattConnection(dev, isSavedMacAttempt = false)
+                    }
+                }
+            }
+
+            // Independent Smart BMS scan matching (supports saved MAC replacement & name matching)
+            val bmsTargetName = bmsPendingNameHint
+            val bmsNameMatched = !bmsTargetName.isNullOrEmpty() &&
+                (matchesControllerNameHint(advName, bmsTargetName) || matchesControllerNameHint(devName, bmsTargetName))
+            val bmsMacMatched = !bmsPendingAddress.isNullOrEmpty() &&
+                dev.address.equals(bmsPendingAddress, ignoreCase = true)
+            val notCtrlDevice = controllerGatt?.device?.address != dev.address
+            val bmsCanSwitchFromStaleMac = bmsFallbackScanWhileConnecting && bmsConnectedAddress == null
+            if (notNinebotDevice && notCtrlDevice && (bmsGatt == null || bmsCanSwitchFromStaleMac) && (bmsMacMatched || bmsNameMatched)) {
+                worker.execute {
+                    val stillEligible = activeGatt?.device?.address != dev.address &&
+                        controllerGatt?.device?.address != dev.address &&
+                        bmsProfile != null &&
+                        bmsConnectedAddress == null &&
+                        (bmsGatt == null || bmsFallbackScanWhileConnecting)
+                    if (stillEligible) {
+                        bmsChannelAdapter.onLog?.invoke("扫描命中目标 BMS $localName (RSSI=${result.rssi} dBm, ${dev.address})，正在建链…")
+                        initiateBmsGattConnection(dev, isSavedMacAttempt = false)
                     }
                 }
             }
@@ -1541,6 +1703,414 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         } else {
             BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            gatt.writeCharacteristic(ch, data, writeType)
+        } else {
+            ch.writeType = writeType
+            ch.value = data
+            gatt.writeCharacteristic(ch)
+        }
+    }
+
+    // ==================== Smart BMS Tertiary GATT Channel ====================
+
+    @SuppressLint("MissingPermission")
+    private fun emitConnectedBmsDevicesOnWorker() {
+        val adapter = btAdapter ?: return
+        if (!adapter.isEnabled || !hasPermissions(appContext)) return
+        val connected = runCatching { btManager?.getConnectedDevices(BluetoothProfile.GATT) }.getOrNull().orEmpty()
+        for (dev in connected) {
+            if (dev.address == activeGatt?.device?.address || dev.address == controllerGatt?.device?.address) continue
+            val name = runCatching { dev.name }.getOrNull()?.trim().orEmpty()
+            discoveredDevices[dev.address] = dev
+            bmsChannelAdapter.onDiscoveredDevice?.invoke(
+                BLEDiscoveredDevice(
+                    id = dev.address,
+                    name = name.ifEmpty { "BMS 保护板 (系统已连)" },
+                    rssi = 0,
+                    advertisesNUS = false,
+                    advertisedServiceUUIDs = BMSDriverRegistry.allCandidateServiceUUIDs
+                )
+            )
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun findConnectedBmsDeviceOnWorker(excludingAddress: String? = null): BluetoothDevice? {
+        val targetName = bmsPendingNameHint
+        val targetMac = bmsPendingAddress
+        if ((targetName.isNullOrEmpty() && targetMac.isNullOrEmpty()) || !hasPermissions(appContext)) return null
+        val ninebotAddr = activeGatt?.device?.address
+        val ctrlAddr = controllerGatt?.device?.address
+        val gattConnected = runCatching { btManager?.getConnectedDevices(BluetoothProfile.GATT) }.getOrNull().orEmpty()
+            .filter { it.address != excludingAddress && it.address != ninebotAddr && it.address != ctrlAddr }
+        for (dev in gattConnected) {
+            discoveredDevices[dev.address] = dev
+        }
+        if (!targetMac.isNullOrEmpty()) {
+            gattConnected.firstOrNull { it.address.equals(targetMac, ignoreCase = true) }?.let { return it }
+        }
+        if (!targetName.isNullOrEmpty()) {
+            return gattConnected.firstOrNull { dev ->
+                matchesControllerNameHint(runCatching { dev.name }.getOrNull(), targetName)
+            }
+        }
+        return null
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun attemptBmsConnectOnWorker() {
+        val adapter = btAdapter
+        if (adapter == null) {
+            bmsChannelAdapter.onDisconnected?.invoke("当前设备不支持 BLE")
+            return
+        }
+        if (!hasPermissions(appContext)) {
+            bmsChannelAdapter.onLog?.invoke("未授予蓝牙扫描/连接权限，无法连接 BMS 保护板")
+            bmsChannelAdapter.onDisconnected?.invoke("未授予蓝牙权限")
+            return
+        }
+        if (!adapter.isEnabled) {
+            bmsChannelAdapter.onLog?.invoke("系统蓝牙未开启，等待开启后重试…")
+            bmsChannelAdapter.onDisconnected?.invoke("系统蓝牙已关闭")
+            return
+        }
+
+        val ninebotAddr = activeGatt?.device?.address
+        val ctrlAddr = controllerGatt?.device?.address
+        val savedMac = bmsPendingAddress
+        if (savedMac != null && savedMac != ninebotAddr && savedMac != ctrlAddr && BluetoothAdapter.checkBluetoothAddress(savedMac)) {
+            val dev = runCatching { adapter.getRemoteDevice(savedMac) }.getOrNull()
+            if (dev != null) {
+                bmsChannelAdapter.onLog?.invoke("尝试直连上次记录的 BMS 地址 ($savedMac)…")
+                initiateBmsGattConnection(dev, isSavedMacAttempt = true)
+                return
+            }
+        }
+
+        val connectedMatch = findConnectedBmsDeviceOnWorker()
+        if (connectedMatch != null) {
+            val label = runCatching { connectedMatch.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: connectedMatch.address
+            bmsChannelAdapter.onLog?.invoke("发现系统已连的 BMS ($label · ${connectedMatch.address})，直接建链…")
+            initiateBmsGattConnection(connectedMatch, isSavedMacAttempt = false)
+            return
+        }
+
+        val targetName = bmsPendingNameHint
+        if (!targetName.isNullOrEmpty()) {
+            val cached = discoveredDevices.values.firstOrNull { dev ->
+                dev.address != ninebotAddr && dev.address != ctrlAddr &&
+                    matchesControllerNameHint(runCatching { dev.name }.getOrNull(), targetName)
+            }
+            if (cached != null) {
+                initiateBmsGattConnection(cached, isSavedMacAttempt = false)
+                return
+            }
+            bmsChannelAdapter.onLog?.invoke("正在扫描名称包含 $targetName 的 BMS 保护板…")
+            syncUnderlyingScanOnWorker()
+        } else if (!savedMac.isNullOrEmpty()) {
+            bmsChannelAdapter.onLog?.invoke("正在扫描目标 BMS ($savedMac)…")
+            syncUnderlyingScanOnWorker()
+        } else {
+            bmsChannelAdapter.onDisconnected?.invoke("未指定 BMS 保护板设备")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun initiateBmsGattConnection(device: BluetoothDevice, isSavedMacAttempt: Boolean = false) {
+        cleanupBmsGatt(closeGatt = true)
+        bmsWriteChar = null
+        bmsNotifyChar = null
+        bmsActiveServiceUuid = null
+        bmsNotifiedReady = false
+        bmsServicesDiscoveryStarted = false
+        bmsServicesDiscovered = false
+        bmsCccdWriteStarted = false
+        val gatt = device.connectGatt(appContext, false, bmsGattCallback, BluetoothDevice.TRANSPORT_LE)
+        bmsGatt = gatt
+        syncUnderlyingScanOnWorker()
+        if (isSavedMacAttempt && gatt != null) {
+            bmsSavedMacFallbackFuture = worker.schedule({
+                if (bmsGatt == gatt && bmsConnectedAddress == null) {
+                    bmsFallbackScanWhileConnecting = true
+                    bmsChannelAdapter.onLog?.invoke("上次记录的 BMS 地址 (${device.address}) 暂未响应，自动切换广播扫描兜底…")
+                    val alt = findConnectedBmsDeviceOnWorker(excludingAddress = device.address)
+                    if (alt != null) {
+                        initiateBmsGattConnection(alt, isSavedMacAttempt = false)
+                    } else {
+                        syncUnderlyingScanOnWorker()
+                    }
+                }
+            }, 2_500L, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startBmsServiceDiscoveryOnce(
+        gatt: BluetoothGatt,
+        allowRetryIfNotDiscovered: Boolean = false
+    ) {
+        if (gatt != bmsGatt || bmsServicesDiscovered || bmsNotifiedReady) return
+        if (!allowRetryIfNotDiscovered && bmsServicesDiscoveryStarted) return
+        bmsServiceDiscoveryWatchdogFuture?.cancel(false)
+        bmsServiceDiscoveryWatchdogFuture = null
+
+        val started = runCatching { gatt.discoverServices() }.getOrDefault(false)
+        if (!started) {
+            bmsServicesDiscoveryStarted = false
+            bmsServiceDiscoveryBusyRetries += 1
+            if (bmsServiceDiscoveryBusyRetries <= 4) {
+                bmsChannelAdapter.onLog?.invoke("BMS discoverServices 暂被系统拒绝（第 $bmsServiceDiscoveryBusyRetries 次），600ms 后重试…")
+                bmsServiceDiscoveryWatchdogFuture = worker.schedule({
+                    if (gatt == bmsGatt && !bmsServicesDiscovered && !bmsNotifiedReady) {
+                        startBmsServiceDiscoveryOnce(gatt, allowRetryIfNotDiscovered = true)
+                    }
+                }, 600L, TimeUnit.MILLISECONDS)
+            } else {
+                bmsChannelAdapter.onLog?.invoke("BMS 服务发现连续失败，断开重连…")
+                cleanupBmsGatt(closeGatt = true)
+                bmsChannelAdapter.onDisconnected?.invoke("启动 BMS 服务发现失败")
+            }
+            return
+        }
+
+        bmsServicesDiscoveryStarted = true
+        bmsServiceDiscoveryBusyRetries = 0
+        bmsServiceDiscoveryWatchdogFuture = worker.schedule({
+            if (gatt == bmsGatt && !bmsServicesDiscovered && !bmsNotifiedReady) {
+                bmsServiceDiscoveryTimeouts += 1
+                if (bmsServiceDiscoveryTimeouts == 1) {
+                    bmsChannelAdapter.onLog?.invoke("BMS 服务发现 4 秒无回调，重试 discoverServices()…")
+                    bmsServicesDiscoveryStarted = false
+                    startBmsServiceDiscoveryOnce(gatt, allowRetryIfNotDiscovered = true)
+                } else {
+                    bmsChannelAdapter.onLog?.invoke("BMS 服务发现超时，断开重连…")
+                    cleanupBmsGatt(closeGatt = true)
+                    bmsChannelAdapter.onDisconnected?.invoke("发现 BMS 服务超时")
+                }
+            }
+        }, 4_000L, TimeUnit.MILLISECONDS)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun cleanupBmsGatt(closeGatt: Boolean) {
+        bmsServiceDiscoveryWatchdogFuture?.cancel(false)
+        bmsServiceDiscoveryWatchdogFuture = null
+        bmsSavedMacFallbackFuture?.cancel(false)
+        bmsSavedMacFallbackFuture = null
+        bmsFallbackScanWhileConnecting = false
+        val g = bmsGatt
+        bmsGatt = null
+        bmsConnectedAddress = null
+        bmsWriteChar = null
+        bmsNotifyChar = null
+        bmsActiveServiceUuid = null
+        bmsNotifiedReady = false
+        bmsServicesDiscoveryStarted = false
+        bmsServicesDiscovered = false
+        bmsCccdWriteStarted = false
+        bmsServiceDiscoveryBusyRetries = 0
+        bmsServiceDiscoveryTimeouts = 0
+        if (g != null && closeGatt && hasPermissions(appContext)) {
+            runCatching { g.disconnect() }
+            runCatching { g.close() }
+        }
+    }
+
+    private val bmsGattCallback = object : BluetoothGattCallback() {
+        @SuppressLint("MissingPermission")
+        override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            if (gatt != bmsGatt) return
+            if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
+                worker.execute {
+                    if (gatt != bmsGatt) return@execute
+                    bmsSavedMacFallbackFuture?.cancel(false)
+                    bmsSavedMacFallbackFuture = null
+                    bmsFallbackScanWhileConnecting = false
+                    syncUnderlyingScanOnWorker()
+                    bmsConnectedAddress = gatt.device?.address
+                    bmsChannelAdapter.onLog?.invoke("BMS 物理建链成功，开始发现 GATT 数据服务…")
+                    startBmsServiceDiscoveryOnce(gatt)
+                }
+            } else {
+                worker.execute {
+                    cleanupBmsGatt(closeGatt = true)
+                    val reason = if (status == BluetoothGatt.GATT_SUCCESS) "BMS 蓝牙已断开" else "BMS 建链失败 (status=$status)"
+                    bmsChannelAdapter.onDisconnected?.invoke(reason)
+                }
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (gatt != bmsGatt) return
+            worker.execute {
+                if (gatt != bmsGatt || bmsNotifiedReady || bmsCccdWriteStarted) return@execute
+                bmsServiceDiscoveryWatchdogFuture?.cancel(false)
+                bmsServiceDiscoveryWatchdogFuture = null
+                bmsServicesDiscovered = true
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    bmsChannelAdapter.onLog?.invoke("发现 BMS GATT 服务失败 (status=$status)")
+                    cleanupBmsGatt(closeGatt = true)
+                    bmsChannelAdapter.onDisconnected?.invoke("发现 BMS 服务失败")
+                    return@execute
+                }
+
+                val profile = bmsProfile
+                val services = gatt.services.orEmpty()
+                val preferredSvcUuids = profile?.preferredServiceUUIDs.orEmpty()
+                val fallbackSvcUuids = profile?.fallbackServiceUUIDs.orEmpty()
+                val preferredNotifyUuids = profile?.preferredNotifyUUIDs.orEmpty()
+                val preferredWriteUuids = profile?.preferredWriteUUIDs.orEmpty()
+
+                val orderedServices = ArrayList<android.bluetooth.BluetoothGattService>()
+                for (want in preferredSvcUuids) {
+                    services.firstOrNull { uuidMatches(it.uuid.toString(), want) }?.let { if (it !in orderedServices) orderedServices.add(it) }
+                }
+                for (want in fallbackSvcUuids) {
+                    services.firstOrNull { uuidMatches(it.uuid.toString(), want) }?.let { if (it !in orderedServices) orderedServices.add(it) }
+                }
+                if (orderedServices.isEmpty()) {
+                    orderedServices.addAll(services)
+                }
+
+                // Prefer selecting both notify and write from the first matched BMS service
+                // (handles dual-FFE1 characteristics cleanly, e.g. JK BMS).
+                var matchedService: android.bluetooth.BluetoothGattService? = null
+                var foundNotify: BluetoothGattCharacteristic? = null
+                var foundWrite: BluetoothGattCharacteristic? = null
+
+                for (svc in orderedServices) {
+                    val chars = svc.characteristics.orEmpty()
+                    var n: BluetoothGattCharacteristic? = null
+                    for (want in preferredNotifyUuids) {
+                        val hit = chars.firstOrNull { ch ->
+                            uuidMatches(ch.uuid.toString(), want) &&
+                                ((ch.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0)
+                        }
+                        if (hit != null) { n = hit; break }
+                    }
+                    if (n == null && (profile?.allowAnyNotifyCharacteristicFallback != false)) {
+                        n = chars.firstOrNull { ch ->
+                            (ch.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0
+                        }
+                    }
+                    if (n != null) {
+                        matchedService = svc
+                        foundNotify = n
+                        for (want in preferredWriteUuids) {
+                            val hit = chars.firstOrNull { ch ->
+                                uuidMatches(ch.uuid.toString(), want) &&
+                                    ((ch.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_WRITE)) != 0)
+                            }
+                            if (hit != null) { foundWrite = hit; break }
+                        }
+                        if (foundWrite == null &&
+                            ((n.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_WRITE)) != 0)
+                        ) {
+                            foundWrite = n
+                        }
+                        if (foundWrite == null) {
+                            foundWrite = chars.firstOrNull { ch ->
+                                (ch.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_WRITE)) != 0
+                            }
+                        }
+                        break
+                    }
+                }
+
+                if (foundNotify == null) {
+                    bmsChannelAdapter.onLog?.invoke("该蓝牙设备不含可用的 BMS 通知通道，已断开")
+                    cleanupBmsGatt(closeGatt = true)
+                    bmsChannelAdapter.onDisconnected?.invoke("未找到 BMS 数据通道")
+                    return@execute
+                }
+
+                bmsNotifyChar = foundNotify
+                bmsWriteChar = foundWrite
+                bmsActiveServiceUuid = matchedService?.uuid?.toString()?.uppercase()
+                val devName = runCatching { gatt.device?.name }.getOrNull()?.trim().orEmpty()
+                val devAddr = gatt.device?.address.orEmpty()
+                bmsChannelAdapter.onLog?.invoke(
+                    "已锁定 BMS 通道：svc=${bmsActiveServiceUuid ?: "-"} | notify=${foundNotify.uuid.toString().uppercase()} | write=${foundWrite?.uuid?.toString()?.uppercase() ?: "只读"}"
+                )
+
+                gatt.setCharacteristicNotification(foundNotify, true)
+                val cccd = foundNotify.getDescriptor(CCCD_UUID)
+                if (cccd != null) {
+                    bmsCccdWriteStarted = true
+                    val enableVal = if ((foundNotify.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
+                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    } else {
+                        BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                    }
+                    writeDescriptorCompat(gatt, cccd, enableVal)
+                } else if (!bmsNotifiedReady) {
+                    bmsNotifiedReady = true
+                    bmsChannelAdapter.onConnected?.invoke(devName, devAddr, bmsActiveServiceUuid)
+                }
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            if (gatt != bmsGatt || descriptor.uuid != CCCD_UUID) return
+            worker.execute {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    bmsChannelAdapter.onLog?.invoke("开启 BMS 通知 CCCD 失败 (status=$status)")
+                    cleanupBmsGatt(closeGatt = true)
+                    bmsChannelAdapter.onDisconnected?.invoke("开启 BMS 通知失败")
+                    return@execute
+                }
+                if (!bmsNotifiedReady) {
+                    bmsNotifiedReady = true
+                    val devName = runCatching { gatt.device?.name }.getOrNull()?.trim().orEmpty()
+                    val devAddr = gatt.device?.address.orEmpty()
+                    bmsChannelAdapter.onLog?.invoke("BMS 通知通道已开启（仅只读采集电量与电压）")
+                    bmsChannelAdapter.onConnected?.invoke(devName, devAddr, bmsActiveServiceUuid)
+                }
+            }
+        }
+
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray
+        ) {
+            if (gatt != bmsGatt || characteristic.uuid != bmsNotifyChar?.uuid || value.isEmpty()) return
+            bmsChannelAdapter.onNotification?.invoke(value.copyOf())
+        }
+
+        @Deprecated("Deprecated in API 33")
+        @Suppress("DEPRECATION")
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic
+        ) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
+            if (gatt != bmsGatt || characteristic.uuid != bmsNotifyChar?.uuid) return
+            val bytes = characteristic.value ?: return
+            if (bytes.isEmpty()) return
+            bmsChannelAdapter.onNotification?.invoke(bytes.copyOf())
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    private fun writeBmsCharCompat(
+        gatt: BluetoothGatt,
+        ch: BluetoothGattCharacteristic,
+        data: ByteArray,
+        preferWithResponse: Boolean
+    ) {
+        val supportsWithResp = (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
+        val supportsNoResp = (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+        val writeType = when {
+            preferWithResponse && supportsWithResp -> BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            !preferWithResponse && supportsNoResp -> BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            supportsNoResp -> BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            else -> BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             gatt.writeCharacteristic(ch, data, writeType)

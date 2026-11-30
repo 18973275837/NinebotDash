@@ -21,19 +21,22 @@ public struct BLEDiscoveredDevice: Identifiable, Sendable, Equatable {
     public let rssi: Int
     public let advertisesNUS: Bool
     public let advertisedServiceUUIDs: [String]
+    public let manufacturerIDs: [UInt16]
 
     public init(
         id: String,
         name: String,
         rssi: Int,
         advertisesNUS: Bool,
-        advertisedServiceUUIDs: [String] = []
+        advertisedServiceUUIDs: [String] = [],
+        manufacturerIDs: [UInt16] = []
     ) {
         self.id = id
         self.name = name
         self.rssi = rssi
         self.advertisesNUS = advertisesNUS
         self.advertisedServiceUUIDs = advertisedServiceUUIDs
+        self.manufacturerIDs = manufacturerIDs
     }
 
     /// Heuristic check for Ninebot 14-char alphanumeric SN broadcast names.

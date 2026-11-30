@@ -1134,7 +1134,9 @@ private func drawCockpitLowerRightStack(
             }
         } else {
             col2Label = "状态"
-            if s.batterySourceKind == BatterySourceKind.xiaohaBLE {
+            if s.batterySourceKind == BatterySourceKind.smartBMS {
+                col2Val = "BMS"
+            } else if s.batterySourceKind == BatterySourceKind.xiaohaBLE {
                 col2Val = "锂电"
             } else {
                 col2Val = lowBat ? "偏低" : "充足"

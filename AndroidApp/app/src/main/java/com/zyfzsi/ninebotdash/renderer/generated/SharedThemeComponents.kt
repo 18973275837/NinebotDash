@@ -42,7 +42,7 @@ fun resolveBatteryPresentation(s: TelemetrySnapshot): BatteryPresentation {
     val _opt2 = s.vehicleBatteryVoltage
     if (_opt2 != null) {
         val v = _opt2
-        if (v >= 20.0 && v <= 120.0) {
+        if (v >= 10.0 && v <= 130.0) {
             volt = v
         } else {
             volt = null
@@ -52,7 +52,9 @@ fun resolveBatteryPresentation(s: TelemetrySnapshot): BatteryPresentation {
     }
 
     val tag: String
-    if (s.batterySourceKind == BatterySourceKind.XIAOHA_BLE) {
+    if (s.batterySourceKind == BatterySourceKind.SMART_BMS) {
+        tag = "BMS"
+    } else if (s.batterySourceKind == BatterySourceKind.XIAOHA_BLE) {
         tag = "小哈"
     } else if (s.batterySourceKind == BatterySourceKind.VOLTAGE_ESTIMATED) {
         tag = "估算"

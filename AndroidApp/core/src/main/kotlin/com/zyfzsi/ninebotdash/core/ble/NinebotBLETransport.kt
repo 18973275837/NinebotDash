@@ -24,7 +24,8 @@ data class BLEDiscoveredDevice(
     val name: String,
     val rssi: Int,
     val advertisesNUS: Boolean,
-    val advertisedServiceUUIDs: List<String> = emptyList()
+    val advertisedServiceUUIDs: List<String> = emptyList(),
+    val manufacturerIds: List<Int> = emptyList()
 ) {
     val looksLikeNinebotSN: Boolean
         get() {

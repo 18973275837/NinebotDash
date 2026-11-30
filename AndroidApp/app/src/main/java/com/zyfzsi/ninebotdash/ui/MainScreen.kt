@@ -497,7 +497,30 @@ fun MainScreen(
                     runtime.startBleScan()
                 }
             },
-            onStopScan = { runtime.stopBleScan() }
+            onStopScan = { runtime.stopBleScan() },
+            onUpdateBmsConfig = { bmsCfg ->
+                if (bmsCfg.enabled && !AndroidBleTransport.hasPermissions(context)) {
+                    onRequestBlePermissions()
+                }
+                runtime.updateBmsConfig(bmsCfg)
+            },
+            onSelectBmsDevice = { runtime.selectBmsDevice(it) },
+            onToggleBmsConnection = {
+                if (!state.isBmsActive && !AndroidBleTransport.hasPermissions(context)) {
+                    onRequestBlePermissions()
+                } else {
+                    runtime.toggleBmsConnection()
+                }
+            },
+            onDisconnectBms = { runtime.disconnectBms() },
+            onStartBmsScan = {
+                if (!AndroidBleTransport.hasPermissions(context)) {
+                    onRequestBlePermissions()
+                } else {
+                    runtime.startBmsScan()
+                }
+            },
+            onStopBmsScan = { runtime.stopBmsScan() }
         )
     }
 }
@@ -1020,6 +1043,17 @@ private fun BleTelemetryCard(
                     )
                 }
             }
+            state.bmsConfig.enabled -> {
+                Text(
+                    if (state.resolvedBattery.sourceKind == BatterySourceKind.SMART_BMS)
+                        "独立电量：${state.resolvedBattery.summaryText}"
+                    else
+                        "蓝牙 BMS：${state.bmsState.statusText}",
+                    color = if (state.bmsState.isConnected) DashColors.Green else DashColors.Amber,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
             state.batterySettings.xiaohaEnabled -> {
                 Text(
                     if (state.resolvedBattery.sourceKind == BatterySourceKind.XIAOHA_BLE)
@@ -1032,7 +1066,7 @@ private fun BleTelemetryCard(
                 )
             }
             state.bleCredentials == null -> {
-                Text("未连车机蓝牙默认无电量；可导入离线凭证连车，或在「电量电压」开启小哈锂电扫描", color = DashColors.TextSecondary, fontSize = 12.sp)
+                Text("未连车机蓝牙默认无电量；可导入离线凭证连车，或在「电量电压」接入蓝牙 BMS / 小哈锂电", color = DashColors.TextSecondary, fontSize = 12.sp)
             }
         }
     }

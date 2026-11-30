@@ -1,0 +1,240 @@
+package com.zyfzsi.ninebotdash.core.bms
+
+import com.zyfzsi.ninebotdash.core.ble.BLEDiscoveredDevice
+import kotlin.math.min
+
+/** Result returned after feeding a raw BLE notification chunk into a [BMSDriver]. */
+data class BMSDecodeResult(
+    val validFrames: Int = 0,
+    val droppedBytes: Int = 0,
+    val telemetryUpdated: Boolean = false,
+    val detectedKind: BMSKind? = null,
+    val protocolLabel: String? = null,
+    val diagnosticMessage: String? = null
+)
+
+/**
+ * Strictly read-only protocol driver boundary for smart BLE BMS protection boards.
+ * Exact 1:1 Kotlin port of Swift `BMSDriver.swift`.
+ */
+interface BMSDriver {
+    val kind: BMSKind
+    val bleProfile: BMSBLEProfile
+
+    fun reset()
+
+    fun onConnected(deviceName: String, activeServiceUUID: String?) {}
+
+    fun matchConfidence(device: BLEDiscoveredDevice): Int
+
+    fun initialHandshakeFrames(): List<ByteArray>
+
+    fun nextPollFrames(
+        uptimeSec: Double,
+        connectedAtUptimeSec: Double,
+        lastValidFrameUptimeSec: Double?,
+        lastPollUptimeSec: Double?,
+        pollIntervalSec: Double
+    ): List<ByteArray>
+
+    fun ingestNotification(
+        chunk: ByteArray,
+        telemetry: BMSTelemetry,
+        nowWallMs: Long,
+        uptimeSec: Double
+    ): Pair<BMSTelemetry, BMSDecodeResult>
+}
+
+/** Central extensible registry for all supported smart BMS drivers. */
+object BMSDriverRegistry {
+    fun makeDriver(kind: BMSKind): BMSDriver = when (kind) {
+        BMSKind.AUTO -> AutoDetectBMSDriver()
+        BMSKind.JIKONG -> JikongBMSDriver()
+        BMSKind.JBD -> JBDBMSDriver()
+        BMSKind.ANT -> ANTBMSDriver()
+        BMSKind.DALY -> DalyBMSDriver()
+        BMSKind.TIANPOWER -> TianPowerBMSDriver()
+    }
+
+    fun profile(kind: BMSKind): BMSBLEProfile = when (kind) {
+        BMSKind.AUTO -> AutoDetectBMSDriver.BLE_PROFILE
+        BMSKind.JIKONG -> JikongBMSDriver.BLE_PROFILE
+        BMSKind.JBD -> JBDBMSDriver.BLE_PROFILE
+        BMSKind.ANT -> ANTBMSDriver.BLE_PROFILE
+        BMSKind.DALY -> DalyBMSDriver.BLE_PROFILE
+        BMSKind.TIANPOWER -> TianPowerBMSDriver.BLE_PROFILE
+    }
+
+    fun inferKind(device: BLEDiscoveredDevice): Pair<BMSKind, Int>? {
+        var best: Pair<BMSKind, Int>? = null
+        for (kind in BMSKind.concreteKinds) {
+            val score = makeDriver(kind).matchConfidence(device)
+            if (score > 0 && (best == null || score > best.second)) {
+                best = kind to score
+            }
+        }
+        return best
+    }
+
+    val allCandidateServiceUUIDs: List<String> by lazy {
+        val result = ArrayList<String>()
+        val seen = HashSet<String>()
+        for (kind in BMSKind.concreteKinds) {
+            for (u in profile(kind).allCandidateServiceUUIDs) {
+                val norm = BMSChecksum.normalizeUUID(u)
+                if (seen.add(norm)) result.add(norm)
+            }
+        }
+        result
+    }
+}
+
+/**
+ * Protocol auto-prober for [BMSKind.AUTO].
+ * Exact 1:1 Kotlin port of Swift `AutoDetectBMSDriver`.
+ */
+class AutoDetectBMSDriver : BMSDriver {
+    companion object {
+        val BLE_PROFILE = BMSBLEProfile(
+            preferredServiceUUIDs = listOf("FFE0", "FF00", "FFF0"),
+            fallbackServiceUUIDs = emptyList(),
+            preferredNotifyUUIDs = listOf("FFE1", "FF01", "FFF1"),
+            preferredWriteUUIDs = listOf("FFE1", "FF02", "FFF2", "FFE2"),
+            nameHintPrefixes = listOf("JK-", "JK_", "JKBMS", "JBD-", "ANT-BLE", "ANT_BLE", "DL-", "TP_"),
+            manufacturerIds = listOf(0x0B65, 0x4B4A, 0x0102, 0x0104, 0x0107, 0x0302, 0x0303, 0x0402),
+            skipMtuRequest = true,
+            allowAnyNotifyCharacteristicFallback = true
+        )
+    }
+
+    override val kind: BMSKind = BMSKind.AUTO
+    override val bleProfile: BMSBLEProfile = BLE_PROFILE
+
+    private var candidates: List<BMSDriver> = emptyList()
+    private var lockedDriver: BMSDriver? = null
+    private var probeIndex: Int = 0
+    private var lastProbeSwitchUptimeSec: Double = 0.0
+
+    init {
+        reset()
+    }
+
+    override fun reset() {
+        lockedDriver = null
+        probeIndex = 0
+        lastProbeSwitchUptimeSec = 0.0
+        candidates = listOf(
+            JikongBMSDriver(),
+            JBDBMSDriver(),
+            ANTBMSDriver(),
+            DalyBMSDriver(),
+            TianPowerBMSDriver()
+        )
+    }
+
+    override fun onConnected(deviceName: String, activeServiceUUID: String?) {
+        lockedDriver = null
+        probeIndex = 0
+        lastProbeSwitchUptimeSec = 0.0
+
+        val upperName = deviceName.trim().uppercase()
+        val normSvc = activeServiceUUID?.let { BMSChecksum.normalizeUUID(it) }.orEmpty()
+
+        val orderedKinds = when {
+            BMSChecksum.uuidMatches(normSvc, "FF00") ->
+                if (upperName.startsWith("TP_")) listOf(BMSKind.TIANPOWER, BMSKind.JBD)
+                else listOf(BMSKind.JBD, BMSKind.TIANPOWER)
+            BMSChecksum.uuidMatches(normSvc, "FFF0") ->
+                listOf(BMSKind.DALY, BMSKind.JBD)
+            BMSChecksum.uuidMatches(normSvc, "FFE0") -> when {
+                upperName.startsWith("ANT") -> listOf(BMSKind.ANT, BMSKind.JIKONG, BMSKind.DALY)
+                upperName.startsWith("DL-") -> listOf(BMSKind.DALY, BMSKind.JIKONG, BMSKind.ANT)
+                else -> listOf(BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY)
+            }
+            else -> when {
+                upperName.startsWith("ANT") -> listOf(BMSKind.ANT, BMSKind.JIKONG, BMSKind.JBD, BMSKind.DALY, BMSKind.TIANPOWER)
+                upperName.startsWith("JBD") || upperName.contains("XIAOXIANG") ->
+                    listOf(BMSKind.JBD, BMSKind.TIANPOWER, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY)
+                upperName.startsWith("DL-") -> listOf(BMSKind.DALY, BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.TIANPOWER)
+                upperName.startsWith("TP_") -> listOf(BMSKind.TIANPOWER, BMSKind.JBD, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY)
+                else -> listOf(BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.DALY, BMSKind.TIANPOWER)
+            }
+        }
+
+        candidates = orderedKinds.map { k ->
+            BMSDriverRegistry.makeDriver(k).also { it.onConnected(deviceName, activeServiceUUID) }
+        }
+    }
+
+    override fun matchConfidence(device: BLEDiscoveredDevice): Int =
+        BMSDriverRegistry.inferKind(device)?.second ?: 0
+
+    override fun initialHandshakeFrames(): List<ByteArray> {
+        lockedDriver?.let { return it.initialHandshakeFrames() }
+        if (candidates.isEmpty()) return emptyList()
+        val first = candidates[0]
+        val hs = first.initialHandshakeFrames()
+        if (hs.isNotEmpty()) return hs
+        return first.nextPollFrames(10.0, 0.0, null, null, 1.5)
+    }
+
+    override fun nextPollFrames(
+        uptimeSec: Double,
+        connectedAtUptimeSec: Double,
+        lastValidFrameUptimeSec: Double?,
+        lastPollUptimeSec: Double?,
+        pollIntervalSec: Double
+    ): List<ByteArray> {
+        lockedDriver?.let {
+            return it.nextPollFrames(uptimeSec, connectedAtUptimeSec, lastValidFrameUptimeSec, lastPollUptimeSec, pollIntervalSec)
+        }
+        if (candidates.isEmpty()) return emptyList()
+
+        val probeRef = if (lastProbeSwitchUptimeSec > 0.0) lastProbeSwitchUptimeSec else connectedAtUptimeSec
+        if (uptimeSec - probeRef >= 2.0) {
+            lastProbeSwitchUptimeSec = uptimeSec
+            probeIndex = (probeIndex + 1) % candidates.size
+            val active = candidates[probeIndex]
+            val hs = active.initialHandshakeFrames()
+            if (hs.isNotEmpty()) return hs
+            return active.nextPollFrames(uptimeSec, connectedAtUptimeSec, null, null, pollIntervalSec)
+        }
+
+        val active = candidates[probeIndex]
+        return active.nextPollFrames(
+            uptimeSec,
+            connectedAtUptimeSec,
+            lastValidFrameUptimeSec,
+            lastPollUptimeSec,
+            min(pollIntervalSec, 1.0)
+        )
+    }
+
+    override fun ingestNotification(
+        chunk: ByteArray,
+        telemetry: BMSTelemetry,
+        nowWallMs: Long,
+        uptimeSec: Double
+    ): Pair<BMSTelemetry, BMSDecodeResult> {
+        lockedDriver?.let { return it.ingestNotification(chunk, telemetry, nowWallMs, uptimeSec) }
+        if (candidates.isEmpty()) return telemetry to BMSDecodeResult()
+
+        val count = candidates.size
+        for (step in 0 until count) {
+            val idx = (probeIndex + step) % count
+            val candidate = candidates[idx]
+            val (nextTelemetry, res) = candidate.ingestNotification(chunk, telemetry, nowWallMs, uptimeSec)
+            if (res.validFrames > 0) {
+                lockedDriver = candidate
+                probeIndex = idx
+                val enriched = res.copy(
+                    detectedKind = candidate.kind,
+                    diagnosticMessage = res.diagnosticMessage
+                        ?: "自动识别 BMS 协议成功：${res.protocolLabel ?: candidate.kind.displayName}"
+                )
+                return nextTelemetry to enriched
+            }
+        }
+        return telemetry to BMSDecodeResult()
+    }
+}

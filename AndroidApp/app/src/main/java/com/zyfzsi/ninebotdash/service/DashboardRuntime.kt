@@ -26,6 +26,12 @@ import com.zyfzsi.ninebotdash.core.ble.NinebotTFTProjectionMode
 import com.zyfzsi.ninebotdash.core.ble.NinebotTFTProjectionState
 import com.zyfzsi.ninebotdash.core.ble.NinebotVehicleProfile
 import com.zyfzsi.ninebotdash.core.ble.VehicleBLETelemetry
+import com.zyfzsi.ninebotdash.core.bms.BMSConfig
+import com.zyfzsi.ninebotdash.core.bms.BMSConnectionState
+import com.zyfzsi.ninebotdash.core.bms.BMSDriverRegistry
+import com.zyfzsi.ninebotdash.core.bms.BMSKind
+import com.zyfzsi.ninebotdash.core.bms.BMSTelemetry
+import com.zyfzsi.ninebotdash.core.bms.SmartBMSBLEClient
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerAutoParams
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerBLEClient
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerConfig
@@ -144,6 +150,10 @@ data class DashboardUiState(
     val controllerState: ExternalControllerConnectionState = ExternalControllerConnectionState.Disconnected,
     val controllerTelemetry: ExternalControllerTelemetry = ExternalControllerTelemetry(),
     val discoveredControllerDevices: List<BLEDiscoveredDevice> = emptyList(),
+    val bmsConfig: BMSConfig = BMSConfig.DEFAULT,
+    val bmsState: BMSConnectionState = BMSConnectionState.Disconnected,
+    val bmsTelemetry: BMSTelemetry = BMSTelemetry(),
+    val discoveredBmsDevices: List<BLEDiscoveredDevice> = emptyList(),
     val batterySettings: BatterySettingsConfig = BatterySettingsConfig.DEFAULT,
     val resolvedBattery: ResolvedBatteryState = ResolvedBatteryState(),
     val latestXiaohaReading: XiaohaBatteryReading? = null,
@@ -170,6 +180,7 @@ data class DashboardUiState(
     val hasValidBleCredentials: Boolean get() = bleCredentials?.isConfigured == true
     val isBleActive: Boolean get() = bleState.isActive
     val isControllerActive: Boolean get() = controllerState.isActive
+    val isBmsActive: Boolean get() = bmsState.isActive
     val isNavigationActive: Boolean
         get() = navHudState.status == NavigationStatus.NAVIGATING ||
             navHudState.status == NavigationStatus.REROUTING ||
@@ -248,6 +259,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     )
     private val externalControllerClient = ExternalControllerBLEClient(
         transport = bleTransport.controllerChannel,
+        clockSec = { uptimeSec() }
+    )
+    private val smartBMSClient = SmartBMSBLEClient(
+        transport = bleTransport.bmsChannel,
         clockSec = { uptimeSec() }
     )
 
@@ -364,6 +379,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         loadStoredNavigationConfig()
         darkMapTiles.onLog = { msg -> appendLog(msg, "NAV") }
         externalControllerClient.updateConfig(_uiState.value.externalControllerConfig)
+        smartBMSClient.updateConfig(_uiState.value.bmsConfig)
         setupCallbacks()
         bleClient.configureTFTProjection(
             enabled = _uiState.value.hasEverConnectedBle && _uiState.value.bleProjectionTriggerEnabled,
@@ -413,6 +429,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val navDarkMap = prefs.getBoolean("nd_nav_dark_map", true)
         val navSimpleMode = prefs.getBoolean("nd_nav_simple_mode", false)
         val extCtrlCfg = loadStoredExternalControllerConfig()
+        val bmsCfg = loadStoredBmsConfig()
         return DashboardUiState(
             selectedTheme = theme,
             isDemoMode = demo,
@@ -437,6 +454,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             p2pState = linkManager.p2pManager.state.value,
             activeTelemetrySource = if (demo) TelemetrySource.DEMO else TelemetrySource.GPS_IMU,
             externalControllerConfig = extCtrlCfg,
+            bmsConfig = bmsCfg,
             batterySettings = batteryCfg,
             navTravelMode = navMode,
             navDarkMapBackdropEnabled = navDarkMap,
@@ -490,6 +508,35 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             put("lastAutoSyncedSummary", cfg.lastAutoSyncedSummary ?: "")
         }
         prefs.edit().putString("nd_ext_controller_config", j.toString()).apply()
+    }
+
+    private fun loadStoredBmsConfig(): BMSConfig {
+        val raw = prefs.getString("nd_smart_bms_config", null) ?: return BMSConfig.DEFAULT
+        return runCatching {
+            val j = JSONObject(raw)
+            BMSConfig(
+                enabled = j.optBoolean("enabled", false),
+                kind = BMSKind.fromRaw(j.optString("kind", BMSKind.AUTO.rawValue)),
+                deviceNameHint = j.optString("deviceNameHint", ""),
+                preferredDeviceID = j.optString("preferredDeviceID", "").takeIf { it.isNotBlank() },
+                pollIntervalSec = j.optDouble("pollIntervalSec", 3.0),
+                autoConnectOnStream = j.optBoolean("autoConnectOnStream", true),
+                usePowerFallbackWhenNoVehicleOrController = j.optBoolean("usePowerFallbackWhenNoVehicleOrController", true)
+            ).normalized()
+        }.getOrElse { BMSConfig.DEFAULT }
+    }
+
+    private fun saveBmsConfig(cfg: BMSConfig) {
+        val j = JSONObject().apply {
+            put("enabled", cfg.enabled)
+            put("kind", cfg.kind.rawValue)
+            put("deviceNameHint", cfg.deviceNameHint)
+            put("preferredDeviceID", cfg.preferredDeviceID ?: "")
+            put("pollIntervalSec", cfg.pollIntervalSec)
+            put("autoConnectOnStream", cfg.autoConnectOnStream)
+            put("usePowerFallbackWhenNoVehicleOrController", cfg.usePowerFallbackWhenNoVehicleOrController)
+        }
+        prefs.edit().putString("nd_smart_bms_config", j.toString()).apply()
     }
 
     private fun loadStoredBatterySettings(): BatterySettingsConfig = BatterySettingsConfig(
@@ -1070,6 +1117,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     private fun autoLinkBleForStreaming() {
         autoLinkNinebotBleForStreaming()
         autoLinkExternalControllerForStreaming()
+        autoLinkBmsForStreaming()
     }
 
     private fun autoLinkNinebotBleForStreaming() {
@@ -1119,6 +1167,92 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             appendLog("开启投屏时同步自动连接外接控制器（${cfg.kind.displayName}）", "CTRL")
             connectExternalController(disableDemoImmediately = false)
         }
+    }
+
+    private fun autoLinkBmsForStreaming() {
+        val s = _uiState.value
+        val cfg = s.bmsConfig
+        if (!cfg.enabled || !cfg.autoConnectOnStream || !cfg.isDeviceConfigured) return
+        if (s.isBmsActive) return
+        if (!AndroidBleTransport.hasPermissions(appContext)) {
+            appendLog("缺少蓝牙权限，已跳过自动连接蓝牙 BMS", "BMS")
+            return
+        }
+        appendLog("开启投屏时同步自动连接蓝牙 BMS（${cfg.kind.displayName}）", "BMS")
+        connectBms()
+    }
+
+    // MARK: - Bluetooth Smart BMS Controls (Independent 3rd BLE Slot)
+
+    fun updateBmsConfig(updated: BMSConfig) {
+        val prev = _uiState.value.bmsConfig
+        val next = updated.normalized()
+        saveBmsConfig(next)
+        _uiState.update { it.copy(bmsConfig = next) }
+        smartBMSClient.updateConfig(next)
+        if (prev.enabled && !next.enabled && _uiState.value.isBmsActive) {
+            smartBMSClient.disconnect()
+            appendLog("已关闭蓝牙 BMS 连接并断开链路", "BMS")
+        } else if (prev.kind != next.kind && _uiState.value.isBmsActive) {
+            smartBMSClient.connect(next)
+        }
+    }
+
+    fun selectBmsDevice(device: BLEDiscoveredDevice) {
+        val cur = _uiState.value.bmsConfig
+        val inferred = BMSDriverRegistry.inferKind(device)
+        val nextKind = if (cur.kind != BMSKind.AUTO && inferred != null && inferred.second >= 85) {
+            inferred.first
+        } else {
+            cur.kind
+        }
+        val next = cur.copy(
+            enabled = true,
+            kind = nextKind,
+            deviceNameHint = device.name,
+            preferredDeviceID = device.id
+        ).normalized()
+        updateBmsConfig(next)
+        appendLog("已选择蓝牙 BMS：${device.name} (${device.id} · ${next.kind.displayName})", "BMS")
+    }
+
+    fun toggleBmsConnection() {
+        if (_uiState.value.isBmsActive) {
+            disconnectBms()
+        } else {
+            connectBms()
+        }
+    }
+
+    fun connectBms() {
+        val cfg = _uiState.value.bmsConfig.normalized()
+        if (!cfg.enabled) {
+            appendLog("请先在「电量电压」启用蓝牙 BMS 保护板连接", "BMS")
+            return
+        }
+        if (!cfg.isDeviceConfigured) {
+            appendLog("尚未选择目标 BMS 保护板，请先扫描并选择设备", "BMS")
+            return
+        }
+        if (!AndroidBleTransport.hasPermissions(appContext)) {
+            appendLog("缺少蓝牙权限，无法连接蓝牙 BMS", "BMS")
+            return
+        }
+        smartBMSClient.connect(cfg)
+    }
+
+    fun disconnectBms() {
+        smartBMSClient.disconnect()
+    }
+
+    fun startBmsScan() {
+        _uiState.update { it.copy(discoveredBmsDevices = emptyList()) }
+        bleTransport.bmsChannel.startScan()
+        appendLog("开始扫描附近蓝牙 BMS 保护板…", "BMS")
+    }
+
+    fun stopBmsScan() {
+        bleTransport.bmsChannel.stopScan()
     }
 
     // MARK: - External Motor Controller Controls (Independent Dual-BLE Channel)
@@ -1487,6 +1621,14 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             val ble = bleClient.telemetry
             val ctrlConnected = externalControllerClient.state.isConnected
             val ctrl = externalControllerClient.telemetry
+            val bmsStateSnapshot = smartBMSClient.state
+            val bmsConnected = bmsStateSnapshot.isConnected
+            val bmsTel = smartBMSClient.telemetry
+            val bmsPowerFallback = if (state.bmsConfig.enabled && state.bmsConfig.usePowerFallbackWhenNoVehicleOrController && bmsConnected) {
+                bmsTel.dischargePowerWatts
+            } else {
+                null
+            }
             var ctrlImuDeltaKmh = 0.0
             if (state.externalControllerConfig.enabled && state.externalControllerConfig.useControllerSpeed && ctrlConnected) {
                 val rawAge = ctrl.lastSpeedUpdatedUptimeSec?.let { max(0.0, now - it) } ?: 0.0
@@ -1511,6 +1653,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 controllerTelemetry = ctrl,
                 controllerSpeedHz = externalControllerClient.speedPollHz,
                 controllerImuDeltaKmh = ctrlImuDeltaKmh,
+                bmsPowerFallbackWatts = bmsPowerFallback,
                 speedHistory = bleSpeedHistory,
                 lastHistoryUptimeSec = lastBleHistoryUptime
             )
@@ -1532,6 +1675,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 }
             }
 
+            val bmsDevName = (bmsStateSnapshot as? BMSConnectionState.Connected)?.deviceName
+                ?.takeIf { it.isNotBlank() }
+                ?: state.bmsConfig.deviceNameHint.takeIf { it.isNotBlank() }
             resolvedBat = batteryResolver.resolve(
                 isDemoMode = false,
                 demoPercent = null,
@@ -1542,7 +1688,11 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 blePowerWatts = arb.effectiveBlePowerWatts,
                 xiaohaReading = latestXiaohaReadingRef,
                 config = state.batterySettings,
-                uptimeSec = now
+                uptimeSec = now,
+                bmsEnabled = state.bmsConfig.enabled,
+                bmsConnected = bmsConnected,
+                bmsTelemetry = bmsTel,
+                bmsDeviceName = bmsDevName
             )
         }
 
@@ -1561,7 +1711,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             prevBat.sourceKind != resolvedBat.sourceKind ||
             prevBat.nominalVoltage != resolvedBat.nominalVoltage ||
             prevBat.isEstimated != resolvedBat.isEstimated ||
-            prevBat.xiaohaDeviceName != resolvedBat.xiaohaDeviceName
+            prevBat.xiaohaDeviceName != resolvedBat.xiaohaDeviceName ||
+            prevBat.bmsDeviceName != resolvedBat.bmsDeviceName ||
+            prevBat.bmsProtocolLabel != resolvedBat.bmsProtocolLabel
         if (batChanged) {
             lastReportedBattery = resolvedBat
             _uiState.update { it.copy(resolvedBattery = resolvedBat) }
@@ -2219,6 +2371,40 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 cur.copy(discoveredControllerDevices = list)
             }
         }
+        smartBMSClient.onStateChanged = { st ->
+            _uiState.update { it.copy(bmsState = st) }
+        }
+        smartBMSClient.onTelemetryUpdated = { tel ->
+            _uiState.update { it.copy(bmsTelemetry = tel) }
+        }
+        smartBMSClient.onConnectedDeviceUpdated = { deviceName, deviceID ->
+            val cur = _uiState.value.bmsConfig
+            val trimmedID = deviceID.trim().takeIf { it.isNotEmpty() }
+            val trimmedName = deviceName.trim()
+            val needSave = (trimmedID != null && cur.preferredDeviceID != trimmedID) ||
+                (cur.deviceNameHint.isEmpty() && trimmedName.isNotEmpty())
+            if (needSave) {
+                val updated = cur.copy(
+                    preferredDeviceID = trimmedID ?: cur.preferredDeviceID,
+                    deviceNameHint = cur.deviceNameHint.ifEmpty { trimmedName }
+                ).normalized()
+                saveBmsConfig(updated)
+                _uiState.update { it.copy(bmsConfig = updated) }
+            }
+        }
+        smartBMSClient.onLog = { msg -> appendLog(msg, "BMS") }
+        bleTransport.bmsChannel.onDiscoveredDevice = { dev ->
+            _uiState.update { cur ->
+                val list = cur.discoveredBmsDevices.toMutableList()
+                val idx = list.indexOfFirst { it.id == dev.id }
+                if (idx >= 0) list[idx] = dev else list.add(dev)
+                list.sortWith(
+                    compareByDescending<BLEDiscoveredDevice> { BMSDriverRegistry.inferKind(it)?.second ?: 0 }
+                        .thenByDescending { it.rssi }
+                )
+                cur.copy(discoveredBmsDevices = list)
+            }
+        }
 
         previewServer.onReady = { actualPort ->
             _uiState.update { it.copy(activeHttpPort = actualPort, isPreviewServerRunning = true) }
@@ -2290,6 +2476,18 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         } else {
             "未启用"
         }
+        val (bmsFrames, bmsDropped) = smartBMSClient.frameStats
+        val bmsCfg = s.bmsConfig
+        val bmsMeta = if (bmsCfg.enabled) {
+            val t = s.bmsTelemetry
+            val socStr = t.socPercent?.let { "$it%" } ?: "--"
+            val voltStr = t.packVoltageVolts?.let { String.format(Locale.US, "%.2fV", it) } ?: "--"
+            val curStr = t.currentAmps?.let { String.format(Locale.US, "%+.1fA", it) } ?: "--"
+            val deltaStr = t.deltaCellMillivolts?.let { "${it}mV" } ?: "--"
+            "${s.bmsState.statusText} | 协议=${t.detectedProtocolLabel ?: bmsCfg.kind.displayName} | SOC=$socStr 电压=$voltStr 电流=$curStr 压差=$deltaStr | 有效帧=$bmsFrames/丢弃=${bmsDropped}B"
+        } else {
+            "未启用"
+        }
         val endpoint = linkManager.resolveEndpoint()
         return listOf(
             "应用版本" to "NinebotDash Android ${s.appVersionLabel}",
@@ -2315,6 +2513,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             ),
             "蓝牙只读遥测" to bleMeta,
             "外接控制器" to ctrlMeta,
+            "蓝牙 BMS 保护板" to bmsMeta,
             "BLE 0x23:0x71 开屏" to "开关=${if (s.bleProjectionTriggerEnabled) "开(${s.bleProjectionMode.shortName})" else "关"} | 状态=${s.tftProjectionState.statusText} | 探活应答=${bleClient.tftProjectionStats.keepaliveRepliesSent} 次 | 退屏ACK=${bleClient.tftProjectionStats.exitAcksSent} 次 | P2P自动联动=${if (s.autoConnectAndCastOnP2p) "开" else "关"}",
             "电量来源与电压" to "${s.resolvedBattery.summaryText} | 电压寄存器=${s.bleTelemetry.activeVoltageSourceDesc ?: String.format(Locale.US, "0x%02X:0x%02X", s.vehicleProfile.voltageReg.board, s.vehicleProfile.voltageReg.register)} | 小哈=${if (s.batterySettings.xiaohaEnabled) "开" else "关"} | 容量=${s.batterySettings.batteryCapacityAh.toInt()}Ah",
             "主题与模式" to "${s.selectedTheme.displayName} (${s.selectedTheme.rawValue}) · 模拟骑行=${s.isDemoMode} · BLE优先=${s.preferBleTelemetry} · IMU融合=${s.imuFusionEnabled} · 帧率=${s.targetFps} FPS",

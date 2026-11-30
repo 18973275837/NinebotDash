@@ -7,6 +7,7 @@ enum class BatterySourceKind(val rawValue: String, val shortTag: String) {
     NONE("none", "电量"),
     DEMO("demo", "车电"),
     VEHICLE_BLE("vehicle_ble", "车电"),
+    SMART_BMS("smart_bms", "BMS"),
     XIAOHA_BLE("xiaoha_ble", "小哈"),
     VOLTAGE_ESTIMATED("voltage_estimated", "估算");
 
@@ -85,7 +86,11 @@ data class ResolvedBatteryState(
     val isEstimated: Boolean = false,
     val alwaysShowVoltage: Boolean = false,
     val xiaohaDeviceName: String? = null,
-    val xiaohaAgeSec: Double? = null
+    val xiaohaAgeSec: Double? = null,
+    val bmsDeviceName: String? = null,
+    val bmsProtocolLabel: String? = null,
+    val bmsCurrentAmps: Double? = null,
+    val bmsDeltaCellMv: Int? = null
 ) {
     val hasAnyData: Boolean get() = percent != null || voltageVolts != null
 
@@ -98,6 +103,12 @@ data class ResolvedBatteryState(
                 BatterySourceKind.DEMO -> when {
                     voltPart != null && pctPart != null -> "模拟 $pctPart ($voltPart)"
                     else -> "模拟 ${pctPart ?: "--"}"
+                }
+                BatterySourceKind.SMART_BMS -> when {
+                    voltPart != null && pctPart != null -> "BMS $pctPart | 电压 $voltPart"
+                    pctPart != null -> "BMS $pctPart"
+                    voltPart != null -> "BMS 电压 $voltPart"
+                    else -> "BMS --"
                 }
                 BatterySourceKind.XIAOHA_BLE -> when {
                     voltPart != null && pctPart != null -> "小哈 $pctPart | 电压 $voltPart"

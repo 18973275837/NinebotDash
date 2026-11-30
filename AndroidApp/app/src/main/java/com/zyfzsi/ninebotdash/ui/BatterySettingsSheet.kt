@@ -1,8 +1,10 @@
 package com.zyfzsi.ninebotdash.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -34,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -42,8 +46,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zyfzsi.ninebotdash.core.battery.BatteryChemistry
 import com.zyfzsi.ninebotdash.core.battery.BatterySettingsConfig
+import com.zyfzsi.ninebotdash.core.battery.BatterySourceKind
 import com.zyfzsi.ninebotdash.core.battery.BatteryVoltagePlatform
 import com.zyfzsi.ninebotdash.core.battery.XiaohaBatteryReading
+import com.zyfzsi.ninebotdash.core.ble.BLEDiscoveredDevice
+import com.zyfzsi.ninebotdash.core.bms.BMSConfig
+import com.zyfzsi.ninebotdash.core.bms.BMSConnectionState
+import com.zyfzsi.ninebotdash.core.bms.BMSDriverRegistry
+import com.zyfzsi.ninebotdash.core.bms.BMSKind
+import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.service.DashboardUiState
 import java.util.Locale
 import kotlin.math.abs
@@ -59,9 +70,16 @@ fun BatterySettingsSheet(
     onUnbindXiaoha: () -> Unit,
     onTriggerXiaohaScanNow: () -> Unit,
     onStartScan: () -> Unit,
-    onStopScan: () -> Unit
+    onStopScan: () -> Unit,
+    onUpdateBmsConfig: (BMSConfig) -> Unit,
+    onSelectBmsDevice: (BLEDiscoveredDevice) -> Unit,
+    onToggleBmsConnection: () -> Unit,
+    onDisconnectBms: () -> Unit,
+    onStartBmsScan: () -> Unit,
+    onStopBmsScan: () -> Unit
 ) {
     val cfg = state.batterySettings
+    val bmsCfg = state.bmsConfig
     var capDraft by remember(cfg.batteryCapacityAh) {
         val rounded = cfg.batteryCapacityAh.roundToInt().toDouble()
         mutableStateOf(
@@ -69,11 +87,14 @@ fun BatterySettingsSheet(
             else String.format(Locale.US, "%.1f", cfg.batteryCapacityAh)
         )
     }
+    var showBmsPicker by remember { mutableStateOf(false) }
+    var showAllBmsDevices by remember { mutableStateOf(false) }
     var showXiaohaPicker by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = {
             onStopScan()
+            onStopBmsScan()
             onDismiss()
         },
         containerColor = DashColors.BgObsidian
@@ -85,7 +106,7 @@ fun BatterySettingsSheet(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("电量源与电压模拟设置", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("电量源与 BMS 保护板设置", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
 
             // Live resolved battery summary
             DashCard {
@@ -100,14 +121,18 @@ fun BatterySettingsSheet(
                 )
                 Spacer(Modifier.height(4.dp))
                 val subtitle = when {
+                    state.resolvedBattery.sourceKind == BatterySourceKind.SMART_BMS ->
+                        "蓝牙 BMS 直连真电量（${state.resolvedBattery.bmsProtocolLabel ?: bmsCfg.kind.displayName}）"
                     state.bleTelemetry.activeVoltageSourceDesc != null ->
                         "已读取车机实时电压"
                     state.bleState.isConnected ->
                         "车机已连接，正在等待电压数据…"
+                    bmsCfg.enabled ->
+                        "蓝牙 BMS 状态：${state.bmsState.statusText}"
                     cfg.xiaohaEnabled ->
                         "未连车机蓝牙，正按每 ${cfg.xiaohaScanIntervalSec.toInt()} 秒扫描小哈电量"
                     else ->
-                        "未连车机蓝牙且未开小哈锂电，仪表将显示无电量（--）"
+                        "未连车机蓝牙且未开启独立电量源，仪表将显示无电量（--）"
                 }
                 Text(subtitle, color = DashColors.TextSecondary, fontSize = 11.5.sp)
                 state.latestXiaohaReading?.let { xh ->
@@ -117,6 +142,203 @@ fun BatterySettingsSheet(
                         color = DashColors.Green,
                         fontSize = 11.5.sp
                     )
+                }
+            }
+
+            // Bluetooth Smart BMS section (JK / JBD / ANT / Daly / TianPower)
+            DashCard {
+                Text("蓝牙 BMS 保护板（独立通道 · 仅只读）", color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("启用蓝牙 BMS 保护板直连", color = Color.White, fontSize = 14.sp)
+                        Text("极空 / 嘉佰达(小象) / 蚂蚁 / 达锂(百衡) / 天邦达", color = DashColors.TextSecondary, fontSize = 11.5.sp)
+                    }
+                    Switch(
+                        checked = bmsCfg.enabled,
+                        onCheckedChange = { onUpdateBmsConfig(bmsCfg.copy(enabled = it)) }
+                    )
+                }
+
+                if (bmsCfg.enabled) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("保护板协议", color = Color.White, fontSize = 12.5.sp)
+                    Spacer(Modifier.height(4.dp))
+                    BatteryChipRow(
+                        options = listOf(
+                            BMSKind.AUTO to "自动★",
+                            BMSKind.JIKONG to "极空",
+                            BMSKind.JBD to "嘉佰达"
+                        ),
+                        selected = bmsCfg.kind,
+                        onSelect = { onUpdateBmsConfig(bmsCfg.copy(kind = it)) }
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    BatteryChipRow(
+                        options = listOf(
+                            BMSKind.ANT to "蚂蚁",
+                            BMSKind.DALY to "达锂",
+                            BMSKind.TIANPOWER to "天邦达"
+                        ),
+                        selected = bmsCfg.kind,
+                        onSelect = { onUpdateBmsConfig(bmsCfg.copy(kind = it)) }
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(bmsCfg.kind.subtitle, color = DashColors.TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+
+                    Spacer(Modifier.height(10.dp))
+                    val bmsDotColor = when (state.bmsState) {
+                        is BMSConnectionState.Connected -> DashColors.Green
+                        is BMSConnectionState.Scanning,
+                        is BMSConnectionState.Connecting,
+                        is BMSConnectionState.Reconnecting -> DashColors.Amber
+                        is BMSConnectionState.Error -> DashColors.Red
+                        BMSConnectionState.Disconnected -> Color.Gray
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(bmsDotColor))
+                        Spacer(Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(state.bmsState.statusText, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            if (bmsCfg.deviceNameHint.isNotEmpty()) {
+                                Text(
+                                    "目标：${bmsCfg.deviceNameHint}",
+                                    color = DashColors.TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onToggleBmsConnection,
+                            enabled = bmsCfg.isDeviceConfigured || state.isBmsActive,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (state.isBmsActive) DashColors.Red else DashColors.Cyan,
+                                contentColor = if (state.isBmsActive) Color.White else Color.Black
+                            )
+                        ) {
+                            Text(if (state.isBmsActive) "断开" else "连接 BMS", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                onStartBmsScan()
+                                showBmsPicker = true
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = DashColors.Cyan, contentColor = Color.Black)
+                        ) {
+                            Text(
+                                if (bmsCfg.isDeviceConfigured) "重新扫描 BMS" else "扫描并选择 BMS",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.5.sp
+                            )
+                        }
+                        if (bmsCfg.isDeviceConfigured) {
+                            OutlinedButton(onClick = {
+                                onDisconnectBms()
+                                onUpdateBmsConfig(bmsCfg.copy(deviceNameHint = "", preferredDeviceID = null))
+                            }) {
+                                Text("清除", color = DashColors.Red, fontSize = 12.5.sp)
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Text("轮询刷新周期", color = Color.White, fontSize = 12.5.sp)
+                    Spacer(Modifier.height(4.dp))
+                    BatteryChipRow(
+                        options = listOf(2.0 to "2s", 3.0 to "3s★", 5.0 to "5s", 10.0 to "10s"),
+                        selected = bmsCfg.pollIntervalSec,
+                        onSelect = { onUpdateBmsConfig(bmsCfg.copy(pollIntervalSec = it)) }
+                    )
+
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("投屏时自动连接 BMS", color = Color.White, fontSize = 13.sp)
+                            Text("与九号车机及远驱控制器蓝牙独立共存", color = DashColors.TextSecondary, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = bmsCfg.autoConnectOnStream,
+                            onCheckedChange = { onUpdateBmsConfig(bmsCfg.copy(autoConnectOnStream = it)) }
+                        )
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("无车机/控制器时用 BMS 电流算功率", color = Color.White, fontSize = 13.sp)
+                            Text("已连远驱或九号车机时保持原高帧率功率", color = DashColors.TextSecondary, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = bmsCfg.usePowerFallbackWhenNoVehicleOrController,
+                            onCheckedChange = { onUpdateBmsConfig(bmsCfg.copy(usePowerFallbackWhenNoVehicleOrController = it)) }
+                        )
+                    }
+
+                    if (state.bmsState.isConnected && state.bmsTelemetry.hasValidBatteryData) {
+                        val t = state.bmsTelemetry
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            color = Color(0x1400E5FF),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, DashColors.Cyan.copy(alpha = 0.35f))
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    "已识别协议：${t.detectedProtocolLabel ?: bmsCfg.kind.displayName}",
+                                    color = DashColors.Cyan,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.5.sp
+                                )
+                                val soc = t.socPercent?.let { "$it%" } ?: "--"
+                                val volt = t.packVoltageVolts?.let { String.format(Locale.US, "%.2fV", it) } ?: "--"
+                                val cur = t.currentAmps?.let { String.format(Locale.US, "%+.1fA", it) } ?: "--"
+                                val pwr = TelemetrySnapshot.formatPower(t.dischargePowerWatts)
+                                Text(
+                                    "电量 $soc | 总压 $volt | 电流 $cur | 功率 $pwr",
+                                    color = DashColors.Green,
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                                val parts = buildList {
+                                    t.cellCount?.let { add("${it}串") }
+                                    if (t.minCellVolts != null && t.maxCellVolts != null) {
+                                        add(String.format(Locale.US, "单体 %.3f~%.3fV", t.minCellVolts, t.maxCellVolts))
+                                    }
+                                    t.deltaCellMillivolts?.let { add("压差 ${it}mV") }
+                                    t.remainingCapacityAh?.let { rem ->
+                                        val des = t.designCapacityAh
+                                        if (des != null && des > 0) add(String.format(Locale.US, "余量 %.1f/%.0fAh", rem, des))
+                                        else add(String.format(Locale.US, "余量 %.1fAh", rem))
+                                    }
+                                    t.cycleCount?.takeIf { it > 0 }?.let { add("循环 ${it}次") }
+                                }
+                                if (parts.isNotEmpty()) {
+                                    Text(
+                                        parts.joinToString(" · "),
+                                        color = DashColors.TextSecondary,
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                                val extra = buildList {
+                                    t.temperaturesC.maxOrNull()?.let { add(String.format(Locale.US, "电芯 %.1f°C", it)) }
+                                    t.mosfetTempC?.let { add(String.format(Locale.US, "MOS %.1f°C", it)) }
+                                    add(t.faultSummary?.let { "告警：$it" } ?: "保护状态正常")
+                                }
+                                Text(
+                                    extra.joinToString(" · "),
+                                    color = if (t.faultSummary == null) DashColors.TextSecondary else DashColors.Amber,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -261,6 +483,88 @@ fun BatterySettingsSheet(
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showBmsPicker) {
+        val allDevices = state.discoveredBmsDevices
+        val matchedDevices = allDevices.filter { BMSDriverRegistry.inferKind(it) != null }
+        val visibleDevices = if (showAllBmsDevices || matchedDevices.isEmpty()) allDevices else matchedDevices
+        AlertDialog(
+            onDismissRequest = {
+                onStopBmsScan()
+                showBmsPicker = false
+            },
+            title = { Text("扫描并选择蓝牙 BMS", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text("显示全部 BLE 设备（改名 BMS 开启）", fontSize = 11.5.sp, modifier = Modifier.weight(1f))
+                        Switch(checked = showAllBmsDevices, onCheckedChange = { showAllBmsDevices = it })
+                    }
+                    if (visibleDevices.isEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text("正在搜索附近蓝牙 BMS 保护板…", fontSize = 12.5.sp)
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            visibleDevices.take(12).forEach { dev ->
+                                val inferred = BMSDriverRegistry.inferKind(dev)
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onSelectBmsDevice(dev)
+                                            onStopBmsScan()
+                                            showBmsPicker = false
+                                        },
+                                    color = Color(0x14FFFFFF),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(dev.name, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                                                if (inferred != null) {
+                                                    Surface(
+                                                        color = DashColors.CyanMuted,
+                                                        shape = RoundedCornerShape(4.dp)
+                                                    ) {
+                                                        Text(
+                                                            inferred.first.shortBadge,
+                                                            color = DashColors.Cyan,
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Text(dev.id, fontSize = 10.5.sp, color = DashColors.TextSecondary, fontFamily = FontFamily.Monospace)
+                                        }
+                                        Text(
+                                            if (dev.rssi == 0) "已连" else "${dev.rssi}dBm",
+                                            fontSize = 11.sp,
+                                            color = DashColors.Cyan
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onStopBmsScan()
+                    showBmsPicker = false
+                }) { Text("关闭") }
+            }
+        )
     }
 
     if (showXiaohaPicker) {

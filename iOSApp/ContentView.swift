@@ -469,6 +469,17 @@ struct ContentView: View {
                         .font(.caption2)
                         .foregroundStyle(controller.tftProjectionState.isActiveOrStarting ? .green : .secondary)
                 }
+            } else if controller.bmsConfig.enabled {
+                HStack(spacing: 6) {
+                    Image(systemName: "bolt.batteryblock.fill")
+                        .foregroundStyle(controller.bmsState.isConnected ? .green : .orange)
+                        .font(.caption)
+                    Text(controller.resolvedBattery.sourceKind == .smartBMS
+                         ? "独立电量：\(controller.resolvedBattery.summaryText)"
+                         : "蓝牙 BMS：\(controller.bmsState.statusText)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(controller.bmsState.isConnected ? .green : .orange)
+                }
             } else if controller.batterySettings.xiaohaEnabled {
                 HStack(spacing: 6) {
                     Image(systemName: "bolt.batteryblock.fill")
@@ -481,7 +492,7 @@ struct ContentView: View {
                         .foregroundStyle(.green)
                 }
             } else if controller.bleCredentials == nil {
-                Text("未连车机蓝牙时默认无电量；可导入离线凭证连车，或在「电量设置」开启小哈锂电扫描")
+                Text("未连车机蓝牙时默认无电量；可导入离线凭证连车，或在「电量设置」接入蓝牙 BMS / 小哈锂电")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

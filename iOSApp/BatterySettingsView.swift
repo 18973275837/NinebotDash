@@ -7,6 +7,7 @@ import NinebotDashCore
 
 /// Dedicated battery source & voltage-simulation configuration sheet:
 /// - Live resolved battery status (no phone-battery fallback when disconnected)
+/// - Bluetooth Smart BMS protection board (JK / JBD / ANT / Daly / TianPower, strictly read-only)
 /// - Xiaoha lithium battery periodic BLE broadcast scanner (`HBB...SOCxxx`) + optional binding
 /// - Voltage-based SOC simulation for vehicles without a metering module (auto 48V/72V + Ah input)
 struct BatterySettingsView: View {
@@ -14,18 +15,24 @@ struct BatterySettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var capacityDraft: String = ""
+    @State private var showBMSScanner = false
     @State private var showXiaohaScanner = false
 
     private let capacityPresets: [Double] = [20, 24, 32, 45, 50, 60, 100]
+
+    private var bmsCfg: BMSConfig {
+        controller.bmsConfig
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 liveStatusSection
+                smartBMSSection
                 xiaohaSection
                 voltageSimulationSection
             }
-            .navigationTitle("电量源与电压模拟")
+            .navigationTitle("电量源与 BMS 设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -37,6 +44,12 @@ struct BatterySettingsView: View {
             }
             .onAppear {
                 capacityDraft = formatCapacity(controller.batterySettings.batteryCapacityAh)
+            }
+            .sheet(isPresented: $showBMSScanner) {
+                BMSScannerSheet(controller: controller) { device in
+                    controller.selectBMSDevice(device)
+                    showBMSScanner = false
+                }
             }
             .sheet(isPresented: $showXiaohaScanner) {
                 XiaohaScannerSheet(controller: controller) { reading in
@@ -55,7 +68,12 @@ struct BatterySettingsView: View {
                     Text(bat.summaryText)
                         .font(.headline.monospacedDigit())
                         .foregroundStyle(bat.hasAnyData ? .cyan : .secondary)
-                    if controller.bleTelemetry.activeVoltageSourceDesc != nil {
+                    if bat.sourceKind == .smartBMS {
+                        let proto = bat.bmsProtocolLabel ?? bmsCfg.kind.displayName
+                        Text("蓝牙 BMS 直连真电量（\(proto)）")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                    } else if controller.bleTelemetry.activeVoltageSourceDesc != nil {
                         Text("已读取车机实时电压")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -63,12 +81,16 @@ struct BatterySettingsView: View {
                         Text("车机已连接，正在等待电压数据…")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    } else if bmsCfg.enabled {
+                        Text("蓝牙 BMS 状态：\(controller.bmsState.statusText)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     } else if controller.batterySettings.xiaohaEnabled {
                         Text("未连车机蓝牙，正按每 \(Int(controller.batterySettings.xiaohaScanIntervalSec)) 秒扫描小哈电量")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
-                        Text("未连接车机蓝牙且未开启小哈锂电，仪表将显示无电量（--）")
+                        Text("未连接车机蓝牙且未开启独立电量源，仪表将显示无电量（--）")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -90,6 +112,224 @@ struct BatterySettingsView: View {
         } header: {
             Text("当前生效电量")
         }
+    }
+
+    private var bmsStatusColor: Color {
+        switch controller.bmsState {
+        case .connected: return .green
+        case .scanning, .connecting, .reconnecting: return .orange
+        case .error: return .red
+        case .disconnected: return .gray
+        }
+    }
+
+    private var smartBMSSection: some View {
+        Section {
+            Toggle(
+                "启用蓝牙 BMS 保护板直连",
+                isOn: Binding(
+                    get: { bmsCfg.enabled },
+                    set: { enabled in
+                        var next = bmsCfg
+                        next.enabled = enabled
+                        controller.updateBMSConfig(next)
+                    }
+                )
+            )
+
+            if bmsCfg.enabled {
+                Picker(
+                    "保护板协议",
+                    selection: Binding(
+                        get: { bmsCfg.kind },
+                        set: { kind in
+                            var next = bmsCfg
+                            next.kind = kind
+                            controller.updateBMSConfig(next)
+                        }
+                    )
+                ) {
+                    ForEach(BMSKind.allCases) { kind in
+                        Text(kind.displayName).tag(kind)
+                    }
+                }
+                Text(bmsCfg.kind.subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(bmsStatusColor)
+                        .frame(width: 10, height: 10)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(controller.bmsState.statusText)
+                            .font(.subheadline.weight(.semibold))
+                        if !bmsCfg.deviceNameHint.isEmpty {
+                            Text("目标设备：\(bmsCfg.deviceNameHint)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Button(controller.isBMSActive ? "断开" : "连接 BMS") {
+                        controller.toggleBMSConnection()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(controller.isBMSActive ? .red : .cyan)
+                    .foregroundStyle(controller.isBMSActive ? .white : .black)
+                    .disabled(!bmsCfg.isDeviceConfigured && !controller.isBMSActive)
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        showBMSScanner = true
+                    } label: {
+                        Label(
+                            bmsCfg.isDeviceConfigured ? "重新扫描 BMS" : "扫描并选择 BMS",
+                            systemImage: "dot.radiowaves.left.and.right"
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.cyan)
+                    .foregroundStyle(.black)
+
+                    Spacer()
+
+                    if bmsCfg.isDeviceConfigured {
+                        Button("清除设备", role: .destructive) {
+                            var next = bmsCfg
+                            next.deviceNameHint = ""
+                            next.preferredDeviceID = nil
+                            controller.disconnectBMS()
+                            controller.updateBMSConfig(next)
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                }
+
+                Picker(
+                    "轮询周期",
+                    selection: Binding(
+                        get: { Int(bmsCfg.pollIntervalSec.rounded()) },
+                        set: { sec in
+                            var next = bmsCfg
+                            next.pollIntervalSec = Double(sec)
+                            controller.updateBMSConfig(next)
+                        }
+                    )
+                ) {
+                    Text("2 秒").tag(2)
+                    Text("3 秒（推荐）").tag(3)
+                    Text("5 秒").tag(5)
+                    Text("10 秒（省电）").tag(10)
+                }
+
+                Toggle(
+                    "投屏时自动连接 BMS",
+                    isOn: Binding(
+                        get: { bmsCfg.autoConnectOnStream },
+                        set: { v in
+                            var next = bmsCfg
+                            next.autoConnectOnStream = v
+                            controller.updateBMSConfig(next)
+                        }
+                    )
+                )
+
+                Toggle(
+                    "无车机/控制器时用 BMS 电流计算功率",
+                    isOn: Binding(
+                        get: { bmsCfg.usePowerFallbackWhenNoVehicleOrController },
+                        set: { v in
+                            var next = bmsCfg
+                            next.usePowerFallbackWhenNoVehicleOrController = v
+                            controller.updateBMSConfig(next)
+                        }
+                    )
+                )
+
+                if controller.bmsState.isConnected && controller.bmsTelemetry.hasValidBatteryData {
+                    bmsLiveDetailRows
+                }
+            }
+        } header: {
+            Text("蓝牙 BMS 保护板（独立通道 · 仅只读）")
+        } footer: {
+            Text("支持极空 (JK)、嘉佰达/小象 (JBD)、蚂蚁 (ANT 新旧双代)、达锂/百衡 (Daly 三代)、天邦达保护板；与九号车机及远驱控制器蓝牙完全独立可同时在线，锁屏后台可持续刷新真实电量。全程仅发送只读状态查询帧，绝不修改保护板参数。")
+        }
+    }
+
+    @ViewBuilder
+    private var bmsLiveDetailRows: some View {
+        let t = controller.bmsTelemetry
+        let detailText = Self.formatBMSDetailSummary(t)
+        let thermalText = Self.formatBMSThermalSummary(t)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("已识别协议")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(t.detectedProtocolLabel ?? bmsCfg.kind.displayName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.cyan)
+            }
+            HStack {
+                let soc = t.socPercent.map { "\($0)%" } ?? "--"
+                let volt = t.packVoltageVolts.map { String(format: "%.2fV", $0) } ?? "--"
+                let cur = t.currentAmps.map { String(format: "%+.1fA", $0) } ?? "--"
+                let pwr = TelemetrySnapshot.formatPower(t.dischargePowerWatts)
+                Text("电量 \(soc) | 总压 \(volt) | 电流 \(cur) | 功率 \(pwr)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.green)
+            }
+            if !detailText.isEmpty {
+                Text(detailText)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            if !thermalText.isEmpty {
+                Text(thermalText)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(t.faultSummary == nil ? Color.secondary : Color.orange)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private static func formatBMSDetailSummary(_ t: BMSTelemetry) -> String {
+        var parts: [String] = []
+        if let n = t.cellCount { parts.append("\(n)串") }
+        if let lo = t.minCellVolts, let hi = t.maxCellVolts {
+            parts.append(String(format: "单体 %.3f~%.3fV", lo, hi))
+        }
+        if let d = t.deltaCellMillivolts { parts.append("压差 \(d)mV") }
+        if let rem = t.remainingCapacityAh {
+            if let des = t.designCapacityAh, des > 0 {
+                parts.append(String(format: "余量 %.1f/%.0fAh", rem, des))
+            } else {
+                parts.append(String(format: "余量 %.1fAh", rem))
+            }
+        }
+        if let cyc = t.cycleCount, cyc > 0 { parts.append("循环 \(cyc)次") }
+        return parts.joined(separator: " · ")
+    }
+
+    private static func formatBMSThermalSummary(_ t: BMSTelemetry) -> String {
+        guard !t.temperaturesC.isEmpty || t.mosfetTempC != nil || t.faultSummary != nil else { return "" }
+        var extra: [String] = []
+        if let maxT = t.temperaturesC.max() {
+            extra.append(String(format: "电芯 %.1f°C", maxT))
+        }
+        if let mos = t.mosfetTempC {
+            extra.append(String(format: "MOS %.1f°C", mos))
+        }
+        if let fault = t.faultSummary {
+            extra.append("告警：\(fault)")
+        } else {
+            extra.append("保护状态正常")
+        }
+        return extra.joined(separator: " · ")
     }
 
     private var xiaohaSection: some View {
@@ -281,6 +521,89 @@ struct BatterySettingsView: View {
             return "\(Int(ah.rounded()))"
         }
         return String(format: "%.1f", ah)
+    }
+}
+
+private struct BMSScannerSheet: View {
+    @ObservedObject var controller: DashboardController
+    let onSelect: (BLEDiscoveredDevice) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var showAllDevices = false
+
+    private var visibleDevices: [BLEDiscoveredDevice] {
+        let all = controller.discoveredBMSDevices
+        if showAllDevices { return all }
+        let matched = all.filter { BMSDriverRegistry.inferKind(for: $0) != nil }
+        return matched.isEmpty ? all : matched
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Toggle("显示附近全部蓝牙设备（已改名 BMS 请开启）", isOn: $showAllDevices)
+                        .font(.caption)
+                }
+
+                Section {
+                    if visibleDevices.isEmpty {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("正在搜索附近蓝牙 BMS 保护板…")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 12)
+                    } else {
+                        ForEach(visibleDevices) { device in
+                            let inferred = BMSDriverRegistry.inferKind(for: device)
+                            Button {
+                                onSelect(device)
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text(device.name)
+                                                .font(.subheadline.weight(.bold).monospaced())
+                                                .foregroundStyle(.primary)
+                                            if let inf = inferred {
+                                                Text(inf.kind.shortBadge)
+                                                    .font(.caption2.weight(.bold))
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(Color.cyan.opacity(0.2))
+                                                    .foregroundStyle(.cyan)
+                                                    .clipShape(Capsule())
+                                            }
+                                        }
+                                        let uuidSummary = device.advertisedServiceUUIDs.prefix(2).joined(separator: ", ")
+                                        Text(uuidSummary.isEmpty ? device.id : "服务：\(uuidSummary)")
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Text(device.rssi == 0 ? "已连" : "\(device.rssi) dBm")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("发现的设备")
+                }
+            }
+            .navigationTitle("选择蓝牙 BMS 保护板")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .onAppear { controller.startBMSScan() }
+            .onDisappear { controller.stopBMSScan() }
+        }
     }
 }
 

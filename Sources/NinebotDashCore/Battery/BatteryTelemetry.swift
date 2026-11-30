@@ -5,6 +5,7 @@ public enum BatterySourceKind: String, Codable, Sendable, Equatable {
     case none = "none"
     case demo = "demo"
     case vehicleBLE = "vehicle_ble"
+    case smartBMS = "smart_bms"
     case xiaohaBLE = "xiaoha_ble"
     case voltageEstimated = "voltage_estimated"
 
@@ -13,6 +14,7 @@ public enum BatterySourceKind: String, Codable, Sendable, Equatable {
         case .none: return "电量"
         case .demo: return "车电"
         case .vehicleBLE: return "车电"
+        case .smartBMS: return "BMS"
         case .xiaohaBLE: return "小哈"
         case .voltageEstimated: return "估算"
         }
@@ -140,6 +142,10 @@ public struct ResolvedBatteryState: Sendable, Equatable {
     public var alwaysShowVoltage: Bool
     public var xiaohaDeviceName: String?
     public var xiaohaAgeSec: TimeInterval?
+    public var bmsDeviceName: String?
+    public var bmsProtocolLabel: String?
+    public var bmsCurrentAmps: Double?
+    public var bmsDeltaCellMv: Int?
 
     public init(
         percent: Int? = nil,
@@ -149,7 +155,11 @@ public struct ResolvedBatteryState: Sendable, Equatable {
         isEstimated: Bool = false,
         alwaysShowVoltage: Bool = false,
         xiaohaDeviceName: String? = nil,
-        xiaohaAgeSec: TimeInterval? = nil
+        xiaohaAgeSec: TimeInterval? = nil,
+        bmsDeviceName: String? = nil,
+        bmsProtocolLabel: String? = nil,
+        bmsCurrentAmps: Double? = nil,
+        bmsDeltaCellMv: Int? = nil
     ) {
         self.percent = percent.map { min(max($0, 0), 100) }
         self.voltageVolts = voltageVolts
@@ -159,6 +169,10 @@ public struct ResolvedBatteryState: Sendable, Equatable {
         self.alwaysShowVoltage = alwaysShowVoltage
         self.xiaohaDeviceName = xiaohaDeviceName
         self.xiaohaAgeSec = xiaohaAgeSec
+        self.bmsDeviceName = bmsDeviceName
+        self.bmsProtocolLabel = bmsProtocolLabel
+        self.bmsCurrentAmps = bmsCurrentAmps
+        self.bmsDeltaCellMv = bmsDeltaCellMv
     }
 
     public var hasAnyData: Bool {
@@ -175,6 +189,10 @@ public struct ResolvedBatteryState: Sendable, Equatable {
         case .demo:
             if let v = voltPart, let p = pctPart { return "模拟 \(p) (\(v))" }
             return "模拟 \(pctPart ?? "--")"
+        case .smartBMS:
+            if let v = voltPart, let p = pctPart { return "BMS \(p) | 电压 \(v)" }
+            if let p = pctPart { return "BMS \(p)" }
+            return voltPart.map { "BMS 电压 \($0)" } ?? "BMS --"
         case .xiaohaBLE:
             if let v = voltPart, let p = pctPart { return "小哈 \(p) | 电压 \(v)" }
             return "小哈 \(pctPart ?? "--")"
