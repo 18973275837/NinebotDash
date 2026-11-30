@@ -1,0 +1,185 @@
+package com.zyfzsi.ninebotdash
+
+import com.zyfzsi.ninebotdash.stream.AndroidNetworkAddress
+import com.zyfzsi.ninebotdash.stream.AndroidNetworkAddress.InterfaceIPv4
+import com.zyfzsi.ninebotdash.stream.AndroidNinebotStreamer
+import com.zyfzsi.ninebotdash.stream.NinebotUdpSocket
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.net.DatagramSocket
+import java.net.InetAddress
+
+class AndroidStreamRecoveryTest {
+
+    @Test
+    fun testP2pDisconnectedNeverFallsBackToUnrelatedWlan() {
+        // Exact Issue #8 post-disconnect interface table: p2p0 vanished, ordinary Wi-Fi wlan0 & VPN tun0 present
+        val afterDrop1 = listOf(
+            InterfaceIPv4("wlan0", "192.168.0.130"),
+            InterfaceIPv4("tun0", "172.19.0.1"),
+            InterfaceIPv4("rmnet_data3", "10.65.80.235")
+        )
+        assertNull(
+            AndroidNetworkAddress.selectLocalIPv4(
+                interfaces = afterDrop1,
+                targetIp = "192.168.1.1",
+                preferP2p = true,
+                preferredInterfaceName = "p2p0"
+            )
+        )
+
+        val afterDrop2 = listOf(
+            InterfaceIPv4("wlan0", "172.18.136.239"),
+            InterfaceIPv4("rmnet_data5", "10.105.129.233")
+        )
+        assertNull(
+            AndroidNetworkAddress.selectLocalIPv4(
+                interfaces = afterDrop2,
+                targetIp = "192.168.1.1",
+                preferP2p = true,
+                preferredInterfaceName = "p2p0"
+            )
+        )
+    }
+
+    @Test
+    fun testWorkingP2pAndManualWifiSelectionUnchanged() {
+        // S1: Standard P2P with simultaneous ordinary Wi-Fi
+        val dualInterfaces = listOf(
+            InterfaceIPv4("wlan0", "192.168.0.130"),
+            InterfaceIPv4("p2p0", "192.168.1.2"),
+            InterfaceIPv4("tun0", "172.19.0.1")
+        )
+        assertEquals(
+            "192.168.1.2",
+            AndroidNetworkAddress.selectLocalIPv4(dualInterfaces, "192.168.1.1", preferP2p = true, preferredInterfaceName = "p2p0")
+        )
+
+        // S2: Non-standard P2P interface name on same /24 subnet (e.g. swlan0 or wlan1)
+        val quirkyRom = listOf(
+            InterfaceIPv4("wlan0", "192.168.0.130"),
+            InterfaceIPv4("swlan0", "192.168.49.12")
+        )
+        assertEquals(
+            "192.168.49.12",
+            AndroidNetworkAddress.selectLocalIPv4(quirkyRom, "192.168.49.1", preferP2p = true, preferredInterfaceName = null)
+        )
+
+        // S5: P2P mode when device is actually on dashboard 192.168.1.x Wi-Fi
+        val manualDashOnP2pMode = listOf(InterfaceIPv4("wlan0", "192.168.1.2"))
+        assertEquals(
+            "192.168.1.2",
+            AndroidNetworkAddress.selectLocalIPv4(manualDashOnP2pMode, "192.168.1.1", preferP2p = true, preferredInterfaceName = null)
+        )
+
+        // P2P active on a different /24 still resolves via p2p* fallback
+        val p2pDifferentSubnet = listOf(
+            InterfaceIPv4("wlan0", "192.168.0.130"),
+            InterfaceIPv4("p2p-wlan0-0", "192.168.49.15")
+        )
+        assertEquals(
+            "192.168.49.15",
+            AndroidNetworkAddress.selectLocalIPv4(p2pDifferentSubnet, "192.168.50.1", preferP2p = true, preferredInterfaceName = null)
+        )
+
+        // S4: Manual Wi-Fi AP / custom-routed cross-subnet IP still resolves wlan0
+        val routedManual = listOf(
+            InterfaceIPv4("wlan0", "192.168.0.130"),
+            InterfaceIPv4("rmnet_data5", "10.105.129.233")
+        )
+        assertEquals(
+            "192.168.0.130",
+            AndroidNetworkAddress.selectLocalIPv4(routedManual, "10.0.0.5", preferP2p = false, preferredInterfaceName = null)
+        )
+
+        // S7: Loopback target
+        assertEquals(
+            "127.0.0.1",
+            AndroidNetworkAddress.selectLocalIPv4(routedManual, "127.0.0.1", preferP2p = true, preferredInterfaceName = "p2p0")
+        )
+    }
+
+    @Test
+    fun testSameSubnet24Matching() {
+        assertTrue(AndroidNetworkAddress.isSameSubnet24("192.168.1.2", "192.168.1.1"))
+        assertTrue(AndroidNetworkAddress.isSameSubnet24(" 192.168.49.23 ", "192.168.49.1"))
+        assertFalse(AndroidNetworkAddress.isSameSubnet24("192.168.0.130", "192.168.1.1"))
+        assertFalse(AndroidNetworkAddress.isSameSubnet24("172.18.136.239", "192.168.1.1"))
+        assertFalse(AndroidNetworkAddress.isSameSubnet24(null, "192.168.1.1"))
+        assertFalse(AndroidNetworkAddress.isSameSubnet24("auto", "192.168.1.1"))
+        assertFalse(AndroidNetworkAddress.isSameSubnet24("192.168.1.999", "192.168.1.1"))
+    }
+
+    @Test
+    fun testSteppedRecoveryCooldown() {
+        assertEquals(2.0, AndroidNinebotStreamer.recoveryCooldownSec(inStartupHandshake = true, consecutiveNoReplyRecoveries = 0), 0.001)
+        assertEquals(2.0, AndroidNinebotStreamer.recoveryCooldownSec(inStartupHandshake = true, consecutiveNoReplyRecoveries = 10), 0.001)
+        assertEquals(6.0, AndroidNinebotStreamer.recoveryCooldownSec(inStartupHandshake = false, consecutiveNoReplyRecoveries = 0), 0.001)
+        assertEquals(6.0, AndroidNinebotStreamer.recoveryCooldownSec(inStartupHandshake = false, consecutiveNoReplyRecoveries = 1), 0.001)
+        assertEquals(6.0, AndroidNinebotStreamer.recoveryCooldownSec(inStartupHandshake = false, consecutiveNoReplyRecoveries = 2), 0.001)
+        assertEquals(15.0, AndroidNinebotStreamer.recoveryCooldownSec(inStartupHandshake = false, consecutiveNoReplyRecoveries = 3), 0.001)
+        assertEquals(30.0, AndroidNinebotStreamer.recoveryCooldownSec(inStartupHandshake = false, consecutiveNoReplyRecoveries = 4), 0.001)
+        assertEquals(30.0, AndroidNinebotStreamer.recoveryCooldownSec(inStartupHandshake = false, consecutiveNoReplyRecoveries = 50), 0.001)
+    }
+
+    @Test
+    fun testUdpSocketCloseAndImmediateExclusiveRebindHasNoSelfRace() {
+        // Reserve a free loopback port, close probe socket, then rapidly close+rebind 20 times with active reader thread
+        val probe = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        val testPort = probe.localPort
+        probe.close()
+
+        var sock = NinebotUdpSocket(
+            localIp = "127.0.0.1",
+            localPort = testPort,
+            remoteIp = "127.0.0.1",
+            remotePort = testPort,
+            allowEphemeralFallback = true
+        )
+        try {
+            assertFalse(sock.fellBackToEphemeralPort)
+            assertEquals(testPort, sock.boundPort)
+            for (i in 0 until 20) {
+                sock.startReading("Test-Rx-$i") { _, _ -> }
+                // Give receiver thread a brief moment to enter blocking socket.receive()
+                Thread.sleep(2L)
+                sock.close()
+                sock = NinebotUdpSocket(
+                    localIp = "127.0.0.1",
+                    localPort = testPort,
+                    remoteIp = "127.0.0.1",
+                    remotePort = testPort,
+                    allowEphemeralFallback = true
+                )
+                assertFalse("Iteration $i falsely fell back to ephemeral port", sock.fellBackToEphemeralPort)
+                assertEquals(testPort, sock.boundPort)
+            }
+        } finally {
+            sock.close()
+        }
+    }
+
+    @Test
+    fun testUdpSocketStillDetectsGenuineExternalPortConflict() {
+        val holder = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+        val busyPort = holder.localPort
+        val conflictSock = NinebotUdpSocket(
+            localIp = "127.0.0.1",
+            localPort = busyPort,
+            remoteIp = "127.0.0.1",
+            remotePort = busyPort,
+            allowEphemeralFallback = true
+        )
+        try {
+            assertTrue(conflictSock.fellBackToEphemeralPort)
+            assertNotEquals(busyPort, conflictSock.boundPort)
+        } finally {
+            conflictSock.close()
+            holder.close()
+        }
+    }
+}

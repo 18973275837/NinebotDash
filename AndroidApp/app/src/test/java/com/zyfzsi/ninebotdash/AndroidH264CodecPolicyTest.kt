@@ -1,0 +1,250 @@
+package com.zyfzsi.ninebotdash.stream
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.ByteBuffer
+
+class AndroidH264CodecPolicyTest {
+
+    @Test
+    fun huaweiHardwareRejecting848x480PrioritizesSoftwareCodecFirst() {
+        val codecs = listOf(
+            H264CodecSelectionPolicy.CodecDescriptor(
+                name = "OMX.hisi.video.encoder.avc",
+                isSoftware = false,
+                supportsTargetSize = false, // e.g., 32px/64px width alignment rejects 848x480
+                supportsSurface = true,
+                supportedYuvFormats = listOf(H264CodecSelectionPolicy.COLOR_FORMAT_YUV420_SEMIPLANAR),
+                supportsVbr = true,
+                supportsBaselineL31 = true,
+                supportsLowLatency = false
+            ),
+            H264CodecSelectionPolicy.CodecDescriptor(
+                name = "OMX.google.h264.encoder",
+                isSoftware = true,
+                supportsTargetSize = true,
+                supportsSurface = true,
+                supportedYuvFormats = listOf(H264CodecSelectionPolicy.COLOR_FORMAT_YUV420_FLEXIBLE),
+                supportsVbr = false,
+                supportsBaselineL31 = true,
+                supportsLowLatency = false
+            ),
+            H264CodecSelectionPolicy.CodecDescriptor(
+                name = "c2.android.avc.encoder",
+                isSoftware = true,
+                supportsTargetSize = true,
+                supportsSurface = true,
+                supportedYuvFormats = listOf(
+                    H264CodecSelectionPolicy.COLOR_FORMAT_YUV420_FLEXIBLE,
+                    H264CodecSelectionPolicy.COLOR_FORMAT_YUV420_SEMIPLANAR
+                ),
+                supportsVbr = false,
+                supportsBaselineL31 = true,
+                supportsLowLatency = false
+            )
+        )
+
+        val plan = H264CodecSelectionPolicy.buildAttemptPlan(codecs)
+        assertTrue(plan.isNotEmpty())
+        // First choice must be c2.android.avc.encoder (supports 848x480), NOT the unsupported HW codec
+        assertEquals("c2.android.avc.encoder", plan[0].codecName)
+        assertEquals(H264CodecSelectionPolicy.InputMode.SURFACE, plan[0].inputMode)
+        assertEquals(H264CodecSelectionPolicy.FormatTier.BASELINE_COMPAT, plan[0].formatTier)
+        assertFalse(plan[0].enableLowLatency)
+        assertFalse(plan[0].enableMaxBFramesZero)
+        assertFalse(plan[0].enableVbr)
+
+        // Minimal core tier immediately follows for c2.android.avc.encoder with zero optional keys
+        assertEquals("c2.android.avc.encoder", plan[1].codecName)
+        assertEquals(H264CodecSelectionPolicy.FormatTier.MINIMAL_CORE, plan[1].formatTier)
+        assertFalse(plan[1].enableProfileBaselineL31)
+        assertFalse(plan[1].enableLowLatency)
+        assertFalse(plan[1].enableMaxBFramesZero)
+        assertFalse(plan[1].enableVbr)
+
+        // YUV fallback must also be present for c2.android.avc.encoder
+        assertTrue(plan.any {
+            it.codecName == "c2.android.avc.encoder" &&
+                it.inputMode == H264CodecSelectionPolicy.InputMode.YUV_BYTE_BUFFER &&
+                it.formatTier == H264CodecSelectionPolicy.FormatTier.MINIMAL_CORE
+        })
+    }
+
+    @Test
+    fun runtimeExcludedHardwareSurfaceFallsBackToSoftwareSurfaceAndYuv() {
+        val codecs = listOf(
+            H264CodecSelectionPolicy.CodecDescriptor(
+                name = "OMX.hisi.video.encoder.avc",
+                isSoftware = false,
+                supportsTargetSize = true,
+                supportsSurface = true,
+                supportedYuvFormats = listOf(H264CodecSelectionPolicy.COLOR_FORMAT_YUV420_SEMIPLANAR),
+                supportsVbr = true,
+                supportsBaselineL31 = true,
+                supportsLowLatency = true
+            ),
+            H264CodecSelectionPolicy.CodecDescriptor(
+                name = "c2.android.avc.encoder",
+                isSoftware = true,
+                supportsTargetSize = true,
+                supportsSurface = true,
+                supportedYuvFormats = listOf(H264CodecSelectionPolicy.COLOR_FORMAT_YUV420_FLEXIBLE),
+                supportsVbr = false,
+                supportsBaselineL31 = true,
+                supportsLowLatency = false
+            )
+        )
+
+        // Initially HW Surface is first (VBR_FULL -> BASELINE_COMPAT -> MINIMAL_CORE)
+        val initial = H264CodecSelectionPolicy.buildAttemptPlan(codecs)
+        assertEquals("OMX.hisi.video.encoder.avc", initial[0].codecName)
+        assertEquals(H264CodecSelectionPolicy.FormatTier.VBR_FULL, initial[0].formatTier)
+        assertEquals(H264CodecSelectionPolicy.FormatTier.BASELINE_COMPAT, initial[1].formatTier)
+        assertFalse(initial[1].enableLowLatency)
+        assertFalse(initial[1].enableMaxBFramesZero)
+        assertEquals(H264CodecSelectionPolicy.FormatTier.MINIMAL_CORE, initial[2].formatTier)
+        assertFalse(initial[2].enableProfileBaselineL31)
+
+        // After HW Surface fails at runtime (e.g., lockCanvas/GraphicBuffer IllegalArgumentException),
+        // excluding "OMX.hisi.video.encoder.avc|SURFACE" immediately promotes c2.android.avc.encoder|SURFACE
+        val afterHwSurfaceFail = H264CodecSelectionPolicy.buildAttemptPlan(
+            codecs,
+            excludedCandidateKeys = setOf("OMX.hisi.video.encoder.avc|SURFACE")
+        )
+        assertFalse(afterHwSurfaceFail.any { it.candidateKey == "OMX.hisi.video.encoder.avc|SURFACE" })
+        assertEquals("c2.android.avc.encoder", afterHwSurfaceFail[0].codecName)
+        assertEquals(H264CodecSelectionPolicy.InputMode.SURFACE, afterHwSurfaceFail[0].inputMode)
+
+        // If ALL Surface candidates fail, promotes YUV ByteBuffer (HW YUV then SW YUV)
+        val afterAllSurfaceFail = H264CodecSelectionPolicy.buildAttemptPlan(
+            codecs,
+            excludedCandidateKeys = setOf(
+                "OMX.hisi.video.encoder.avc|SURFACE",
+                "c2.android.avc.encoder|SURFACE"
+            )
+        )
+        assertEquals("OMX.hisi.video.encoder.avc", afterAllSurfaceFail[0].codecName)
+        assertEquals(H264CodecSelectionPolicy.InputMode.YUV_BYTE_BUFFER, afterAllSurfaceFail[0].inputMode)
+        assertTrue(afterAllSurfaceFail.any {
+            it.codecName == "c2.android.avc.encoder" &&
+                it.inputMode == H264CodecSelectionPolicy.InputMode.YUV_BYTE_BUFFER
+        })
+    }
+
+    @Test
+    fun emptyCodecListYieldsDefaultSurfaceMinimalFallback() {
+        val plan = H264CodecSelectionPolicy.buildAttemptPlan(emptyList())
+        assertEquals(1, plan.size)
+        assertEquals(H264CodecSelectionPolicy.DEFAULT_FALLBACK_CODEC, plan[0].codecName)
+        assertEquals(H264CodecSelectionPolicy.FormatTier.MINIMAL_CORE, plan[0].formatTier)
+        assertFalse(plan[0].enableProfileBaselineL31)
+        assertFalse(plan[0].enableLowLatency)
+        assertFalse(plan[0].enableMaxBFramesZero)
+    }
+
+    @Test
+    fun argbToYuv420ProducesAccurateStudioRangeNv12AndI420WithStrides() {
+        val w = 4
+        val h = 2
+        // Top-left 2x2 pure white, top-right 2x2 pure black
+        val white = 0xFFFFFFFF.toInt()
+        val black = 0xFF000000.toInt()
+        val argb = intArrayOf(
+            white, white, black, black,
+            white, white, black, black
+        )
+
+        // 1. Flat NV12
+        val nv12 = ByteBuffer.allocate(w * h * 3 / 2)
+        val nv12Bytes = ArgbToYuv420Converter.writeNv12(argb, w, h, nv12)
+        assertEquals(12, nv12Bytes)
+        assertEquals(235, nv12.get(0).toInt() and 0xFF) // white Y
+        assertEquals(16, nv12.get(2).toInt() and 0xFF)  // black Y
+        assertEquals(128, nv12.get(8).toInt() and 0xFF) // white U
+        assertEquals(128, nv12.get(9).toInt() and 0xFF) // white V
+        assertEquals(128, nv12.get(10).toInt() and 0xFF) // black U
+        assertEquals(128, nv12.get(11).toInt() and 0xFF) // black V
+
+        // 2. Flat I420 with pure red (255, 0, 0) -> Y≈82, U≈90, V≈240
+        val red = 0xFFFF0000.toInt()
+        val redArgb = IntArray(w * h) { red }
+        val i420 = ByteBuffer.allocate(w * h * 3 / 2)
+        val i420Bytes = ArgbToYuv420Converter.writeI420(redArgb, w, h, i420)
+        assertEquals(12, i420Bytes)
+        val redY = i420.get(0).toInt() and 0xFF
+        val redU = i420.get(8).toInt() and 0xFF
+        val redV = i420.get(10).toInt() and 0xFF
+        assertTrue("Expected red Y in 78..85, got $redY", redY in 78..85)
+        assertTrue("Expected red U in 86..94, got $redU", redU in 86..94)
+        assertTrue("Expected red V in 236..240, got $redV", redV in 236..240)
+
+        // 3. Padded plane strides (simulating Android Image with rowStride > width)
+        val yBuf = ByteBuffer.allocate(16) // rowStride = 8, height = 2
+        val uBuf = ByteBuffer.allocate(8)  // rowStride = 8, pixelStride = 2
+        val vBuf = ByteBuffer.allocate(8)
+        ArgbToYuv420Converter.writeToPlanes(
+            argb = argb,
+            width = w,
+            height = h,
+            yBuf = yBuf,
+            yRowStride = 8,
+            yPixelStride = 1,
+            uBuf = uBuf,
+            uRowStride = 8,
+            uPixelStride = 2,
+            vBuf = vBuf,
+            vRowStride = 8,
+            vPixelStride = 2
+        )
+        assertEquals(235, yBuf.get(0).toInt() and 0xFF)
+        assertEquals(16, yBuf.get(2).toInt() and 0xFF)
+        assertEquals(235, yBuf.get(8).toInt() and 0xFF) // second row at stride=8
+        assertEquals(16, yBuf.get(10).toInt() and 0xFF)
+        assertEquals(128, uBuf.get(0).toInt() and 0xFF)
+        assertEquals(128, uBuf.get(2).toInt() and 0xFF)
+    }
+
+    @Test
+    fun mediaTekHardwareEncoderPrefersCbrLowLatencyWhileNonMediaTekStaysVbr() {
+        val mtkCodec = H264CodecSelectionPolicy.CodecDescriptor(
+            name = "c2.mtk.avc.encoder",
+            isSoftware = false,
+            supportsTargetSize = true,
+            supportsSurface = true,
+            supportedYuvFormats = listOf(H264CodecSelectionPolicy.COLOR_FORMAT_YUV420_SEMIPLANAR),
+            supportsVbr = true,
+            supportsCbr = true,
+            supportsBaselineL31 = true,
+            supportsLowLatency = true
+        )
+        val mtkPlan = H264CodecSelectionPolicy.buildAttemptPlan(listOf(mtkCodec))
+        assertEquals("c2.mtk.avc.encoder", mtkPlan[0].codecName)
+        assertEquals(H264CodecSelectionPolicy.FormatTier.CBR_LOW_LATENCY, mtkPlan[0].formatTier)
+        assertTrue(mtkPlan[0].enableCbr)
+        assertFalse(mtkPlan[0].enableVbr)
+        assertTrue(mtkPlan[0].isMediaTekHardware)
+        // VBR_FULL remains immediately available as a fallback if MediaTek CBR fails configure
+        assertEquals(H264CodecSelectionPolicy.FormatTier.VBR_FULL, mtkPlan[1].formatTier)
+        assertTrue(mtkPlan[1].enableVbr)
+        assertFalse(mtkPlan[1].enableCbr)
+
+        // Legacy OMX MediaTek without CBR falls back cleanly to VBR_FULL
+        val mtkNoCbr = mtkCodec.copy(name = "OMX.MTK.VIDEO.ENCODER.AVC", supportsCbr = false)
+        val mtkNoCbrPlan = H264CodecSelectionPolicy.buildAttemptPlan(listOf(mtkNoCbr))
+        assertEquals(H264CodecSelectionPolicy.FormatTier.VBR_FULL, mtkNoCbrPlan[0].formatTier)
+        assertTrue(mtkNoCbrPlan[0].isMediaTekHardware)
+        assertFalse(mtkNoCbrPlan.any { it.enableCbr })
+
+        // Non-MediaTek Qualcomm hardware encoder stays 100% unchanged on VBR_FULL (never uses CBR_LOW_LATENCY)
+        val qtiCodec = mtkCodec.copy(name = "c2.qti.avc.encoder", supportsCbr = true)
+        val qtiPlan = H264CodecSelectionPolicy.buildAttemptPlan(listOf(qtiCodec))
+        assertEquals("c2.qti.avc.encoder", qtiPlan[0].codecName)
+        assertEquals(H264CodecSelectionPolicy.FormatTier.VBR_FULL, qtiPlan[0].formatTier)
+        assertTrue(qtiPlan[0].enableVbr)
+        assertFalse(qtiPlan[0].enableCbr)
+        assertFalse(qtiPlan[0].isMediaTekHardware)
+        assertFalse(qtiPlan.any { it.formatTier == H264CodecSelectionPolicy.FormatTier.CBR_LOW_LATENCY })
+    }
+}

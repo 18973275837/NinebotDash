@@ -1,0 +1,2894 @@
+package com.zyfzsi.ninebotdash.service
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.os.BatteryManager
+import android.os.Build
+import android.os.SystemClock
+import com.zyfzsi.ninebotdash.BuildConfig
+import com.zyfzsi.ninebotdash.ble.AndroidBleTransport
+import com.zyfzsi.ninebotdash.ble.AndroidKeystoreCredentialStore
+import com.zyfzsi.ninebotdash.core.battery.BatteryChemistry
+import com.zyfzsi.ninebotdash.core.battery.BatterySettingsConfig
+import com.zyfzsi.ninebotdash.core.battery.BatterySourceKind
+import com.zyfzsi.ninebotdash.core.battery.BatteryTelemetryResolver
+import com.zyfzsi.ninebotdash.core.battery.BatteryVoltagePlatform
+import com.zyfzsi.ninebotdash.core.battery.ResolvedBatteryState
+import com.zyfzsi.ninebotdash.core.battery.XiaohaBatteryReading
+import com.zyfzsi.ninebotdash.core.ble.BLEAdapterState
+import com.zyfzsi.ninebotdash.core.ble.BLEDiscoveredDevice
+import com.zyfzsi.ninebotdash.core.ble.NinebotBLEConnectionState
+import com.zyfzsi.ninebotdash.core.ble.NinebotBLECredentials
+import com.zyfzsi.ninebotdash.core.ble.NinebotBLETelemetryClient
+import com.zyfzsi.ninebotdash.core.ble.NinebotTFTProjectionMode
+import com.zyfzsi.ninebotdash.core.ble.NinebotTFTProjectionState
+import com.zyfzsi.ninebotdash.core.ble.NinebotVehicleProfile
+import com.zyfzsi.ninebotdash.core.ble.VehicleBLETelemetry
+import com.zyfzsi.ninebotdash.core.controller.ExternalControllerAutoParams
+import com.zyfzsi.ninebotdash.core.controller.ExternalControllerBLEClient
+import com.zyfzsi.ninebotdash.core.controller.ExternalControllerConfig
+import com.zyfzsi.ninebotdash.core.controller.ExternalControllerConnectionState
+import com.zyfzsi.ninebotdash.core.controller.ExternalControllerKind
+import com.zyfzsi.ninebotdash.core.controller.ExternalControllerRegistry
+import com.zyfzsi.ninebotdash.core.controller.ExternalControllerTelemetry
+import com.zyfzsi.ninebotdash.core.controller.TelemetrySourceArbiter
+import com.zyfzsi.ninebotdash.core.navigation.AmapKeyRedactor
+import com.zyfzsi.ninebotdash.core.navigation.AmapNavigationException
+import com.zyfzsi.ninebotdash.core.navigation.AmapWebServiceClient
+import com.zyfzsi.ninebotdash.core.navigation.CyclingNavigationEngine
+import com.zyfzsi.ninebotdash.core.navigation.GeoCoordMath
+import com.zyfzsi.ninebotdash.core.navigation.NavigationGeoPoint
+import com.zyfzsi.ninebotdash.core.navigation.NavigationHUDState
+import com.zyfzsi.ninebotdash.core.navigation.NavigationPOI
+import com.zyfzsi.ninebotdash.core.navigation.NavigationStatus
+import com.zyfzsi.ninebotdash.core.navigation.NavigationTileAlignment
+import com.zyfzsi.ninebotdash.core.navigation.NavigationTravelMode
+import com.zyfzsi.ninebotdash.core.stream.AnnexBHelper
+import com.zyfzsi.ninebotdash.core.stream.DashboardFrameGate
+import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
+import com.zyfzsi.ninebotdash.core.stream.NinebotPacketizer
+import com.zyfzsi.ninebotdash.core.stream.NinebotStreamStats
+import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
+import com.zyfzsi.ninebotdash.core.telemetry.DemoRideSimulator
+import com.zyfzsi.ninebotdash.core.telemetry.DiagnosticLogStore
+import com.zyfzsi.ninebotdash.core.telemetry.DisplayTelemetryAnimator
+import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
+import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
+import com.zyfzsi.ninebotdash.core.update.AppReleaseInfo
+import com.zyfzsi.ninebotdash.core.update.AppUpdateChecker
+import com.zyfzsi.ninebotdash.http.AndroidHttpPreviewServer
+import com.zyfzsi.ninebotdash.http.PreviewStatusPayload
+import com.zyfzsi.ninebotdash.nav.AndroidDarkMapTileManager
+import com.zyfzsi.ninebotdash.renderer.AndroidDashboardRenderer
+import com.zyfzsi.ninebotdash.sensor.AndroidLocationMotionProvider
+import com.zyfzsi.ninebotdash.stream.AndroidH264Encoder
+import com.zyfzsi.ninebotdash.stream.AndroidNetworkAddress
+import com.zyfzsi.ninebotdash.stream.AndroidNinebotStreamer
+import com.zyfzsi.ninebotdash.stream.LinkMode
+import com.zyfzsi.ninebotdash.stream.NinebotLinkManager
+import com.zyfzsi.ninebotdash.stream.NinebotP2pManager
+import com.zyfzsi.ninebotdash.stream.NinebotUdpSocket
+import com.zyfzsi.ninebotdash.stream.P2pPeerItem
+import com.zyfzsi.ninebotdash.stream.P2pState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import org.json.JSONArray
+import org.json.JSONObject
+import android.os.Handler
+import android.os.Looper
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+import java.io.File
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToLong
+
+data class UpdateCheckUiState(
+    val isChecking: Boolean = false,
+    val latestRelease: AppReleaseInfo? = null,
+    val isUpdateAvailable: Boolean = false,
+    val bannerDismissed: Boolean = false,
+    val statusText: String = "尚未检测"
+)
+
+data class DashboardUiState(
+    val selectedTheme: DashboardTheme = DashboardTheme.CYBER_SPORT,
+    val isDemoMode: Boolean = false,
+    val linkMode: LinkMode = LinkMode.WIFI_DIRECT_P2P,
+    val dashboardModel: NinebotDashboardModel = NinebotDashboardModel.FIVE_INCH,
+    val manualTargetIp: String = "192.168.1.1",
+    val httpPort: Int = 9888,
+    val activeHttpPort: Int = 9888,
+    val targetFps: Int = 15,
+    val imuFusionEnabled: Boolean = true,
+    val gpsLagCompensationSec: Double = 1.4,
+    val maxScaleKmh: Double = 80.0,
+    val keepAliveEnabled: Boolean = true,
+    val antiPreemptKeepalive: Boolean = false,
+    val hasEverConnectedBle: Boolean = false,
+    val autoConnectAndCastOnP2p: Boolean = false,
+    val bleProjectionTriggerEnabled: Boolean = false,
+    val bleProjectionMode: NinebotTFTProjectionMode = NinebotTFTProjectionMode.SIMPLE_NAVI,
+    val tftProjectionState: NinebotTFTProjectionState = NinebotTFTProjectionState.Idle,
+    val preferBleTelemetry: Boolean = true,
+    val drawKeepoutGuides: Boolean = false,
+    val isStreamingToNinebot: Boolean = false,
+    val isAutoConnectingP2p: Boolean = false,
+    val isPreviewServerRunning: Boolean = false,
+    val localIp: String = "127.0.0.1",
+    val streamStats: NinebotStreamStats = NinebotStreamStats(),
+    val p2pState: P2pState = P2pState(),
+    val activeTelemetrySource: TelemetrySource = TelemetrySource.GPS_IMU,
+    val bleCredentials: NinebotBLECredentials? = null,
+    val vehicleProfile: NinebotVehicleProfile = NinebotVehicleProfile.DEFAULT_TWO_WHEELER,
+    val bleState: NinebotBLEConnectionState = NinebotBLEConnectionState.Disconnected,
+    val bleTelemetry: VehicleBLETelemetry = VehicleBLETelemetry(),
+    val discoveredBleDevices: List<BLEDiscoveredDevice> = emptyList(),
+    val externalControllerConfig: ExternalControllerConfig = ExternalControllerConfig.DEFAULT,
+    val controllerState: ExternalControllerConnectionState = ExternalControllerConnectionState.Disconnected,
+    val controllerTelemetry: ExternalControllerTelemetry = ExternalControllerTelemetry(),
+    val discoveredControllerDevices: List<BLEDiscoveredDevice> = emptyList(),
+    val batterySettings: BatterySettingsConfig = BatterySettingsConfig.DEFAULT,
+    val resolvedBattery: ResolvedBatteryState = ResolvedBatteryState(),
+    val latestXiaohaReading: XiaohaBatteryReading? = null,
+    val discoveredXiaohaReadings: List<XiaohaBatteryReading> = emptyList(),
+    val amapKeyConfigured: Boolean = false,
+    val amapKeyMasked: String = "(未配置)",
+    val navTravelMode: NavigationTravelMode = NavigationTravelMode.ELECTROBIKE,
+    val navDarkMapBackdropEnabled: Boolean = true,
+    val navSimpleModeEnabled: Boolean = false,
+    val navHudState: NavigationHUDState = NavigationHUDState(),
+    val navSearchResults: List<NavigationPOI> = emptyList(),
+    val navRecentDestinations: List<NavigationPOI> = emptyList(),
+    val isSearchingNavPoi: Boolean = false,
+    val isValidatingAmapKey: Boolean = false,
+    val isPlanningNavRoute: Boolean = false,
+    val navErrorMessage: String? = null,
+    val navInfoMessage: String? = null,
+    val logs: List<String> = emptyList(),
+    val showWelcomeNotice: Boolean = false,
+    val updateCheck: UpdateCheckUiState = UpdateCheckUiState(),
+    val appVersionLabel: String = "${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})"
+) {
+    val httpPreviewUrl: String get() = "http://$localIp:$activeHttpPort"
+    val hasValidBleCredentials: Boolean get() = bleCredentials?.isConfigured == true
+    val isBleActive: Boolean get() = bleState.isActive
+    val isControllerActive: Boolean get() = controllerState.isActive
+    val isNavigationActive: Boolean
+        get() = navHudState.status == NavigationStatus.NAVIGATING ||
+            navHudState.status == NavigationStatus.REROUTING ||
+            navHudState.status == NavigationStatus.PLANNING ||
+            navHudState.status == NavigationStatus.ARRIVED
+
+    val navigationSummaryLine: String
+        get() = when (navHudState.status) {
+            NavigationStatus.PLANNING -> "正在规划${navTravelMode.displayName}路线…"
+            NavigationStatus.REROUTING -> "已偏航 · 正在重新规划路线…"
+            NavigationStatus.ARRIVED -> "已到达目的地"
+            NavigationStatus.NAVIGATING -> {
+                val safeRemDist = if (navHudState.remainingDistanceMeters.isFinite()) max(0.0, min(navHudState.remainingDistanceMeters, 1e8)) else 0.0
+                val safeRemDur = if (navHudState.remainingDurationSeconds.isFinite()) max(0.0, min(navHudState.remainingDurationSeconds, 1e7)) else 0.0
+                val safeTurnDist = if (navHudState.nextTurnDistanceMeters.isFinite()) max(0.0, min(navHudState.nextTurnDistanceMeters, 1e8)) else 0.0
+                val remDist = if (safeRemDist >= 1000.0) {
+                    String.format(Locale.US, "%.1f 公里", safeRemDist / 1000.0)
+                } else {
+                    "${max(10, (safeRemDist / 10.0).roundToInt() * 10)} 米"
+                }
+                val remMin = max(1, ceil(safeRemDur / 60.0).toInt())
+                val turnDist = if (safeTurnDist >= 1000.0) {
+                    String.format(Locale.US, "%.1f 公里", safeTurnDist / 1000.0)
+                } else {
+                    "${max(5, (safeTurnDist / 5.0).roundToInt() * 5)} 米"
+                }
+                "剩余 $remDist · 约 $remMin 分钟 · ${turnDist}后${navHudState.maneuver.shortChineseAction}"
+            }
+            else -> if (amapKeyConfigured) "已就绪 · 点击搜索目的地开始骑行导航" else "请先配置您自己的高德地图 Key"
+        }
+}
+
+/**
+ * Process-scoped Android runtime orchestrating:
+ * - Offscreen 848x480 rendering (`AndroidDashboardRenderer`) on an exact nanosecond cadence
+ * - Dual-link streaming (`NinebotLinkManager`: Wi-Fi Direct P2P + Manual Wi-Fi AP) + `AndroidNinebotStreamer`
+ * - Offline read-only BLE V2 (`AndroidBleTransport` + `NinebotBLETelemetryClient` + `AndroidKeystoreCredentialStore`)
+ * - 50 Hz 6-axis IMU + native `LocationManager` GPS (`AndroidLocationMotionProvider`)
+ * - Local HTTP/MJPEG preview server (`AndroidHttpPreviewServer`)
+ * - `DashboardForegroundService` lifecycle for pocket/lock-screen riding
+ */
+class DashboardRuntime private constructor(private val appContext: Context) {
+
+    companion object {
+        @Volatile
+        private var instance: DashboardRuntime? = null
+
+        fun get(context: Context): DashboardRuntime =
+            instance ?: synchronized(this) {
+                instance ?: DashboardRuntime(context.applicationContext).also { instance = it }
+            }
+    }
+
+    private val prefs = appContext.getSharedPreferences("ninebotdash_prefs", Context.MODE_PRIVATE)
+    private val renderExecutor = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "NinebotDash-Render").apply { isDaemon = true }
+    }
+    private val renderLock = Any()
+
+    private val renderer = AndroidDashboardRenderer(appContext)
+    private val simulator = DemoRideSimulator()
+    private val displayAnimator = DisplayTelemetryAnimator()
+    private val frameGate = DashboardFrameGate(idleKeepaliveInterval = 0.5)
+    private val batteryResolver = BatteryTelemetryResolver()
+
+    val linkManager = NinebotLinkManager(appContext)
+    private val streamer = AndroidNinebotStreamer(appContext)
+    private val previewServer = AndroidHttpPreviewServer()
+    private val sensorProvider = AndroidLocationMotionProvider(appContext)
+    private val logStore = DiagnosticLogStore(maxEntries = 1500)
+    private val credentialStore = AndroidKeystoreCredentialStore(appContext)
+    private val bleTransport = AndroidBleTransport(appContext)
+    private val bleClient = NinebotBLETelemetryClient(
+        transport = bleTransport,
+        clockSec = { uptimeSec() }
+    )
+    private val externalControllerClient = ExternalControllerBLEClient(
+        transport = bleTransport.controllerChannel,
+        clockSec = { uptimeSec() }
+    )
+
+    private val _uiState = MutableStateFlow(loadInitialUiState())
+    val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
+
+    // Isolated preview bitmap flow so 15–30 FPS frames only recompose the bezel canvas
+    private val _previewBitmap = MutableStateFlow<Bitmap?>(null)
+    val previewBitmap: StateFlow<Bitmap?> = _previewBitmap.asStateFlow()
+
+    @Volatile
+    private var appForeground = true
+    private var renderTimer: ScheduledFuture<*>? = null
+    private var lastTickUptime = uptimeSec()
+    private var lastHttpPreviewEncodeUptime = 0.0
+    private var lastHttpStatusUpdateUptime = 0.0
+    private var cachedLocalIp = AndroidNetworkAddress.preferredIPv4()
+    private var lastLocalIpRefreshUptime = 0.0
+    private var lastBatteryPollUptime = 0.0
+    private var cachedBatteryLevel = 0.85
+    private var cachedBatteryCharging = false
+    private var lastReportedSource: TelemetrySource? = null
+    private var lastReportedBattery: ResolvedBatteryState? = null
+    @Volatile
+    private var latestXiaohaReadingRef: XiaohaBatteryReading? = null
+    private var lastBleDiagLogUptime = 0.0
+    private var lastBleFallbackDiagUptime = 0.0
+    private var lastNinebotYieldMode = false
+    private val bleSpeedHistory = ArrayList<Double>(64)
+    private var lastBleHistoryUptime = 0.0
+    @Volatile
+    private var lastRenderedSnapshot: TelemetrySnapshot? = null
+    @Volatile
+    private var userManuallyStoppedP2pKey: String? = null
+    @Volatile
+    private var stoppedByDashboardExitP2pKey: String? = null
+    @Volatile
+    private var confirmedPowerOffSinceDashboardExit: Boolean = false
+    @Volatile
+    private var autoTriggeredP2pKey: String? = null
+    @Volatile
+    private var lastObservedDisStatusRaw: Int? = null
+    @Volatile
+    private var lastObservedVehiclePoweredOn: Boolean? = null
+    private val idle5013ProbeExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "NinebotDash-Idle5013").apply { isDaemon = true }
+    }
+    @Volatile
+    private var lastIdle5013ProbeUptime: Double = 0.0
+    @Volatile
+    private var lastIdle5013Reachable: Boolean? = null
+    private var idle5013Counter: Long = 9000L
+    @Volatile
+    private var wasStreamHeartbeatConnected: Boolean = false
+    @Volatile
+    private var pendingStreamStartAfterP2pReconnect: Boolean = false
+    @Volatile
+    private var pendingAutoP2pTriggeredByBle: Boolean = false
+    @Volatile
+    private var userCancelledBleAutoP2p: Boolean = false
+    @Volatile
+    private var lastBleTriggeredP2pAutoUptime: Double = Double.NEGATIVE_INFINITY
+    @Volatile
+    private var userManuallyDisconnectedBle: Boolean = false
+    @Volatile
+    private var autoBleConnectInFlight: Boolean = false
+    @Volatile
+    private var disableDemoOnceBleConnects: Boolean = false
+    @Volatile
+    private var disableDemoOnceControllerConnects: Boolean = false
+    private val updateCheckExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "NinebotDash-UpdateCheck").apply { isDaemon = true }
+    }
+    @Volatile
+    private var isUpdateCheckRunning: Boolean = false
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val navSearchExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "NinebotDash-NavSearch").apply { isDaemon = true }
+    }
+    private val navRouteExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "NinebotDash-NavRoute").apply { isDaemon = true }
+    }
+    private val amapClient = AmapWebServiceClient(
+        timeoutMs = 10_000,
+        connectionOpener = { url -> AndroidDarkMapTileManager.openInternetConnection(appContext, url) }
+    )
+    private val navEngine = CyclingNavigationEngine()
+    private val darkMapTiles = AndroidDarkMapTileManager(appContext)
+    @Volatile
+    private var storedAmapKey: String = ""
+    @Volatile
+    private var isReroutingInFlight: Boolean = false
+    @Volatile
+    private var activeDestinationPoi: NavigationPOI? = null
+    private val navSessionId = AtomicLong(0L)
+    private val navRouteRequestId = AtomicLong(0L)
+    private val navSearchRequestId = AtomicLong(0L)
+    private val amapKeyMutationId = AtomicLong(0L)
+    @Volatile
+    private var activeRouteFuture: Future<*>? = null
+    @Volatile
+    private var activeSearchFuture: Future<*>? = null
+    @Volatile
+    private var activeKeyValidationFuture: Future<*>? = null
+    private var lastReportedNavUptime: Double = 0.0
+    private var lastReportedNavStatus: NavigationStatus? = null
+
+    init {
+        sensorProvider.imuFusionEnabled = _uiState.value.imuFusionEnabled
+        sensorProvider.gpsInternalLagSeconds = _uiState.value.gpsLagCompensationSec
+
+        loadStoredBleConfig()
+        loadStoredNavigationConfig()
+        darkMapTiles.onLog = { msg -> appendLog(msg, "NAV") }
+        externalControllerClient.updateConfig(_uiState.value.externalControllerConfig)
+        setupCallbacks()
+        bleClient.configureTFTProjection(
+            enabled = _uiState.value.hasEverConnectedBle && _uiState.value.bleProjectionTriggerEnabled,
+            mode = _uiState.value.bleProjectionMode
+        )
+        applyXiaohaScannerConfig()
+        linkManager.p2pManager.start()
+        observeP2pState()
+        logEnvironmentSnapshot("应用启动")
+        sensorProvider.start()
+        startPreviewServer()
+        startRenderTimer(_uiState.value.targetFps)
+        checkForUpdates(manual = false)
+    }
+
+    private fun loadInitialUiState(): DashboardUiState {
+        val theme = DashboardTheme.fromRaw(prefs.getString("nd_theme", DashboardTheme.CYBER_SPORT.rawValue) ?: DashboardTheme.CYBER_SPORT.rawValue)
+            ?: DashboardTheme.CYBER_SPORT
+        val demo = prefs.getBoolean("nd_demo", false)
+        val showWelcome = !prefs.getBoolean("nd_has_seen_welcome_guide_v1", false)
+        val linkMode = LinkMode.fromId(prefs.getString("nd_link_mode", LinkMode.WIFI_DIRECT_P2P.id))
+        val dashboardModel = NinebotDashboardModel.fromRaw(prefs.getString("nd_dashboard_model", NinebotDashboardModel.FIVE_INCH.rawValue))
+        val targetIp = prefs.getString("nd_target_ip", null)?.takeIf { it.isNotBlank() } ?: dashboardModel.defaultIp
+        val httpPort = prefs.getInt("nd_http_port", 9888).coerceIn(1024, 65535)
+        val fps = prefs.getInt("nd_fps", 15).coerceIn(12, 30)
+        val imuFusion = prefs.getBoolean("nd_imu_fusion", true)
+        val gpsLag = prefs.getFloat("nd_gps_lag_comp", 1.4f).toDouble().coerceIn(0.4, 2.4)
+        val maxScale = prefs.getFloat("nd_max_scale", 80f).toDouble().coerceIn(40.0, 160.0)
+        val keepAlive = prefs.getBoolean("nd_keep_alive", true)
+        val antiPreempt = prefs.getBoolean("nd_anti_preempt", false)
+        val hasEverBle = prefs.getBoolean("nd_has_ever_connected_ble", false)
+        val autoCastOnP2p = if (hasEverBle) prefs.getBoolean("nd_auto_cast_on_p2p", false) else false
+        val bleTftTrigger = if (hasEverBle) prefs.getBoolean("nd_ble_tft_trigger", false) else false
+        val bleTftMode = if (!prefs.getBoolean("nd_ble_tft_mode_v2_default01", false)) {
+            prefs.edit()
+                .putString("nd_ble_tft_mode", NinebotTFTProjectionMode.SIMPLE_NAVI.rawValue)
+                .putBoolean("nd_ble_tft_mode_v2_default01", true)
+                .apply()
+            NinebotTFTProjectionMode.SIMPLE_NAVI
+        } else {
+            NinebotTFTProjectionMode.fromRaw(prefs.getString("nd_ble_tft_mode", NinebotTFTProjectionMode.SIMPLE_NAVI.rawValue))
+        }
+        val preferBle = prefs.getBoolean("nd_prefer_ble", true)
+        val keepout = prefs.getBoolean("nd_keepout_guides", false)
+        val batteryCfg = loadStoredBatterySettings()
+        val navMode = NavigationTravelMode.fromRaw(prefs.getString("nd_nav_travel_mode", NavigationTravelMode.ELECTROBIKE.rawValue))
+        val navDarkMap = prefs.getBoolean("nd_nav_dark_map", true)
+        val navSimpleMode = prefs.getBoolean("nd_nav_simple_mode", false)
+        val extCtrlCfg = loadStoredExternalControllerConfig()
+        return DashboardUiState(
+            selectedTheme = theme,
+            isDemoMode = demo,
+            linkMode = linkMode,
+            dashboardModel = dashboardModel,
+            manualTargetIp = targetIp,
+            httpPort = httpPort,
+            activeHttpPort = httpPort,
+            targetFps = fps,
+            imuFusionEnabled = imuFusion,
+            gpsLagCompensationSec = gpsLag,
+            maxScaleKmh = maxScale,
+            keepAliveEnabled = keepAlive,
+            antiPreemptKeepalive = antiPreempt,
+            hasEverConnectedBle = hasEverBle,
+            autoConnectAndCastOnP2p = autoCastOnP2p,
+            bleProjectionTriggerEnabled = bleTftTrigger,
+            bleProjectionMode = bleTftMode,
+            preferBleTelemetry = preferBle,
+            drawKeepoutGuides = keepout,
+            localIp = AndroidNetworkAddress.preferredIPv4(),
+            p2pState = linkManager.p2pManager.state.value,
+            activeTelemetrySource = if (demo) TelemetrySource.DEMO else TelemetrySource.GPS_IMU,
+            externalControllerConfig = extCtrlCfg,
+            batterySettings = batteryCfg,
+            navTravelMode = navMode,
+            navDarkMapBackdropEnabled = navDarkMap,
+            navSimpleModeEnabled = navSimpleMode,
+            showWelcomeNotice = showWelcome
+        )
+    }
+
+    private fun loadStoredExternalControllerConfig(): ExternalControllerConfig {
+        val raw = prefs.getString("nd_ext_controller_config", null) ?: return ExternalControllerConfig.DEFAULT
+        return runCatching {
+            val j = JSONObject(raw)
+            ExternalControllerConfig(
+                enabled = j.optBoolean("enabled", false),
+                kind = ExternalControllerKind.fromRaw(j.optString("kind", ExternalControllerKind.FARDRIVER.rawValue)),
+                deviceNameHint = j.optString("deviceNameHint", ""),
+                preferredDeviceID = j.optString("preferredDeviceID", "").takeIf { it.isNotBlank() },
+                useControllerSpeed = j.optBoolean("useControllerSpeed", true),
+                imuLeadCompensationEnabled = j.optBoolean("imuLeadCompensationEnabled", false),
+                autoConnectOnStream = j.optBoolean("autoConnectOnStream", true),
+                autoSyncParamsOnConnect = j.optBoolean("autoSyncParamsOnConnect", true),
+                manualOverridePolePairs = j.optBoolean("manualOverridePolePairs", false),
+                manualOverrideWheelCircumference = j.optBoolean("manualOverrideWheelCircumference", false),
+                manualOverrideGearRatio = j.optBoolean("manualOverrideGearRatio", false),
+                wheelCircumferenceMeters = j.optDouble("wheelCircumferenceMeters", 1.42),
+                motorPolePairs = j.optInt("motorPolePairs", 20),
+                gearRatio = j.optDouble("gearRatio", 1.0),
+                speedCalibrationFactor = j.optDouble("speedCalibrationFactor", 1.0),
+                lastAutoSyncedSummary = j.optString("lastAutoSyncedSummary", "").takeIf { it.isNotBlank() }
+            ).normalized()
+        }.getOrElse { ExternalControllerConfig.DEFAULT }
+    }
+
+    private fun saveExternalControllerConfig(cfg: ExternalControllerConfig) {
+        val j = JSONObject().apply {
+            put("enabled", cfg.enabled)
+            put("kind", cfg.kind.rawValue)
+            put("deviceNameHint", cfg.deviceNameHint)
+            put("preferredDeviceID", cfg.preferredDeviceID ?: "")
+            put("useControllerSpeed", cfg.useControllerSpeed)
+            put("imuLeadCompensationEnabled", cfg.imuLeadCompensationEnabled)
+            put("autoConnectOnStream", cfg.autoConnectOnStream)
+            put("autoSyncParamsOnConnect", cfg.autoSyncParamsOnConnect)
+            put("manualOverridePolePairs", cfg.manualOverridePolePairs)
+            put("manualOverrideWheelCircumference", cfg.manualOverrideWheelCircumference)
+            put("manualOverrideGearRatio", cfg.manualOverrideGearRatio)
+            put("wheelCircumferenceMeters", cfg.wheelCircumferenceMeters)
+            put("motorPolePairs", cfg.motorPolePairs)
+            put("gearRatio", cfg.gearRatio)
+            put("speedCalibrationFactor", cfg.speedCalibrationFactor)
+            put("lastAutoSyncedSummary", cfg.lastAutoSyncedSummary ?: "")
+        }
+        prefs.edit().putString("nd_ext_controller_config", j.toString()).apply()
+    }
+
+    private fun loadStoredBatterySettings(): BatterySettingsConfig = BatterySettingsConfig(
+        xiaohaEnabled = prefs.getBoolean("nd_bat_xiaoha_enabled", false),
+        xiaohaBoundPrefix = prefs.getString("nd_bat_xiaoha_prefix", null),
+        xiaohaBoundDeviceID = prefs.getString("nd_bat_xiaoha_device_id", null),
+        xiaohaScanIntervalSec = prefs.getFloat("nd_bat_xiaoha_interval", 20f).toDouble(),
+        voltagePlatform = BatteryVoltagePlatform.fromRaw(prefs.getString("nd_bat_volt_platform", null)),
+        batteryChemistry = BatteryChemistry.fromRaw(prefs.getString("nd_bat_chemistry", null)),
+        batteryCapacityAh = prefs.getFloat("nd_bat_capacity_ah", 32f).toDouble(),
+        forceVoltageSimulation = prefs.getBoolean("nd_bat_force_volt_sim", false)
+    ).normalized()
+
+    private fun observeP2pState() {
+        // Bridge P2P StateFlow updates into DashboardUiState on a lightweight collector thread
+        val collector = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "NinebotDash-P2pBridge").apply { isDaemon = true }
+        }
+        collector.execute {
+            kotlinx.coroutines.runBlocking {
+                linkManager.p2pManager.state.collect { p2p ->
+                    _uiState.update { it.copy(p2pState = p2p) }
+                }
+            }
+        }
+    }
+
+    fun setAppForeground(foreground: Boolean) {
+        appForeground = foreground
+        bleTransport.setAppBackgroundState(
+            inBackground = !foreground,
+            pauseXiaoha = !foreground && !_uiState.value.isStreamingToNinebot
+        )
+        if (foreground) {
+            maybeAutoConnectBleOnForeground("应用进入前台")
+        } else if (autoBleConnectInFlight && !_uiState.value.bleState.isConnected && !_uiState.value.isStreamingToNinebot) {
+            autoBleConnectInFlight = false
+            bleClient.disconnect()
+            appendLog("应用切入后台且尚未连上车辆，已暂停前台自动蓝牙搜索", "BLE")
+        }
+    }
+
+    fun onPermissionsUpdated() {
+        sensorProvider.onPermissionGranted()
+        linkManager.p2pManager.refreshConnectionInfo()
+        applyXiaohaScannerConfig()
+        maybeAutoConnectBleOnForeground("权限已授予")
+    }
+
+    // MARK: - Settings Mutators
+
+    fun selectTheme(theme: DashboardTheme) {
+        prefs.edit().putString("nd_theme", theme.rawValue).apply()
+        _uiState.update { it.copy(selectedTheme = theme) }
+    }
+
+    fun setDemoMode(enabled: Boolean) {
+        prefs.edit().putBoolean("nd_demo", enabled).apply()
+        _uiState.update { it.copy(isDemoMode = enabled) }
+        if (enabled && (_uiState.value.isNavigationActive || activeDestinationPoi != null)) {
+            stopNavigation()
+        }
+    }
+
+    fun dismissWelcomeNotice() {
+        prefs.edit().putBoolean("nd_has_seen_welcome_guide_v1", true).apply()
+        _uiState.update { it.copy(showWelcomeNotice = false) }
+    }
+
+    fun reopenWelcomeNotice() {
+        _uiState.update { it.copy(showWelcomeNotice = true) }
+    }
+
+    fun dismissUpdateBanner() {
+        _uiState.update { cur ->
+            cur.copy(updateCheck = cur.updateCheck.copy(bannerDismissed = true))
+        }
+    }
+
+    fun checkForUpdates(manual: Boolean = false) {
+        if (isUpdateCheckRunning) return
+        isUpdateCheckRunning = true
+        _uiState.update { cur ->
+            cur.copy(
+                updateCheck = cur.updateCheck.copy(
+                    isChecking = true,
+                    statusText = "正在检查新版本…"
+                )
+            )
+        }
+        val currentVer = BuildConfig.VERSION_NAME
+        updateCheckExecutor.execute {
+            try {
+                val result = AppUpdateChecker.checkLatestRelease(currentVersion = currentVer)
+                val latest = result.latestRelease
+                if (latest != null) {
+                    if (result.isUpdateAvailable) {
+                        _uiState.update { cur ->
+                            cur.copy(
+                                updateCheck = cur.updateCheck.copy(
+                                    isChecking = false,
+                                    latestRelease = latest,
+                                    isUpdateAvailable = true,
+                                    bannerDismissed = if (manual) false else cur.updateCheck.bannerDismissed,
+                                    statusText = "发现新版本 ${latest.tagName}"
+                                )
+                            )
+                        }
+                        appendLog(
+                            "发现新版本 ${latest.tagName}（当前 v$currentVer，源：${latest.sourceName}），请前往 GitHub 下载：${latest.releaseUrl}",
+                            "UPD"
+                        )
+                        UpdateNotificationHelper.showUpdateNotification(
+                            context = appContext,
+                            currentVersion = currentVer,
+                            release = latest,
+                            force = manual
+                        )
+                    } else {
+                        _uiState.update { cur ->
+                            cur.copy(
+                                updateCheck = cur.updateCheck.copy(
+                                    isChecking = false,
+                                    latestRelease = latest,
+                                    isUpdateAvailable = false,
+                                    statusText = "已是最新版本 ${latest.tagName}"
+                                )
+                            )
+                        }
+                        appendLog(
+                            "版本检测完成（${latest.sourceName}）：当前 v$currentVer，Git 最新 ${latest.tagName}（已是最新）",
+                            "UPD"
+                        )
+                    }
+                } else {
+                    _uiState.update { cur ->
+                        cur.copy(
+                            updateCheck = cur.updateCheck.copy(
+                                isChecking = false,
+                                statusText = if (manual) "检查失败，请检查网络连接" else "暂未连网"
+                            )
+                        )
+                    }
+                    appendLog(
+                        "版本检测暂未连通（${result.errorSummary ?: "网络不可用"}），可连外网后在设置页手动检查",
+                        "UPD"
+                    )
+                }
+            } finally {
+                isUpdateCheckRunning = false
+            }
+        }
+    }
+
+    fun setLinkMode(mode: LinkMode) {
+        linkManager.setMode(mode)
+        _uiState.update { it.copy(linkMode = mode) }
+        appendLog("投屏连接方式切换为：${mode.displayName}", "NINEBOT")
+        if (_uiState.value.isStreamingToNinebot) {
+            streamer.setP2pGroupFormed(_uiState.value.p2pState.isGroupFormed)
+            val endpoint = linkManager.resolveEndpoint()
+            val canApply = endpoint.targetIp.isNotBlank() &&
+                (endpoint.mode != LinkMode.WIFI_DIRECT_P2P || _uiState.value.p2pState.isGroupFormed)
+            if (canApply) {
+                streamer.updateRoute(
+                    targetIP = endpoint.targetIp,
+                    preferP2pInterface = endpoint.preferP2pInterface,
+                    preferredInterfaceName = endpoint.interfaceName
+                )
+            } else {
+                appendLog("当前尚未建立 Wi-Fi Direct 组网，推流保持现有连接直至 P2P 就绪", "NINEBOT")
+            }
+        }
+    }
+
+    fun setManualTargetIp(ip: String) {
+        linkManager.setManualTargetIp(ip)
+        _uiState.update { it.copy(manualTargetIp = ip.trim()) }
+    }
+
+    fun setDashboardModel(model: NinebotDashboardModel) {
+        val current = _uiState.value
+        if (current.dashboardModel == model) return
+        prefs.edit().putString("nd_dashboard_model", model.rawValue).apply()
+        if (NinebotDashboardModel.isKnownDefaultIp(current.manualTargetIp) && current.manualTargetIp != model.defaultIp) {
+            linkManager.setManualTargetIp(model.defaultIp)
+            _uiState.update { it.copy(dashboardModel = model, manualTargetIp = model.defaultIp) }
+        } else {
+            _uiState.update { it.copy(dashboardModel = model) }
+        }
+        appendLog("仪表尺寸已切换为：${model.displayName}（${model.specSummary}）", "NINEBOT")
+        if (current.isStreamingToNinebot) {
+            val endpoint = linkManager.resolveEndpoint()
+            val targetIp = endpoint.targetIp.trim()
+            if (targetIp.isNotEmpty()) {
+                renderExecutor.execute { frameGate.reset() }
+                if (current.keepAliveEnabled) {
+                    DashboardForegroundService.updateNotification(
+                        appContext,
+                        "正在切换至${model.shortActionTitle}…",
+                        "NinebotDash 正在投屏到${model.shortActionTitle}"
+                    )
+                }
+                streamer.start(
+                    targetIP = targetIp,
+                    preferP2pInterface = endpoint.preferP2pInterface,
+                    preferredInterfaceName = endpoint.interfaceName,
+                    model = model,
+                    fps = _uiState.value.targetFps
+                )
+            }
+        }
+    }
+
+    fun setHttpPort(port: Int) {
+        val clamped = port.coerceIn(1024, 65535)
+        prefs.edit().putInt("nd_http_port", clamped).apply()
+        _uiState.update { it.copy(httpPort = clamped) }
+    }
+
+    fun setTargetFps(fps: Int) {
+        val clamped = fps.coerceIn(12, 30)
+        prefs.edit().putInt("nd_fps", clamped).apply()
+        _uiState.update { it.copy(targetFps = clamped) }
+        startRenderTimer(clamped)
+        if (_uiState.value.isStreamingToNinebot) {
+            streamer.updateFps(clamped)
+        }
+    }
+
+    fun setImuFusionEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("nd_imu_fusion", enabled).apply()
+        sensorProvider.imuFusionEnabled = enabled
+        _uiState.update { it.copy(imuFusionEnabled = enabled) }
+        appendLog("IMU 惯导加速融合已${if (enabled) "开启（50Hz Smith Predictor）" else "关闭（纯直通 GPS）"}", "GPS")
+    }
+
+    fun setGpsLagCompensation(sec: Double) {
+        val clamped = sec.coerceIn(0.4, 2.4)
+        prefs.edit().putFloat("nd_gps_lag_comp", clamped.toFloat()).apply()
+        sensorProvider.gpsInternalLagSeconds = clamped
+        _uiState.update { it.copy(gpsLagCompensationSec = clamped) }
+        appendLog(String.format(Locale.US, "GPS 内部延迟补偿已调整为 %.1f 秒", clamped), "GPS")
+    }
+
+    fun setMaxScaleKmh(scale: Double) {
+        val clamped = scale.coerceIn(40.0, 160.0)
+        prefs.edit().putFloat("nd_max_scale", clamped.toFloat()).apply()
+        _uiState.update { it.copy(maxScaleKmh = clamped) }
+    }
+
+    fun setKeepAliveEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("nd_keep_alive", enabled).apply()
+        _uiState.update { it.copy(keepAliveEnabled = enabled) }
+    }
+
+    fun setAntiPreemptKeepalive(enabled: Boolean) {
+        prefs.edit().putBoolean("nd_anti_preempt", enabled).apply()
+        _uiState.update { it.copy(antiPreemptKeepalive = enabled) }
+        appendLog("防官方投屏抢屏（5 FPS 持续刷新）：${if (enabled) "已开启" else "已关闭"}", "NINEBOT")
+    }
+
+    fun setAutoConnectAndCastOnP2p(enabled: Boolean) {
+        if (!_uiState.value.hasEverConnectedBle && enabled) return
+        prefs.edit().putBoolean("nd_auto_cast_on_p2p", enabled).apply()
+        _uiState.update { it.copy(autoConnectAndCastOnP2p = enabled) }
+        appendLog("Wi-Fi Direct 已连自动连蓝牙并投屏：${if (enabled) "已开启" else "已关闭"}", "P2P")
+        if (enabled && _uiState.value.hasEverConnectedBle) {
+            userManuallyStoppedP2pKey = null
+            stoppedByDashboardExitP2pKey = null
+            confirmedPowerOffSinceDashboardExit = false
+            lastIdle5013Reachable = null
+            autoTriggeredP2pKey = null
+            userCancelledBleAutoP2p = false
+            userManuallyDisconnectedBle = false
+            lastBleTriggeredP2pAutoUptime = Double.NEGATIVE_INFINITY
+            val cur = _uiState.value
+            val p2p = cur.p2pState
+            val goIp = p2p.groupOwnerAddress
+            if (p2p.isVerifiedNinebotGo && !goIp.isNullOrBlank()) {
+                maybeAutoConnectAndCastOnP2p(goIp, p2p.connectedDeviceName ?: "Ninebot-P2P", p2p.interfaceName)
+            } else if (cur.bleState.isConnected && !p2p.isGroupFormed) {
+                maybeAutoReconnectP2pAfterBleConnected("已开启自动联动且蓝牙在线")
+            } else {
+                maybeAutoConnectBleOnForeground("已开启自动联动")
+            }
+        }
+    }
+
+    fun setBleProjectionTriggerEnabled(enabled: Boolean) {
+        if (!_uiState.value.hasEverConnectedBle && enabled) return
+        prefs.edit().putBoolean("nd_ble_tft_trigger", enabled).apply()
+        _uiState.update { it.copy(bleProjectionTriggerEnabled = enabled) }
+        val mode = _uiState.value.bleProjectionMode
+        val effective = _uiState.value.hasEverConnectedBle && enabled
+        bleClient.configureTFTProjection(effective, mode)
+        appendLog(
+            "BLE 直启 TFT 投屏（0x23:0x71 白名单）：${if (effective) "已开启（${mode.shortName}）" else "已关闭（恢复 100% 严格只读）"}",
+            "BLE"
+        )
+        if (effective && _uiState.value.isStreamingToNinebot && _uiState.value.bleState.isConnected) {
+            bleClient.requestTFTProjectionStart(mode, resetDashboardExit = true)
+        }
+    }
+
+    fun setBleProjectionMode(mode: NinebotTFTProjectionMode) {
+        prefs.edit().putString("nd_ble_tft_mode", mode.rawValue).apply()
+        _uiState.update { it.copy(bleProjectionMode = mode) }
+        bleClient.configureTFTProjection(_uiState.value.hasEverConnectedBle && _uiState.value.bleProjectionTriggerEnabled, mode)
+        appendLog("BLE 0x23:0x71 开屏模式切换为：${mode.displayName}", "BLE")
+    }
+
+    fun triggerTFTProjectionStartNow() {
+        val s = _uiState.value
+        if (!s.hasEverConnectedBle || !s.bleProjectionTriggerEnabled) {
+            appendLog("请先成功连接一次车辆蓝牙并开启「BLE 直启 TFT 投屏（0x23:0x71）」开关", "BLE")
+            return
+        }
+        if (!s.bleState.isConnected) {
+            appendLog("请先连接车辆蓝牙后再手动测试 0x23:0x71 开屏", "BLE")
+            return
+        }
+        bleClient.requestTFTProjectionStart(s.bleProjectionMode, resetDashboardExit = true)
+    }
+
+    fun triggerTFTProjectionStopNow() {
+        val s = _uiState.value
+        if (!s.bleProjectionTriggerEnabled) return
+        if (!s.bleState.isConnected) {
+            appendLog("蓝牙未连接，无法发送 0x23:0x71 退屏指令", "BLE")
+            return
+        }
+        bleClient.requestTFTProjectionStop()
+    }
+
+    fun setPreferBleTelemetry(prefer: Boolean) {
+        prefs.edit().putBoolean("nd_prefer_ble", prefer).apply()
+        _uiState.update { it.copy(preferBleTelemetry = prefer) }
+        appendLog("BLE 遥测优先级：${if (prefer) "BLE 优先（断连回退 GPS+IMU）" else "仅使用 GPS+IMU"}", "BLE")
+    }
+
+    fun setDrawKeepoutGuides(enabled: Boolean) {
+        prefs.edit().putBoolean("nd_keepout_guides", enabled).apply()
+        _uiState.update { it.copy(drawKeepoutGuides = enabled) }
+    }
+
+    // MARK: - Streaming & P2P Controls
+
+    private fun setPendingStreamAfterP2p(active: Boolean, fromBle: Boolean = false) {
+        pendingStreamStartAfterP2pReconnect = active
+        pendingAutoP2pTriggeredByBle = active && fromBle
+        _uiState.update { it.copy(isAutoConnectingP2p = active) }
+    }
+
+    fun cancelPendingP2pReconnect(userInitiated: Boolean = true) {
+        val wasActive = pendingStreamStartAfterP2pReconnect || _uiState.value.p2pState.isConnecting
+        if (!wasActive) return
+        if (userInitiated) {
+            userCancelledBleAutoP2p = true
+        }
+        setPendingStreamAfterP2p(false)
+        linkManager.p2pManager.cancelPendingReconnect(
+            statusText = if (userInitiated) "已取消连接仪表" else "未连接九号仪表"
+        )
+        appendLog(
+            if (userInitiated) "已取消自动搜索并连接仪表" else "车辆当前处于锁车/关机状态，已暂停自动搜索仪表",
+            "P2P"
+        )
+    }
+
+    fun toggleNinebotStreaming() {
+        if (_uiState.value.isStreamingToNinebot) {
+            stopNinebotStreaming()
+        } else if (pendingStreamStartAfterP2pReconnect) {
+            cancelPendingP2pReconnect(userInitiated = true)
+        } else {
+            userCancelledBleAutoP2p = false
+            startNinebotStreaming()
+        }
+    }
+
+    fun startNinebotStreaming(forceUnverifiedP2p: Boolean = false) {
+        refreshLocalIp()
+        val endpoint = linkManager.resolveEndpoint()
+        if (!endpoint.ready && !forceUnverifiedP2p) {
+            if (endpoint.mode == LinkMode.WIFI_DIRECT_P2P && !_uiState.value.p2pState.isGroupFormed) {
+                val saved = _uiState.value.p2pState.savedDashboard
+                if (saved != null && NinebotP2pManager.hasPermissions(appContext)) {
+                    userCancelledBleAutoP2p = false
+                    setPendingStreamAfterP2p(active = true, fromBle = false)
+                    appendLog("尚未直连仪表，已自动搜索并重连上次仪表 ${saved.name}，连上后自动开始投屏", "P2P")
+                    linkManager.p2pManager.reconnectLastSaved()
+                    return
+                }
+                appendLog(endpoint.warningMessage ?: "仪表连接未就绪", "NINEBOT")
+                return
+            }
+            appendLog(endpoint.warningMessage ?: "仪表连接未就绪", "NINEBOT")
+        }
+        setPendingStreamAfterP2p(false)
+        val targetIp = endpoint.targetIp.trim()
+        if (targetIp.isEmpty()) {
+            appendLog("请先填写有效的九号仪表 IP 地址（默认 192.168.1.1）", "NINEBOT")
+            return
+        }
+        userManuallyStoppedP2pKey = null
+        stoppedByDashboardExitP2pKey = null
+        confirmedPowerOffSinceDashboardExit = false
+        lastIdle5013Reachable = null
+        wasStreamHeartbeatConnected = false
+        val model = _uiState.value.dashboardModel
+        logEnvironmentSnapshot("启动仪表投屏 (${model.displayName} · ${endpoint.mode.displayName} -> $targetIp)")
+        renderExecutor.execute { frameGate.reset() }
+        _uiState.update { it.copy(isStreamingToNinebot = true) }
+        bleTransport.setAppBackgroundState(inBackground = !appForeground, pauseXiaoha = false)
+        if (_uiState.value.keepAliveEnabled) {
+            DashboardForegroundService.start(appContext, "NinebotDash 正在投屏到${model.shortActionTitle}")
+        }
+        streamer.setP2pGroupFormed(_uiState.value.p2pState.isGroupFormed)
+        streamer.start(
+            targetIP = targetIp,
+            preferP2pInterface = endpoint.preferP2pInterface,
+            preferredInterfaceName = endpoint.interfaceName,
+            model = model,
+            fps = _uiState.value.targetFps
+        )
+        // Permanent feature #2: Auto-connect BLE whenever valid credentials exist on cast start.
+        autoLinkBleForStreaming()
+    }
+
+    fun retryExclusivePortRebind() {
+        streamer.retryExclusivePortRebind()
+    }
+
+    fun stopNinebotStreaming(
+        sendBleStop: Boolean = true,
+        recordManualStop: Boolean = true,
+        fromDashboardExit: Boolean = false
+    ) {
+        val current = _uiState.value
+        val p2p = current.p2pState
+        val p2pKey = if (p2p.isGroupFormed && !p2p.groupOwnerAddress.isNullOrBlank()) {
+            "${p2p.groupOwnerAddress}|${p2p.interfaceName ?: ""}"
+        } else {
+            null
+        }
+        if (fromDashboardExit) {
+            stoppedByDashboardExitP2pKey = p2pKey
+        } else if (recordManualStop) {
+            userCancelledBleAutoP2p = true
+            if (p2pKey != null) {
+                userManuallyStoppedP2pKey = p2pKey
+                stoppedByDashboardExitP2pKey = null
+            }
+        }
+        wasStreamHeartbeatConnected = false
+        setPendingStreamAfterP2p(false)
+        _uiState.update { it.copy(isStreamingToNinebot = false) }
+        bleTransport.setAppBackgroundState(inBackground = !appForeground, pauseXiaoha = !appForeground)
+        streamer.stop()
+        DashboardForegroundService.stop(appContext)
+        // Decision #1: Send graceful 0x23:0x71 [0x00] exit if active, while keeping BLE telemetry connected.
+        if (sendBleStop && current.hasEverConnectedBle && current.bleProjectionTriggerEnabled && current.bleState.isConnected && current.tftProjectionState.isActiveOrStarting) {
+            bleClient.requestTFTProjectionStop()
+        }
+        appendLog("已停止九号仪表推流（蓝牙遥测保持当前连接状态）", "NINEBOT")
+    }
+
+    fun startP2pDiscovery() {
+        setPendingStreamAfterP2p(false)
+        linkManager.p2pManager.startDiscovery()
+    }
+    fun stopP2pDiscovery() = linkManager.p2pManager.stopDiscovery()
+    fun setP2pShowAll(showAll: Boolean) = linkManager.p2pManager.setShowAllDevices(showAll)
+    fun connectP2pPeer(peer: P2pPeerItem, forceReplaceGroup: Boolean = false) =
+        linkManager.p2pManager.connectToPeer(peer, forceReplaceGroup)
+    fun reconnectLastP2p() {
+        userCancelledBleAutoP2p = false
+        linkManager.p2pManager.reconnectLastSaved()
+    }
+    fun disconnectP2pGroup() {
+        setPendingStreamAfterP2p(false)
+        linkManager.p2pManager.disconnectGroup()
+    }
+    fun trustCurrentP2pGroup() = linkManager.p2pManager.trustCurrentGroup("用户手动信任")
+    fun dismissP2pConflict() = linkManager.p2pManager.dismissGroupConflict()
+
+    // MARK: - HTTP Preview & Trip Actions
+
+    fun togglePreviewServer() {
+        if (_uiState.value.isPreviewServerRunning) {
+            previewServer.stop()
+            _uiState.update { it.copy(isPreviewServerRunning = false) }
+            appendLog("已关闭 HTTP 预览服务", "HTTP")
+        } else {
+            startPreviewServer()
+        }
+    }
+
+    fun startPreviewServer() {
+        refreshLocalIp()
+        previewServer.start(_uiState.value.httpPort)
+    }
+
+    fun zeroLeanAngle() = sensorProvider.zeroLeanAngle()
+
+    fun resetTrip() {
+        sensorProvider.resetTrip()
+        bleClient.resetTripPeaks()
+        externalControllerClient.resetTripAndPeaks()
+        renderExecutor.execute {
+            simulator.reset()
+            displayAnimator.reset()
+            frameGate.reset()
+            bleSpeedHistory.clear()
+        }
+        appendLog("已重置行程里程、极速与功率峰值统计", "SYS")
+    }
+
+    // MARK: - Offline Read-Only BLE Controls
+
+    fun toggleBleConnection() {
+        if (_uiState.value.isBleActive) {
+            userManuallyDisconnectedBle = true
+            autoBleConnectInFlight = false
+            bleClient.disconnect()
+        } else {
+            userManuallyDisconnectedBle = false
+            autoBleConnectInFlight = false
+            connectBle()
+        }
+    }
+
+    fun connectBle(disableDemoImmediately: Boolean = true, isAutoInitiated: Boolean = false) {
+        val creds = _uiState.value.bleCredentials
+        if (creds == null || !creds.isConfigured) {
+            appendLog("尚未配置有效的车辆 SN / 离线蓝牙凭证，请先在蓝牙设置页导入", "BLE")
+            return
+        }
+        if (!AndroidBleTransport.hasPermissions(appContext)) {
+            appendLog("缺少蓝牙权限，无法连接车辆蓝牙（请在蓝牙卡片点击连接授予权限）", "BLE")
+            return
+        }
+        if (!isAutoInitiated) {
+            userManuallyDisconnectedBle = false
+            autoBleConnectInFlight = false
+        }
+        if (_uiState.value.isDemoMode) {
+            if (disableDemoImmediately) {
+                setDemoMode(false)
+                disableDemoOnceBleConnects = false
+                appendLog("连接车辆蓝牙时已自动关闭模拟骑行模式", "BLE")
+            } else {
+                disableDemoOnceBleConnects = true
+            }
+        }
+        bleClient.connect(creds, _uiState.value.vehicleProfile)
+    }
+
+    private fun maybeAutoConnectBleOnForeground(triggerReason: String) {
+        if (!appForeground) return
+        val cur = _uiState.value
+        if (!cur.hasEverConnectedBle || !cur.autoConnectAndCastOnP2p) return
+        if (cur.isDemoMode) return
+        if (userManuallyDisconnectedBle) return
+        if (cur.isBleActive) return
+        if (cur.bleState is NinebotBLEConnectionState.KeyInvalid) return
+        val creds = cur.bleCredentials
+        if (creds == null || !creds.isConfigured) return
+        if (!AndroidBleTransport.hasPermissions(appContext)) return
+        if (bleTransport.adapterState != BLEAdapterState.POWERED_ON) return
+
+        autoBleConnectInFlight = true
+        appendLog("$triggerReason，已开启自动联动，自动连接车辆蓝牙（SN=${creds.normalizedSN}）", "BLE")
+        connectBle(disableDemoImmediately = false, isAutoInitiated = true)
+    }
+
+    private fun autoLinkBleForStreaming() {
+        autoLinkNinebotBleForStreaming()
+        autoLinkExternalControllerForStreaming()
+    }
+
+    private fun autoLinkNinebotBleForStreaming() {
+        val s = _uiState.value
+        val creds = s.bleCredentials ?: return
+        if (!creds.isConfigured) return
+        if (s.bleState is NinebotBLEConnectionState.KeyInvalid) {
+            appendLog("离线蓝牙凭证此前被车机拒绝，本次仅启动仪表投屏（请在蓝牙设置页核对凭证）", "BLE")
+            return
+        }
+        if (s.bleState.isConnected) {
+            if (s.isDemoMode) {
+                setDemoMode(false)
+                appendLog("车辆蓝牙已在线，开始投屏时已切换为实车遥测模式", "BLE")
+            }
+            if (s.hasEverConnectedBle && s.bleProjectionTriggerEnabled) {
+                bleClient.requestTFTProjectionStart(s.bleProjectionMode, resetDashboardExit = true)
+            }
+            return
+        }
+        if (!s.isBleActive) {
+            if (!AndroidBleTransport.hasPermissions(appContext)) {
+                appendLog("已保存蓝牙凭证但缺少蓝牙权限，已跳过自动连蓝牙并继续仪表投屏", "BLE")
+                return
+            }
+            appendLog("检测到已保存蓝牙凭证（SN=${creds.normalizedSN}），开启投屏时自动同步连接车辆蓝牙", "BLE")
+            connectBle(disableDemoImmediately = false)
+        }
+    }
+
+    private fun autoLinkExternalControllerForStreaming() {
+        val s = _uiState.value
+        val cfg = s.externalControllerConfig
+        if (!cfg.enabled || !cfg.autoConnectOnStream || !cfg.isDeviceConfigured) return
+        if (s.controllerState.isConnected) {
+            if (s.isDemoMode) {
+                setDemoMode(false)
+                appendLog("外接控制器已在线，开始投屏时已切换为实车遥测模式", "CTRL")
+            }
+            return
+        }
+        if (!s.isControllerActive) {
+            if (!AndroidBleTransport.hasPermissions(appContext)) {
+                appendLog("缺少蓝牙权限，已跳过自动连接外接控制器", "CTRL")
+                return
+            }
+            appendLog("开启投屏时同步自动连接外接控制器（${cfg.kind.displayName}）", "CTRL")
+            connectExternalController(disableDemoImmediately = false)
+        }
+    }
+
+    // MARK: - External Motor Controller Controls (Independent Dual-BLE Channel)
+
+    fun updateExternalControllerConfig(updated: ExternalControllerConfig) {
+        val prev = _uiState.value.externalControllerConfig
+        val next = updated.normalized()
+        saveExternalControllerConfig(next)
+        _uiState.update { it.copy(externalControllerConfig = next) }
+        externalControllerClient.updateConfig(next)
+        if (prev.enabled && !next.enabled && _uiState.value.isControllerActive) {
+            externalControllerClient.disconnect()
+        }
+    }
+
+    fun selectExternalControllerDevice(device: BLEDiscoveredDevice) {
+        val matched = ExternalControllerRegistry.matchedKind(device)
+        val cur = _uiState.value.externalControllerConfig
+        val deviceChanged = !cur.deviceNameHint.equals(device.name, ignoreCase = true)
+        val next = cur.copy(
+            enabled = true,
+            kind = matched ?: cur.kind,
+            deviceNameHint = device.name,
+            preferredDeviceID = device.id,
+            lastAutoSyncedSummary = if (deviceChanged) null else cur.lastAutoSyncedSummary
+        ).normalized()
+        updateExternalControllerConfig(next)
+        appendLog("已选择外接控制器：${device.name} (${device.id} · ${next.kind.displayName})", "CTRL")
+    }
+
+    fun toggleExternalControllerConnection() {
+        if (_uiState.value.isControllerActive) {
+            disconnectExternalController()
+        } else {
+            connectExternalController()
+        }
+    }
+
+    fun connectExternalController(disableDemoImmediately: Boolean = true) {
+        val cfg = _uiState.value.externalControllerConfig.normalized()
+        if (!cfg.enabled) {
+            appendLog("请先在「设置 → 外接控制器」启用外接控制器连接", "CTRL")
+            return
+        }
+        if (!cfg.isDeviceConfigured) {
+            appendLog("尚未选择外接控制器，请先扫描并选择设备", "CTRL")
+            return
+        }
+        if (!AndroidBleTransport.hasPermissions(appContext)) {
+            appendLog("缺少蓝牙权限，无法连接外接控制器", "CTRL")
+            return
+        }
+        if (_uiState.value.isDemoMode) {
+            if (disableDemoImmediately) {
+                setDemoMode(false)
+                disableDemoOnceControllerConnects = false
+                appendLog("连接外接控制器时已自动关闭模拟骑行模式", "CTRL")
+            } else {
+                disableDemoOnceControllerConnects = true
+            }
+        }
+        externalControllerClient.connect(cfg)
+    }
+
+    fun disconnectExternalController() {
+        disableDemoOnceControllerConnects = false
+        externalControllerClient.disconnect()
+    }
+
+    fun requestReSyncControllerParams() {
+        externalControllerClient.requestReSyncAutoParams()
+    }
+
+    fun startExternalControllerScan() {
+        _uiState.update { it.copy(discoveredControllerDevices = emptyList()) }
+        bleTransport.controllerChannel.startScan()
+        appendLog("开始扫描附近外接控制器…", "CTRL")
+    }
+
+    fun stopExternalControllerScan() {
+        bleTransport.controllerChannel.stopScan()
+    }
+
+    private fun maybeAutoConnectAndCastOnP2p(goIp: String, name: String, ifaceName: String?) {
+        val s = _uiState.value
+        if (!s.hasEverConnectedBle || !s.autoConnectAndCastOnP2p) return
+        val goKey = "$goIp|${ifaceName ?: ""}"
+        if (s.isStreamingToNinebot) return
+        if (userManuallyStoppedP2pKey == goKey || stoppedByDashboardExitP2pKey == goKey || autoTriggeredP2pKey == goKey) return
+
+        val creds = s.bleCredentials
+        if (creds == null || !creds.isConfigured) {
+            appendLog("Wi-Fi Direct 已连 $name，但尚未配置蓝牙凭证，已跳过自动连蓝牙并投屏", "P2P")
+            return
+        }
+        if (s.bleState is NinebotBLEConnectionState.KeyInvalid) return
+
+        if (s.linkMode != LinkMode.WIFI_DIRECT_P2P) {
+            setLinkMode(LinkMode.WIFI_DIRECT_P2P)
+        }
+        autoTriggeredP2pKey = goKey
+        appendLog("检测到已连接九号 Wi-Fi Direct（$name · $goIp）且存在有效蓝牙凭证，自动连接蓝牙并开启投屏", "P2P")
+        startNinebotStreaming()
+    }
+
+    fun saveBleCredentials(credentials: NinebotBLECredentials) {
+        try {
+            credentialStore.saveCredentials(credentials)
+            _uiState.update { cur ->
+                cur.copy(
+                    bleCredentials = credentials,
+                    bleState = if (cur.bleState is NinebotBLEConnectionState.KeyInvalid) {
+                        NinebotBLEConnectionState.Disconnected
+                    } else {
+                        cur.bleState
+                    }
+                )
+            }
+            appendLog("已保存车辆离线蓝牙凭证到 Android Keystore：SN=${credentials.normalizedSN} | 状态=${credentials.authorizationStatusSummary()}", "BLE")
+            linkManager.p2pManager.setKnownVehicleBleMac(credentials.preferredDeviceAddress)
+            val p2p = _uiState.value.p2pState
+            val goIp = p2p.groupOwnerAddress
+            if (_uiState.value.autoConnectAndCastOnP2p && p2p.isVerifiedNinebotGo && !goIp.isNullOrBlank()) {
+                maybeAutoConnectAndCastOnP2p(goIp, p2p.connectedDeviceName ?: "Ninebot-P2P", p2p.interfaceName)
+            }
+        } catch (t: Throwable) {
+            appendLog("保存离线蓝牙凭证失败：${t.message}", "BLE")
+        }
+    }
+
+    fun clearBleCredentials() {
+        userManuallyDisconnectedBle = false
+        autoBleConnectInFlight = false
+        bleClient.disconnect()
+        prefs.edit()
+            .putBoolean("nd_has_ever_connected_ble", false)
+            .putBoolean("nd_auto_cast_on_p2p", false)
+            .putBoolean("nd_ble_tft_trigger", false)
+            .apply()
+        bleClient.configureTFTProjection(false, _uiState.value.bleProjectionMode)
+        linkManager.p2pManager.setKnownVehicleBleMac(null)
+        try {
+            credentialStore.deleteCredentials()
+            _uiState.update {
+                it.copy(
+                    bleCredentials = null,
+                    hasEverConnectedBle = false,
+                    autoConnectAndCastOnP2p = false,
+                    bleProjectionTriggerEnabled = false
+                )
+            }
+            appendLog("已清除 Android Keystore 中的离线蓝牙凭证（已重新锁定自动联动与 BLE 开屏设置）", "BLE")
+        } catch (t: Throwable) {
+            appendLog("清除离线蓝牙凭证失败：${t.message}", "BLE")
+        }
+    }
+
+    fun updateVehicleProfile(profile: NinebotVehicleProfile) {
+        _uiState.update { it.copy(vehicleProfile = profile) }
+        bleClient.updateProfile(profile)
+        runCatching { credentialStore.saveProfile(profile) }
+        appendLog(
+            String.format(
+                Locale.US,
+                "已应用车型 Profile：%s (BLE=0x%02X DIS=0x%02X VCU=0x%02X TFT=0x%02X 功率解析=%s)",
+                profile.preset.displayName, profile.bleBoard, profile.disBoard, profile.vcuBoard, profile.tftBoard,
+                profile.powerDecodingMode.diagnosticLabel
+            ),
+            "BLE"
+        )
+    }
+
+    fun startBleScan() {
+        _uiState.update { it.copy(discoveredBleDevices = emptyList(), discoveredXiaohaReadings = emptyList()) }
+        bleTransport.startScan()
+        appendLog("开始扫描附近九号车辆与小哈锂电广播…", "BLE")
+    }
+
+    fun stopBleScan() {
+        bleTransport.stopScan()
+    }
+
+    // MARK: - Abstracted Battery & Xiaoha Controls
+
+    fun updateBatterySettings(updated: BatterySettingsConfig, resetEstimator: Boolean = false) {
+        val prev = _uiState.value.batterySettings
+        val cfg = updated.normalized()
+        val clearXiaoha = (prev.xiaohaEnabled && !cfg.xiaohaEnabled) ||
+            prev.xiaohaBoundPrefix != cfg.xiaohaBoundPrefix ||
+            prev.xiaohaBoundDeviceID != cfg.xiaohaBoundDeviceID
+
+        prefs.edit()
+            .putBoolean("nd_bat_xiaoha_enabled", cfg.xiaohaEnabled)
+            .putString("nd_bat_xiaoha_prefix", cfg.xiaohaBoundPrefix)
+            .putString("nd_bat_xiaoha_device_id", cfg.xiaohaBoundDeviceID)
+            .putFloat("nd_bat_xiaoha_interval", cfg.xiaohaScanIntervalSec.toFloat())
+            .putString("nd_bat_volt_platform", cfg.voltagePlatform.rawValue)
+            .putString("nd_bat_chemistry", cfg.batteryChemistry.rawValue)
+            .putFloat("nd_bat_capacity_ah", cfg.batteryCapacityAh.toFloat())
+            .putBoolean("nd_bat_force_volt_sim", cfg.forceVoltageSimulation)
+            .apply()
+
+        if (clearXiaoha) {
+            latestXiaohaReadingRef = null
+            _uiState.update { it.copy(batterySettings = cfg, latestXiaohaReading = null) }
+        } else {
+            _uiState.update { it.copy(batterySettings = cfg) }
+        }
+        if (resetEstimator) {
+            renderExecutor.execute { batteryResolver.resetEstimator() }
+        }
+        applyXiaohaScannerConfig()
+        appendLog(
+            String.format(
+                Locale.US,
+                "电量配置已更新：小哈=%s | 平台=%s | 体系=%s | 容量=%.0fAh | 强制电压估算=%s",
+                if (cfg.xiaohaEnabled) "开(${cfg.xiaohaScanIntervalSec.toInt()}s)" else "关",
+                cfg.voltagePlatform.displayName,
+                cfg.batteryChemistry.displayName,
+                cfg.batteryCapacityAh,
+                if (cfg.forceVoltageSimulation) "开" else "关"
+            ),
+            "BAT"
+        )
+    }
+
+    fun bindXiaohaBattery(reading: XiaohaBatteryReading) {
+        val next = _uiState.value.batterySettings.copy(
+            xiaohaEnabled = true,
+            xiaohaBoundPrefix = reading.devicePrefix,
+            xiaohaBoundDeviceID = reading.deviceID
+        )
+        updateBatterySettings(next)
+        latestXiaohaReadingRef = reading
+        _uiState.update { it.copy(latestXiaohaReading = reading) }
+        appendLog("已绑定小哈锂电：${reading.devicePrefix}（当前 ${reading.percent}%，RSSI=${reading.rssi} dBm）", "BAT")
+    }
+
+    fun unbindXiaohaBattery() {
+        val next = _uiState.value.batterySettings.copy(
+            xiaohaBoundPrefix = null,
+            xiaohaBoundDeviceID = null
+        )
+        updateBatterySettings(next)
+        appendLog("已解除小哈电池绑定，切换为自动匹配信号最强的小哈广播", "BAT")
+    }
+
+    fun triggerXiaohaScanNow() {
+        bleTransport.triggerXiaohaScanNow()
+        appendLog("已触发一次小哈锂电蓝牙广播扫描", "BAT")
+    }
+
+    private fun applyXiaohaScannerConfig() {
+        val cfg = _uiState.value.batterySettings
+        bleTransport.configureXiaohaScan(
+            enabled = cfg.xiaohaEnabled,
+            intervalSec = cfg.xiaohaScanIntervalSec,
+            boundPrefix = cfg.xiaohaBoundPrefix,
+            boundDeviceID = cfg.xiaohaBoundDeviceID
+        )
+    }
+
+    // MARK: - Diagnostics & Export
+
+    fun refreshLocalIp() {
+        val ip = AndroidNetworkAddress.preferredIPv4()
+        cachedLocalIp = ip
+        _uiState.update { it.copy(localIp = ip) }
+    }
+
+    fun exportDiagnosticText(): String = logStore.buildExportText(currentExportMetadata())
+
+    fun exportDiagnosticFile(): File? {
+        return try {
+            val dir = File(appContext.cacheDir, "exports").apply { mkdirs() }
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            val out = File(dir, "NinebotDash-Android-$stamp.txt")
+            out.writeText(exportDiagnosticText(), Charsets.UTF_8)
+            appendLog("已生成导出日志文件：${out.name}", "LOG")
+            out
+        } catch (t: Throwable) {
+            appendLog("导出日志文件失败：${t.message}", "LOG")
+            null
+        }
+    }
+
+    fun clearLogs() {
+        logStore.clear()
+        _uiState.update { it.copy(logs = emptyList()) }
+        appendLog("日志已清空", "LOG")
+    }
+
+    fun appendLog(message: String, category: String = "SYS") {
+        logStore.append(message, category)
+        _uiState.update { it.copy(logs = logStore.allEntries()) }
+    }
+
+    // MARK: - Render Loop
+
+    private fun startRenderTimer(fps: Int) {
+        renderTimer?.cancel(false)
+        val clamped = fps.coerceIn(12, 30)
+        val intervalNs = (1_000_000_000.0 / clamped.toDouble()).roundToLong()
+        renderTimer = renderExecutor.scheduleAtFixedRate({
+            runCatching { tickRender() }
+        }, 0L, intervalNs, TimeUnit.NANOSECONDS)
+    }
+
+    private fun tickRender() {
+        val now = uptimeSec()
+        val dt = (now - lastTickUptime).coerceIn(0.001, 0.25)
+        lastTickUptime = now
+
+        if (now - lastBatteryPollUptime >= 10.0) {
+            lastBatteryPollUptime = now
+            refreshBatteryCache()
+        }
+
+        val state = _uiState.value
+        val stats = streamer.stats
+        var snap: TelemetrySnapshot
+        var rawBleSpeed: Double? = null
+        var compensatedSpeedForDiag: Double? = null
+        var diagRawGpsKmh = 0.0
+        var diagForwardAccelMps2 = 0.0
+        var bleSpeedAgeSec: Double? = null
+        var activeDirectSpeedHz = 0.0
+        var switchReason: String? = null
+
+        val resolvedBat: ResolvedBatteryState
+        if (state.isDemoMode) {
+            if (lastNinebotYieldMode) {
+                lastNinebotYieldMode = false
+                bleClient.setExternalControllerYieldMode(false)
+            }
+            snap = simulator.advance(
+                dt = dt,
+                dashboardConnected = stats.isConnected,
+                batteryLevel = if (cachedBatteryLevel >= 0.0) cachedBatteryLevel else 0.85,
+                navSimpleMode = state.navSimpleModeEnabled
+            ).copy(
+                maxScaleKmh = state.maxScaleKmh,
+                isCharging = cachedBatteryCharging
+            )
+            resolvedBat = batteryResolver.resolve(
+                isDemoMode = true,
+                demoPercent = snap.vehicleBatteryPercent,
+                demoVoltage = snap.vehicleBatteryVoltage,
+                bleConnected = false,
+                bleBatteryPercent = null,
+                bleVoltageVolts = null,
+                blePowerWatts = null,
+                xiaohaReading = null,
+                config = state.batterySettings,
+                uptimeSec = now
+            )
+            switchReason = "已进入模拟骑行模式"
+        } else {
+            snap = sensorProvider.currentSnapshot(
+                dashboardConnected = stats.isConnected,
+                maxScaleKmh = state.maxScaleKmh,
+                batteryLevel = cachedBatteryLevel,
+                isCharging = cachedBatteryCharging
+            )
+            val bleConnected = bleClient.state.isConnected
+            val ble = bleClient.telemetry
+            val ctrlConnected = externalControllerClient.state.isConnected
+            val ctrl = externalControllerClient.telemetry
+            var ctrlImuDeltaKmh = 0.0
+            if (state.externalControllerConfig.enabled && state.externalControllerConfig.useControllerSpeed && ctrlConnected) {
+                val rawAge = ctrl.lastSpeedUpdatedUptimeSec?.let { max(0.0, now - it) } ?: 0.0
+                val leadWindow = minOf(1.0, TelemetrySourceArbiter.DEFAULT_CONTROLLER_BASE_LAG_SEC + minOf(rawAge, 0.45))
+                val lead = sensorProvider.controllerLeadDiagnostics(leadWindow, now)
+                diagRawGpsKmh = lead.rawGpsSpeedKmh
+                diagForwardAccelMps2 = lead.forwardAccelMps2
+                if (state.externalControllerConfig.imuLeadCompensationEnabled) {
+                    ctrlImuDeltaKmh = lead.imuDeltaKmh
+                }
+            }
+            val arb = TelemetrySourceArbiter.merge(
+                baseGpsSnapshot = snap,
+                nowUptimeSec = now,
+                preferNinebotBLE = state.preferBleTelemetry,
+                ninebotConnected = bleConnected,
+                ninebotTelemetry = ble,
+                ninebotSpeedHz = bleClient.speedPollHz,
+                controllerEnabled = state.externalControllerConfig.enabled,
+                useControllerSpeed = state.externalControllerConfig.useControllerSpeed,
+                controllerConnected = ctrlConnected,
+                controllerTelemetry = ctrl,
+                controllerSpeedHz = externalControllerClient.speedPollHz,
+                controllerImuDeltaKmh = ctrlImuDeltaKmh,
+                speedHistory = bleSpeedHistory,
+                lastHistoryUptimeSec = lastBleHistoryUptime
+            )
+            snap = arb.snapshot
+            rawBleSpeed = arb.rawDirectSpeedForDiag
+            compensatedSpeedForDiag = arb.compensatedDirectSpeedForDiag
+            bleSpeedAgeSec = arb.directSpeedAgeSec
+            activeDirectSpeedHz = arb.activeDirectSpeedHz
+            switchReason = arb.sourceSwitchReason
+            lastBleHistoryUptime = arb.updatedLastHistoryUptimeSec
+            if (arb.controllerOwnsSpeedAndPower != lastNinebotYieldMode) {
+                lastNinebotYieldMode = arb.controllerOwnsSpeedAndPower
+                bleClient.setExternalControllerYieldMode(arb.controllerOwnsSpeedAndPower)
+            }
+            if (snap.telemetrySource == TelemetrySource.GPS_IMU && bleSpeedAgeSec != null && bleSpeedAgeSec >= 6.0) {
+                if (now - lastBleFallbackDiagUptime >= 15.0) {
+                    lastBleFallbackDiagUptime = now
+                    appendLog(switchReason ?: "蓝牙车速超时回退 GPS+IMU", "BLE")
+                }
+            }
+
+            resolvedBat = batteryResolver.resolve(
+                isDemoMode = false,
+                demoPercent = null,
+                demoVoltage = null,
+                bleConnected = arb.effectiveBleConnectedForBattery,
+                bleBatteryPercent = arb.effectiveBleBatteryPercent,
+                bleVoltageVolts = arb.effectiveBleVoltageVolts,
+                blePowerWatts = arb.effectiveBlePowerWatts,
+                xiaohaReading = latestXiaohaReadingRef,
+                config = state.batterySettings,
+                uptimeSec = now
+            )
+        }
+
+        snap = snap.copy(
+            vehicleBatteryPercent = resolvedBat.percent,
+            vehicleBatteryVoltage = resolvedBat.voltageVolts,
+            batterySourceKind = resolvedBat.sourceKind,
+            batteryNominalVoltage = resolvedBat.nominalVoltage,
+            batteryIsEstimated = resolvedBat.isEstimated
+        )
+
+        val prevBat = lastReportedBattery
+        val batChanged = prevBat == null ||
+            prevBat.percent != resolvedBat.percent ||
+            prevBat.voltageVolts?.let { (it * 10.0).toInt() } != resolvedBat.voltageVolts?.let { (it * 10.0).toInt() } ||
+            prevBat.sourceKind != resolvedBat.sourceKind ||
+            prevBat.nominalVoltage != resolvedBat.nominalVoltage ||
+            prevBat.isEstimated != resolvedBat.isEstimated ||
+            prevBat.xiaohaDeviceName != resolvedBat.xiaohaDeviceName
+        if (batChanged) {
+            lastReportedBattery = resolvedBat
+            _uiState.update { it.copy(resolvedBattery = resolvedBat) }
+        }
+
+        if (lastReportedSource != snap.telemetrySource) {
+            val prev = lastReportedSource
+            lastReportedSource = snap.telemetrySource
+            _uiState.update { it.copy(activeTelemetrySource = snap.telemetrySource) }
+            if (prev != null && switchReason != null) {
+                appendLog(switchReason, "BLE")
+            }
+        }
+
+        snap = displayAnimator.step(snap, dt)
+
+        // Inject live Amap cycling navigation state + dark street backdrop ONLY outside Demo mode
+        // (Demo mode and live guidance are strictly mutually exclusive).
+        if (!state.isDemoMode) {
+            val liveCoord = sensorProvider.latestCoordinate
+            val wgsPt = liveCoord?.let { NavigationGeoPoint(it.latitude, it.longitude) }
+            val tileQueryGcj = wgsPt?.let { GeoCoordMath.wgs84ToGcj02(it) } ?: navEngine.currentRoute?.origin
+            val curKey = storedAmapKey
+            var tileAlign: NavigationTileAlignment? = null
+            if (state.selectedTheme == DashboardTheme.NAV_HUD && !state.navSimpleModeEnabled && state.navDarkMapBackdropEnabled && tileQueryGcj != null && curKey.isNotEmpty()) {
+                val tile = darkMapTiles.resolveTile(
+                    gcjPoint = tileQueryGcj,
+                    apiKey = curKey,
+                    enabled = state.navDarkMapBackdropEnabled,
+                    uptimeSec = now
+                )
+                renderer.setDynamicMapBackdrop(tile?.bitmap)
+                if (tile != null) {
+                    tileAlign = NavigationTileAlignment(
+                        zoom = tile.cell.zoom,
+                        centerWorldPx = tile.cell.centerWorldPx,
+                        token = tile.token
+                    )
+                }
+            } else {
+                renderer.setDynamicMapBackdrop(null)
+            }
+            val navOut = navEngine.update(
+                wgs84Point = wgsPt,
+                gpsAccuracyMeters = liveCoord?.accuracyMeters ?: snap.gpsAccuracyMeters,
+                headingDegrees = liveCoord?.bearingDegrees ?: snap.headingDegrees,
+                speedKmh = snap.speedKmh,
+                uptime = now,
+                tileAlignment = tileAlign,
+                fixUptime = liveCoord?.fixUptimeSec,
+                simpleMode = state.navSimpleModeEnabled
+            )
+            snap = snap.copy(navigation = navOut.hudState)
+            val rerouteGcj = navOut.currentGcj02
+            if (navOut.shouldRequestReroute && rerouteGcj != null) {
+                triggerAutomaticReroute(rerouteGcj)
+            }
+            if (lastReportedNavStatus != navOut.hudState.status || (now - lastReportedNavUptime) >= 0.6) {
+                lastReportedNavStatus = navOut.hudState.status
+                lastReportedNavUptime = now
+                _uiState.update { it.copy(navHudState = navOut.hudState) }
+            }
+        } else {
+            renderer.setDynamicMapBackdrop(null)
+        }
+
+        lastRenderedSnapshot = snap
+
+        val isCtrlDiag = snap.telemetrySource == TelemetrySource.EXTERNAL_CONTROLLER
+        val diagInterval = if (isCtrlDiag) 1.0 else 5.0
+        val diagActiveMotion = (rawBleSpeed ?: 0.0) >= 0.5 ||
+            snap.speedKmh >= 0.5 ||
+            (isCtrlDiag && kotlin.math.abs(snap.vehiclePowerWatts ?: 0.0) >= 100.0)
+        if (rawBleSpeed != null && now - lastBleDiagLogUptime >= diagInterval && diagActiveMotion) {
+            lastBleDiagLogUptime = now
+            val hz = activeDirectSpeedHz
+            val ageMs = (bleSpeedAgeSec ?: 0.0) * 1000.0
+            val pwrStr = TelemetrySnapshot.formatPower(snap.vehiclePowerWatts, compact = true)
+            if (isCtrlDiag) {
+                val comp = compensatedSpeedForDiag ?: rawBleSpeed
+                appendLog(
+                    String.format(
+                        Locale.US,
+                        "外控 实时遥测：原始=%.1f -> 补偿=%.1f | 仪表=%.1f km/h | GPS=%.1f aFwd=%+.2fm/s² | 刷新=%.1fHz (%.0fms前) | 功率=%s",
+                        rawBleSpeed, comp, snap.speedKmh, diagRawGpsKmh, diagForwardAccelMps2, hz, ageMs, pwrStr
+                    ),
+                    "CTRL"
+                )
+            } else {
+                appendLog(
+                    String.format(
+                        Locale.US,
+                        "BLE 实时遥测：原始=%.1f | 仪表=%.1f km/h | 车速刷新=%.1fHz (%.0fms前) | 功率=%s",
+                        rawBleSpeed, snap.speedKmh, hz, ageMs, pwrStr
+                    ),
+                    "BLE"
+                )
+            }
+        }
+
+        val hasHttpStream = previewServer.hasActiveStreamClients
+        val httpJpegInterval = if (hasHttpStream) 0.065 else 1.0
+        val needHttpJpeg = (now - lastHttpPreviewEncodeUptime) >= httpJpegInterval
+        val needHttpStatus = (now - lastHttpStatusUpdateUptime) >= 0.25
+        val shouldSendNinebot = state.isStreamingToNinebot && frameGate.shouldSend(
+            snapshot = snap,
+            theme = state.selectedTheme,
+            uptime = now,
+            antiPreempt = state.antiPreemptKeepalive || stats.portConflictDetected
+        )
+
+        if ((needHttpJpeg || needHttpStatus) && (now - lastLocalIpRefreshUptime >= 5.0)) {
+            lastLocalIpRefreshUptime = now
+            cachedLocalIp = AndroidNetworkAddress.preferredIPv4()
+            _uiState.update { it.copy(localIp = cachedLocalIp) }
+        }
+
+        val needRender = appForeground || needHttpJpeg || shouldSendNinebot
+        var jpegBytes: ByteArray? = null
+        if (needRender) {
+            synchronized(renderLock) {
+                val bmp = renderer.renderFrame(snap, state.selectedTheme, state.drawKeepoutGuides)
+                if (shouldSendNinebot) {
+                    streamer.submitFrame(bmp)
+                }
+                if (appForeground) {
+                    _previewBitmap.value = bmp.copy(Bitmap.Config.ARGB_8888, false)
+                }
+                if (needHttpJpeg) {
+                    jpegBytes = renderer.encodeJpeg(bmp, quality = 80)
+                }
+            }
+        }
+
+        if (needHttpJpeg || needHttpStatus) {
+            val endpoint = linkManager.resolveEndpoint()
+            val payload = PreviewStatusPayload(
+                theme = state.selectedTheme.rawValue,
+                demoMode = state.isDemoMode,
+                speedKmh = snap.speedKmh,
+                maxSpeedKmh = snap.maxSpeedKmh,
+                tripDistanceKm = snap.tripDistanceKm,
+                leanAngleDeg = snap.leanAngleDeg,
+                vehiclePowerWatts = snap.vehiclePowerWatts,
+                vehicleBatteryPercent = snap.vehicleBatteryPercent,
+                vehicleBatteryVoltage = snap.vehicleBatteryVoltage,
+                batterySource = snap.batterySourceKind.rawValue,
+                batteryEstimated = snap.batteryIsEstimated,
+                vehicleRangeKm = snap.vehicleRangeKm,
+                bleConnected = snap.bleConnected,
+                telemetrySource = snap.telemetrySource.rawValue,
+                ninebotRunning = stats.isRunning,
+                ninebotConnected = stats.isConnected,
+                ninebotStatus = if (stats.isRunning) stats.statusText else "未推流（HTTP 预览中）",
+                ninebotTargetIP = endpoint.targetIp,
+                currentFps = stats.currentFps,
+                currentKbps = stats.currentKbps,
+                framesSent = stats.framesSent,
+                localIP = cachedLocalIp,
+                httpPort = previewServer.port
+            )
+            if (needHttpJpeg && jpegBytes != null) {
+                lastHttpPreviewEncodeUptime = now
+                lastHttpStatusUpdateUptime = now
+                previewServer.updateFrame(jpegBytes!!, payload)
+            } else if (needHttpStatus) {
+                lastHttpStatusUpdateUptime = now
+                previewServer.updateStatus(payload)
+            }
+        }
+    }
+
+    // MARK: - On-Device Hardware Self-Test (for TB321FU Verification via /api/selftest)
+
+    private fun runOnDeviceSelfTest(): String {
+        val result = JSONObject()
+        val checks = JSONObject()
+        var allOk = true
+
+        // 1. Render all 5 themes at 848x480 with active telemetry & keepout guides
+        val themeResults = JSONObject()
+        val sampleSnap = TelemetrySnapshot(
+            speedKmh = 66.8,
+            maxSpeedKmh = 78.4,
+            avgSpeedKmh = 42.3,
+            tripDistanceKm = 18.65,
+            tripDurationSec = 1584.0,
+            altitudeMeters = 128.0,
+            headingDegrees = 45.0,
+            gpsAccuracyMeters = 4.0,
+            hasGPSFix = true,
+            leanAngleDeg = 18.5,
+            maxLeftLeanDeg = 26.0,
+            maxRightLeanDeg = 28.0,
+            longitudinalG = 0.42,
+            batteryLevel = 0.84,
+            vehiclePowerWatts = 2480.0,
+            peakPowerWatts = 3250.0,
+            peakRegenWatts = -520.0,
+            vehicleBatteryPercent = 78,
+            vehicleRangeKm = 62.5,
+            bleConnected = true,
+            telemetrySource = TelemetrySource.VEHICLE_BLE,
+            speedHistory = listOf(12.0, 24.0, 38.0, 52.0, 61.0, 74.0, 68.0, 66.8),
+            timestampMs = System.currentTimeMillis(),
+            isSimulated = false,
+            dashboardConnected = true,
+            maxScaleKmh = 80.0
+        )
+        val localRenderer = AndroidDashboardRenderer(appContext)
+        var sampleBmp: Bitmap? = null
+        for (theme in DashboardTheme.entries) {
+            val bmp = localRenderer.renderStandaloneBitmap(sampleSnap, theme, drawKeepoutGuides = false)
+            val jpg = localRenderer.encodeJpeg(bmp, 85)
+            val ok = bmp.width == 848 && bmp.height == 480 && jpg.size > 5_000
+            themeResults.put(theme.rawValue, JSONObject().apply {
+                put("width", bmp.width)
+                put("height", bmp.height)
+                put("jpegBytes", jpg.size)
+                put("ok", ok)
+            })
+            if (!ok) allOk = false
+            if (theme == DashboardTheme.MOTO_SPORT) sampleBmp = bmp
+        }
+        checks.put("themes", themeResults)
+
+        // 2. Real hardware MediaCodec H.264 Baseline encoding (SPS + PPS + IDR)
+        val encJson = JSONObject()
+        try {
+            val encoder = AndroidH264Encoder(width = 848, height = 480, fps = 15, bitrate = 700_000)
+            try {
+                var encodedFrame = encoder.encodeBitmap(sampleBmp!!, 0L, forceKeyframe = true)
+                if (encodedFrame == null) {
+                    encodedFrame = encoder.encodeBitmap(sampleBmp, 66_666L, forceKeyframe = true)
+                }
+                val bitrateUpdated = encoder.updateBitrate(500_000)
+                val secondFrame = encoder.encodeBitmap(sampleBmp, 133_333L, forceKeyframe = false)
+                val hasSps = encodedFrame != null && AnnexBHelper.containsNalType(7, encodedFrame.annexB)
+                val hasPps = encodedFrame != null && AnnexBHelper.containsNalType(8, encodedFrame.annexB)
+                val hasIdr = encodedFrame != null && AnnexBHelper.containsNalType(5, encodedFrame.annexB)
+                val encOk = hasSps && hasPps && hasIdr && (encodedFrame?.annexB?.size ?: 0) > 500
+                encJson.put("ok", encOk)
+                encJson.put("codec", encoder.activeCodecDescription)
+                encJson.put("keyframeBytes", encodedFrame?.annexB?.size ?: 0)
+                encJson.put("secondFrameBytes", secondFrame?.annexB?.size ?: 0)
+                encJson.put("hasSps", hasSps)
+                encJson.put("hasPps", hasPps)
+                encJson.put("hasIdr", hasIdr)
+                encJson.put("liveBitrateUpdate", bitrateUpdated)
+                if (!encOk) allOk = false
+            } finally {
+                encoder.release()
+            }
+        } catch (t: Throwable) {
+            encJson.put("ok", false)
+            encJson.put("error", t.message ?: t.javaClass.simpleName)
+            allOk = false
+        }
+        checks.put("mediaCodecH264", encJson)
+
+        // 3. Loopback UDP exclusive port conflict detection + heartbeat RTT round-trip
+        val udpJson = JSONObject()
+        try {
+            val holder = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+            val busyPort = holder.localPort
+            val conflictSock = NinebotUdpSocket(
+                localIp = "127.0.0.1",
+                localPort = busyPort,
+                remoteIp = "127.0.0.1",
+                remotePort = busyPort,
+                allowEphemeralFallback = true
+            )
+            val detectedConflict = conflictSock.fellBackToEphemeralPort && conflictSock.boundPort != busyPort
+            val hb = NinebotPacketizer.makeHeartbeat(7L)
+            conflictSock.send(hb)
+            val rxBuf = ByteArray(64)
+            val rxPkt = DatagramPacket(rxBuf, rxBuf.size)
+            holder.soTimeout = 1000
+            holder.receive(rxPkt)
+            // Simulate Ninebot 5-inch TFT pong reply (sets byte 7 SSRC = 0x01)
+            val replyBytes = rxBuf.copyOf(rxPkt.length).also { if (it.size == 20) it[7] = 0x01 }
+            val parsed = NinebotPacketizer.parseControlMessage(replyBytes)
+            val hbOk = parsed is NinebotPacketizer.ControlMessage.HeartbeatReply && parsed.counter == 7L
+            conflictSock.close()
+            holder.close()
+            val udpOk = detectedConflict && hbOk
+            udpJson.put("ok", udpOk)
+            udpJson.put("conflictDetected", detectedConflict)
+            udpJson.put("heartbeatRoundTrip", hbOk)
+            if (!udpOk) allOk = false
+        } catch (t: Throwable) {
+            udpJson.put("ok", false)
+            udpJson.put("error", t.message ?: t.javaClass.simpleName)
+            allOk = false
+        }
+        checks.put("udpLoopbackAndConflict", udpJson)
+
+        // 4. Hardware Android Keystore AES/GCM encrypt/decrypt round-trip (isolated test alias & prefs)
+        val ksJson = JSONObject()
+        try {
+            val testStore = AndroidKeystoreCredentialStore(
+                context = appContext,
+                keyAlias = "ninebotdash_selftest_key",
+                prefsName = "ninebotdash_selftest_prefs"
+            )
+            val sampleCred = NinebotBLECredentials(
+                sn = "N2GSA234567890",
+                bleKeyHex = "0123456789abcdef0123456789abcdef"
+            )
+            testStore.saveCredentials(sampleCred)
+            val loaded = testStore.loadCredentials()
+            testStore.deleteCredentials()
+            val cleared = testStore.loadCredentials()
+            val ksOk = loaded?.normalizedSN == sampleCred.normalizedSN &&
+                loaded.normalizedBLEKeyHex == sampleCred.normalizedBLEKeyHex &&
+                cleared == null
+            ksJson.put("ok", ksOk)
+            if (!ksOk) allOk = false
+        } catch (t: Throwable) {
+            ksJson.put("ok", false)
+            ksJson.put("error", t.message ?: t.javaClass.simpleName)
+            allOk = false
+        }
+        checks.put("keystoreAesGcm", ksJson)
+
+        result.put("ok", allOk)
+        result.put("device", "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT})")
+        result.put("checks", checks)
+        return result.toString(2)
+    }
+
+    // MARK: - Wiring & Helpers
+
+    private fun loadStoredBleConfig() {
+        runCatching {
+            val creds = credentialStore.loadCredentials()
+            val profile = credentialStore.loadProfile() ?: NinebotVehicleProfile.DEFAULT_TWO_WHEELER
+            bleClient.updateProfile(profile)
+            linkManager.p2pManager.setKnownVehicleBleMac(creds?.preferredDeviceAddress)
+            _uiState.update { it.copy(bleCredentials = creds, vehicleProfile = profile) }
+        }.onFailure {
+            appendLog("读取 Keystore BLE 配置失败：${it.message}", "BLE")
+        }
+    }
+
+    private fun setupCallbacks() {
+        streamer.onStats = { stats ->
+            val wasConnected = wasStreamHeartbeatConnected
+            wasStreamHeartbeatConnected = stats.isConnected
+            _uiState.update { it.copy(streamStats = stats) }
+            if (stats.isConnected && !wasConnected) {
+                val cur = _uiState.value
+                if (cur.isStreamingToNinebot &&
+                    cur.hasEverConnectedBle &&
+                    cur.bleProjectionTriggerEnabled &&
+                    cur.bleState.isConnected &&
+                    cur.tftProjectionState is NinebotTFTProjectionState.NoAckFallback
+                ) {
+                    appendLog("仪表 5013 心跳已上线，自动补发一次 0x23:0x71 开屏指令", "BLE")
+                    bleClient.requestTFTProjectionStart(cur.bleProjectionMode, resetDashboardExit = false)
+                }
+            }
+            if (stats.isConnected) {
+                val p2p = _uiState.value.p2pState
+                if (p2p.isGroupFormed && !p2p.isGroupOwner && !p2p.isVerifiedNinebotGo &&
+                    p2p.groupOwnerAddress == stats.targetIP
+                ) {
+                    linkManager.p2pManager.trustCurrentGroup("已收到仪表 5013 心跳回包")
+                }
+            }
+            if (stats.isRunning) {
+                DashboardForegroundService.updateNotification(
+                    appContext,
+                    "${stats.statusText} · ${String.format(Locale.US, "%.1f FPS", stats.currentFps)}",
+                    "NinebotDash 正在投屏到${stats.dashboardModel.shortActionTitle}"
+                )
+            }
+        }
+        streamer.onLog = { msg -> appendLog(msg, "NINEBOT") }
+
+        linkManager.p2pManager.onLog = { msg -> appendLog(msg, "P2P") }
+        linkManager.p2pManager.onReconnectFailed = { _ ->
+            setPendingStreamAfterP2p(false)
+        }
+        linkManager.p2pManager.onGoReady = { goIp, name, ifaceName ->
+            val ifaceNote = ifaceName?.let { " / $it" } ?: ""
+            appendLog("Wi-Fi Direct 已直连九号仪表 $name ($goIp$ifaceNote)", "P2P")
+            val cur = _uiState.value
+            val startFromPendingTap = pendingStreamStartAfterP2pReconnect
+            setPendingStreamAfterP2p(false)
+            if (cur.isStreamingToNinebot && cur.linkMode == LinkMode.WIFI_DIRECT_P2P) {
+                streamer.updateRoute(
+                    targetIP = goIp,
+                    preferP2pInterface = true,
+                    preferredInterfaceName = ifaceName,
+                    forceReconnectIfDisconnected = true
+                )
+            } else if (startFromPendingTap) {
+                streamer.setP2pGroupFormed(true)
+                appendLog("一键重连仪表就绪，自动启动仪表投屏", "P2P")
+                startNinebotStreaming()
+            } else {
+                streamer.setP2pGroupFormed(true)
+                maybeAutoConnectAndCastOnP2p(goIp, name, ifaceName)
+            }
+        }
+        linkManager.p2pManager.onDisconnected = {
+            userManuallyStoppedP2pKey = null
+            stoppedByDashboardExitP2pKey = null
+            confirmedPowerOffSinceDashboardExit = false
+            lastIdle5013Reachable = null
+            autoTriggeredP2pKey = null
+            setPendingStreamAfterP2p(false)
+            streamer.setP2pGroupFormed(false)
+            if (_uiState.value.isStreamingToNinebot && _uiState.value.linkMode == LinkMode.WIFI_DIRECT_P2P) {
+                appendLog("⚠️ Wi-Fi Direct 组网断开，已暂停编码推流并进入待命，重新连接 P2P 后自动恢复", "P2P")
+            }
+        }
+
+        sensorProvider.onLog = { msg -> appendLog(msg, "GPS") }
+
+        bleClient.onStateChanged = { st ->
+            val wasConnected = _uiState.value.bleState.isConnected
+            _uiState.update { it.copy(bleState = st) }
+            if (st.isConnected && !wasConnected) {
+                autoBleConnectInFlight = false
+                val connectedMac = bleTransport.connectedDeviceAddress
+                val currentCreds = _uiState.value.bleCredentials
+                if (!connectedMac.isNullOrBlank() &&
+                    currentCreds != null &&
+                    currentCreds.preferredDeviceAddress != connectedMac
+                ) {
+                    val updatedCreds = currentCreds.copy(preferredDeviceAddress = connectedMac)
+                    runCatching { credentialStore.saveCredentials(updatedCreds) }
+                        .onSuccess {
+                            _uiState.update { it.copy(bleCredentials = updatedCreds) }
+                            bleClient.updatePreferredDeviceAddress(connectedMac)
+                            linkManager.p2pManager.setKnownVehicleBleMac(connectedMac)
+                            appendLog("已自动记住车辆蓝牙 MAC ($connectedMac)，后续重启将免扫描直连", "BLE")
+                        }
+                        .onFailure {
+                            appendLog("自动保存车辆蓝牙 MAC 失败：${it.message}", "BLE")
+                        }
+                }
+                if (!_uiState.value.hasEverConnectedBle) {
+                    prefs.edit().putBoolean("nd_has_ever_connected_ble", true).apply()
+                    _uiState.update { it.copy(hasEverConnectedBle = true) }
+                    appendLog("首次成功连接车辆蓝牙，已解锁自动联动与 BLE 0x23:0x71 开屏设置", "BLE")
+                }
+                if (disableDemoOnceBleConnects) {
+                    disableDemoOnceBleConnects = false
+                    if (_uiState.value.isDemoMode) {
+                        setDemoMode(false)
+                        appendLog("车辆蓝牙已认证上线，已自动关闭模拟骑行模式并切换为实车遥测", "BLE")
+                    }
+                }
+                val cur = _uiState.value
+                if (cur.isStreamingToNinebot && cur.hasEverConnectedBle && cur.bleProjectionTriggerEnabled) {
+                    bleClient.requestTFTProjectionStart(cur.bleProjectionMode, resetDashboardExit = false)
+                } else if (!cur.isStreamingToNinebot) {
+                    maybeAutoReconnectP2pAfterBleConnected("车辆蓝牙已连上")
+                }
+            } else if (!st.isConnected) {
+                lastObservedDisStatusRaw = null
+                lastObservedVehiclePoweredOn = null
+                if (!st.isActive) {
+                    autoBleConnectInFlight = false
+                    disableDemoOnceBleConnects = false
+                    userCancelledBleAutoP2p = false
+                    lastBleTriggeredP2pAutoUptime = Double.NEGATIVE_INFINITY
+                    if (pendingAutoP2pTriggeredByBle) {
+                        cancelPendingP2pReconnect(userInitiated = false)
+                    }
+                }
+            }
+        }
+        bleClient.onTelemetryUpdated = { tel ->
+            _uiState.update { it.copy(bleTelemetry = tel) }
+
+            val rawStatus = tel.disStatusRaw
+            val rawPower = tel.mainPowerRaw
+            if (rawStatus != null) {
+                val isOn = (rawStatus and 0x0002) == 0
+                val prevRaw = lastObservedDisStatusRaw
+                lastObservedDisStatusRaw = rawStatus
+                if (prevRaw != null) {
+                    val prevOn = (prevRaw and 0x0002) == 0
+                    if (prevOn != isOn) {
+                        appendLog(
+                            String.format(
+                                Locale.US,
+                                "车辆电源/锁车状态变化：%s -> %s (DIS 0xB2: 0x%04X -> 0x%04X)",
+                                if (prevOn) "开机" else "关机锁车",
+                                if (isOn) "开机" else "关机锁车",
+                                prevRaw,
+                                rawStatus
+                            ),
+                            "BLE"
+                        )
+                    }
+                } else {
+                    appendLog(
+                        String.format(
+                            Locale.US,
+                            "已读取车辆电源/锁车状态：%s (DIS 0xB2=0x%04X)",
+                            if (isOn) "开机" else "关机锁车",
+                            rawStatus
+                        ),
+                        "BLE"
+                    )
+                }
+                handleObservedVehiclePowerState(isOn = isOn)
+            } else if (rawPower != null) {
+                val isOn = rawPower != 0
+                val prev = lastObservedVehiclePoweredOn
+                if (prev != null && prev != isOn) {
+                    appendLog(
+                        "车辆主电源状态变化：${if (prev) "开机" else "关机"} -> ${if (isOn) "开机" else "关机"} (VCU 0x03=$rawPower)",
+                        "BLE"
+                    )
+                } else if (prev == null) {
+                    appendLog(
+                        "已读取车辆主电源状态：${if (isOn) "开机" else "关机"} (VCU 0x03=$rawPower)",
+                        "BLE"
+                    )
+                }
+                handleObservedVehiclePowerState(isOn = isOn)
+            }
+
+            // Lightweight 3s idle UDP 5013 probe after 0xFF exit for fast wake
+            val cur = _uiState.value
+            val p2p = cur.p2pState
+            val goIp = p2p.groupOwnerAddress
+            val nowSec = uptimeSec()
+            if (cur.hasEverConnectedBle &&
+                cur.autoConnectAndCastOnP2p &&
+                !cur.isStreamingToNinebot &&
+                stoppedByDashboardExitP2pKey != null &&
+                p2p.isVerifiedNinebotGo &&
+                !goIp.isNullOrBlank() &&
+                nowSec - lastIdle5013ProbeUptime >= 3.0
+            ) {
+                lastIdle5013ProbeUptime = nowSec
+                idle5013Counter += 1L
+                probeIdleDashboard5013(goIp, idle5013Counter)
+            }
+        }
+        bleClient.onTFTProjectionStateChanged = { tftState -> _uiState.update { it.copy(tftProjectionState = tftState) } }
+        bleClient.onTFTDashboardExited = {
+            if (_uiState.value.isStreamingToNinebot) {
+                confirmedPowerOffSinceDashboardExit = (_uiState.value.bleTelemetry.effectiveVehiclePoweredOn == false)
+                lastIdle5013Reachable = null
+                lastIdle5013ProbeUptime = 0.0
+                appendLog("收到车机 0x23:0x71/0xFF 退出通知，已回空载荷 ACK 并自动停止推流（保留蓝牙遥测）", "BLE")
+                stopNinebotStreaming(sendBleStop = false, recordManualStop = false, fromDashboardExit = true)
+            }
+        }
+        bleClient.onLog = { msg -> appendLog(msg, "BLE") }
+        bleTransport.onConnectedDeviceAddress = { mac ->
+            linkManager.p2pManager.setKnownVehicleBleMac(mac)
+        }
+        val prevAdapterCb = bleTransport.onAdapterStateChanged
+        bleTransport.onAdapterStateChanged = { adapterState ->
+            prevAdapterCb?.invoke(adapterState)
+            if (adapterState == BLEAdapterState.POWERED_ON) {
+                maybeAutoConnectBleOnForeground("系统蓝牙已开启")
+            }
+        }
+        bleTransport.onXiaohaReading = { reading ->
+            val prev = latestXiaohaReadingRef
+            latestXiaohaReadingRef = reading
+            _uiState.update { it.copy(latestXiaohaReading = reading) }
+            if (prev?.percent != reading.percent || prev.devicePrefix != reading.devicePrefix) {
+                appendLog("小哈锂电广播更新：${reading.rawName} -> ${reading.percent}% (RSSI=${reading.rssi} dBm)", "BAT")
+            }
+        }
+        bleTransport.onDiscoveredDevice = { dev ->
+            val xh = dev.xiaohaReading
+            _uiState.update { cur ->
+                val list = cur.discoveredBleDevices.toMutableList()
+                val idx = list.indexOfFirst { it.id == dev.id }
+                if (idx >= 0) list[idx] = dev else list.add(dev)
+                list.sortWith(
+                    compareByDescending<BLEDiscoveredDevice> { it.looksLikeNinebotSN || it.advertisesNUS }
+                        .thenByDescending { it.rssi }
+                )
+                val xhList = if (xh != null) {
+                    val m = cur.discoveredXiaohaReadings.toMutableList()
+                    val xi = m.indexOfFirst { it.devicePrefix == xh.devicePrefix }
+                    if (xi >= 0) m[xi] = xh else m.add(xh)
+                    m.sortByDescending { it.rssi }
+                    m
+                } else {
+                    cur.discoveredXiaohaReadings
+                }
+                cur.copy(discoveredBleDevices = list, discoveredXiaohaReadings = xhList)
+            }
+        }
+
+        externalControllerClient.onStateChanged = { st ->
+            val wasConnected = _uiState.value.controllerState.isConnected
+            _uiState.update { it.copy(controllerState = st) }
+            if (st.isConnected && !wasConnected) {
+                if (disableDemoOnceControllerConnects) {
+                    disableDemoOnceControllerConnects = false
+                    if (_uiState.value.isDemoMode) {
+                        setDemoMode(false)
+                        appendLog("外接控制器已上线，已自动关闭模拟骑行模式并切换为实车遥测", "CTRL")
+                    }
+                }
+            } else if (!st.isActive) {
+                disableDemoOnceControllerConnects = false
+            }
+        }
+        externalControllerClient.onTelemetryUpdated = { tel ->
+            _uiState.update { it.copy(controllerTelemetry = tel) }
+        }
+        externalControllerClient.onConnectedDeviceUpdated = { deviceName, deviceID ->
+            val cur = _uiState.value.externalControllerConfig
+            val trimmedID = deviceID.trim().takeIf { it.isNotEmpty() }
+            val trimmedName = deviceName.trim()
+            val needSave = (trimmedID != null && cur.preferredDeviceID != trimmedID) ||
+                (cur.deviceNameHint.isEmpty() && trimmedName.isNotEmpty())
+            if (needSave) {
+                val updated = cur.copy(
+                    preferredDeviceID = trimmedID ?: cur.preferredDeviceID,
+                    deviceNameHint = cur.deviceNameHint.ifEmpty { trimmedName }
+                ).normalized()
+                saveExternalControllerConfig(updated)
+                _uiState.update { it.copy(externalControllerConfig = updated) }
+            }
+        }
+        externalControllerClient.onAutoParamsDetected = { params, forceOverwrite ->
+            val cur = _uiState.value.externalControllerConfig
+            val (updated, changedFields) = cur.applyingAutoParams(params, forceOverwriteManual = forceOverwrite)
+            if (updated != cur) {
+                saveExternalControllerConfig(updated)
+                _uiState.update { it.copy(externalControllerConfig = updated) }
+                externalControllerClient.updateConfig(updated)
+                if (changedFields.isNotEmpty()) {
+                    appendLog("已自动写入控制器参数：${changedFields.joinToString("，")}", "CTRL")
+                }
+            }
+        }
+        externalControllerClient.onLog = { msg -> appendLog(msg, "CTRL") }
+        bleTransport.controllerChannel.onDiscoveredDevice = { dev ->
+            _uiState.update { cur ->
+                val list = cur.discoveredControllerDevices.toMutableList()
+                val idx = list.indexOfFirst { it.id == dev.id }
+                if (idx >= 0) list[idx] = dev else list.add(dev)
+                list.sortWith(
+                    compareByDescending<BLEDiscoveredDevice> { ExternalControllerRegistry.matchedKind(it) != null }
+                        .thenByDescending { it.rssi }
+                )
+                cur.copy(discoveredControllerDevices = list)
+            }
+        }
+
+        previewServer.onReady = { actualPort ->
+            _uiState.update { it.copy(activeHttpPort = actualPort, isPreviewServerRunning = true) }
+        }
+        previewServer.onLog = { msg -> appendLog(msg, "HTTP") }
+        previewServer.onRequestLogs = { exportDiagnosticText() }
+        previewServer.onSelectTheme = { theme -> selectTheme(theme) }
+        previewServer.onSetDemoMode = { enabled -> setDemoMode(enabled) }
+        previewServer.onAction = { action ->
+            when (action) {
+                "zero_lean" -> zeroLeanAngle()
+                "reset_trip" -> resetTrip()
+                "toggle_keepout" -> setDrawKeepoutGuides(!_uiState.value.drawKeepoutGuides)
+            }
+        }
+        previewServer.onRenderSnapshot = { reqTheme, keepout ->
+            val snap = lastRenderedSnapshot ?: simulator.advance(0.05, false, 0.85)
+            val theme = reqTheme ?: _uiState.value.selectedTheme
+            val local = AndroidDashboardRenderer()
+            val bmp = local.renderStandaloneBitmap(snap, theme, keepout)
+            local.encodeJpeg(bmp, 88)
+        }
+        previewServer.onRunSelfTest = { runOnDeviceSelfTest() }
+    }
+
+    private fun refreshBatteryCache() {
+        runCatching {
+            val intent = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            if (intent != null) {
+                val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+                val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                if (level >= 0 && scale > 0) {
+                    cachedBatteryLevel = level.toDouble() / scale.toDouble()
+                }
+                cachedBatteryCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == BatteryManager.BATTERY_STATUS_FULL
+            }
+        }
+    }
+
+    private fun currentExportMetadata(): List<Pair<String, String>> {
+        val s = _uiState.value
+        val stats = s.streamStats
+        val allIps = AndroidNetworkAddress.allIPv4Summary().joinToString(", ")
+        val (okReads, failReads) = bleClient.readStats
+        val bleMeta = s.bleCredentials?.let { c ->
+            "${s.bleState.statusText} | SN=${c.normalizedSN} | 凭证=${c.authorizationStatusSummary()} | 读成功=$okReads/失败=$failReads | 功率解析=${s.vehicleProfile.powerDecodingMode.diagnosticLabel}"
+        } ?: "未配置离线凭证"
+        val (ctrlFrames, ctrlDropped) = externalControllerClient.frameStats
+        val extCfg = s.externalControllerConfig
+        val ctrlMeta = if (extCfg.enabled) {
+            String.format(
+                Locale.US,
+                "%s (%s) | 状态=%s | 目标=%s | 极对=%d 轮周=%.2fm 传动比=%.2f 校准=%.0f%% | 帧=%d/丢字节=%d | 协议=%s | 自动参数=%s",
+                extCfg.kind.displayName,
+                extCfg.kind.rawValue,
+                s.controllerState.statusText,
+                extCfg.deviceNameHint.ifEmpty { extCfg.preferredDeviceID ?: "未选" },
+                extCfg.motorPolePairs,
+                extCfg.wheelCircumferenceMeters,
+                extCfg.gearRatio,
+                extCfg.speedCalibrationFactor * 100.0,
+                ctrlFrames,
+                ctrlDropped,
+                s.controllerTelemetry.detectedProtocolLabel ?: "待识别",
+                extCfg.lastAutoSyncedSummary ?: "无"
+            )
+        } else {
+            "未启用"
+        }
+        val endpoint = linkManager.resolveEndpoint()
+        return listOf(
+            "应用版本" to "NinebotDash Android ${s.appVersionLabel}",
+            "设备与系统" to "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+            "本机活跃网卡" to allIps.ifEmpty { "无" },
+            "连接模式与目标" to "${s.linkMode.displayName} -> ${endpoint.targetIp} (UDP 5012/5013)",
+            "仪表型号" to "${s.dashboardModel.displayName} (${s.dashboardModel.width}×${s.dashboardModel.height} · ${s.dashboardModel.codec.name})",
+            "Wi-Fi Direct 状态" to s.p2pState.statusText,
+            "推流状态" to "${stats.statusText} | 运行=${stats.isRunning} | 心跳=${stats.isConnected}",
+            "端口占用检查" to if (stats.portConflictDetected) (stats.portConflictMessage ?: "端口被占用") else "正常独占 5012/5013",
+            "链路自愈与防抢屏" to "自愈重建=${stats.socketRecoveryCount} 次 | 防抢屏5FPS=${if (s.antiPreemptKeepalive) "开" else "关"}${if (stats.unsupportedDashboardDetected) " | 协议拦截=${stats.unsupportedDashboardMessage ?: "不支持"}" else ""}",
+            "自适应流控" to String.format(
+                Locale.US,
+                "档位=L%d | 码率上限=%d kbps | RTT=%.1fms | 拥塞跳过=%d 帧 | 丢旧帧=%d 帧 | 仪表丢包=%d 次",
+                stats.congestionLevel, stats.activeBitrateKbps, stats.currentRttMs,
+                stats.skippedCongestionFrames, stats.droppedStaleFrames, stats.dashboardLossReports
+            ),
+            "仪表控制反馈" to (stats.lastControlReport ?: "无"),
+            "累计统计" to String.format(
+                Locale.US,
+                "%.1f FPS | %.0f kbps | %d 帧 / %d 包 / %d KB",
+                stats.currentFps, stats.currentKbps, stats.framesSent, stats.packetsSent, stats.bytesSent / 1024
+            ),
+            "蓝牙只读遥测" to bleMeta,
+            "外接控制器" to ctrlMeta,
+            "BLE 0x23:0x71 开屏" to "开关=${if (s.bleProjectionTriggerEnabled) "开(${s.bleProjectionMode.shortName})" else "关"} | 状态=${s.tftProjectionState.statusText} | 探活应答=${bleClient.tftProjectionStats.keepaliveRepliesSent} 次 | 退屏ACK=${bleClient.tftProjectionStats.exitAcksSent} 次 | P2P自动联动=${if (s.autoConnectAndCastOnP2p) "开" else "关"}",
+            "电量来源与电压" to "${s.resolvedBattery.summaryText} | 电压寄存器=${s.bleTelemetry.activeVoltageSourceDesc ?: String.format(Locale.US, "0x%02X:0x%02X", s.vehicleProfile.voltageReg.board, s.vehicleProfile.voltageReg.register)} | 小哈=${if (s.batterySettings.xiaohaEnabled) "开" else "关"} | 容量=${s.batterySettings.batteryCapacityAh.toInt()}Ah",
+            "主题与模式" to "${s.selectedTheme.displayName} (${s.selectedTheme.rawValue}) · 模拟骑行=${s.isDemoMode} · BLE优先=${s.preferBleTelemetry} · IMU融合=${s.imuFusionEnabled} · 帧率=${s.targetFps} FPS",
+            "HTTP 预览" to if (s.isPreviewServerRunning) s.httpPreviewUrl else "已关闭"
+        )
+    }
+
+    private fun logEnvironmentSnapshot(reason: String) {
+        val allIps = AndroidNetworkAddress.allIPv4Summary().joinToString(", ")
+        val s = _uiState.value
+        appendLog(
+            "$reason | NinebotDash ${s.appVersionLabel} | ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE} | IPs=[$allIps] | 模式=${s.linkMode.id} | 主题=${s.selectedTheme.rawValue} | 模拟=${s.isDemoMode}",
+            "SYS"
+        )
+    }
+
+    private fun maybeAutoReconnectP2pAfterBleConnected(triggerReason: String) {
+        val cur = _uiState.value
+        if (!cur.hasEverConnectedBle || !cur.autoConnectAndCastOnP2p) return
+        if (cur.linkMode != LinkMode.WIFI_DIRECT_P2P) return
+        if (cur.isStreamingToNinebot || pendingStreamStartAfterP2pReconnect) return
+        if (userCancelledBleAutoP2p || userManuallyStoppedP2pKey != null || stoppedByDashboardExitP2pKey != null) return
+        val p2p = cur.p2pState
+        if (p2p.isGroupFormed || p2p.isConnecting) return
+        val saved = p2p.savedDashboard ?: return
+        if (!NinebotP2pManager.hasPermissions(appContext)) return
+        if (cur.bleTelemetry.effectiveVehiclePoweredOn == false) return
+        val now = uptimeSec()
+        if (now - lastBleTriggeredP2pAutoUptime < 45.0) return
+
+        lastBleTriggeredP2pAutoUptime = now
+        setPendingStreamAfterP2p(active = true, fromBle = true)
+        appendLog("$triggerReason，已开启自动联动，正在自动搜索并重连仪表 ${saved.name}，连上后自动开屏投屏", "P2P")
+        linkManager.p2pManager.reconnectLastSaved()
+    }
+
+    private fun handleObservedVehiclePowerState(isOn: Boolean) {
+        val prevOn = lastObservedVehiclePoweredOn
+        lastObservedVehiclePoweredOn = isOn
+        if (!isOn) {
+            if (stoppedByDashboardExitP2pKey != null) {
+                confirmedPowerOffSinceDashboardExit = true
+            }
+            if (pendingAutoP2pTriggeredByBle) {
+                lastBleTriggeredP2pAutoUptime = Double.NEGATIVE_INFINITY
+                cancelPendingP2pReconnect(userInitiated = false)
+            }
+        }
+        if (prevOn == false && isOn) {
+            stoppedByDashboardExitP2pKey = null
+            confirmedPowerOffSinceDashboardExit = false
+            lastIdle5013Reachable = null
+            autoTriggeredP2pKey = null
+            userCancelledBleAutoP2p = false
+            lastBleTriggeredP2pAutoUptime = Double.NEGATIVE_INFINITY
+            val cur = _uiState.value
+            val p2p = cur.p2pState
+            val goIp = p2p.groupOwnerAddress
+            if (cur.hasEverConnectedBle && cur.autoConnectAndCastOnP2p && !cur.isStreamingToNinebot) {
+                if (p2p.isVerifiedNinebotGo && !goIp.isNullOrBlank()) {
+                    maybeAutoConnectAndCastOnP2p(goIp, p2p.connectedDeviceName ?: "Ninebot-P2P", p2p.interfaceName)
+                } else if (!p2p.isGroupFormed) {
+                    maybeAutoReconnectP2pAfterBleConnected("检测到车辆开机")
+                }
+            }
+        }
+    }
+
+    private fun probeIdleDashboard5013(targetIp: String, counter: Long) {
+        idle5013ProbeExecutor.execute {
+            val pkt = NinebotPacketizer.makeHeartbeat(counter)
+            val sentAtNs = SystemClock.elapsedRealtimeNanos()
+            var reachable = false
+            var replyDesc = "无回应"
+            var sock: DatagramSocket? = null
+            try {
+                sock = DatagramSocket(null).apply {
+                    reuseAddress = true
+                    soTimeout = 300
+                    runCatching { bind(InetSocketAddress(NinebotPacketizer.CONTROL_PORT)) }
+                        .onFailure { bind(InetSocketAddress(0)) }
+                }
+                val dst = InetAddress.getByName(targetIp)
+                sock.send(DatagramPacket(pkt, pkt.size, dst, NinebotPacketizer.CONTROL_PORT))
+                val buf = ByteArray(128)
+                val rx = DatagramPacket(buf, buf.size)
+                sock.receive(rx)
+                val rttMs = (SystemClock.elapsedRealtimeNanos() - sentAtNs) / 1_000_000.0
+                val data = buf.copyOf(rx.length)
+                val echoCtr = NinebotPacketizer.parseHeartbeatReply(data)
+                if (echoCtr != null) {
+                    reachable = true
+                    replyDesc = String.format(Locale.US, "ctr=%d, RTT=%.1fms", echoCtr, rttMs)
+                } else {
+                    replyDesc = "非心跳回包(${rx.length}B)"
+                }
+            } catch (_: Throwable) {
+                reachable = false
+                replyDesc = "无回应"
+            } finally {
+                runCatching { sock?.close() }
+            }
+
+            val cur = _uiState.value
+            if (cur.isStreamingToNinebot || stoppedByDashboardExitP2pKey == null ||
+                !cur.hasEverConnectedBle || !cur.autoConnectAndCastOnP2p
+            ) {
+                return@execute
+            }
+            val prev = lastIdle5013Reachable
+            lastIdle5013Reachable = reachable
+            if (!reachable) {
+                if (prev == null || prev == true) {
+                    appendLog("0xFF 退屏后 5013 探活：仪表已休眠($replyDesc)", "NINEBOT")
+                }
+                return@execute
+            }
+            if (prev == false) {
+                appendLog("0xFF 退屏后 5013 探活：仪表已重新上线($replyDesc)", "NINEBOT")
+                val allowFastWake = (cur.bleTelemetry.disStatusRaw == null) || confirmedPowerOffSinceDashboardExit
+                if (allowFastWake) {
+                    stoppedByDashboardExitP2pKey = null
+                    confirmedPowerOffSinceDashboardExit = false
+                    lastIdle5013Reachable = null
+                    autoTriggeredP2pKey = null
+                    val p2p = cur.p2pState
+                    val goIp = p2p.groupOwnerAddress
+                    if (p2p.isVerifiedNinebotGo && !goIp.isNullOrBlank()) {
+                        maybeAutoConnectAndCastOnP2p(goIp, p2p.connectedDeviceName ?: "Ninebot-P2P", p2p.interfaceName)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun uptimeSec(): Double = SystemClock.elapsedRealtimeNanos() / 1_000_000_000.0
+
+    // MARK: - Amap Cycling Navigation Controls
+
+    private fun loadStoredNavigationConfig() {
+        val savedKey = runCatching { credentialStore.loadAmapKey() }.getOrNull().orEmpty()
+        storedAmapKey = savedKey
+        val mode = _uiState.value.navTravelMode
+        navEngine.setTravelMode(mode)
+        val recents = loadRecentDestinations()
+        _uiState.update {
+            it.copy(
+                amapKeyConfigured = savedKey.isNotEmpty(),
+                amapKeyMasked = AmapKeyRedactor.mask(savedKey),
+                navRecentDestinations = recents
+            )
+        }
+    }
+
+    fun setNavTravelMode(mode: NavigationTravelMode) {
+        val prevMode = _uiState.value.navTravelMode
+        prefs.edit().putString("nd_nav_travel_mode", mode.rawValue).apply()
+        navEngine.setTravelMode(mode)
+        _uiState.update { it.copy(navTravelMode = mode) }
+        if (prevMode == mode) return
+        val destPoi = activeDestinationPoi
+        if (destPoi != null && _uiState.value.isNavigationActive) {
+            startNavigation(destPoi, autoSwitchTheme = false)
+        }
+    }
+
+    fun setNavDarkMapBackdropEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("nd_nav_dark_map", enabled).apply()
+        _uiState.update { it.copy(navDarkMapBackdropEnabled = enabled) }
+        if (!enabled) {
+            darkMapTiles.clearCache()
+            renderer.setDynamicMapBackdrop(null)
+        }
+    }
+
+    fun setNavSimpleModeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("nd_nav_simple_mode", enabled).apply()
+        _uiState.update { it.copy(navSimpleModeEnabled = enabled) }
+        if (enabled) {
+            darkMapTiles.clearCache()
+            renderer.setDynamicMapBackdrop(null)
+        }
+    }
+
+    fun clearNavigationMessages() {
+        _uiState.update { it.copy(navErrorMessage = null, navInfoMessage = null) }
+    }
+
+    fun cancelNavigationSearch(clearResults: Boolean) {
+        navSearchRequestId.incrementAndGet()
+        activeSearchFuture?.cancel(true)
+        activeSearchFuture = null
+        _uiState.update {
+            it.copy(
+                isSearchingNavPoi = false,
+                navSearchResults = if (clearResults) emptyList() else it.navSearchResults
+            )
+        }
+    }
+
+    private fun uiMessageForNavError(t: Throwable, fallback: String): String =
+        (t as? AmapNavigationException)?.message ?: fallback
+
+    private fun diagnosticCategoryForNavError(t: Throwable): String =
+        (t as? AmapNavigationException)?.diagnosticCategory ?: "unexpected_error"
+
+    fun saveAndValidateAmapKey(rawKey: String, onDone: (Boolean) -> Unit = {}) {
+        val cleaned = AmapWebServiceClient.normalizedKey(rawKey)
+        _uiState.update { it.copy(navErrorMessage = null, navInfoMessage = null) }
+        if (!AmapWebServiceClient.isPlausibleKey(cleaned)) {
+            _uiState.update { it.copy(navErrorMessage = "高德地图 Key 格式无效，请确认已完整复制") }
+            onDone(false)
+            return
+        }
+        val mutationId = amapKeyMutationId.incrementAndGet()
+        activeKeyValidationFuture?.cancel(true)
+        _uiState.update { it.copy(isValidatingAmapKey = true) }
+        activeKeyValidationFuture = navRouteExecutor.submit {
+            try {
+                amapClient.validateKey(cleaned)
+                if (Thread.currentThread().isInterrupted || amapKeyMutationId.get() != mutationId) return@submit
+                val saved = runCatching { credentialStore.saveAmapKey(cleaned) }.getOrDefault(false)
+                if (amapKeyMutationId.get() != mutationId) return@submit
+                if (!saved) {
+                    _uiState.update {
+                        it.copy(
+                            isValidatingAmapKey = false,
+                            navErrorMessage = "保存高德地图 Key 失败，请稍后重试"
+                        )
+                    }
+                    appendLog("高德地图 Key 本机保存失败（storage_write_error）", "NAV")
+                    mainHandler.post { onDone(false) }
+                    return@submit
+                }
+                storedAmapKey = cleaned
+                val masked = AmapKeyRedactor.mask(cleaned)
+                darkMapTiles.clearCache()
+                _uiState.update {
+                    it.copy(
+                        isValidatingAmapKey = false,
+                        amapKeyConfigured = true,
+                        amapKeyMasked = masked,
+                        navErrorMessage = null,
+                        navInfoMessage = "高德地图 Key 验证通过并已加密保存"
+                    )
+                }
+                appendLog("高德地图 Key 验证通过并已加密保存", "NAV")
+                mainHandler.post { onDone(true) }
+            } catch (t: Throwable) {
+                if (t is InterruptedException || Thread.currentThread().isInterrupted || amapKeyMutationId.get() != mutationId) {
+                    if (amapKeyMutationId.get() == mutationId) {
+                        _uiState.update { it.copy(isValidatingAmapKey = false) }
+                        mainHandler.post { onDone(false) }
+                    }
+                    return@submit
+                }
+                val msg = uiMessageForNavError(t, "高德地图 Key 验证失败，请稍后重试")
+                _uiState.update { it.copy(isValidatingAmapKey = false, navErrorMessage = msg) }
+                appendLog("高德地图 Key 验证失败（code=${diagnosticCategoryForNavError(t)}）", "NAV")
+                mainHandler.post { onDone(false) }
+            }
+        }
+    }
+
+    fun clearAmapKey() {
+        amapKeyMutationId.incrementAndGet()
+        activeKeyValidationFuture?.cancel(true)
+        activeKeyValidationFuture = null
+        cancelNavigationSearch(clearResults = true)
+        stopNavigation()
+
+        val deleted = runCatching { credentialStore.deleteAmapKey() }.getOrDefault(false)
+        if (!deleted) {
+            _uiState.update {
+                it.copy(
+                    isValidatingAmapKey = false,
+                    navErrorMessage = "清除本机高德地图 Key 失败，请稍后重试"
+                )
+            }
+            appendLog("清除高德地图 Key 失败（storage_delete_error）", "NAV")
+            return
+        }
+
+        storedAmapKey = ""
+        darkMapTiles.clearCache()
+        renderer.setDynamicMapBackdrop(null)
+        _uiState.update {
+            it.copy(
+                isValidatingAmapKey = false,
+                amapKeyConfigured = false,
+                amapKeyMasked = "(未配置)",
+                navSearchResults = emptyList(),
+                navErrorMessage = null,
+                navInfoMessage = "已清除本机保存的高德地图 Key"
+            )
+        }
+        appendLog("已清除本机保存的高德地图 Key", "NAV")
+    }
+
+    fun searchNavigationSuggestions(keywords: String) {
+        val key = storedAmapKey
+        if (key.isEmpty()) return
+        val trimmed = keywords.trim()
+        if (trimmed.isEmpty()) {
+            cancelNavigationSearch(clearResults = true)
+            return
+        }
+        val reqId = navSearchRequestId.incrementAndGet()
+        activeSearchFuture?.cancel(true)
+        val near = currentRiderGcj02()
+        _uiState.update { it.copy(isSearchingNavPoi = true, navErrorMessage = null) }
+        activeSearchFuture = navSearchExecutor.submit {
+            try {
+                val list = amapClient.searchInputTips(key, trimmed, near)
+                if (Thread.currentThread().isInterrupted || navSearchRequestId.get() != reqId || storedAmapKey.isEmpty()) return@submit
+                _uiState.update { it.copy(isSearchingNavPoi = false, navSearchResults = list) }
+            } catch (t: Throwable) {
+                if (t is InterruptedException || Thread.currentThread().isInterrupted || navSearchRequestId.get() != reqId) return@submit
+                _uiState.update {
+                    it.copy(
+                        isSearchingNavPoi = false,
+                        navErrorMessage = uiMessageForNavError(t, "地点联想失败，请稍后重试")
+                    )
+                }
+            }
+        }
+    }
+
+    fun searchNavigationPlaces(keywords: String) {
+        val key = storedAmapKey
+        if (key.isEmpty()) {
+            _uiState.update { it.copy(navErrorMessage = "请先配置高德地图 Key") }
+            return
+        }
+        val trimmed = keywords.trim()
+        if (trimmed.isEmpty()) {
+            cancelNavigationSearch(clearResults = true)
+            return
+        }
+        val reqId = navSearchRequestId.incrementAndGet()
+        activeSearchFuture?.cancel(true)
+        val near = currentRiderGcj02()
+        _uiState.update { it.copy(isSearchingNavPoi = true, navErrorMessage = null, navInfoMessage = null) }
+        activeSearchFuture = navSearchExecutor.submit {
+            try {
+                val list = amapClient.searchPlaceText(key, trimmed, near)
+                if (Thread.currentThread().isInterrupted || navSearchRequestId.get() != reqId || storedAmapKey.isEmpty()) return@submit
+                _uiState.update {
+                    it.copy(
+                        isSearchingNavPoi = false,
+                        navSearchResults = list,
+                        navErrorMessage = if (list.isEmpty()) "未搜索到相关地点，请换个关键词试试" else null
+                    )
+                }
+            } catch (t: Throwable) {
+                if (t is InterruptedException || Thread.currentThread().isInterrupted || navSearchRequestId.get() != reqId) return@submit
+                val msg = uiMessageForNavError(t, "地点搜索失败，请稍后重试")
+                _uiState.update { it.copy(isSearchingNavPoi = false, navErrorMessage = msg) }
+                appendLog("高德地点搜索失败（code=${diagnosticCategoryForNavError(t)}）", "NAV")
+            }
+        }
+    }
+
+    fun startNavigation(poi: NavigationPOI, autoSwitchTheme: Boolean = true) {
+        val key = storedAmapKey
+        if (key.isEmpty()) {
+            _uiState.update { it.copy(navErrorMessage = "请先配置高德地图 Key") }
+            return
+        }
+        val originGcj = currentRiderGcj02()
+        if (originGcj == null) {
+            _uiState.update { it.copy(navErrorMessage = "暂未获取到当前位置，请确认已开启定位权限并等待定位成功") }
+            appendLog("发起导航失败：尚无有效 GPS 坐标", "NAV")
+            return
+        }
+
+        cancelNavigationSearch(clearResults = false)
+        activeRouteFuture?.cancel(true)
+        val sessionId = navSessionId.incrementAndGet()
+        val reqId = navRouteRequestId.incrementAndGet()
+        val mode = _uiState.value.navTravelMode
+
+        activeDestinationPoi = poi
+        isReroutingInFlight = false
+        navEngine.markPlanning(poi.name, mode)
+        _uiState.update {
+            it.copy(
+                isPlanningNavRoute = true,
+                navHudState = NavigationHUDState(status = NavigationStatus.PLANNING, travelMode = mode, destinationName = poi.name),
+                navErrorMessage = null,
+                navInfoMessage = null
+            )
+        }
+        if (autoSwitchTheme) {
+            selectTheme(DashboardTheme.NAV_HUD)
+            if (_uiState.value.isDemoMode) {
+                setDemoMode(false)
+            }
+        }
+        activeRouteFuture = navRouteExecutor.submit {
+            try {
+                val route = amapClient.planCyclingRoute(key, originGcj, poi.coordinate, poi.name, mode)
+                if (Thread.currentThread().isInterrupted ||
+                    navSessionId.get() != sessionId ||
+                    navRouteRequestId.get() != reqId ||
+                    storedAmapKey.isEmpty() ||
+                    _uiState.value.isDemoMode
+                ) {
+                    return@submit
+                }
+                navEngine.startRoute(route, uptimeSec(), isReroute = false)
+                recordRecentDestination(poi)
+                _uiState.update {
+                    it.copy(
+                        isPlanningNavRoute = false,
+                        navSearchResults = emptyList(),
+                        navInfoMessage = "路线已就绪：${poi.name}"
+                    )
+                }
+                appendLog(
+                    String.format(
+                        Locale.US,
+                        "高德%s规划成功：%s | 总距=%.0fm | 耗时=%.0fs | 分段=%d",
+                        mode.displayName, poi.name, route.totalDistanceMeters, route.totalDurationSeconds, route.steps.size
+                    ),
+                    "NAV"
+                )
+            } catch (t: Throwable) {
+                if (t is InterruptedException || Thread.currentThread().isInterrupted) {
+                    if (navSessionId.get() == sessionId && navRouteRequestId.get() == reqId) {
+                        _uiState.update { it.copy(isPlanningNavRoute = false) }
+                    }
+                    return@submit
+                }
+                if (navSessionId.get() != sessionId || navRouteRequestId.get() != reqId) return@submit
+                navEngine.markPlanningFailed()
+                if (navEngine.currentRoute == null) {
+                    activeDestinationPoi = null
+                }
+                val msg = uiMessageForNavError(t, "骑行路线规划失败，请稍后重试")
+                _uiState.update {
+                    it.copy(
+                        isPlanningNavRoute = false,
+                        navHudState = if (navEngine.currentRoute == null) NavigationHUDState(status = NavigationStatus.ERROR, travelMode = mode) else it.navHudState,
+                        navErrorMessage = msg
+                    )
+                }
+                appendLog("高德骑行算路失败（code=${diagnosticCategoryForNavError(t)}）", "NAV")
+            }
+        }
+    }
+
+    fun stopNavigation() {
+        navSessionId.incrementAndGet()
+        navRouteRequestId.incrementAndGet()
+        activeRouteFuture?.cancel(true)
+        activeRouteFuture = null
+        activeDestinationPoi = null
+        navEngine.stopNavigation()
+        darkMapTiles.clearCache()
+        renderer.setDynamicMapBackdrop(null)
+        isReroutingInFlight = false
+        _uiState.update {
+            it.copy(
+                isPlanningNavRoute = false,
+                navHudState = NavigationHUDState(travelMode = it.navTravelMode),
+                navInfoMessage = null
+            )
+        }
+        appendLog("已结束高德骑行导航", "NAV")
+    }
+
+    fun clearRecentNavDestinations() {
+        prefs.edit().remove("nd_nav_recent_pois").apply()
+        _uiState.update { it.copy(navRecentDestinations = emptyList()) }
+    }
+
+    private fun triggerAutomaticReroute(originGcj: NavigationGeoPoint) {
+        if (isReroutingInFlight || _uiState.value.isPlanningNavRoute || _uiState.value.isDemoMode) return
+        val key = storedAmapKey
+        val current = navEngine.currentRoute ?: return
+        if (key.isEmpty()) return
+        val sessionId = navSessionId.get()
+        val reqId = navRouteRequestId.incrementAndGet()
+        isReroutingInFlight = true
+        appendLog("检测到偏航，自动重新规划至「${current.destinationName}」", "NAV")
+        activeRouteFuture?.cancel(true)
+        activeRouteFuture = navRouteExecutor.submit {
+            try {
+                val route = amapClient.planCyclingRoute(
+                    key, originGcj, current.destination, current.destinationName, current.travelMode
+                )
+                if (Thread.currentThread().isInterrupted ||
+                    navSessionId.get() != sessionId ||
+                    navRouteRequestId.get() != reqId ||
+                    storedAmapKey.isEmpty() ||
+                    _uiState.value.isDemoMode
+                ) {
+                    return@submit
+                }
+                navEngine.startRoute(route, uptimeSec(), isReroute = true)
+                appendLog(String.format(Locale.US, "偏航重算成功：新距离=%.0fm", route.totalDistanceMeters), "NAV")
+            } catch (t: Throwable) {
+                if (t is InterruptedException || Thread.currentThread().isInterrupted) return@submit
+                if (navSessionId.get() != sessionId || navRouteRequestId.get() != reqId) return@submit
+                navEngine.markRerouteFailed()
+                appendLog("偏航重算失败（保留原路线等待恢复，code=${diagnosticCategoryForNavError(t)}）", "NAV")
+            } finally {
+                if (navSessionId.get() == sessionId && navRouteRequestId.get() == reqId) {
+                    isReroutingInFlight = false
+                }
+            }
+        }
+    }
+
+    private fun currentRiderGcj02(): NavigationGeoPoint? {
+        val coord = sensorProvider.latestCoordinate ?: return null
+        return GeoCoordMath.wgs84ToGcj02(NavigationGeoPoint(coord.latitude, coord.longitude))
+    }
+
+    private fun loadRecentDestinations(): List<NavigationPOI> {
+        val raw = prefs.getString("nd_nav_recent_pois", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val list = ArrayList<NavigationPOI>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                list.add(
+                    NavigationPOI(
+                        id = o.optString("id"),
+                        name = o.optString("name"),
+                        address = o.optString("address"),
+                        district = o.optString("district"),
+                        coordinate = NavigationGeoPoint(o.getDouble("lat"), o.getDouble("lng")),
+                        distanceMeters = null
+                    )
+                )
+            }
+            list
+        }.getOrDefault(emptyList())
+    }
+
+    private fun recentDedupKey(poi: NavigationPOI): String {
+        val trimmedId = poi.id.trim()
+        if (trimmedId.isNotEmpty() && !trimmedId.startsWith("replan_") && !trimmedId.startsWith("tip_") && !trimmedId.startsWith("poi_")) {
+            return "id:$trimmedId"
+        }
+        return String.format(Locale.US, "geo:%.4f,%.4f|%s", poi.coordinate.latitude, poi.coordinate.longitude, poi.name)
+    }
+
+    private fun recordRecentDestination(poi: NavigationPOI) {
+        val sanitized = poi.copy(distanceMeters = null)
+        val targetKey = recentDedupKey(sanitized)
+        val next = ArrayList<NavigationPOI>(8)
+        next.add(sanitized)
+        for (old in _uiState.value.navRecentDestinations) {
+            if (recentDedupKey(old) != targetKey && next.size < 8) {
+                next.add(old.copy(distanceMeters = null))
+            }
+        }
+        val arr = JSONArray()
+        for (p in next) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", p.id)
+                    put("name", p.name)
+                    put("address", p.address)
+                    put("district", p.district)
+                    put("lat", p.coordinate.latitude)
+                    put("lng", p.coordinate.longitude)
+                }
+            )
+        }
+        prefs.edit().putString("nd_nav_recent_pois", arr.toString()).apply()
+        _uiState.update { it.copy(navRecentDestinations = next) }
+    }
+}

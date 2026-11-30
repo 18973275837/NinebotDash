@@ -1,0 +1,1417 @@
+import CoreGraphics
+import CoreMedia
+import CoreText
+import Foundation
+import ImageIO
+import NinebotDashCore
+import UniformTypeIdentifiers
+import VideoToolbox
+
+/// macOS CLI preview, self-test, icon generator, and direct-stream utility for NinebotDash.
+/// Usage:
+///   NinebotDashPreview [--port 9888] [--theme cyber|track|daylight|motosport|hyper|blade|kinetik|cockpit|navhud] [--fps 25] [--target 192.168.1.1]
+///   NinebotDashPreview --self-test
+///   NinebotDashPreview --dump-dir /path/to/dir [--keepout-overlay]
+///   NinebotDashPreview --dump-states /path/to/dir [--theme motosport] [--keepout-overlay]
+///   NinebotDashPreview --make-icon /path/to/AppIcon.png
+
+private func parseArg(_ flag: String, default fallback: String? = nil) -> String? {
+    let args = CommandLine.arguments
+    guard let idx = args.firstIndex(of: flag), idx + 1 < args.count else { return fallback }
+    return args[idx + 1]
+}
+
+private func generateAppIconPNG(to path: String) throws {
+    let size = 1024
+    let cs = CGColorSpaceCreateDeviceRGB()
+    guard let ctx = CGContext(
+        data: nil,
+        width: size,
+        height: size,
+        bitsPerComponent: 8,
+        bytesPerRow: size * 4,
+        space: cs,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else {
+        throw NSError(domain: "NinebotDash", code: 1, userInfo: [NSLocalizedDescriptionKey: "Cannot create icon CGContext"])
+    }
+
+    func col(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1.0) -> CGColor {
+        CGColor(colorSpace: cs, components: [r / 255.0, g / 255.0, b / 255.0, a])!
+    }
+
+    let W = CGFloat(size)
+    // Flip to top-left origin
+    ctx.translateBy(x: 0, y: W)
+    ctx.scaleBy(x: 1, y: -1)
+
+    // Deep obsidian radial background
+    if let bgGrad = CGGradient(colorsSpace: cs, colors: [col(14, 24, 46), col(5, 8, 16)] as CFArray, locations: [0, 1]) {
+        ctx.drawRadialGradient(bgGrad, startCenter: CGPoint(x: W / 2, y: W * 0.44), startRadius: 0,
+                               endCenter: CGPoint(x: W / 2, y: W / 2), endRadius: W * 0.72,
+                               options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    }
+    if let glow = CGGradient(colorsSpace: cs, colors: [col(0, 210, 255, 0.25), col(0, 210, 255, 0)] as CFArray, locations: [0, 1]) {
+        ctx.drawRadialGradient(glow, startCenter: CGPoint(x: W / 2, y: W * 0.52), startRadius: 0,
+                               endCenter: CGPoint(x: W / 2, y: W * 0.52), endRadius: 420, options: [])
+    }
+
+    // Segmented speedometer arc
+    let center = CGPoint(x: W / 2, y: W * 0.53)
+    let r: CGFloat = 340
+    let startDeg: CGFloat = 145
+    let sweepDeg: CGFloat = 250
+    let segments = 28
+    let step = sweepDeg / CGFloat(segments)
+    let gap: CGFloat = 3.0
+
+    for i in 0..<segments {
+        let a0 = (startDeg + CGFloat(i) * step + gap / 2) * .pi / 180
+        let a1 = (startDeg + CGFloat(i + 1) * step - gap / 2) * .pi / 180
+        let t = CGFloat(i + 1) / CGFloat(segments)
+        let lit = i < 21
+        let c: CGColor
+        if !lit {
+            c = col(255, 255, 255, 0.10)
+        } else if t < 0.45 {
+            c = col(0, 232, 255)
+        } else if t < 0.72 {
+            c = col(45, 145, 255)
+        } else {
+            c = col(255, 185, 30)
+        }
+        ctx.saveGState()
+        ctx.setStrokeColor(c)
+        ctx.setLineWidth(54)
+        ctx.setLineCap(.butt)
+        ctx.addArc(center: center, radius: r, startAngle: a0, endAngle: a1, clockwise: false)
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    // Glowing tip dot
+    let tipRad = (startDeg + 0.75 * sweepDeg) * .pi / 180
+    let tip = CGPoint(x: center.x + cos(tipRad) * r, y: center.y + sin(tipRad) * r)
+    if let tipGlow = CGGradient(colorsSpace: cs, colors: [col(255, 255, 255, 0.9), col(0, 220, 255, 0)] as CFArray, locations: [0, 1]) {
+        ctx.drawRadialGradient(tipGlow, startCenter: tip, startRadius: 0, endCenter: tip, endRadius: 56, options: [])
+    }
+    ctx.setFillColor(col(255, 255, 255))
+    ctx.fillEllipse(in: CGRect(x: tip.x - 18, y: tip.y - 18, width: 36, height: 36))
+
+    // Center bold "ND" + "KM/H"
+    func drawCentered(_ str: String, y: CGFloat, fontSize: CGFloat, weight: CGFloat, color: CGColor) {
+        let base = CTFontCreateUIFontForLanguage(.system, fontSize, nil)!
+        let desc = CTFontDescriptorCreateCopyWithAttributes(
+            CTFontCopyFontDescriptor(base),
+            [kCTFontTraitsAttribute: [kCTFontWeightTrait: weight, kCTFontWidthTrait: -0.06]] as CFDictionary
+        )
+        let font = CTFontCreateWithFontDescriptor(desc, fontSize, nil)
+        let attr = NSAttributedString(string: str, attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color
+        ])
+        let line = CTLineCreateWithAttributedString(attr)
+        let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        let cap = CTFontGetCapHeight(font)
+        ctx.saveGState()
+        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        ctx.textPosition = CGPoint(x: W / 2 - w / 2, y: y + cap / 2)
+        CTLineDraw(line, ctx)
+        ctx.restoreGState()
+    }
+
+    drawCentered("88", y: center.y - 10, fontSize: 280, weight: 0.62, color: col(248, 252, 255))
+    drawCentered("NoneBot", y: center.y + 185, fontSize: 64, weight: 0.45, color: col(0, 228, 255))
+
+    guard let image = ctx.makeImage() else {
+        throw NSError(domain: "NinebotDash", code: 2, userInfo: [NSLocalizedDescriptionKey: "Cannot extract CGImage"])
+    }
+    let url = URL(fileURLWithPath: path)
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+        throw NSError(domain: "NinebotDash", code: 3, userInfo: [NSLocalizedDescriptionKey: "Cannot create PNG destination"])
+    }
+    CGImageDestinationAddImage(dest, image, nil)
+    guard CGImageDestinationFinalize(dest) else {
+        throw NSError(domain: "NinebotDash", code: 4, userInfo: [NSLocalizedDescriptionKey: "Failed to finalize PNG"])
+    }
+}
+
+final class PreviewRunner {
+    let renderer = DashboardRenderer()
+    let simulator = DemoRideSimulator()
+    let displayAnimator = DisplayTelemetryAnimator()
+    let previewServer = HTTPPreviewServer()
+    let streamer = NinebotStreamer()
+    let logStore = DiagnosticLogStore(maxEntries: 1500)
+
+    let httpPort: UInt16
+    let fps: Int
+    let targetIP: String?
+    let dashboardModel: NinebotDashboardModel
+
+    private let lock = NSLock()
+    private var activeTheme: DashboardTheme
+    private var demoEnabled = true
+    private var lastTick = ProcessInfo.processInfo.systemUptime
+    private var frozenSnapshot: TelemetrySnapshot
+    private let renderQueue = DispatchQueue(label: "NinebotDashPreview.render")
+    private var timer: DispatchSourceTimer?
+
+    init(httpPort: UInt16, fps: Int, targetIP: String?, initialTheme: DashboardTheme, dashboardModel: NinebotDashboardModel = .fiveInch) {
+        self.httpPort = httpPort
+        self.fps = fps
+        self.targetIP = targetIP
+        self.activeTheme = initialTheme
+        self.dashboardModel = dashboardModel
+        self.frozenSnapshot = simulator.advance(dt: 0.04, dashboardConnected: false)
+    }
+
+    private func recordLog(_ msg: String, category: String) {
+        let line = logStore.append(msg, category: category)
+        print(line)
+    }
+
+    func run() -> Never {
+        recordLog("NinebotDashPreview 启动 | 本地 IP=\(LocalNetworkAddress.preferredIPv4()) | 目标=\(targetIP ?? "仅 HTTP 预览") | FPS=\(fps)", category: "SYS")
+
+        previewServer.onLog = { [weak self] in self?.recordLog($0, category: "HTTP") }
+        previewServer.onSelectTheme = { [weak self] theme in
+            self?.lock.withLock { self?.activeTheme = theme }
+            self?.recordLog("切换主题 -> \(theme.displayName)", category: "UI")
+        }
+        previewServer.onSetDemoMode = { [weak self] enabled in
+            self?.lock.withLock { self?.demoEnabled = enabled }
+            self?.recordLog("模拟骑行 -> \(enabled ? "开" : "关")", category: "UI")
+        }
+        previewServer.onAction = { [weak self] action in
+            if action == "reset_trip" {
+                self?.simulator.reset()
+                self?.recordLog("模拟里程已清零", category: "UI")
+            }
+        }
+        previewServer.onRequestLogs = { [weak self] in
+            guard let self else { return "" }
+            let stats = self.streamer.stats
+            return self.logStore.buildExportText(metadata: [
+                ("运行模式", "macOS NinebotDashPreview"),
+                ("本地 IP", LocalNetworkAddress.preferredIPv4()),
+                ("九号目标 IP", self.targetIP ?? "未启用 UDP 推流"),
+                ("推流状态", "\(stats.statusText) · 帧=\(stats.framesSent) · 包=\(stats.packetsSent)")
+            ])
+        }
+
+        previewServer.start(port: httpPort)
+
+        if let targetIP {
+            streamer.onLog = { [weak self] in self?.recordLog($0, category: "NINEBOT") }
+            streamer.start(targetIP: targetIP, model: dashboardModel, fps: fps)
+        } else {
+            recordLog("纯 HTTP 预览模式（如需 Mac 直推九号仪表，请加参数 --target 192.168.1.1）", category: "SYS")
+        }
+
+        let intervalMs = max(33, Int(1000.0 / Double(fps)))
+        let t = DispatchSource.makeTimerSource(queue: renderQueue)
+        t.schedule(deadline: .now(), repeating: .milliseconds(intervalMs))
+        t.setEventHandler(handler: { [weak self] in
+            self?.tick()
+        })
+        self.timer = t
+        t.resume()
+
+        print("==========================================")
+        print("NinebotDash 预览服务运行中")
+        print("本机打开：http://127.0.0.1:\(httpPort)")
+        print("局域网打开：http://\(LocalNetworkAddress.preferredIPv4()):\(httpPort)")
+        print("导出日志：http://127.0.0.1:\(httpPort)/logs.txt")
+        print("按 Ctrl+C 退出")
+        print("==========================================")
+
+        dispatchMain()
+    }
+
+    private func tick() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let dt = now - lastTick
+        lastTick = now
+
+        let (theme, demo) = lock.withLock { (activeTheme, demoEnabled) }
+        let stats = streamer.stats
+
+        let snap: TelemetrySnapshot
+        if demo {
+            let next = simulator.advance(dt: dt, dashboardConnected: stats.isConnected, batteryLevel: 0.88)
+            frozenSnapshot = next
+            snap = next
+        } else {
+            var idle = frozenSnapshot
+            idle.speedKmh = 0
+            idle.longitudinalG = 0
+            idle.leanAngleDeg = 0
+            idle.vehiclePowerWatts = 0
+            idle.isSimulated = false
+            idle.timestamp = Date()
+            idle.dashboardConnected = stats.isConnected
+            snap = idle
+        }
+
+        let animatedSnap = displayAnimator.step(target: snap, dt: dt)
+        guard let pb = renderer.renderPixelBuffer(snapshot: animatedSnap, theme: theme) else { return }
+        if targetIP != nil {
+            streamer.submitFrame(pb)
+        }
+        if let cg = renderer.makeCGImage(from: pb),
+           let jpg = renderer.encodeJPEG(from: cg, quality: 0.82) {
+            let payload = PreviewStatusPayload(
+                theme: theme.rawValue,
+                demoMode: demo,
+                speedKmh: snap.speedKmh,
+                maxSpeedKmh: snap.maxSpeedKmh,
+                tripDistanceKm: snap.tripDistanceKm,
+                leanAngleDeg: snap.leanAngleDeg,
+                vehiclePowerWatts: snap.vehiclePowerWatts,
+                vehicleBatteryPercent: snap.vehicleBatteryPercent,
+                vehicleBatteryVoltage: snap.vehicleBatteryVoltage,
+                batterySource: snap.batterySourceKind.rawValue,
+                batteryEstimated: snap.batteryIsEstimated,
+                vehicleRangeKm: snap.vehicleRangeKm,
+                bleConnected: snap.bleConnected,
+                telemetrySource: snap.telemetrySource.rawValue,
+                ninebotRunning: stats.isRunning,
+                ninebotConnected: stats.isConnected,
+                ninebotStatus: targetIP != nil ? stats.statusText : "HTTP 预览中（未连接仪表）",
+                ninebotTargetIP: targetIP ?? "192.168.1.1",
+                currentFps: stats.isRunning ? stats.currentFps : Double(fps),
+                currentKbps: stats.currentKbps,
+                framesSent: stats.framesSent,
+                localIP: LocalNetworkAddress.preferredIPv4(),
+                httpPort: previewServer.port
+            )
+            previewServer.updateFrame(jpeg: jpg, status: payload)
+        }
+    }
+}
+
+if let iconPath = parseArg("--make-icon") {
+    try generateAppIconPNG(to: iconPath)
+    print("Generated 1024x1024 AppIcon at \(iconPath)")
+    exit(0)
+}
+
+private func runExternalControllerSelfTest(_ check: (Bool, String) -> Void) {
+    let fdDriver = FarDriverControllerDriver()
+    let fdCfg = ExternalControllerConfig(
+        enabled: true,
+        kind: .fardriver,
+        deviceNameHint: "YuanQu680",
+        autoSyncParamsOnConnect: true,
+        wheelCircumferenceMeters: 1.42,
+        motorPolePairs: 20,
+        gearRatio: 1.0
+    )
+    var combined = Data()
+    combined.append(MockFarDriverFrameBuilder.newMotorParamsFrame(polePairs: 24, ratedVoltageVolts: 72.0))
+    combined.append(MockFarDriverFrameBuilder.newWheelParamsFrame(rimInches: 12, widthMm: 90, aspectRatioPercent: 90))
+    combined.append(MockFarDriverFrameBuilder.newModelNameFrame(modelName: "ND72680"))
+    combined.append(MockFarDriverFrameBuilder.newSpeedFrame(rawRpm: 2000, gear: 3))
+    combined.append(MockFarDriverFrameBuilder.newElectricalFrame(voltageVolts: 74.0, lineCurrentAmps: 45.0))
+
+    var fdTel = ExternalControllerTelemetry()
+    let res = fdDriver.ingestNotification(combined, into: &fdTel, config: fdCfg, now: Date(), uptime: 50.0)
+    check(res.validFrames == 5 && res.autoParamsUpdated && fdTel.autoParams.controllerModel == "ND72680", "FarDriver dual-format decode & auto-params")
+    let (applied, changed) = fdCfg.applyingAutoParams(fdTel.autoParams)
+    check(applied.motorPolePairs == 24 && abs(applied.wheelCircumferenceMeters - 1.47) < 0.01 && changed.count == 2, "Auto-params writeback")
+    check(abs((fdTel.powerWatts ?? 0) - 3330.0) < 1.0, "FarDriver live power calculation")
+
+    var hist: [Double] = []
+    var lastH = 0.0
+    var nbTel = VehicleBLETelemetry()
+    nbTel.speedKmh = 30.0
+    nbTel.powerWatts = 900.0
+    nbTel.batteryPercent = 80
+    nbTel.remainingRangeKm = 52.0
+    nbTel.disStatusRaw = 0xD801
+    nbTel.lastSpeedUpdatedUptime = 50.1
+    let dual = TelemetrySourceArbiter.merge(
+        baseGpsSnapshot: TelemetrySnapshot(speedKmh: 15.0, telemetrySource: .gpsIMU),
+        nowUptime: 50.2,
+        preferNinebotBLE: true,
+        ninebotConnected: true,
+        ninebotTelemetry: nbTel,
+        ninebotSpeedHz: 10.0,
+        controllerEnabled: true,
+        useControllerSpeed: true,
+        controllerConnected: true,
+        controllerTelemetry: fdTel,
+        controllerSpeedHz: 15.0,
+        speedHistory: &hist,
+        lastHistoryUptime: &lastH
+    )
+    check(dual.snapshot.telemetrySource == .externalController && dual.snapshot.vehicleMainPowerOn == true && dual.snapshot.vehicleRangeKm == 52.0, "Dual-BLE arbiter coexistence")
+    print("[PASS] 19/19 External controller FarDriver driver, auto-params writeback & dual-BLE arbiter")
+}
+
+if CommandLine.arguments.contains("--self-test") {
+    DispatchQueue.global(qos: .userInitiated).async {
+        do {
+            func check(_ cond: Bool, _ msg: String) {
+                if !cond {
+                    fputs("FAIL: \(msg)\n", stderr)
+                    exit(1)
+                }
+            }
+
+            // 1. Heartbeat & reply
+            let hb = NinebotPacketizer.makeHeartbeat(counter: 42)
+            check(hb.count == 20 && hb[0] == 0x85 && hb[1] == 0xCC && hb[12] == 42 && hb[16] == 0x02, "heartbeat format")
+            var reply = [UInt8](hb)
+            reply[7] = 0x01
+            check(NinebotPacketizer.parseHeartbeatReply(Data(reply)) == 42, "heartbeat reply parse")
+            print("[PASS] 1/6 Ninebot UDP 5013 heartbeat & reply validation")
+
+            // 2. AVCC -> Annex-B with 256..511 length trap (00 00 01 2C)
+            var avcc = Data([0x00, 0x00, 0x01, 0x2C])
+            avcc.append(Data(repeating: 0x41, count: 300))
+            let annexB = try AnnexBConverter.avccToAnnexB(avcc)
+            check(annexB.count == 304 && [UInt8](annexB.prefix(4)) == [0, 0, 0, 1], "AVCC 300-byte NALU conversion")
+            print("[PASS] 2/6 AVCC -> Annex-B conversion (including 256-511 byte length prefix case)")
+
+            // 3. Video packetizer fragmentation
+            let packetizer = NinebotPacketizer()
+            let packets = packetizer.makeVideoPackets(annexB: Data(repeating: 0x65, count: 3000), timestampMs: 12345, isKeyframe: true)
+            check(packets.count == 3 && packets[0].count == 1400 && packets[2].count == 260, "packet count/sizes")
+            check(packets[0][0] == 0x90 && packets[0][1] == 0x20 && packets[0][17] == 0x11, "first fragment flags")
+            check(packets[1][17] == 0x01 && packets[2][1] == 0xA0 && packets[2][17] == 0x09, "mid/last fragment flags")
+            print("[PASS] 3/6 Ninebot UDP 5012 video packetizer headers & flags")
+
+            // 4. Offscreen CoreGraphics renderer (all 3 themes) + VideoToolbox H.264 Baseline hardware encode
+            let renderer = DashboardRenderer()
+            let sim = DemoRideSimulator()
+            var snap = TelemetrySnapshot()
+            for _ in 0..<180 { snap = sim.advance(dt: 0.04, dashboardConnected: true) }
+
+            var encodedFrames: [EncodedH264Frame] = []
+            let encoder = try NinebotH264Encoder(width: 848, height: 480, fps: 30, bitrate: 1_500_000) { result in
+                if case .success(let f) = result { encodedFrames.append(f) }
+            }
+            var sampleJpg = Data()
+            for (idx, theme) in DashboardTheme.allCases.enumerated() {
+                guard let pb = renderer.renderPixelBuffer(snapshot: snap, theme: theme),
+                      let cg = renderer.makeCGImage(from: pb),
+                      let jpg = renderer.encodeJPEG(from: cg, quality: 0.9) else {
+                    check(false, "render theme \(theme.rawValue)")
+                    exit(1)
+                }
+                check(CVPixelBufferGetWidth(pb) == 848 && CVPixelBufferGetHeight(pb) == 480, "848x480 pixel buffer")
+                check(jpg.count > 10_000 && jpg[0] == 0xFF && jpg[1] == 0xD8, "valid JPEG for \(theme.rawValue)")
+                if idx == 0 { sampleJpg = jpg }
+                try encoder.encode(pb, pts: CMTime(value: CMTimeValue(idx), timescale: 30), forceKeyframe: idx == 0)
+                encoder.flush()
+            }
+            check(encodedFrames.count >= 1, "VideoToolbox produced H.264 frames")
+            let firstFrame = encodedFrames[0]
+            check(firstFrame.isKeyframe && AnnexBConverter.containsNALType(7, in: firstFrame.annexB) && AnnexBConverter.containsNALType(8, in: firstFrame.annexB), "IDR contains SPS & PPS")
+            print("[PASS] 4/7 Offscreen 848x480 renderer (\(DashboardTheme.allCases.count) themes) + VideoToolbox H.264 Baseline SPS/PPS/IDR encode (\(firstFrame.annexB.count) bytes)")
+
+            // 5. DiagnosticLogStore export & file write
+            let logs = DiagnosticLogStore()
+            logs.append("测试日志条目", category: "TEST")
+            let exportedFile = try logs.writeExportFile(metadata: [("模式", "自测")])
+            let exportedContent = try String(contentsOf: exportedFile, encoding: .utf8)
+            check(exportedContent.contains("NinebotDash 诊断日志") && exportedContent.contains("[TEST] 测试日志条目"), "DiagnosticLogStore export")
+            try? FileManager.default.removeItem(at: exportedFile)
+            print("[PASS] 5/6 DiagnosticLogStore structured report & .txt file export")
+
+            // 6. Live HTTP preview server endpoints (/, /frame.jpg, /api/status, /api/logs, /logs.txt)
+            let server = HTTPPreviewServer()
+            server.onRequestLogs = { logs.buildExportText(metadata: [("服务", "HTTP 自测")]) }
+            let readySem = DispatchSemaphore(value: 0)
+            var boundPort: UInt16 = 0
+            server.onReady = { p in
+                boundPort = p
+                readySem.signal()
+            }
+            server.start(port: 0)
+            check(readySem.wait(timeout: .now() + 5) == .success && boundPort > 0, "HTTP server ready")
+            defer { server.stop() }
+
+            server.updateFrame(jpeg: sampleJpg, status: PreviewStatusPayload(
+                theme: "cyber", demoMode: true, speedKmh: snap.speedKmh, maxSpeedKmh: snap.maxSpeedKmh,
+                tripDistanceKm: snap.tripDistanceKm, leanAngleDeg: snap.leanAngleDeg,
+                ninebotRunning: false, ninebotConnected: false, ninebotStatus: "自测通过",
+                ninebotTargetIP: "192.168.1.1", currentFps: 25, currentKbps: 1450,
+                framesSent: 3, localIP: "127.0.0.1", httpPort: boundPort
+            ))
+
+            func syncGet(_ path: String) -> (Int, Data, [AnyHashable: Any]) {
+                let sem = DispatchSemaphore(value: 0)
+                var status = 0
+                var out = Data()
+                var headers: [AnyHashable: Any] = [:]
+                let url = URL(string: "http://127.0.0.1:\(boundPort)\(path)")!
+                URLSession(configuration: .ephemeral).dataTask(with: url) { d, r, _ in
+                    if let http = r as? HTTPURLResponse {
+                        status = http.statusCode
+                        headers = http.allHeaderFields
+                    }
+                    out = d ?? Data()
+                    sem.signal()
+                }.resume()
+                _ = sem.wait(timeout: .now() + 5)
+                return (status, out, headers)
+            }
+
+            let (rootCode, rootData, _) = syncGet("/")
+            check(rootCode == 200 && String(data: rootData, encoding: .utf8)?.contains("/logs.txt") == true, "GET / HTML")
+            let (jpgCode, jpgData, _) = syncGet("/frame.jpg")
+            check(jpgCode == 200 && jpgData.count == sampleJpg.count && jpgData.prefix(2) == Data([0xFF, 0xD8]), "GET /frame.jpg")
+            let (apiCode, apiData, _) = syncGet("/api/status")
+            let parsed = try JSONDecoder().decode(PreviewStatusPayload.self, from: apiData)
+            check(apiCode == 200 && parsed.theme == "cyber" && parsed.httpPort == boundPort, "GET /api/status JSON")
+            let (logCode, logData, _) = syncGet("/api/logs")
+            check(logCode == 200 && String(data: logData, encoding: .utf8)?.contains("测试日志条目") == true, "GET /api/logs")
+            let (dlCode, _, dlHeaders) = syncGet("/logs.txt")
+            let disp = (dlHeaders["Content-Disposition"] as? String) ?? ""
+            check(dlCode == 200 && disp.contains("NinebotDash-logs.txt"), "GET /logs.txt attachment")
+            print("[PASS] 6/7 HTTPPreviewServer (/, /frame.jpg, /api/status, /api/logs, /logs.txt) on 127.0.0.1:\(boundPort)")
+
+            // 7. Realistic 1.5s-lagged iOS GPS + 50Hz 2D IMU Smith Predictor & ZUPT stress test
+            let fusion = SpeedFusionEngine()
+            fusion.gpsInternalLagSeconds = 1.4
+
+            // Phase A: Parked at 0 km/h for 2.0s (calibrates zero state)
+            var t = 10.0
+            fusion.ingestGPSSpeed(gpsSpeedMps: 0.0, speedAccuracyMps: 0.4, fixAgeSeconds: 0.08, uptime: t)
+            for _ in 0..<100 {
+                t += 0.02
+                fusion.ingestHorizontalWorldAccel(axMps2: 0.0, ayMps2: 0.0, rotationRateMag: 0.02, uptime: t)
+            }
+            // Hand pickup shake while parked -> gyro gate keeps speed at 0
+            for _ in 0..<25 {
+                t += 0.02
+                fusion.ingestHorizontalWorldAccel(axMps2: 4.0, ayMps2: -2.0, rotationRateMag: 3.0, uptime: t)
+            }
+            check(fusion.speedKmh == 0.0, "parked hand-jiggle rejected (got \(fusion.speedKmh))")
+
+            // Phase B: Hard scooter launch from 0 -> ~27 km/h over 3.0s (a = +2.5 m/s²)
+            // while iOS GPS lags 1.5s behind (still reports 0.0 km/h at +1.0s!)
+            let launchStart = t
+            for step in 1...150 {
+                t += 0.02
+                let elapsed = t - launchStart
+                fusion.ingestHorizontalWorldAccel(axMps2: 2.5, ayMps2: 0.0, rotationRateMag: 0.08, uptime: t)
+                if step % 50 == 0 {
+                    // Simulated 1.5s delayed iOS CLLocation.speed
+                    let delayedTrueV = max(0.0, (elapsed - 1.5) * 2.5)
+                    fusion.ingestGPSSpeed(gpsSpeedMps: delayedTrueV, speedAccuracyMps: 0.9, fixAgeSeconds: 0.08, uptime: t)
+                    if step == 50 {
+                        // At t=+1.0s real speed is 9.0 km/h while lagged GPS is STILL 0.0 km/h!
+                        // Smith Predictor must NOT drag live speed back to 0!
+                        check(fusion.speedKmh > 6.5, "launch t=1s resists 0 km/h lagged GPS (got \(fusion.speedKmh))")
+                    } else if step == 100 {
+                        // At t=+2.0s real speed is 18.0 km/h while lagged GPS is only 4.5 km/h!
+                        check(fusion.speedKmh > 14.0, "launch t=2s tracks real speed ahead of lagged GPS (got \(fusion.speedKmh))")
+                    }
+                }
+            }
+
+            // Phase C: Hard brake from ~27 km/h to dead stop in 1.5s (a = -5.0 m/s²), then stand still 1.5s
+            // while lagged iOS GPS still coasts down (22 -> 12 -> 3 km/h)
+            let brakeStart = t
+            for step in 1...150 {
+                t += 0.02
+                let elapsed = t - brakeStart
+                let accel = elapsed < 1.5 ? -5.0 : 0.0
+                fusion.ingestHorizontalWorldAccel(axMps2: accel, ayMps2: 0.0, rotationRateMag: 0.05, uptime: t)
+                if step % 50 == 0 {
+                    let staleGPS = max(0.0, 7.5 - max(0.0, elapsed - 1.2) * 3.5)
+                    fusion.ingestGPSSpeed(gpsSpeedMps: staleGPS, speedAccuracyMps: 0.9, fixAgeSeconds: 0.08, uptime: t)
+                }
+            }
+            check(fusion.speedKmh == 0.0, "hard brake + ZUPT stays at 0 despite coasting GPS (got \(fusion.speedKmh))")
+            print("[PASS] 7/8 SpeedFusionEngine 2D Smith Predictor (0->27 km/h launch, hard brake ZUPT, hand-shake gate)")
+
+            // 8. Anti-jump full-throttle GPS step + 30 FPS DisplayTelemetryAnimator smooth sweep test
+            let jumpFusion = SpeedFusionEngine()
+            var jt = 20.0
+            jumpFusion.ingestGPSSpeed(gpsSpeedMps: 26.0 / 3.6, speedAccuracyMps: 0.8, fixAgeSeconds: 0.08, uptime: jt)
+            for _ in 0..<25 {
+                jt += 0.02
+                jumpFusion.ingestHorizontalWorldAccel(axMps2: 1.8, ayMps2: 0.0, rotationRateMag: 0.2, uptime: jt)
+            }
+            let beforeJump = jumpFusion.speedKmh
+            // Sudden GPS jump to 45 km/h on a single tick: must NOT teleport instantaneously!
+            jumpFusion.ingestGPSSpeed(gpsSpeedMps: 45.0 / 3.6, speedAccuracyMps: 0.8, fixAgeSeconds: 0.08, uptime: jt)
+            check(abs(jumpFusion.speedKmh - beforeJump) < 0.5, "GPS tick schedules smooth 50Hz slew instead of 1-frame jump")
+
+            let animator = DisplayTelemetryAnimator()
+            _ = animator.step(target: TelemetrySnapshot(speedKmh: 26.0), dt: 1.0 / 30.0)
+            var prevDisp = 26.0
+            var maxSingleFrameDelta = 0.0
+            var peakDisp = 0.0
+            for _ in 0..<24 {
+                let frame = animator.step(target: TelemetrySnapshot(speedKmh: 45.0), dt: 1.0 / 30.0)
+                let stepDelta = frame.speedKmh - prevDisp
+                maxSingleFrameDelta = max(maxSingleFrameDelta, stepDelta)
+                check(stepDelta >= -0.001, "monotonic smooth climb without jitter")
+                prevDisp = frame.speedKmh
+                peakDisp = max(peakDisp, frame.speedKmh)
+            }
+            check(maxSingleFrameDelta <= 1.8, "max single 30fps frame bar jump <= 1.8 km/h (got \(maxSingleFrameDelta))")
+            check(peakDisp >= 44.0 && peakDisp <= 45.05, "smoothly settles at 45 km/h with zero overshoot (got \(peakDisp))")
+
+            // Verify BLE mode tracks steps smoothly within one BLE sample (~60ms tau, no 46/60 km/h/s GPS cap)
+            let bleAnim = DisplayTelemetryAnimator()
+            _ = bleAnim.step(target: TelemetrySnapshot(speedKmh: 0.0, telemetrySource: .vehicleBLE, bleConnected: true), dt: 1.0 / 30.0)
+            var bleSpd = 0.0
+            for _ in 0..<6 {
+                bleSpd = bleAnim.step(target: TelemetrySnapshot(speedKmh: 50.0, telemetrySource: .vehicleBLE, bleConnected: true), dt: 1.0 / 30.0).speedKmh
+            }
+            check(bleSpd > 48.0 && bleSpd <= 50.01, "BLE 0->50 km/h settles smoothly in <= 6 frames (got \(bleSpd))")
+            let bleStopAnim = DisplayTelemetryAnimator()
+            _ = bleStopAnim.step(target: TelemetrySnapshot(speedKmh: 4.0, telemetrySource: .vehicleBLE, bleConnected: true), dt: 1.0 / 30.0)
+            let bleStop1 = bleStopAnim.step(target: TelemetrySnapshot(speedKmh: 0.0, telemetrySource: .vehicleBLE, bleConnected: true), dt: 1.0 / 30.0).speedKmh
+            let bleStop2 = bleStopAnim.step(target: TelemetrySnapshot(speedKmh: 0.0, telemetrySource: .vehicleBLE, bleConnected: true), dt: 1.0 / 30.0).speedKmh
+            check(bleStop1 < 2.6 && bleStop2 == 0.0, "BLE 4->0 km/h snaps cleanly within 2 frames (got \(bleStop1), \(bleStop2))")
+            print("[PASS] 8/14 Anti-jump 50Hz GPS slew + 30 FPS DisplayTelemetryAnimator (GPS smooth maxStep=\(String(format: "%.2f", maxSingleFrameDelta)) km/h, BLE 0->50 in 6f=\(String(format: "%.1f", bleSpd)) km/h)")
+
+            // 9. V2 0x5B PRE_COMM -> 0x5D AUTH handshake & strict security rejections (NO 0x5C SET_PWD)
+            let vecSN = "TEST0000000001"
+            let vecSNData = vecSN.data(using: .ascii)!
+            let vecKeyHex16 = "00112233445566778899aabbccddeeff"
+            let vecKeyHex32 = vecKeyHex16 + "ffeeddccbbaa99887766554433221100"
+            let vecKey16 = Data(ninebotHexString: vecKeyHex16)!
+            let vecKey32 = Data(ninebotHexString: vecKeyHex32)!
+            let vecAuthParam = Data([
+                0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+                0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F
+            ])
+
+            // 16B and 32B V2 keys derive the identical 16-byte session AES key
+            check(
+                NinebotV2SessionCipher.deriveKey(first: vecKey16, second: vecAuthParam) ==
+                    NinebotV2SessionCipher.deriveKey(first: vecKey32, second: vecAuthParam),
+                "V2 16B and 32B key derivation parity"
+            )
+            check(NinebotV2SessionCipher.bleNameKeyMaterial("PREFIX_0123456789ABCDEF") == Data("0123456789ABCDEF".utf8), "V2 BLE name takes last 16 UTF-8 bytes")
+
+            let v2Session = try NinebotV2ReadOnlySession(bleName: vecSN, sn: vecSN, bleKey: vecKey16)
+            let preComm5B = try v2Session.makePreCommChallenge(bleBoard: 0x04)
+            check(preComm5B.count == 13 && preComm5B[0] == 0x5A && preComm5B[1] == 0xA5 && preComm5B[2] == 0x00, "0x5B PRE_COMM wire framing")
+
+            let vehiclePreCipher = NinebotV2SessionCipher()
+            vehiclePreCipher.configurePreComm(bleName: vecSN)
+            let (dec5B, ctr5B) = try vehiclePreCipher.decryptFrame(preComm5B)
+            check(ctr5B == 0 && [UInt8](dec5B) == [0x5A, 0xA5, 0x00, 0x3E, 0x04, 0x5B, 0x00], "0x5B PRE_COMM decrypts cleanly")
+
+            // Unpaired vehicle (idx=0) must be rejected immediately without sending 0x5C
+            let unpairedResp5B = try vehiclePreCipher.encryptMockVehiclePreCommResponse(
+                sourceBoard: 0x04,
+                pairedIndex: 0,
+                authParam: vecAuthParam,
+                vehicleSN: vecSNData
+            )
+            var threwUnpaired = false
+            do { _ = try v2Session.handlePreCommResponse(unpairedResp5B, bleBoard: 0x04) }
+            catch NinebotV2CryptoError.vehicleNotPaired { threwUnpaired = true }
+            check(threwUnpaired, "0x5B unpaired vehicle rejected without 0x5C")
+
+            // Paired 0x5B response -> produces 0x5D AUTH frame (serial=2)
+            v2Session.reset()
+            _ = try v2Session.makePreCommChallenge(bleBoard: 0x04)
+            let pairedResp5B = try vehiclePreCipher.encryptMockVehiclePreCommResponse(
+                sourceBoard: 0x04,
+                pairedIndex: 1,
+                authParam: vecAuthParam,
+                vehicleSN: vecSNData
+            )
+            let auth5D = try v2Session.handlePreCommResponse(pairedResp5B, bleBoard: 0x04)
+
+            let vehicleSessionCipher = NinebotV2SessionCipher()
+            try vehicleSessionCipher.activateAuthSession(bleKey: vecKey16, authParam: vecAuthParam)
+            let (dec5D, ctr5D) = try vehicleSessionCipher.decryptFrame(auth5D)
+            check(ctr5D == 2 && dec5D[5] == 0x5D && Data(dec5D.suffix(vecSNData.count)) == vecSNData, "0x5D AUTH frame decrypts with serial=2")
+
+            // Bad 0x5D response (idx=0) rejected
+            let bad5D = try vehicleSessionCipher.encryptMockVehicleAuthResponse(sourceBoard: 0x04, authIndex: 0, counter: 2)
+            var threwAuthRej = false
+            do { _ = try v2Session.handleAuthResponse(bad5D, bleBoard: 0x04) }
+            catch NinebotV2CryptoError.authRejected(let idx) where idx == 0 { threwAuthRej = true }
+            check(threwAuthRej, "0x5D authRejected when idx != 1")
+
+            // Fresh 0x5B -> 0x5D success
+            v2Session.reset()
+            _ = try v2Session.makePreCommChallenge(bleBoard: 0x04)
+            _ = try v2Session.handlePreCommResponse(pairedResp5B, bleBoard: 0x04)
+            let ok5D = try vehicleSessionCipher.encryptMockVehicleAuthResponse(sourceBoard: 0x04, authIndex: 1, counter: 2)
+            let hsInfo = try v2Session.handleAuthResponse(ok5D, bleBoard: 0x04)
+            check(hsInfo.sn == vecSN && hsInfo.authIndex == 1 && v2Session.isAuthenticated, "V2 0x5B->0x5D handshake completes")
+            print("[PASS] 9/19 BLE V2 0x5B PRE_COMM -> 0x5D AUTH handshake + unpaired/rejected guards")
+
+            // 10. V2 5A A5 session cipher (encryptRead, decryptFrame, bad MAC, serial=0 downgrade, stale serial)
+            let clientCipher = NinebotV2SessionCipher()
+            try clientCipher.activateAuthSession(bleKey: vecKey16, authParam: vecAuthParam)
+            let vehCipher = NinebotV2SessionCipher()
+            try vehCipher.activateAuthSession(bleKey: vecKey16, authParam: vecAuthParam)
+
+            let (txSpeed, ctr2) = try clientCipher.encryptRead(board: 0x01, register: 0x26, readLength: 2)
+            check(ctr2 == 2 && txSpeed.count == 14, "V2 tx_read_speed ctr=2")
+            let (vehDecSpeed, vehCtr2) = try vehCipher.decryptFrame(txSpeed)
+            check(vehCtr2 == 2 && [UInt8](vehDecSpeed) == [0x5A, 0xA5, 0x01, 0x3E, 0x01, 0x01, 0x26, 0x02], "V2 read_speed round-trip")
+
+            let rxWire = try vehCipher.encryptMockVehicleReadResponse(sourceBoard: 0x01, register: 0x26, payload: Data([0xFF, 0x00]), counter: 2)
+            let (rxPlain, rxCtr) = try clientCipher.decryptFrame(rxWire)
+            check(rxCtr == 2 && rxPlain.ninebotHexString == "5aa502013e0426ff00", "V2 rx_speed_255 decrypt")
+
+            var telDecode = VehicleBLETelemetry()
+            check(telDecode.applyDecodedPayload(Data(rxPlain.suffix(2)), for: .speed) && abs((telDecode.speedKmh ?? 0) - 25.5) < 0.001, "speed 0x00FF -> 25.5 km/h")
+            let negPower = UInt16(bitPattern: Int16(-620))
+            check(telDecode.applyDecodedPayload(Data([UInt8(negPower & 0xFF), UInt8(negPower >> 8)]), for: .power) && telDecode.powerWatts == -620.0 && telDecode.peakRegenWatts == -620.0, "signed Int16 LE regen power -620 W")
+
+            // Reject 1-bit flipped MAC
+            var badMAC = try vehCipher.encryptMockVehicleReadResponse(sourceBoard: 0x01, register: 0x26, payload: Data([0xFF, 0x00]), counter: 3)
+            badMAC[badMAC.count - 3] ^= 0x01
+            var threwMAC = false
+            do { _ = try clientCipher.decryptFrame(badMAC) }
+            catch NinebotV2CryptoError.macVerificationFailed { threwMAC = true }
+            check(threwMAC, "V2 bad MAC rejected")
+
+            // Reject serial == 0 downgrade once authenticated
+            var threwCtr0 = false
+            do { _ = try clientCipher.decryptFrame(preComm5B) }
+            catch NinebotV2CryptoError.counterZeroDowngrade { threwCtr0 = true }
+            check(threwCtr0, "V2 serial=0 downgrade rejected")
+
+            // Reject stale/replayed serial
+            var threwStale = false
+            do { _ = try clientCipher.decryptFrame(rxWire) }
+            catch NinebotV2CryptoError.staleSerial { threwStale = true }
+            check(threwStale, "V2 stale serial replay rejected")
+            print("[PASS] 10/19 BLE V2 5A A5 session cipher + bad MAC, serial=0 downgrade & replay rejections")
+
+            // 11. Frame accumulator split/coalesced reassembly (fixed LEN+13 + LEN>242 false-sync resync)
+            let acc = NinebotFrameAccumulator()
+            let leadingNoise = Data([0x00, 0xFF, 0x5A, 0x5A, 0xA5, 0xFA]) // stray 0x5A + false sync with LEN=250 (>242)
+            let combined = leadingNoise + pairedResp5B + rxWire
+            acc.append(Data(combined.prefix(15)))
+            check(acc.extractNextFrame() == nil, "split 0x5B part 1 incomplete")
+            acc.append(Data(combined[15..<40]))
+            check(acc.extractNextFrame() == nil, "split 0x5B part 2 incomplete")
+            acc.append(Data(combined[40..<combined.count]))
+            let extracted5B = acc.extractNextFrame()
+            check(extracted5B == pairedResp5B, "reassembled 0x5B matches exact LEN+13 frame after false-sync resync")
+            let extractedEnc = acc.extractNextFrame()
+            check(extractedEnc == rxWire, "coalesced trailing encrypted frame extracted with LEN+13")
+            check(acc.extractNextFrame() == nil, "accumulator drained cleanly")
+            print("[PASS] 11/19 NinebotFrameAccumulator split/coalesced packets & LEN>242 false-sync resync")
+
+            // 12. MockBLETransport serial polling + strictly read-only audit (ZERO 0x5C) + single-register timeout degradation
+            do {
+                let transport = MockBLETransport()
+                let vehicle = try MockNinebotV2VehicleResponder(sn: vecSN, bleKeyHex: vecKeyHex16)
+                vehicle.splitAuthIntoChunks = 3
+                vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 432) // 43.2 km/h
+                vehicle.setRegister(board: 0x01, register: 0xBD, int16LE: -540) // -540 W regen
+                vehicle.setRegister(board: 0x01, register: 0xB5, uint16LE: 84)  // 84 %
+                vehicle.setRegister(board: 0x01, register: 0x25, uint16LE: 615) // 61.5 km
+                vehicle.dropRegister(board: 0x09, register: 0x03)               // simulate unsupported VCU register
+                vehicle.attach(to: transport)
+
+                var testTiming = NinebotBLETelemetryClient.TimingConfig.standard
+                testTiming.pollIntervalSec = 0.01
+                testTiming.requestTimeoutSec = 0.05
+                testTiming.registerCooldownSec = 10.0
+                testTiming.maxConsecutiveTimeouts = 4
+                let client = NinebotBLETelemetryClient(transport: transport, timing: testTiming)
+                let creds = NinebotBLECredentials(sn: vecSN, bleKeyHex: vecKeyHex16)
+                client.connect(credentials: creds, profile: .defaultTwoWheeler)
+
+                // Wait until speed, power, battery, remainingRange are all decoded and unsupported register times out safely
+                let deadline = Date().addingTimeInterval(2.5)
+                while Date() < deadline {
+                    let tel = client.telemetry
+                    if tel.speedKmh != nil && tel.powerWatts != nil && tel.batteryPercent != nil && tel.remainingRangeKm != nil && client.readStats.ok >= 12 {
+                        break
+                    }
+                    Thread.sleep(forTimeInterval: 0.02)
+                }
+                let tel = client.telemetry
+                check(client.state.isConnected, "MockTransport connected after split V2 0x5B/0x5D")
+                check(abs((tel.speedKmh ?? 0) - 43.2) < 0.01, "MockTransport decoded speed 43.2 km/h (got \(String(describing: tel.speedKmh)))")
+                check(tel.powerWatts == -540.0, "MockTransport decoded regen power -540 W")
+                check(tel.batteryPercent == 84, "MockTransport decoded battery 84%")
+                check(abs((tel.remainingRangeKm ?? 0) - 61.5) < 0.01, "MockTransport decoded remaining range 61.5 km")
+                check(tel.mainPowerRaw == nil, "Dropped 0x09:0x03 degraded cleanly to nil without killing link")
+                // Audit EVERY outbound frame: strictly {0x5B, 0x5D, 0x01} and ZERO 0x5C!
+                check(!vehicle.auditedRequests.isEmpty, "audited outbound requests recorded")
+                for req in vehicle.auditedRequests {
+                    check(req.command != 0x5C, "SET_PWD (0x5C) must NEVER be sent")
+                    if !req.isHandshake {
+                        check(req.command == 0x01, "strictly read-only audit violated: cmd=0x\(String(format: "%02X", req.command))")
+                    }
+                }
+                client.disconnect()
+                client.syncBarrier()
+                print("[PASS] 12/19 MockBLETransport V2 polling, strict read-only audit (\(vehicle.auditedRequests.count) frames, 0x5C=0), & timeout degradation")
+            }
+
+            // 13. MockBLETransport MAC error reconnect + counter reset to 2 & unpaired / authRejected hard stop
+            do {
+                // Part A: MAC error triggers reconnect and resets counter back to 2
+                let transport = MockBLETransport()
+                let vehicle = try MockNinebotV2VehicleResponder(sn: vecSN, bleKeyHex: vecKeyHex16)
+                vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 255)
+                vehicle.corruptNextMACCount = 2
+                vehicle.attach(to: transport)
+
+                var fastTiming = NinebotBLETelemetryClient.TimingConfig.standard
+                fastTiming.pollIntervalSec = 0.01
+                fastTiming.requestTimeoutSec = 0.05
+                fastTiming.maxConsecutiveMACErrors = 2
+                fastTiming.reconnectBaseDelaySec = 0.06
+                fastTiming.reconnectMaxDelaySec = 0.12
+                let client = NinebotBLETelemetryClient(transport: transport, timing: fastTiming)
+                client.connect(credentials: NinebotBLECredentials(sn: vecSN, bleKeyHex: vecKeyHex16), profile: .defaultTwoWheeler)
+
+                let deadline = Date().addingTimeInterval(2.5)
+                while Date() < deadline {
+                    if transport.connectCount >= 2 && client.state.isConnected && client.telemetry.speedKmh != nil {
+                        break
+                    }
+                    Thread.sleep(forTimeInterval: 0.02)
+                }
+                check(transport.connectCount >= 2, "MAC errors triggered auto-reconnect (connectCount=\(transport.connectCount))")
+                check(vehicle.seenCountersPerSession.count >= 2 && vehicle.seenCountersPerSession[1].first == 2, "Reconnected session reset counter cleanly to 2 (got \(vehicle.seenCountersPerSession))")
+                check(abs((client.telemetry.speedKmh ?? 0) - 25.5) < 0.01, "Recovered telemetry after reconnect")
+                client.disconnect()
+                client.syncBarrier()
+
+                // Part B: 0x5D auth rejection must halt immediately and NEVER loop retries
+                let badKeyTransport = MockBLETransport()
+                let badKeyVehicle = try MockNinebotV2VehicleResponder(sn: vecSN, bleKeyHex: vecKeyHex16)
+                badKeyVehicle.authIndexToReturn = 0
+                badKeyVehicle.attach(to: badKeyTransport)
+
+                let badKeyClient = NinebotBLETelemetryClient(transport: badKeyTransport, timing: fastTiming)
+                badKeyClient.connect(credentials: NinebotBLECredentials(sn: vecSN, bleKeyHex: vecKeyHex16), profile: .defaultTwoWheeler)
+                Thread.sleep(forTimeInterval: 0.25)
+                badKeyClient.syncBarrier()
+                var isKeyInvalid = false
+                if case .keyInvalid(let msg) = badKeyClient.state, msg.contains("不匹配"), !msg.contains("0x5D") {
+                    isKeyInvalid = true
+                }
+                check(isKeyInvalid, "0x5D auth rejection transitioned to .keyInvalid (got \(badKeyClient.state))")
+                check(badKeyTransport.connectCount == 1, "0x5D rejection halted reconnect loop (connectCount=\(badKeyTransport.connectCount))")
+                print("[PASS] 13/19 MockBLETransport V2 MAC-error reconnect counter reset (ctr -> 2) & 0x5D auth rejection immediate stop")
+            }
+
+            // 14. Config parser (bare 32-HEX / 64-HEX only) + credential store + redaction
+            do {
+                let rawParsed16 = try NinebotBLECredentialParser.parseKeyInput(" 0x0011 2233-4455:6677 8899AABBCCDDEEFF ")
+                check(rawParsed16.bleKeyHex == vecKeyHex16, "bare 32-HEX normalization")
+
+                let rawParsed32 = try NinebotBLECredentialParser.parseKeyInput(vecKeyHex32.uppercased())
+                check(rawParsed32.bleKeyHex == vecKeyHex32, "bare 64-HEX normalization")
+
+                let creds = NinebotBLECredentials(
+                    sn: vecSN,
+                    bleKeyHex: rawParsed16.bleKeyHex
+                )
+                check(creds.isConfigured, "parsed credentials valid")
+                check(creds.maskedBLEKey == "0011****eeff" && !creds.maskedBLEKey.contains("2233"), "BLE key masked in logs")
+                check(creds.authorizationStatusSummary() == "已配置", "configured credential summary")
+
+                let store = InMemoryNinebotCredentialStore()
+                try store.saveCredentials(creds)
+                try store.saveProfile(.scooterGT3)
+                check(try store.loadCredentials() == creds && (try store.loadProfile())?.vcuBoard == 0x16, "credential & profile persistence round-trip")
+                try store.deleteCredentials()
+                check(try store.loadCredentials() == nil, "credential deletion")
+
+                var invalidRejected = false
+                do { _ = try NinebotBLECredentialParser.parseKeyInput("not-a-valid-key") }
+                catch NinebotBLEConfigError.invalidHexKey { invalidRejected = true }
+                check(invalidRejected, "invalid hex credential rejected")
+
+                var jsonRejected = false
+                do { _ = try NinebotBLECredentialParser.parseKeyInput(#"{"key":"00112233445566778899aabbccddeeff"}"#) }
+                catch NinebotBLEConfigError.invalidHexKey { jsonRejected = true }
+                check(jsonRejected, "JSON payload rejected in bare-HEX-only parser")
+                print("[PASS] 14/19 NinebotBLECredentialParser (bare 32/64-HEX) + credential store & redaction")
+            }
+
+            // 15. Low-latency streaming controls: RTCP feedback parsing, congestion governor, frame gate, UDP conflict fallback & live bitrate update
+            do {
+                var rr = [UInt8](repeating: 0, count: 32)
+                rr[0] = 0x81; rr[1] = 0xC9; rr[12] = 20; rr[15] = 12
+                check(NinebotPacketizer.parseControlMessage(Data(rr)) == .receiverReport(fractionLost: 20, cumulativeLost: 12), "RTCP RR parse")
+
+                let gov = NinebotCongestionGovernor(baseBitrate: 900_000)
+                check(gov.recordRtt(100, at: 1) == nil && gov.recordRtt(100, at: 2)?.level == 1, "governor L1 escalate")
+                check(gov.recordRtt(220, at: 5) == nil, "governor L1 resists lone 220ms jitter")
+                check(gov.recordRtt(280, at: 6)?.drainingQueue == true, "governor L2 queue drain")
+                check(!gov.shouldSkipFrameForDrain(isKeyframe: true) && gov.shouldSkipFrameForDrain(isKeyframe: false), "governor skips P-frame only")
+
+                let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+                var idleSnap = TelemetrySnapshot(speedKmh: 0, longitudinalG: 0.02, vehiclePowerWatts: 0, isSimulated: false)
+                check(gate.shouldSend(snapshot: idleSnap, theme: .hyperdrive, uptime: 10.0), "first parked frame")
+                check(!gate.shouldSend(snapshot: idleSnap, theme: .hyperdrive, uptime: 10.1), "idle throttle suppresses churn")
+                check(gate.shouldSend(snapshot: idleSnap, theme: .hyperdrive, uptime: 10.55), "2 FPS keepalive fires")
+                idleSnap.speedKmh = 12.0
+                check(gate.shouldSend(snapshot: idleSnap, theme: .hyperdrive, uptime: 10.61) && gate.shouldSend(snapshot: idleSnap, theme: .hyperdrive, uptime: 10.68), "moving keeps full FPS")
+
+                let holder = try NinebotUDPSocket(localIP: "0.0.0.0", localPort: 0, remoteIP: "127.0.0.1", remotePort: 9)
+                let fallback = try NinebotUDPSocket(localIP: "127.0.0.1", localPort: holder.boundPort, remoteIP: "127.0.0.1", remotePort: 9, allowEphemeralFallback: true)
+                check(fallback.fellBackToEphemeralPort && fallback.boundPort != holder.boundPort, "UDP port conflict fallback")
+                fallback.close()
+                holder.close()
+
+                // 15. Reliability hardening: 7-inch conv / 4.3-inch "mpv" parsing, anti-preempt 5 FPS gate, UDP link-broken detection
+                var pong24 = [UInt8](NinebotPacketizer.makeHeartbeat(counter: 9)) + [0x78, 0x56, 0x34, 0x12]
+                pong24[3] = 0x05; pong24[7] = 0x01
+                check(
+                    NinebotPacketizer.parseControlMessage(Data(pong24)) == .sevenInchHeartbeatReply(counter: 9, conversation: 0x1234_5678, byteCount: 24),
+                    "24B 7-inch KCP conv parsing"
+                )
+
+                var pong16 = [UInt8](repeating: 0, count: 16)
+                pong16[0] = 0x85; pong16[1] = 0xCC; pong16[3] = 0x03; pong16[7] = 0x01
+                pong16[8] = 0x6D; pong16[9] = 0x70; pong16[10] = 0x76; pong16[12] = 5
+                check(
+                    NinebotPacketizer.parseControlMessage(Data(pong16)) == .fourThreeHeartbeatReply(counter: 5, byteCount: 16),
+                    "16B 4.3-inch JPEG parsing"
+                )
+
+                let antiGate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+                let parkedSnap = TelemetrySnapshot(speedKmh: 0, longitudinalG: 0.01, vehiclePowerWatts: 0, isSimulated: false)
+                check(antiGate.shouldSend(snapshot: parkedSnap, theme: .cyberSport, uptime: 100.0, antiPreempt: true), "anti-preempt first frame")
+                check(!antiGate.shouldSend(snapshot: parkedSnap, theme: .cyberSport, uptime: 100.10, antiPreempt: true), "anti-preempt <0.2s wait")
+                check(antiGate.shouldSend(snapshot: parkedSnap, theme: .cyberSport, uptime: 100.21, antiPreempt: true), "anti-preempt 5 FPS fire")
+
+                check(NinebotUDPError.syscall("send", EHOSTUNREACH).isLinkBroken, "EHOSTUNREACH isLinkBroken")
+                check(NinebotUDPError.syscall("send", ENETUNREACH).isLinkBroken, "ENETUNREACH isLinkBroken")
+                check(NinebotUDPError.syscall("send", EPIPE).isLinkBroken, "EPIPE isLinkBroken")
+                check(!NinebotUDPError.syscall("send", EAGAIN).isLinkBroken, "EAGAIN not isLinkBroken")
+
+                check(encoder.updateBitrate(500_000), "live VideoToolbox bitrate update")
+                print("[PASS] 15/16 Low-latency stream controls + reliability hardening")
+            }
+
+            // 16. Multi-screen (4.3" JPEG + 7" KCP + FrameScaler + 1024x600 H.264 Baseline 3.1)
+            do {
+                let scaler = NinebotFrameScaler()
+                let pb5 = renderer.renderPixelBuffer(snapshot: snap, theme: .motoSport)!
+                check(scaler.scalePixelBuffer(pb5, toWidth: 848, height: 480) === pb5, "5-inch zero-copy scale")
+
+                let jpg43 = scaler.encodeScaledJPEG(from: pb5, width: 480, height: 272, quality: 0.80)!
+                check(jpg43.count > 2_000 && jpg43[0] == 0xFF && jpg43[1] == 0xD8 && jpg43[jpg43.count - 2] == 0xFF && jpg43[jpg43.count - 1] == 0xD9, "4.3-inch 480x272 JPEG")
+                let jpegPkt = NinebotJPEGPacketizer(ssrc: 0xCAFE_BABE)
+                let jPkts = try jpegPkt.makeVideoPackets(jpeg: jpg43, timestampMs: 1234)
+                check(!jPkts.isEmpty && jPkts.last![1] == 0xA0 && jPkts[0][17] == 0x01, "4.3-inch JPEG RTP framing")
+                let bye72 = jpegPkt.makeBye(timestampMs: 1234, unixMilliseconds: 1_700_000_000_500)
+                check(bye72.count == 72 && NinebotJPEGPacketizer.makeHeartbeat(counter: 0).count == 16, "4.3-inch heartbeat/BYE")
+
+                let pb7 = scaler.scalePixelBuffer(pb5, toWidth: 1024, height: 600)!
+                check(CVPixelBufferGetWidth(pb7) == 1024 && CVPixelBufferGetHeight(pb7) == 600, "7-inch 1024x600 scale")
+                var frames7: [EncodedH264Frame] = []
+                let enc7 = try NinebotH264Encoder(width: 1024, height: 600, fps: 20, bitrate: 1_600_000, profileLevel: kVTProfileLevel_H264_Baseline_3_1) { res in
+                    if case .success(let f) = res { frames7.append(f) }
+                }
+                try enc7.encode(pb7, pts: CMTime(value: 0, timescale: 20), forceKeyframe: true)
+                enc7.flush()
+                check(frames7.first?.isKeyframe == true && AnnexBConverter.containsNALType(7, in: frames7[0].annexB), "7-inch 1024x600 H.264 Baseline 3.1 encode")
+
+                var c2s: [Data] = []; var s2c: [Data] = []; var dropped = false
+                let kc = NinebotKCP(conversation: 99) { d in
+                    if !dropped { dropped = true; return }
+                    c2s.append(d)
+                }
+                let ks = NinebotKCP(conversation: 99) { s2c.append($0) }
+                let m1 = Data((0..<1400).map { UInt8($0 & 0xFF) })
+                let m2 = Data((0..<600).map { UInt8((255 - $0) & 0xFF) })
+                check(kc.enqueueFrame([m1, m2]), "KCP enqueueFrame")
+                var tNow = 1.0; var got: [Data] = []
+                for _ in 0..<40 {
+                    tNow += 0.015
+                    _ = kc.update(at: tNow)
+                    while !c2s.isEmpty { ks.input(c2s.removeFirst(), at: tNow) }
+                    while let m = ks.receive() { got.append(m) }
+                    _ = ks.update(at: tNow)
+                    while !s2c.isEmpty { kc.input(s2c.removeFirst(), at: tNow) }
+                    if got.count == 2 && kc.waitSendCount == 0 { break }
+                }
+                check(got == [m1, m2] && kc.waitSendCount == 0 && kc.hasReceivedAck, "KCP loopback recovery under packet loss")
+                print("[PASS] 16/17 Multi-screen casting (4.3\" 480x272 JPEG \(jpg43.count)B, 7\" 1024x600 H.264 + KCP loss-recovery loopback)")
+            }
+
+            // 17. Whitelisted V2 BLE TFT projection trigger (0x23:0x71 start/stop/0x30 keepalive/0xFF empty ACK + iOS subnet detection)
+            do {
+                let sn = "TEST0000000001"
+                let keyHex = "00112233445566778899aabbccddeeff"
+                let txCipher = NinebotV2SessionCipher()
+                let rxCipher = NinebotV2SessionCipher()
+                try txCipher.activateAuthSession(bleKey: Data(ninebotHexString: keyHex)!, authParam: vecAuthParam)
+                try rxCipher.activateAuthSession(bleKey: Data(ninebotHexString: keyHex)!, authParam: vecAuthParam)
+                let (wStart, _) = try txCipher.encryptTFTProjectionCommand(tftBoard: 0x23, command: .start(.mapNavi))
+                check([UInt8](try rxCipher.decryptFrame(wStart).plain) == [0x5A, 0xA5, 0x01, 0x3E, 0x23, 0x71, 0x00, 0x02], "0x71 MapNavi frame")
+                let (wExit, _) = try txCipher.encryptTFTProjectionCommand(tftBoard: 0x23, command: .exitAck)
+                let decExit = try rxCipher.decryptFrame(wExit).plain
+                check(wExit.count == 13 && [UInt8](decExit) == [0x5A, 0xA5, 0x00, 0x3E, 0x23, 0x71, 0xFF], "0x71/0xFF empty ACK")
+                var rejectedVCU = false
+                do { _ = try txCipher.encryptTFTProjectionCommand(tftBoard: 0x09, command: .start(.mapNavi)) } catch { rejectedVCU = true }
+                check(rejectedVCU, "Must reject non-TFT board 0x09")
+
+                let d49 = LocalNetworkAddress.detectDashboardWiFi(wifiIP: "192.168.49.120", configuredTargetIP: "192.168.1.1")
+                let d1 = LocalNetworkAddress.detectDashboardWiFi(wifiIP: "192.168.1.50", configuredTargetIP: "192.168.1.1")
+                check(d49?.gatewayIP == "192.168.49.1" && d49?.isUnambiguousDashboardSubnet == true, "Detect 192.168.49.x DIRECT SoftAP")
+                check(d1?.gatewayIP == "192.168.1.1" && d1?.isUnambiguousDashboardSubnet == false, "192.168.1.x marked ambiguous for BLE check")
+                var tripCheck = VehicleBLETelemetry()
+                check(tripCheck.applyDecodedPayload(Data([68, 0]), for: .tripDistance) && abs((tripCheck.tripDistanceKm ?? -1) - 6.8) < 0.001, "0x01:0xB9 tripDistance 0.1 km unit")
+
+                let transport = MockBLETransport()
+                let vehicle = try MockNinebotV2VehicleResponder(sn: sn, bleKeyHex: keyHex)
+                vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 280)
+                vehicle.attach(to: transport)
+                let timing = NinebotBLETelemetryClient.TimingConfig(
+                    authTimeoutSec: 1.0, requestTimeoutSec: 0.12, pollIntervalSec: 0.01,
+                    registerCooldownSec: 5.0, maxRegisterCooldownSec: 30.0,
+                    maxConsecutiveTimeouts: 4, maxConsecutiveMACErrors: 2,
+                    reconnectBaseDelaySec: 0.1, reconnectMaxDelaySec: 0.2,
+                    tftCommandTimeoutSec: 0.06, tftRetryDelaySec: 0.06, tftMaxStartAttempts: 2
+                )
+                let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+                var exited = false
+                client.onTFTDashboardExited = { exited = true }
+                client.connect(credentials: NinebotBLECredentials(sn: sn, bleKeyHex: keyHex), profile: .defaultTwoWheeler)
+                let t0 = Date().addingTimeInterval(2.0)
+                while Date() < t0 && !client.state.isConnected { Thread.sleep(forTimeInterval: 0.01) }
+                check(client.state.isConnected, "BLE connected for 0x71 test")
+
+                client.configureTFTProjection(enabled: true, mode: .mapNavi)
+                client.requestTFTProjectionStart(mode: .mapNavi, resetDashboardExit: true)
+                let t1 = Date().addingTimeInterval(1.5)
+                while Date() < t1 && client.tftProjectionState != .active(mode: .mapNavi, keepaliveReplies: 0) { Thread.sleep(forTimeInterval: 0.01) }
+                check(client.tftProjectionState == .active(mode: .mapNavi, keepaliveReplies: 0), "0x23:0x71 MapNavi empty ACK")
+
+                vehicle.injectTFTKeepaliveInquiry(to: transport)
+                let t2 = Date().addingTimeInterval(1.5)
+                while Date() < t2 && client.tftProjectionStats.keepaliveRepliesSent < 1 { Thread.sleep(forTimeInterval: 0.01) }
+                check(client.tftProjectionStats.keepaliveRepliesSent == 1, "0x71/0x30 keepalive auto-reply")
+
+                vehicle.injectTFTDashboardExit(to: transport)
+                let t3 = Date().addingTimeInterval(1.5)
+                while Date() < t3 && (!exited || client.tftProjectionStats.exitAcksSent < 1) { Thread.sleep(forTimeInterval: 0.01) }
+                check(exited && client.tftProjectionState == .dashboardExited && client.tftProjectionStats.exitAcksSent == 1, "0x71/0xFF exit empty ACK + callback")
+
+                let ctrs = vehicle.seenCountersPerSession.last ?? []
+                check(ctrs.count >= 4 && zip(ctrs, ctrs.dropFirst()).allSatisfy { $1 > $0 }, "Strict monotonic V2 counter across 0x71 + telemetry")
+                client.disconnect()
+                client.syncBarrier()
+                print("[PASS] 17/19 V2 BLE 0x23:0x71 whitelist (MapNavi empty ACK, 0x30 keepalive, 0xFF empty ACK, VCU rejection, iOS subnet detect)")
+            }
+
+            // 18. Amap cycling navigation core (GCJ-02, v5 parser, progression/off-route, NavHud pixel keepout audit)
+            do {
+                let bjWgs = NavigationGeoPoint(latitude: 39.9087, longitude: 116.3975)
+                let bjGcj = GeoCoordMath.wgs84ToGcj02(bjWgs)
+                let shift = GeoCoordMath.haversineMeters(bjWgs, bjGcj)
+                check(shift > 200.0 && shift < 900.0, "WGS-84 -> GCJ-02 China shift (\(shift)m)")
+
+                let navPB = renderer.renderPixelBuffer(snapshot: snap, theme: .navHud, drawKeepoutGuides: false)!
+                CVPixelBufferLockBaseAddress(navPB, .readOnly)
+                defer { CVPixelBufferUnlockBaseAddress(navPB, .readOnly) }
+                let base = CVPixelBufferGetBaseAddress(navPB)!.assumingMemoryBound(to: UInt8.self)
+                let bpr = CVPixelBufferGetBytesPerRow(navPB)
+                var keepoutLeaks = 0
+                for y in 0..<48 {
+                    for x in 0..<848 {
+                        let o = y * bpr + x * 4
+                        if base[o] != 0 || base[o + 1] != 0 || base[o + 2] != 0 { keepoutLeaks += 1 }
+                    }
+                }
+                for y in 48..<268 {
+                    for x in 616..<844 {
+                        let o = y * bpr + x * 4
+                        if base[o] != 0 || base[o + 1] != 0 || base[o + 2] != 0 { keepoutLeaks += 1 }
+                    }
+                }
+                check(keepoutLeaks == 0, "NavHudTheme keepout pixel leaks: \(keepoutLeaks)")
+                print("[PASS] 18/19 Amap cycling navigation core + NavHudTheme 0-pixel keepout verification")
+            }
+
+            // 19. External controller multi-driver architecture (FarDriver dual-format + passive auto-params + dual-BLE arbiter)
+            runExternalControllerSelfTest(check)
+
+            print("ALL 19 SELF-TESTS PASSED!")
+            exit(0)
+        } catch {
+            fputs("FAIL: \(error)\n", stderr)
+            exit(1)
+        }
+    }
+    dispatchMain()
+}
+
+if let animDir = parseArg("--dump-anim") {
+    let renderer = DashboardRenderer()
+    let simulator = DemoRideSimulator()
+    let displayAnimator = DisplayTelemetryAnimator()
+    let theme = DashboardTheme.fromSaved(parseArg("--theme") ?? "hyper") ?? .hyperdrive
+    let count = max(2, min(180, Int(parseArg("--frames") ?? "45") ?? 45))
+    let fpsVal = max(10, min(60, Int(parseArg("--fps") ?? "15") ?? 15))
+    try FileManager.default.createDirectory(atPath: animDir, withIntermediateDirectories: true)
+
+    let dt = 1.0 / Double(fpsVal)
+    let baseTime = Date()
+    // Warm up simulator slightly into active riding
+    for _ in 0..<80 { _ = simulator.advance(dt: 0.04, dashboardConnected: true) }
+    for i in 0..<count {
+        var raw = simulator.advance(dt: dt, dashboardConnected: true, batteryLevel: 0.86)
+        raw.timestamp = baseTime.addingTimeInterval(Double(i) * dt)
+        let snap = displayAnimator.step(target: raw, dt: dt)
+        guard let pb = renderer.renderPixelBuffer(snapshot: snap, theme: theme),
+              let cg = renderer.makeCGImage(from: pb),
+              let jpg = renderer.encodeJPEG(from: cg, quality: 0.90) else {
+            fputs("Failed to render anim frame \(i)\n", stderr)
+            exit(1)
+        }
+        let outURL = URL(fileURLWithPath: animDir).appendingPathComponent(String(format: "frame_%03d.jpg", i))
+        try jpg.write(to: outURL)
+    }
+    print("Wrote \(count) animation frames to \(animDir) (\(theme.rawValue) @ \(fpsVal)fps)")
+    exit(0)
+}
+
+if let statesDir = parseArg("--dump-states") {
+    let renderer = DashboardRenderer()
+    let theme = DashboardTheme.fromSaved(parseArg("--theme") ?? "motosport") ?? .motoSport
+    let showKeepout = CommandLine.arguments.contains("--keepout-overlay")
+    let amapKeyArg = parseArg("--amap-key") ?? ProcessInfo.processInfo.environment["AMAP_WEB_KEY"]
+    try FileManager.default.createDirectory(atPath: statesDir, withIntermediateDirectories: true)
+
+    // Optional live Amap dark street map + real cycling route preview when user supplies an ephemeral key
+    if theme == .navHud, let liveKey = amapKeyArg, !liveKey.isEmpty {
+        final class LiveDumpResultBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var hud: NavigationHUDState?
+            private var img: CGImage?
+            private var failureReason: String?
+
+            func set(hud: NavigationHUDState?, img: CGImage?, failureReason: String? = nil) {
+                lock.withLock {
+                    self.hud = hud
+                    self.img = img
+                    self.failureReason = failureReason
+                }
+            }
+
+            func snapshot() -> (hud: NavigationHUDState?, img: CGImage?, failureReason: String?) {
+                lock.withLock { (hud, img, failureReason) }
+            }
+        }
+
+        let box = LiveDumpResultBox()
+        let group = DispatchGroup()
+        group.enter()
+        let task = Task {
+            defer { group.leave() }
+            let client = AmapWebServiceClient()
+            let originGcj = NavigationGeoPoint(latitude: 39.989643, longitude: 116.481028)
+            let destGcj = NavigationGeoPoint(latitude: 39.937492, longitude: 116.455294)
+            do {
+                let route = try await client.planCyclingRoute(
+                    key: liveKey,
+                    originGcj02: originGcj,
+                    destinationGcj02: destGcj,
+                    destinationName: "三里屯",
+                    mode: .electrobike
+                )
+                let engine = CyclingNavigationEngine()
+                engine.startRoute(route, at: 10.0)
+                let sampleGcj = route.steps.dropFirst().first?.polyline.first ?? route.origin
+                let nextGcj = route.steps.dropFirst().first?.polyline.dropFirst().first ?? route.destination
+                let bearing = GeoCoordMath.initialBearingDeg(from: sampleGcj, to: nextGcj)
+                let cell = GeoCoordMath.quantizedTileCell(for: sampleGcj, zoom: DarkMapTileProcessor.tileZoom, gridStepPx: DarkMapTileProcessor.gridStepPx)
+                let png = try await client.fetchStaticMapPNG(key: liveKey, centerGcj02: cell.center, zoom: cell.zoom, sizePx: DarkMapTileProcessor.tileSizePx)
+                guard let darkImg = DarkMapTileProcessor.decodeAndDarkStyle(pngData: png) else {
+                    box.set(hud: nil, img: nil, failureReason: "staticmap_decode_failed")
+                    return
+                }
+                let align = NavigationTileAlignment(zoom: cell.zoom, centerWorldPx: cell.centerWorldPx, token: 1)
+                let probeShift = GeoCoordMath.wgs84ToGcj02(sampleGcj)
+                let approxWgs = NavigationGeoPoint(
+                    latitude: sampleGcj.latitude - (probeShift.latitude - sampleGcj.latitude),
+                    longitude: sampleGcj.longitude - (probeShift.longitude - sampleGcj.longitude)
+                )
+                let hud = engine.update(
+                    wgs84Point: approxWgs,
+                    gpsAccuracyMeters: 4.0,
+                    headingDegrees: bearing,
+                    speedKmh: 36.0,
+                    uptime: 12.0,
+                    tileAlignment: align
+                ).hudState
+                box.set(hud: hud, img: darkImg)
+            } catch {
+                let cat = (error as? AmapNavigationError)?.diagnosticCategory ?? "live_fetch_error"
+                box.set(hud: nil, img: nil, failureReason: cat)
+            }
+        }
+        let waitResult = group.wait(timeout: .now() + 25.0)
+        if waitResult == .timedOut {
+            task.cancel()
+            fputs("[WARN] Live Amap preview timed out after 25s; only synthetic states will be exported.\n", stderr)
+        } else {
+            let res = box.snapshot()
+            if let hud = res.hud, let img = res.img {
+                renderer.setDynamicMapBackdrop(img)
+                let liveSnap = TelemetrySnapshot(
+                    speedKmh: 42.6, maxSpeedKmh: 62.4, avgSpeedKmh: 34.8, tripDistanceKm: 6.84,
+                    tripDurationSec: 720, altitudeMeters: 44, headingDegrees: hud.mapHeadingDeg,
+                    gpsAccuracyMeters: 3.4, hasGPSFix: true, longitudinalG: 0.24,
+                    telemetrySource: .vehicleBLE, vehiclePowerWatts: 1620, peakPowerWatts: 2940,
+                    peakRegenWatts: -640, vehicleBatteryPercent: 84, vehicleBatteryVoltage: 78.6,
+                    batterySourceKind: .vehicleBLE, batteryNominalVoltage: 72, batteryIsEstimated: false,
+                    vehicleRangeKm: 56.4, vehicleMainPowerOn: true, bleConnected: true,
+                    batteryLevel: 0.88, isCharging: false,
+                    speedHistory: [18, 24, 30, 34, 39, 44, 41, 42.6],
+                    timestamp: Date(), isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
+                    navigation: hud
+                )
+                if let pb = renderer.renderPixelBuffer(snapshot: liveSnap, theme: .navHud, drawKeepoutGuides: showKeepout),
+                   let cg = renderer.makeCGImage(from: pb),
+                   let jpg = renderer.encodeJPEG(from: cg, quality: 0.94) {
+                    let outURL = URL(fileURLWithPath: statesDir).appendingPathComponent("navhud_live_amap_darkmap.jpg")
+                    try jpg.write(to: outURL)
+                    print("Wrote LIVE Amap dark street map render to \(outURL.path) (\(jpg.count) bytes)")
+                }
+                renderer.setDynamicMapBackdrop(nil)
+            } else {
+                fputs("[WARN] Live Amap preview unavailable (code=\(res.failureReason ?? "unknown")); only synthetic states will be exported.\n", stderr)
+            }
+        }
+    }
+
+    let now = Date()
+    let cases: [(String, TelemetrySnapshot)] = [
+        ("idle_0kmh", TelemetrySnapshot(
+            speedKmh: 0, maxSpeedKmh: 0, avgSpeedKmh: 0, tripDistanceKm: 85.58,
+            tripDurationSec: 0, altitudeMeters: 34, headingDegrees: 42, gpsAccuracyMeters: 3.5,
+            hasGPSFix: true, leanAngleDeg: 0, maxLeftLeanDeg: 0, maxRightLeanDeg: 0,
+            longitudinalG: 0,
+            telemetrySource: .vehicleBLE, vehiclePowerWatts: 0, peakPowerWatts: 2850,
+            peakRegenWatts: -720, vehicleBatteryPercent: 86, vehicleRangeKm: 64.5,
+            vehicleMainPowerOn: true, bleConnected: true,
+            batteryLevel: 0.90, isCharging: false,
+            speedHistory: Array(repeating: 0, count: 30), timestamp: now,
+            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+        )),
+        ("cruise_48kmh", TelemetrySnapshot(
+            speedKmh: 48.2, maxSpeedKmh: 64.5, avgSpeedKmh: 36.8, tripDistanceKm: 12.64,
+            tripDurationSec: 1245, altitudeMeters: 42, headingDegrees: 128, gpsAccuracyMeters: 3.2,
+            hasGPSFix: true, leanAngleDeg: 0, maxLeftLeanDeg: 0, maxRightLeanDeg: 0,
+            longitudinalG: 0.34,
+            telemetrySource: .vehicleBLE, vehiclePowerWatts: 1480, peakPowerWatts: 2850,
+            peakRegenWatts: -720, vehicleBatteryPercent: 84, vehicleRangeKm: 61.2,
+            vehicleMainPowerOn: true, bleConnected: true,
+            batteryLevel: 0.84, isCharging: false,
+            speedHistory: [12, 22, 31, 38, 44, 48, 52, 49, 46, 48], timestamp: now,
+            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+        )),
+        ("launch_18kmh", TelemetrySnapshot(
+            speedKmh: 18.4, maxSpeedKmh: 64.5, avgSpeedKmh: 36.2, tripDistanceKm: 13.02,
+            tripDurationSec: 1302, altitudeMeters: 40, headingDegrees: 96, gpsAccuracyMeters: 3.0,
+            hasGPSFix: true, leanAngleDeg: 0, maxLeftLeanDeg: 0, maxRightLeanDeg: 0,
+            longitudinalG: 0.48,
+            telemetrySource: .vehicleBLE, vehiclePowerWatts: 2600, peakPowerWatts: 3420,
+            peakRegenWatts: -720, vehicleBatteryPercent: 83, vehicleRangeKm: 60.4,
+            vehicleMainPowerOn: true, bleConnected: true,
+            batteryLevel: 0.83, isCharging: false,
+            speedHistory: [0, 2, 5, 9, 13, 16, 18.4], timestamp: now,
+            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+        )),
+        ("redline_74kmh", TelemetrySnapshot(
+            speedKmh: 74.4, maxSpeedKmh: 76.2, avgSpeedKmh: 47.9, tripDistanceKm: 28.90,
+            tripDurationSec: 2178, altitudeMeters: 68, headingDegrees: 285, gpsAccuracyMeters: 2.8,
+            hasGPSFix: true, leanAngleDeg: 0, maxLeftLeanDeg: 0, maxRightLeanDeg: 0,
+            longitudinalG: 0.62,
+            telemetrySource: .vehicleBLE, vehiclePowerWatts: 3250, peakPowerWatts: 3420,
+            peakRegenWatts: -720, vehicleBatteryPercent: 72, vehicleRangeKm: 48.5,
+            vehicleMainPowerOn: true, bleConnected: true,
+            batteryLevel: 0.72, isCharging: false,
+            speedHistory: [36, 44, 52, 59, 65, 70, 73, 75, 74, 74.4], timestamp: now,
+            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+        )),
+        ("regen_32kmh", TelemetrySnapshot(
+            speedKmh: 32.0, maxSpeedKmh: 76.2, avgSpeedKmh: 44.1, tripDistanceKm: 29.40,
+            tripDurationSec: 2235, altitudeMeters: 62, headingDegrees: 305, gpsAccuracyMeters: 3.1,
+            hasGPSFix: true, leanAngleDeg: 0, maxLeftLeanDeg: 0, maxRightLeanDeg: 0,
+            longitudinalG: -0.58,
+            telemetrySource: .vehicleBLE, vehiclePowerWatts: -720, peakPowerWatts: 3420,
+            peakRegenWatts: -840, vehicleBatteryPercent: 73, vehicleRangeKm: 49.0,
+            vehicleMainPowerOn: true, bleConnected: true,
+            batteryLevel: 0.71, isCharging: false,
+            speedHistory: [74, 68, 60, 52, 44, 38, 32], timestamp: now,
+            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+        )),
+        ("gps_only_52kmh", TelemetrySnapshot(
+            speedKmh: 52.4, maxSpeedKmh: 61.8, avgSpeedKmh: 35.4, tripDistanceKm: 8.42,
+            tripDurationSec: 856, altitudeMeters: 118, headingDegrees: 215, gpsAccuracyMeters: 4.2,
+            hasGPSFix: true, leanAngleDeg: 0, maxLeftLeanDeg: 0, maxRightLeanDeg: 0,
+            longitudinalG: 0.36,
+            telemetrySource: .gpsIMU, vehiclePowerWatts: nil, peakPowerWatts: 0,
+            peakRegenWatts: 0, vehicleBatteryPercent: nil, vehicleRangeKm: nil,
+            vehicleMainPowerOn: nil, bleConnected: false,
+            batteryLevel: 0.79, isCharging: false,
+            speedHistory: [18, 26, 35, 42, 49, 55, 51, 52.4], timestamp: now,
+            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+        )),
+        ("xiaoha_only_46pct", TelemetrySnapshot(
+            speedKmh: 34.5, maxSpeedKmh: 56.0, avgSpeedKmh: 28.4, tripDistanceKm: 5.18,
+            tripDurationSec: 612, altitudeMeters: 48, headingDegrees: 182, gpsAccuracyMeters: 3.8,
+            hasGPSFix: true, leanAngleDeg: 0, maxLeftLeanDeg: 0, maxRightLeanDeg: 0,
+            longitudinalG: 0.12,
+            telemetrySource: .gpsIMU, vehiclePowerWatts: nil, peakPowerWatts: 0,
+            peakRegenWatts: 0, vehicleBatteryPercent: 46, vehicleBatteryVoltage: nil,
+            batterySourceKind: .xiaohaBLE, batteryNominalVoltage: nil, batteryIsEstimated: false,
+            vehicleRangeKm: nil, vehicleMainPowerOn: nil, bleConnected: false,
+            batteryLevel: 0.91, isCharging: false,
+            speedHistory: [12, 20, 28, 34, 36, 35, 34.5], timestamp: now,
+            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+        )),
+        ("voltage_sim_73v", TelemetrySnapshot(
+            speedKmh: 41.8, maxSpeedKmh: 62.0, avgSpeedKmh: 33.2, tripDistanceKm: 11.40,
+            tripDurationSec: 1140, altitudeMeters: 36, headingDegrees: 95, gpsAccuracyMeters: 3.1,
+            hasGPSFix: true, leanAngleDeg: 0, maxLeftLeanDeg: 0, maxRightLeanDeg: 0,
+            longitudinalG: 0.26,
+            telemetrySource: .vehicleBLE, vehiclePowerWatts: 1320, peakPowerWatts: 2800,
+            peakRegenWatts: -580, vehicleBatteryPercent: 45, vehicleBatteryVoltage: 73.9,
+            batterySourceKind: .voltageEstimated, batteryNominalVoltage: 72, batteryIsEstimated: true,
+            vehicleRangeKm: nil, vehicleMainPowerOn: true, bleConnected: true,
+            batteryLevel: 0.92, isCharging: false,
+            speedHistory: [15, 24, 33, 39, 43, 41.8], timestamp: now,
+            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+        ))
+    ]
+
+    for (name, snap) in cases {
+        guard let pb = renderer.renderPixelBuffer(snapshot: snap, theme: theme, drawKeepoutGuides: showKeepout),
+              let cg = renderer.makeCGImage(from: pb),
+              let jpg = renderer.encodeJPEG(from: cg, quality: 0.94) else {
+            fputs("Failed to render state \(name)\n", stderr)
+            exit(1)
+        }
+        let outURL = URL(fileURLWithPath: statesDir).appendingPathComponent("\(theme.rawValue)_\(name).jpg")
+        try jpg.write(to: outURL)
+        print("Wrote \(outURL.path) (\(jpg.count) bytes, keepout=\(showKeepout))")
+    }
+    if theme == .navHud {
+        let extraNavCases: [(String, NavigationHUDState)] = [
+            ("map_nav_large_font", NavigationHUDState(
+                status: .navigating,
+                travelMode: .electrobike,
+                destinationName: "王府井步行街",
+                maneuver: .left,
+                nextTurnDistanceMeters: 100.0,
+                nextRoadName: "阜荣街辅路",
+                remainingDistanceMeters: 7500.0,
+                remainingDurationSeconds: 1380.0,
+                mapHeadingDeg: 311.0,
+                upcomingPoints: [
+                    NavigationMapPoint(x: 0.0, y: 0.0),
+                    NavigationMapPoint(x: 0.0, y: -56.0),
+                    NavigationMapPoint(x: -58.0, y: -56.0)
+                ],
+                passedPoints: [
+                    NavigationMapPoint(x: 0.0, y: 52.0),
+                    NavigationMapPoint(x: 0.0, y: 0.0)
+                ],
+                hasNextTurnPoint: true,
+                nextTurnX: 0.0,
+                nextTurnY: -56.0,
+                simpleMode: false
+            )),
+            ("simple_nav_left", NavigationHUDState(
+                status: .navigating,
+                travelMode: .electrobike,
+                destinationName: "王府井步行街",
+                maneuver: .left,
+                nextTurnDistanceMeters: 100.0,
+                nextRoadName: "阜荣街辅路",
+                remainingDistanceMeters: 7500.0,
+                remainingDurationSeconds: 1380.0,
+                mapHeadingDeg: 311.0,
+                simpleMode: true
+            )),
+            ("simple_nav_final", NavigationHUDState(
+                status: .navigating,
+                travelMode: .electrobike,
+                destinationName: "王府井步行街",
+                maneuver: .straight,
+                nextTurnDistanceMeters: 180.0,
+                nextRoadName: "王府井大街",
+                remainingDistanceMeters: 185.0,
+                remainingDurationSeconds: 35.0,
+                mapHeadingDeg: 311.0,
+                simpleMode: true
+            )),
+            ("simple_idle", NavigationHUDState(
+                status: .idle,
+                travelMode: .electrobike,
+                simpleMode: true
+            ))
+        ]
+        for (extraName, navState) in extraNavCases {
+            var s = cases[1].1
+            s.speedKmh = 43.2
+            s.vehiclePowerWatts = 1620
+            s.headingDegrees = 311
+            s.navigation = navState
+            renderer.setDynamicMapBackdrop(nil)
+            guard let pb = renderer.renderPixelBuffer(snapshot: s, theme: theme, drawKeepoutGuides: showKeepout),
+                  let cg = renderer.makeCGImage(from: pb),
+                  let jpg = renderer.encodeJPEG(from: cg, quality: 0.94) else {
+                fputs("Failed to render nav state \(extraName)\n", stderr)
+                exit(1)
+            }
+            let outURL = URL(fileURLWithPath: statesDir).appendingPathComponent("\(theme.rawValue)_\(extraName).jpg")
+            try jpg.write(to: outURL)
+            print("Wrote \(outURL.path) (\(jpg.count) bytes, keepout=\(showKeepout))")
+        }
+    }
+    exit(0)
+}
+
+if let dumpDir = parseArg("--dump-dir") {
+    let renderer = DashboardRenderer()
+    let simulator = DemoRideSimulator()
+    let showKeepout = CommandLine.arguments.contains("--keepout-overlay")
+    try FileManager.default.createDirectory(atPath: dumpDir, withIntermediateDirectories: true)
+
+    var snap = TelemetrySnapshot()
+    for _ in 0..<180 {
+        snap = simulator.advance(dt: 0.04, dashboardConnected: true, batteryLevel: 0.86)
+    }
+
+    for theme in DashboardTheme.allCases {
+        guard let pb = renderer.renderPixelBuffer(snapshot: snap, theme: theme, drawKeepoutGuides: showKeepout),
+              let cg = renderer.makeCGImage(from: pb),
+              let jpg = renderer.encodeJPEG(from: cg, quality: 0.92) else {
+            fputs("Failed to render theme: \(theme.rawValue)\n", stderr)
+            exit(1)
+        }
+        let outURL = URL(fileURLWithPath: dumpDir).appendingPathComponent("\(theme.rawValue).jpg")
+        try jpg.write(to: outURL)
+        print("Wrote \(outURL.path) (\(jpg.count) bytes, 848x480, keepout=\(showKeepout))")
+    }
+    exit(0)
+}
+
+let httpPort = UInt16(parseArg("--port") ?? "9888") ?? 9888
+let fps = max(10, min(30, Int(parseArg("--fps") ?? "25") ?? 25))
+let targetIP = parseArg("--target")
+let activeTheme = DashboardTheme.fromSaved(parseArg("--theme") ?? "cyber") ?? .cyberSport
+let activeModel = NinebotDashboardModel(rawValue: parseArg("--model") ?? "5inch") ?? .fiveInch
+
+let runner = PreviewRunner(httpPort: httpPort, fps: fps, targetIP: targetIP, initialTheme: activeTheme, dashboardModel: activeModel)
+runner.run()

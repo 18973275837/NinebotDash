@@ -1,0 +1,359 @@
+package com.zyfzsi.ninebotdash.core.ble
+
+import java.util.Locale
+
+enum class NinebotBLEProtocolKind(val rawValue: String, val displayName: String, val isImplemented: Boolean) {
+    V2_AUTH("v2_5b5d", "标准模式（默认）", true);
+
+    companion object {
+        fun fromRaw(raw: String?): NinebotBLEProtocolKind =
+            entries.firstOrNull { it.rawValue == raw } ?: V2_AUTH
+    }
+}
+
+/** Verified ScreenCastType payloads for Ninebot TFT `0x23:0x71` (`index = 0x00`). */
+enum class NinebotTFTProjectionMode(
+    val rawValue: String,
+    val payloadByte: Int,
+    val displayName: String,
+    val shortName: String
+) {
+    SIMPLE_NAVI("simple_navi", 0x01, "标准投屏模式（推荐默认）", "标准模式"),
+    MAP_NAVI("map_navi", 0x02, "兼容导航模式（备用）", "兼容模式");
+
+    companion object {
+        fun fromRaw(raw: String?): NinebotTFTProjectionMode =
+            entries.firstOrNull { it.rawValue == raw } ?: SIMPLE_NAVI
+    }
+}
+
+/** Closed whitelist of TFT screen projection frames (`dst = 0x23, cmd = 0x71` only). */
+sealed class NinebotTFTProjectionCommand {
+    data class Start(val mode: NinebotTFTProjectionMode) : NinebotTFTProjectionCommand()
+    data object Stop : NinebotTFTProjectionCommand()
+    data object KeepaliveReply : NinebotTFTProjectionCommand()
+    data object ExitAck : NinebotTFTProjectionCommand()
+
+    val indexByte: Int
+        get() = when (this) {
+            is Start, Stop -> 0x00
+            KeepaliveReply -> 0x30
+            ExitAck -> 0xFF
+        }
+
+    val payloadBytes: ByteArray
+        get() = when (this) {
+            is Start -> byteArrayOf(mode.payloadByte.toByte())
+            Stop -> byteArrayOf(0x00)
+            KeepaliveReply -> byteArrayOf(0x01)
+            ExitAck -> ByteArray(0)
+        }
+
+    val expectsAck: Boolean
+        get() = when (this) {
+            is Start, Stop -> true
+            KeepaliveReply, ExitAck -> false
+        }
+
+    val logDescription: String
+        get() = when (this) {
+            is Start -> String.format(Locale.US, "开屏(%s, idx=0x00 data=%02X)", mode.shortName, mode.payloadByte)
+            Stop -> "优雅退屏(idx=0x00 data=00)"
+            KeepaliveReply -> "探活应答(idx=0x30 data=01)"
+            ExitAck -> "退屏确认ACK(idx=0xFF data=<空>)"
+        }
+}
+
+/** Live state of the optional experimental BLE TFT projection trigger (`0x23:0x71`). */
+sealed class NinebotTFTProjectionState {
+    data object Idle : NinebotTFTProjectionState()
+    data class Starting(val mode: NinebotTFTProjectionMode, val attempt: Int, val maxAttempts: Int) : NinebotTFTProjectionState()
+    data class Active(val mode: NinebotTFTProjectionMode, val keepaliveReplies: Int) : NinebotTFTProjectionState()
+    data object Stopping : NinebotTFTProjectionState()
+    data object DashboardExited : NinebotTFTProjectionState()
+    data class NoAckFallback(val message: String) : NinebotTFTProjectionState()
+
+    val isActiveOrStarting: Boolean
+        get() = this is Starting || this is Active
+
+    val statusText: String
+        get() = when (this) {
+            Idle -> "待命"
+            is Starting -> "正在唤醒仪表投屏（第 $attempt/$maxAttempts 次）…"
+            is Active -> if (keepaliveReplies > 0) {
+                "仪表已开屏（运行中）"
+            } else {
+                "仪表已开屏"
+            }
+            Stopping -> "正在退出仪表投屏…"
+            DashboardExited -> "仪表已主动退出投屏"
+            is NoAckFallback -> message
+        }
+}
+
+data class NinebotTFTProjectionStats(
+    val startAttempts: Long = 0L,
+    val acksReceived: Long = 0L,
+    val keepaliveInquiriesReceived: Long = 0L,
+    val keepaliveRepliesSent: Long = 0L,
+    val dashboardExitsReceived: Long = 0L,
+    val exitAcksSent: Long = 0L,
+    val lastEventSummary: String? = null
+)
+
+data class NinebotRegisterResponse(
+    val sourceBoard: Int,
+    val destinationBoard: Int,
+    val command: Int,
+    val register: Int,
+    val payload: ByteArray,
+    val counter: Long
+)
+
+/** Strictly read-only BLE protocol abstraction (`0x5B PRE_COMM -> 0x5D AUTH -> cmd = 0x01` + whitelisted `0x23:0x71`). */
+interface NinebotReadOnlySessionProtocol {
+    val kind: NinebotBLEProtocolKind
+    val isAuthenticated: Boolean
+    val lastAuthDiagnosticSummary: String?
+        get() = null
+
+    fun reset()
+    fun makePreCommChallenge(bleBoard: Int): ByteArray
+    fun handlePreCommResponse(frame: ByteArray, bleBoard: Int): ByteArray
+    fun handleAuthResponse(frame: ByteArray, bleBoard: Int): NinebotV2HandshakeInfo
+    fun makeReadRegisterFrame(board: Int, register: Int, readLength: Int): NinebotV2SessionCipher.EncryptedFrame
+    fun makeTFTProjectionFrame(tftBoard: Int, command: NinebotTFTProjectionCommand): NinebotV2SessionCipher.EncryptedFrame
+    fun parseEncryptedResponse(frame: ByteArray): NinebotRegisterResponse
+}
+
+/** Concrete V2 (`0x5B PRE_COMM -> 0x5D AUTH -> 5A A5`) strictly read-only session implementation. */
+class NinebotV2ReadOnlySession(
+    bleName: String,
+    sn: String,
+    private val bleKeyData: ByteArray
+) : NinebotReadOnlySessionProtocol {
+    override val kind: NinebotBLEProtocolKind = NinebotBLEProtocolKind.V2_AUTH
+    override var isAuthenticated: Boolean = false
+        private set
+    override var lastAuthDiagnosticSummary: String? = null
+        private set
+
+    private val bleName: String = bleName.trim()
+    private val fallbackSN: String = sn.trim().uppercase(Locale.US)
+    private val cipher = NinebotV2SessionCipher()
+
+    private var pendingPreCommIndex: Int = 0
+    private var pendingVehicleSN: ByteArray? = null
+    private var preCommCompleted: Boolean = false
+
+    init {
+        if (this.bleName.isEmpty() || this.fallbackSN.isEmpty()) {
+            throw NinebotV2CryptoException.InvalidSNLength(0)
+        }
+        if (bleKeyData.size != 16 && bleKeyData.size != 32) {
+            throw NinebotV2CryptoException.InvalidKeyLength(bleKeyData.size)
+        }
+    }
+
+    override fun reset() {
+        isAuthenticated = false
+        lastAuthDiagnosticSummary = null
+        pendingPreCommIndex = 0
+        pendingVehicleSN = null
+        preCommCompleted = false
+        cipher.reset()
+    }
+
+    override fun makePreCommChallenge(bleBoard: Int): ByteArray {
+        reset()
+        cipher.configurePreComm(bleName)
+        return cipher.encryptPreComm(bleBoard).wire
+    }
+
+    override fun handlePreCommResponse(frame: ByteArray, bleBoard: Int): ByteArray {
+        val decrypted = cipher.decryptFrame(frame)
+        val bytes = decrypted.plain
+        val expectedBoard = bleBoard and 0xFF
+        if (bytes.size < 7 ||
+            (bytes[3].toInt() and 0xFF) != expectedBoard ||
+            (bytes[4].toInt() and 0xFF) != 0x3E ||
+            (bytes[5].toInt() and 0xFF) != 0x5B
+        ) {
+            lastAuthDiagnosticSummary = "precomm_invalid_frame len=${bytes.size}"
+            throw NinebotV2CryptoException.InvalidFrameHeader()
+        }
+        val payloadLen = bytes[2].toInt() and 0xFF
+        if (7 + payloadLen != bytes.size) {
+            lastAuthDiagnosticSummary = "precomm_len_mismatch len=${bytes.size} declared=$payloadLen"
+            throw NinebotV2CryptoException.InvalidFrameHeader()
+        }
+        val idx = bytes[6].toInt() and 0xFF
+        val payload = bytes.copyOfRange(7, 7 + payloadLen)
+        val snLen = payload.size - 16
+        lastAuthDiagnosticSummary = String.format(
+            Locale.US,
+            "0x5B src=0x%02X idx=%d payload=%dB snLen=%d paired=%s",
+            bytes[3].toInt() and 0xFF, idx, payload.size, snLen, if (idx != 0) "yes" else "no"
+        )
+        if (payload.size <= 16 || payload.size > 80) {
+            throw NinebotV2CryptoException.InvalidPreCommPayload(payload.size)
+        }
+        if (idx == 0) {
+            throw NinebotV2CryptoException.VehicleNotPaired()
+        }
+
+        val authParam = payload.copyOfRange(0, 16)
+        val vehicleSN = payload.copyOfRange(16, payload.size)
+        pendingPreCommIndex = idx
+        pendingVehicleSN = vehicleSN
+        preCommCompleted = true
+
+        cipher.activateAuthSession(bleKeyData, authParam)
+        return cipher.encryptAuth(bleBoard, vehicleSN).wire
+    }
+
+    override fun handleAuthResponse(frame: ByteArray, bleBoard: Int): NinebotV2HandshakeInfo {
+        val vehicleSN = pendingVehicleSN
+        if (!preCommCompleted || vehicleSN == null) {
+            throw NinebotV2CryptoException.InvalidFrameHeader()
+        }
+        val decrypted = cipher.decryptFrame(frame)
+        val bytes = decrypted.plain
+        val expectedBoard = bleBoard and 0xFF
+        if (bytes.size < 7 ||
+            (bytes[3].toInt() and 0xFF) != expectedBoard ||
+            (bytes[4].toInt() and 0xFF) != 0x3E ||
+            (bytes[5].toInt() and 0xFF) != 0x5D
+        ) {
+            lastAuthDiagnosticSummary = "auth_invalid_frame len=${bytes.size} serial=${decrypted.counter}"
+            throw NinebotV2CryptoException.InvalidFrameHeader()
+        }
+        val authIdx = bytes[6].toInt() and 0xFF
+        val summary = String.format(
+            Locale.US,
+            "0x5D src=0x%02X idx=%d serial=%d preCommIdx=%d",
+            bytes[3].toInt() and 0xFF, authIdx, decrypted.counter, pendingPreCommIndex
+        )
+        lastAuthDiagnosticSummary = summary
+        if (authIdx != 1) {
+            throw NinebotV2CryptoException.AuthRejected(authIdx)
+        }
+        isAuthenticated = true
+        val decodedSN = printableASCII(vehicleSN) ?: fallbackSN
+        return NinebotV2HandshakeInfo(
+            sn = decodedSN,
+            preCommIndex = pendingPreCommIndex,
+            authIndex = authIdx,
+            diagnosticSummary = summary
+        )
+    }
+
+    override fun makeReadRegisterFrame(board: Int, register: Int, readLength: Int): NinebotV2SessionCipher.EncryptedFrame {
+        if (!isAuthenticated) throw NinebotV2CryptoException.NotAuthenticated()
+        return cipher.encryptRead(board = board, register = register, readLength = readLength)
+    }
+
+    override fun makeTFTProjectionFrame(tftBoard: Int, command: NinebotTFTProjectionCommand): NinebotV2SessionCipher.EncryptedFrame {
+        if (!isAuthenticated) throw NinebotV2CryptoException.NotAuthenticated()
+        return cipher.encryptTFTProjectionCommand(tftBoard = tftBoard, command = command)
+    }
+
+    override fun parseEncryptedResponse(frame: ByteArray): NinebotRegisterResponse {
+        if (!isAuthenticated) throw NinebotV2CryptoException.NotAuthenticated()
+        val decrypted = cipher.decryptFrame(frame)
+        val bytes = decrypted.plain
+        if (bytes.size < 7) throw NinebotV2CryptoException.FrameTooShort(bytes.size)
+        val payloadLen = bytes[2].toInt() and 0xFF
+        if (7 + payloadLen > bytes.size) throw NinebotV2CryptoException.FrameTooShort(bytes.size)
+        return NinebotRegisterResponse(
+            sourceBoard = bytes[3].toInt() and 0xFF,
+            destinationBoard = bytes[4].toInt() and 0xFF,
+            command = bytes[5].toInt() and 0xFF,
+            register = bytes[6].toInt() and 0xFF,
+            payload = bytes.copyOfRange(7, 7 + payloadLen),
+            counter = decrypted.counter
+        )
+    }
+
+    private fun printableASCII(data: ByteArray): String? {
+        if (data.isEmpty() || data.size > 64) return null
+        for (b in data) {
+            val v = b.toInt() and 0xFF
+            if (v < 0x20 || v > 0x7E) return null
+        }
+        return String(data, Charsets.US_ASCII)
+    }
+}
+
+/**
+ * Reassembles fragmented or coalesced `5A A5` V2 frames (`LEN + 13` bytes, `LEN <= 242`)
+ * from BLE NUS notification chunks.
+ */
+class NinebotFrameAccumulator(private val maxBufferBytes: Int = 2048) {
+    private var buffer = ByteArray(0)
+
+    fun reset() {
+        buffer = ByteArray(0)
+    }
+
+    fun append(chunk: ByteArray) {
+        if (chunk.isEmpty()) return
+        val combined = ByteArray(buffer.size + chunk.size)
+        System.arraycopy(buffer, 0, combined, 0, buffer.size)
+        System.arraycopy(chunk, 0, combined, buffer.size, chunk.size)
+        buffer = if (combined.size > maxBufferBytes) {
+            combined.copyOfRange(combined.size - maxBufferBytes, combined.size)
+        } else {
+            combined
+        }
+    }
+
+    fun extractNextFrame(): ByteArray? {
+        while (buffer.size >= 3) {
+            val syncIndex = findSyncHeader(buffer)
+            if (syncIndex < 0) {
+                buffer = if (buffer.isNotEmpty() && (buffer.last().toInt() and 0xFF) == 0x5A) {
+                    byteArrayOf(0x5A)
+                } else {
+                    ByteArray(0)
+                }
+                return null
+            }
+            if (syncIndex > 0) {
+                buffer = buffer.copyOfRange(syncIndex, buffer.size)
+            }
+            if (buffer.size < 3) return null
+            val lenByte = buffer[2].toInt() and 0xFF
+            if (lenByte > NinebotV2SessionCipher.MAX_PAYLOAD_LENGTH) {
+                buffer = buffer.copyOfRange(1, buffer.size)
+                continue
+            }
+            val totalLength = lenByte + 13
+            if (buffer.size < totalLength) return null
+            val frame = buffer.copyOfRange(0, totalLength)
+            buffer = buffer.copyOfRange(totalLength, buffer.size)
+            return frame
+        }
+        return null
+    }
+
+    fun feed(chunk: ByteArray): List<ByteArray> {
+        append(chunk)
+        val frames = ArrayList<ByteArray>()
+        while (true) {
+            val f = extractNextFrame() ?: break
+            frames.add(f)
+        }
+        return frames
+    }
+
+    private fun findSyncHeader(data: ByteArray): Int {
+        if (data.size < 2) return -1
+        for (i in 0 until data.size - 1) {
+            if ((data[i].toInt() and 0xFF) == 0x5A && (data[i + 1].toInt() and 0xFF) == 0xA5) {
+                return i
+            }
+        }
+        return -1
+    }
+}

@@ -1,0 +1,3394 @@
+#if canImport(XCTest)
+import CoreMedia
+import CoreVideo
+import Foundation
+import VideoToolbox
+import XCTest
+@testable import NinebotDashCore
+
+final class NinebotDashCoreTests: XCTestCase {
+    func testHeartbeatPacketAndReplyParsing() {
+        let hb = NinebotPacketizer.makeHeartbeat(counter: 42)
+        XCTAssertEqual(hb.count, 20)
+        XCTAssertEqual(hb[0], 0x85)
+        XCTAssertEqual(hb[1], 0xCC)
+        XCTAssertEqual(hb[3], 0x04)
+        XCTAssertEqual(hb[12], 42)
+        XCTAssertEqual(hb[16], 0x02)
+
+        var reply = [UInt8](hb)
+        reply[7] = 0x01
+        XCTAssertEqual(NinebotPacketizer.parseHeartbeatReply(Data(reply)), 42)
+
+        reply[7] = 0x00
+        XCTAssertNil(NinebotPacketizer.parseHeartbeatReply(Data(reply)))
+    }
+
+    func testAVCCLengthBetween256And511ConvertsCleanly() throws {
+        let payload = Data(repeating: 0x41, count: 300)
+        var avcc = Data([0x00, 0x00, 0x01, 0x2C])
+        avcc.append(payload)
+
+        let annexB = try AnnexBConverter.avccToAnnexB(avcc)
+        XCTAssertEqual(annexB.count, 4 + 300)
+        XCTAssertEqual([UInt8](annexB.prefix(4)), [0x00, 0x00, 0x00, 0x01])
+        XCTAssertEqual(annexB[4], 0x41)
+    }
+
+    func testVideoPacketizerFragmentationAndFlags() {
+        let packetizer = NinebotPacketizer()
+        let fakeFrame = Data(repeating: 0x65, count: 3000)
+        let packets = packetizer.makeVideoPackets(annexB: fakeFrame, timestampMs: 12345, isKeyframe: true)
+        XCTAssertEqual(packets.count, 3)
+        XCTAssertEqual(packets[0].count, 20 + 1380)
+        XCTAssertEqual(packets[2].count, 20 + 240)
+        XCTAssertEqual(packets[0][0], 0x90)
+        XCTAssertEqual(packets[0][1], 0x20)
+        XCTAssertEqual(packets[0][17], 0x11)
+        XCTAssertEqual(packets[1][17], 0x01)
+        XCTAssertEqual(packets[2][1], 0xA0)
+        XCTAssertEqual(packets[2][17], 0x09)
+    }
+
+    func testRendererAndVideoToolboxH264Encoding() throws {
+        let renderer = DashboardRenderer()
+        let sim = DemoRideSimulator()
+        var snap = TelemetrySnapshot()
+        for _ in 0..<50 { snap = sim.advance(dt: 0.04, dashboardConnected: true) }
+
+        var encodedFrames: [EncodedH264Frame] = []
+        let encoder = try NinebotH264Encoder(width: 848, height: 480, fps: 30, bitrate: 1_500_000) { result in
+            if case .success(let frame) = result { encodedFrames.append(frame) }
+        }
+
+        for (i, theme) in DashboardTheme.allCases.enumerated() {
+            let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: snap, theme: theme))
+            XCTAssertEqual(CVPixelBufferGetWidth(pb), 848)
+            XCTAssertEqual(CVPixelBufferGetHeight(pb), 480)
+            let cg = try XCTUnwrap(renderer.makeCGImage(from: pb))
+            let jpg = try XCTUnwrap(renderer.encodeJPEG(from: cg))
+            XCTAssertGreaterThan(jpg.count, 5_000)
+            try encoder.encode(pb, pts: CMTime(value: CMTimeValue(i), timescale: 30), forceKeyframe: i == 0)
+            encoder.flush()
+        }
+
+        let first = try XCTUnwrap(encodedFrames.first)
+        XCTAssertTrue(first.isKeyframe)
+        XCTAssertTrue(AnnexBConverter.containsNALType(7, in: first.annexB))
+        XCTAssertTrue(AnnexBConverter.containsNALType(8, in: first.annexB))
+    }
+
+    func testSpeedFusionSmithPredictorBeatsLaggedGPSAndZUPTStopsCleanly() {
+        let fusion = SpeedFusionEngine()
+        fusion.gpsInternalLagSeconds = 1.4
+
+        var t = 10.0
+        fusion.ingestGPSSpeed(gpsSpeedMps: 0.0, speedAccuracyMps: 0.4, fixAgeSeconds: 0.08, uptime: t)
+        for _ in 0..<100 {
+            t += 0.02
+            fusion.ingestHorizontalWorldAccel(axMps2: 0.0, ayMps2: 0.0, rotationRateMag: 0.02, uptime: t)
+        }
+        // High-gyro phone shake while parked must be ignored
+        for _ in 0..<25 {
+            t += 0.02
+            fusion.ingestHorizontalWorldAccel(axMps2: 4.0, ayMps2: -2.0, rotationRateMag: 3.0, uptime: t)
+        }
+        XCTAssertEqual(fusion.speedKmh, 0.0)
+
+        // Launch from 0 km/h at +2.5 m/s² while GPS lags 1.5s behind
+        let launchStart = t
+        for step in 1...150 {
+            t += 0.02
+            let elapsed = t - launchStart
+            fusion.ingestHorizontalWorldAccel(axMps2: 2.5, ayMps2: 0.0, rotationRateMag: 0.08, uptime: t)
+            if step % 50 == 0 {
+                let delayedGPS = max(0.0, (elapsed - 1.5) * 2.5)
+                fusion.ingestGPSSpeed(gpsSpeedMps: delayedGPS, speedAccuracyMps: 0.9, fixAgeSeconds: 0.08, uptime: t)
+                if step == 50 {
+                    XCTAssertGreaterThan(fusion.speedKmh, 6.5)
+                } else if step == 100 {
+                    XCTAssertGreaterThan(fusion.speedKmh, 14.0)
+                }
+            }
+        }
+
+        // Hard brake to dead stop while lagged GPS still coasts down
+        let brakeStart = t
+        for step in 1...150 {
+            t += 0.02
+            let elapsed = t - brakeStart
+            let accel = elapsed < 1.5 ? -5.0 : 0.0
+            fusion.ingestHorizontalWorldAccel(axMps2: accel, ayMps2: 0.0, rotationRateMag: 0.05, uptime: t)
+            if step % 50 == 0 {
+                let staleGPS = max(0.0, 7.5 - max(0.0, elapsed - 1.2) * 3.5)
+                fusion.ingestGPSSpeed(gpsSpeedMps: staleGPS, speedAccuracyMps: 0.9, fixAgeSeconds: 0.08, uptime: t)
+            }
+        }
+        XCTAssertEqual(fusion.speedKmh, 0.0)
+    }
+
+    func testAntiJumpGPSSlewAndSmooth30FPSDisplayAnimator() {
+        let fusion = SpeedFusionEngine()
+        var t = 20.0
+        fusion.ingestGPSSpeed(gpsSpeedMps: 26.0 / 3.6, speedAccuracyMps: 0.8, fixAgeSeconds: 0.08, uptime: t)
+        for _ in 0..<25 {
+            t += 0.02
+            fusion.ingestHorizontalWorldAccel(axMps2: 1.8, ayMps2: 0.0, rotationRateMag: 0.2, uptime: t)
+        }
+        let beforeJump = fusion.speedKmh
+        fusion.ingestGPSSpeed(gpsSpeedMps: 45.0 / 3.6, speedAccuracyMps: 0.8, fixAgeSeconds: 0.08, uptime: t)
+        XCTAssertLessThan(abs(fusion.speedKmh - beforeJump), 0.5)
+
+        let animator = DisplayTelemetryAnimator()
+        _ = animator.step(target: TelemetrySnapshot(speedKmh: 26.0), dt: 1.0 / 30.0)
+        var prev = 26.0
+        var maxStep = 0.0
+        for _ in 0..<24 {
+            let out = animator.step(target: TelemetrySnapshot(speedKmh: 45.0), dt: 1.0 / 30.0)
+            let d = out.speedKmh - prev
+            XCTAssertGreaterThanOrEqual(d, -0.001)
+            maxStep = max(maxStep, d)
+            prev = out.speedKmh
+        }
+        XCTAssertLessThanOrEqual(maxStep, 1.8)
+        XCTAssertGreaterThanOrEqual(prev, 44.0)
+        XCTAssertLessThanOrEqual(prev, 45.05)
+    }
+
+    func testBLEUltraLowLatencySpeedTrackingAndInstantStop() {
+        let animator = DisplayTelemetryAnimator()
+        let dt = 1.0 / 30.0
+        _ = animator.step(target: TelemetrySnapshot(speedKmh: 0.0, telemetrySource: .vehicleBLE, bleConnected: true), dt: dt)
+
+        // Rapid throttle jump 0 -> 50 km/h in BLE mode glides smoothly across frames (~60ms tau)
+        // and reaches > 48 km/h within 6 frames (200 ms) with zero overshoot
+        var latest = 0.0
+        for _ in 0..<6 {
+            let out = animator.step(target: TelemetrySnapshot(speedKmh: 50.0, telemetrySource: .vehicleBLE, bleConnected: true), dt: dt)
+            XCTAssertGreaterThanOrEqual(out.speedKmh, latest)
+            XCTAssertLessThanOrEqual(out.speedKmh, 50.01)
+            latest = out.speedKmh
+        }
+        XCTAssertGreaterThan(latest, 48.0)
+
+        // Stopping from 4 km/h -> 0 km/h in BLE mode drops to 0 within 2 frames (67 ms)
+        let stopAnimator = DisplayTelemetryAnimator()
+        _ = stopAnimator.step(target: TelemetrySnapshot(speedKmh: 4.0, telemetrySource: .vehicleBLE, bleConnected: true), dt: dt)
+        var afterStop = 4.0
+        for _ in 0..<2 {
+            afterStop = stopAnimator.step(target: TelemetrySnapshot(speedKmh: 0.0, telemetrySource: .vehicleBLE, bleConnected: true), dt: dt).speedKmh
+        }
+        XCTAssertEqual(afterStop, 0.0)
+
+        // Verify FPS-matched streaming bitrate recommendations keep crisp HUD quality within Wi-Fi budget
+        XCTAssertGreaterThanOrEqual(NinebotStreamer.recommendedBitrate(forFps: 15), 850_000)
+        XCTAssertLessThanOrEqual(NinebotStreamer.recommendedBitrate(forFps: 20), 1_150_000)
+        XCTAssertLessThanOrEqual(NinebotStreamer.recommendedBitrate(forFps: 30), 1_500_000)
+    }
+
+    func testBLESpeedPriorityUnderUnsupportedRegistersAndTransientUDPErrors() throws {
+        // Verify unreachable host/network UDP errors are transient & link-broken while EAGAIN/ENOBUFS are transient-only
+        XCTAssertTrue(NinebotUDPError.syscall("send", EHOSTUNREACH).isTransient)
+        XCTAssertTrue(NinebotUDPError.syscall("send", ENETUNREACH).isTransient)
+        XCTAssertTrue(NinebotUDPError.syscall("send", EHOSTDOWN).isTransient)
+        XCTAssertTrue(NinebotUDPError.syscall("send", EHOSTUNREACH).isLinkBroken)
+        XCTAssertTrue(NinebotUDPError.syscall("send", ENETUNREACH).isLinkBroken)
+        XCTAssertTrue(NinebotUDPError.syscall("send", EADDRNOTAVAIL).isLinkBroken)
+        XCTAssertTrue(NinebotUDPError.syscall("send", EPIPE).isLinkBroken)
+        XCTAssertFalse(NinebotUDPError.syscall("send", EAGAIN).isLinkBroken)
+        XCTAssertFalse(NinebotUDPError.syscall("send", ENOBUFS).isLinkBroken)
+
+        let transport = MockBLETransport()
+        let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 250) // 25.0 km/h
+        // Drop power + several low-frequency registers to simulate partial vehicle support
+        vehicle.dropRegister(board: 0x01, register: 0xBD)
+        vehicle.dropRegister(board: 0x01, register: 0xAF)
+        vehicle.dropRegister(board: 0x01, register: 0x24)
+        vehicle.dropRegister(board: 0x09, register: 0x03)
+        vehicle.attach(to: transport)
+
+        let timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.05,
+            pollIntervalSec: 0.01,
+            registerCooldownSec: 5.0,
+            maxRegisterCooldownSec: 60.0,
+            maxConsecutiveTimeouts: 4,
+            maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.06,
+            reconnectMaxDelaySec: 0.12
+        )
+        let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+        client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+
+        let deadline1 = Date().addingTimeInterval(2.0)
+        while Date() < deadline1 {
+            if client.state.isConnected, let spd = client.telemetry.speedKmh, abs(spd - 25.0) < 0.01, client.telemetry.lastSpeedUpdatedUptime != nil {
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        XCTAssertTrue(client.state.isConnected)
+        XCTAssertEqual(client.telemetry.speedKmh ?? -1, 25.0, accuracy: 0.01)
+        XCTAssertNotNil(client.telemetry.lastSpeedUpdatedUptime)
+
+        // Vehicle stops -> speed must update to 0.0 promptly even while unsupported registers exist
+        vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 0)
+        let stopRequestedAt = ProcessInfo.processInfo.systemUptime
+        var settledToZeroAt: TimeInterval?
+        let deadline2 = Date().addingTimeInterval(1.5)
+        while Date() < deadline2 {
+            if let spd = client.telemetry.speedKmh, spd == 0.0 {
+                settledToZeroAt = ProcessInfo.processInfo.systemUptime
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        let elapsed = (settledToZeroAt ?? 99.0) - stopRequestedAt
+        XCTAssertNotNil(settledToZeroAt, "BLE speed must promptly update to 0.0 km/h")
+        XCTAssertLessThan(elapsed, 0.45, "Stop update took too long: \(elapsed)s")
+
+        client.disconnect()
+        client.syncBarrier()
+        XCTAssertNil(client.telemetry.speedKmh, "Disconnect must clear stale live speed")
+    }
+
+    // MARK: - BLE V2 (0x5B PRE_COMM -> 0x5D AUTH -> 5A A5 Read-Only) Crypto & Mock Transport Tests
+
+    private static let vecSN = "TEST0000000001"
+    private static let vecBLEKeyHex16 = "00112233445566778899aabbccddeeff"
+    private static let vecBLEKeyHex32 = "00112233445566778899aabbccddeeff112233445566778899aabbccddeeff00"
+    private static let vecAuthParam = Data([
+        0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+        0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F
+    ])
+
+    func testV2PreCommAndAuthHandshakeAndRejections() throws {
+        let snData = try XCTUnwrap(Self.vecSN.data(using: .ascii))
+        let key16 = try XCTUnwrap(Data(ninebotHexString: Self.vecBLEKeyHex16))
+        let key32 = try XCTUnwrap(Data(ninebotHexString: Self.vecBLEKeyHex32))
+
+        // 1. Key derivation parity: 16-byte and 32-byte V2 keys derive the exact same session AES key
+        XCTAssertEqual(
+            NinebotV2SessionCipher.deriveKey(first: key16, second: Self.vecAuthParam),
+            NinebotV2SessionCipher.deriveKey(first: key32, second: Self.vecAuthParam)
+        )
+        // BLE broadcast names longer than 16 UTF-8 bytes use the last 16 bytes
+        XCTAssertEqual(
+            NinebotV2SessionCipher.bleNameKeyMaterial("NINEBOT_0123456789ABCDEF"),
+            Data("0123456789ABCDEF".utf8)
+        )
+
+        // 2. 0x5B PRE_COMM round-trip & checksum rejection
+        let session = try NinebotV2ReadOnlySession(bleName: Self.vecSN, sn: Self.vecSN, bleKey: key16)
+        let preComm5B = try session.makePreCommChallenge(bleBoard: 0x04)
+        XCTAssertEqual(preComm5B.count, 13)
+        XCTAssertEqual(preComm5B[0], 0x5A)
+        XCTAssertEqual(preComm5B[1], 0xA5)
+        XCTAssertEqual(preComm5B[2], 0x00)
+
+        let vehiclePre = NinebotV2SessionCipher()
+        vehiclePre.configurePreComm(bleName: Self.vecSN)
+        let (dec5B, ctr5B) = try vehiclePre.decryptFrame(preComm5B)
+        XCTAssertEqual(ctr5B, 0)
+        XCTAssertEqual([UInt8](dec5B), [0x5A, 0xA5, 0x00, 0x3E, 0x04, 0x5B, 0x00])
+
+        let paired5B = try vehiclePre.encryptMockVehiclePreCommResponse(
+            sourceBoard: 0x04,
+            pairedIndex: 1,
+            authParam: Self.vecAuthParam,
+            vehicleSN: snData
+        )
+        var badCRC5B = paired5B
+        badCRC5B[badCRC5B.count - 3] ^= 0x01
+        XCTAssertThrowsError(try session.handlePreCommResponse(badCRC5B, bleBoard: 0x04)) { error in
+            XCTAssertEqual(error as? NinebotV2CryptoError, .checksumMismatch)
+        }
+
+        // 3. Unpaired vehicle (`0x5B idx == 0`) rejected immediately without ever generating `0x5C SET_PWD`
+        let unpaired5B = try vehiclePre.encryptMockVehiclePreCommResponse(
+            sourceBoard: 0x04,
+            pairedIndex: 0,
+            authParam: Self.vecAuthParam,
+            vehicleSN: snData
+        )
+        XCTAssertThrowsError(try session.handlePreCommResponse(unpaired5B, bleBoard: 0x04)) { error in
+            XCTAssertEqual(error as? NinebotV2CryptoError, .vehicleNotPaired)
+        }
+        XCTAssertFalse(session.isAuthenticated)
+
+        // 4. Valid 0x5B -> builds encrypted 0x5D AUTH (serial == 2) -> vehicle verifies & replies
+        session.reset()
+        _ = try session.makePreCommChallenge(bleBoard: 0x04)
+        let auth5D = try session.handlePreCommResponse(paired5B, bleBoard: 0x04)
+
+        let vehicleSession = NinebotV2SessionCipher()
+        try vehicleSession.activateAuthSession(bleKey: key16, authParam: Self.vecAuthParam)
+        let (dec5D, ctr5D) = try vehicleSession.decryptFrame(auth5D)
+        XCTAssertEqual(ctr5D, 2)
+        XCTAssertEqual(dec5D[3], 0x3E)
+        XCTAssertEqual(dec5D[4], 0x04)
+        XCTAssertEqual(dec5D[5], 0x5D)
+        XCTAssertEqual(dec5D[6], 0x00)
+        XCTAssertEqual(Data(dec5D.suffix(snData.count)), snData)
+
+        // Wrong-key vehicle cannot verify 0x5D MAC
+        let wrongKeyVehicle = NinebotV2SessionCipher()
+        try wrongKeyVehicle.activateAuthSession(bleKey: Data(repeating: 0xAA, count: 16), authParam: Self.vecAuthParam)
+        XCTAssertThrowsError(try wrongKeyVehicle.decryptFrame(auth5D)) { error in
+            XCTAssertEqual(error as? NinebotV2CryptoError, .macVerificationFailed)
+        }
+
+        // 5. Rejected 0x5D response (`idx != 1`) throws `.authRejected`
+        let rej5D = try vehicleSession.encryptMockVehicleAuthResponse(sourceBoard: 0x04, authIndex: 0, counter: 2)
+        XCTAssertThrowsError(try session.handleAuthResponse(rej5D, bleBoard: 0x04)) { error in
+            XCTAssertEqual(error as? NinebotV2CryptoError, .authRejected(index: 0))
+        }
+        XCTAssertFalse(session.isAuthenticated)
+
+        // 6. Accepted 0x5D response (`idx == 1`) transitions session to authenticated
+        session.reset()
+        _ = try session.makePreCommChallenge(bleBoard: 0x04)
+        _ = try session.handlePreCommResponse(paired5B, bleBoard: 0x04)
+        let ok5D = try vehicleSession.encryptMockVehicleAuthResponse(sourceBoard: 0x04, authIndex: 1, counter: 2)
+        let info = try session.handleAuthResponse(ok5D, bleBoard: 0x04)
+        XCTAssertTrue(session.isAuthenticated)
+        XCTAssertEqual(info.sn, Self.vecSN)
+        XCTAssertEqual(info.preCommIndex, 1)
+        XCTAssertEqual(info.authIndex, 1)
+    }
+
+    func testV2SessionCipherRoundTripRolloverAndRejections() throws {
+        let key16 = try XCTUnwrap(Data(ninebotHexString: Self.vecBLEKeyHex16))
+        let client = NinebotV2SessionCipher()
+        let vehicle = NinebotV2SessionCipher()
+        try client.activateAuthSession(bleKey: key16, authParam: Self.vecAuthParam)
+        try vehicle.activateAuthSession(bleKey: key16, authParam: Self.vecAuthParam)
+        XCTAssertEqual(client.aesKey, vehicle.aesKey)
+        XCTAssertEqual(client.aesKey.count, 16)
+
+        let (txSpeed, ctr2) = try client.encryptRead(board: 0x01, register: 0x26, readLength: 2)
+        XCTAssertEqual(ctr2, 2)
+        let (vehPlainSpeed, vehCtr2) = try vehicle.decryptFrame(txSpeed)
+        XCTAssertEqual(vehCtr2, 2)
+        XCTAssertEqual([UInt8](vehPlainSpeed), [0x5A, 0xA5, 0x01, 0x3E, 0x01, 0x01, 0x26, 0x02])
+
+        let rxWire = try vehicle.encryptMockVehicleReadResponse(sourceBoard: 0x01, register: 0x26, payload: Data([0xFF, 0x00]), counter: 2)
+        let (rxPlain, rxCtr) = try client.decryptFrame(rxWire)
+        XCTAssertEqual(rxCtr, 2)
+        XCTAssertEqual(rxPlain.ninebotHexString, "5aa502013e0426ff00")
+
+        // Next outbound serial increments monotonically to 3
+        let (txPower, ctr3) = try client.encryptRead(board: 0x01, register: 0xBD, readLength: 2)
+        XCTAssertEqual(ctr3, 3)
+        let (vehPlainPower, vehCtr3) = try vehicle.decryptFrame(txPower)
+        XCTAssertEqual(vehCtr3, 3)
+        XCTAssertEqual([UInt8](vehPlainPower), [0x5A, 0xA5, 0x01, 0x3E, 0x01, 0x01, 0xBD, 0x02])
+
+        // Bad MAC rejected
+        var badMAC = try vehicle.encryptMockVehicleReadResponse(sourceBoard: 0x01, register: 0xBD, payload: Data([0x94, 0xFD]), counter: 3)
+        badMAC[badMAC.count - 3] ^= 0x01
+        XCTAssertThrowsError(try client.decryptFrame(badMAC)) { error in
+            XCTAssertEqual(error as? NinebotV2CryptoError, .macVerificationFailed)
+        }
+
+        // Serial == 0 downgrade rejected once counters are non-zero
+        let preCommClient = NinebotV2SessionCipher()
+        preCommClient.configurePreComm(bleName: Self.vecSN)
+        let (preCommWire, _) = try preCommClient.encryptPreComm(bleBoard: 0x04)
+        XCTAssertThrowsError(try client.decryptFrame(preCommWire)) { error in
+            XCTAssertEqual(error as? NinebotV2CryptoError, .counterZeroDowngrade)
+        }
+
+        // Stale / replayed serial rejected
+        XCTAssertThrowsError(try client.decryptFrame(rxWire)) { error in
+            XCTAssertEqual(error as? NinebotV2CryptoError, .staleSerial)
+        }
+
+        // 16-bit serial rollover (0xFFFF -> 0x10000) works cleanly across both TX and RX
+        let rolloverTx = NinebotV2SessionCipher(txCounter: 0x0000_FFFE, rxCounter: 0x0000_FFFE)
+        let rolloverRx = NinebotV2SessionCipher(txCounter: 0x0000_FFFE, rxCounter: 0x0000_FFFE)
+        try rolloverTx.setKeyAndAuthParamForTesting(first: key16, second: Self.vecAuthParam, authParam: Self.vecAuthParam)
+        try rolloverRx.setKeyAndAuthParamForTesting(first: key16, second: Self.vecAuthParam, authParam: Self.vecAuthParam)
+
+        let (wireFFFF, ctrFFFF) = try rolloverTx.encryptRead(board: 0x01, register: 0x26, readLength: 2)
+        XCTAssertEqual(ctrFFFF, 0x0000_FFFF)
+        let (_, decCtrFFFF) = try rolloverRx.decryptFrame(wireFFFF)
+        XCTAssertEqual(decCtrFFFF, 0x0000_FFFF)
+
+        let (wire10000, ctr10000) = try rolloverTx.encryptRead(board: 0x01, register: 0x26, readLength: 2)
+        XCTAssertEqual(ctr10000, 0x0001_0000)
+        // Wire low-16 bits wrapped to 0x0000, yet high bits roll over to 0x0001_0000 (NOT serial=0 downgrade!)
+        XCTAssertEqual(wire10000[wire10000.count - 2], 0x00)
+        XCTAssertEqual(wire10000[wire10000.count - 1], 0x00)
+        let (_, decCtr10000) = try rolloverRx.decryptFrame(wire10000)
+        XCTAssertEqual(decCtr10000, 0x0001_0000)
+
+        // Serial exhaustion at UInt32.max is safely trapped
+        let exhausted = NinebotV2SessionCipher(txCounter: UInt32.max, rxCounter: UInt32.max)
+        try exhausted.setKeyAndAuthParamForTesting(first: key16, second: Self.vecAuthParam, authParam: Self.vecAuthParam)
+        XCTAssertThrowsError(try exhausted.encryptRead(board: 0x01, register: 0x26, readLength: 2)) { error in
+            XCTAssertEqual(error as? NinebotV2CryptoError, .serialExhausted)
+        }
+
+        // Signed negative regen power decoding
+        var tel = VehicleBLETelemetry()
+        let rawRegen = UInt16(bitPattern: Int16(-620))
+        XCTAssertTrue(tel.applyDecodedPayload(Data([UInt8(rawRegen & 0xFF), UInt8(rawRegen >> 8)]), for: .power))
+        XCTAssertEqual(tel.powerWatts, -620.0)
+        XCTAssertEqual(tel.peakRegenWatts, -620.0)
+    }
+
+    func testFrameAccumulatorSplitCoalescedAndFalseSyncResync() throws {
+        let snData = try XCTUnwrap(Self.vecSN.data(using: .ascii))
+        let key16 = try XCTUnwrap(Data(ninebotHexString: Self.vecBLEKeyHex16))
+        let preCipher = NinebotV2SessionCipher()
+        preCipher.configurePreComm(bleName: Self.vecSN)
+        let frame5B = try preCipher.encryptMockVehiclePreCommResponse(
+            sourceBoard: 0x04,
+            pairedIndex: 1,
+            authParam: Self.vecAuthParam,
+            vehicleSN: snData
+        )
+        let sessCipher = NinebotV2SessionCipher()
+        try sessCipher.activateAuthSession(bleKey: key16, authParam: Self.vecAuthParam)
+        let rxWire = try sessCipher.encryptMockVehicleReadResponse(
+            sourceBoard: 0x01,
+            register: 0x26,
+            payload: Data([0xFF, 0x00]),
+            counter: 2
+        )
+
+        let acc = NinebotFrameAccumulator()
+        // Leading noise + stray 0x5A + false sync header with invalid LEN=250 (>242) must resync cleanly
+        let stream = Data([0x00, 0xFF, 0x5A, 0x5A, 0xA5, 0xFA]) + frame5B + rxWire
+        acc.append(Data(stream.prefix(16)))
+        XCTAssertNil(acc.extractNextFrame())
+        acc.append(Data(stream[16..<42]))
+        XCTAssertNil(acc.extractNextFrame())
+        acc.append(Data(stream[42..<stream.count]))
+
+        XCTAssertEqual(acc.extractNextFrame(), frame5B)
+        XCTAssertEqual(acc.extractNextFrame(), rxWire)
+        XCTAssertNil(acc.extractNextFrame())
+    }
+
+    func testMockTransportSerialPollingReadOnlyAuditAndSingleRegisterDegradation() throws {
+        let transport = MockBLETransport()
+        let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        vehicle.splitAuthIntoChunks = 3
+        vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 432) // 43.2 km/h
+        vehicle.setRegister(board: 0x01, register: 0xBD, int16LE: -540) // -540 W regen
+        vehicle.setRegister(board: 0x01, register: 0xB5, uint16LE: 84)  // 84 %
+        vehicle.setRegister(board: 0x01, register: 0x25, uint16LE: 615) // 61.5 km
+        vehicle.dropRegister(board: 0x09, register: 0x03)               // unsupported register
+        vehicle.attach(to: transport)
+
+        let timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.05,
+            pollIntervalSec: 0.01,
+            registerCooldownSec: 10.0,
+            maxConsecutiveTimeouts: 4,
+            maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.06,
+            reconnectMaxDelaySec: 0.12
+        )
+        let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+        client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+
+        let deadline = Date().addingTimeInterval(2.5)
+        while Date() < deadline {
+            let tel = client.telemetry
+            if tel.speedKmh != nil && tel.powerWatts != nil && tel.batteryPercent != nil && tel.remainingRangeKm != nil && client.readStats.ok >= 12 {
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+
+        XCTAssertTrue(client.state.isConnected)
+        XCTAssertEqual(client.telemetry.speedKmh ?? -1, 43.2, accuracy: 0.01)
+        XCTAssertEqual(client.telemetry.powerWatts, -540.0)
+        XCTAssertEqual(client.telemetry.batteryPercent, 84)
+        XCTAssertEqual(client.telemetry.remainingRangeKm ?? -1, 61.5, accuracy: 0.01)
+        XCTAssertNil(client.telemetry.mainPowerRaw)
+
+        XCTAssertFalse(vehicle.auditedRequests.isEmpty)
+        for req in vehicle.auditedRequests {
+            XCTAssertNotEqual(req.command, 0x5C, "SET_PWD (0x5C) must NEVER be transmitted")
+            if !req.isHandshake {
+                XCTAssertEqual(req.command, 0x01, "Only read-only cmd=0x01 is permitted")
+            }
+        }
+        // Pure polling session counters stay strictly +1 starting at 2 (0x5D)
+        let ctrs = try XCTUnwrap(vehicle.seenCountersPerSession.first)
+        XCTAssertEqual(ctrs.first, 2)
+        for i in 1..<ctrs.count {
+            XCTAssertEqual(ctrs[i], ctrs[i - 1] + 1)
+        }
+
+        client.disconnect()
+        client.syncBarrier()
+    }
+
+    func testMockTransportReconnectCounterResetAndKeyInvalidStopsLoop() throws {
+        let fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.05,
+            pollIntervalSec: 0.01,
+            registerCooldownSec: 10.0,
+            maxConsecutiveTimeouts: 4,
+            maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.06,
+            reconnectMaxDelaySec: 0.12
+        )
+
+        // Part A: Session MAC failure auto-reconnect resets 0x5D counter cleanly back to 2
+        let transport = MockBLETransport()
+        let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 255)
+        vehicle.corruptNextMACCount = 2
+        vehicle.attach(to: transport)
+
+        let client = NinebotBLETelemetryClient(transport: transport, timing: fastTiming)
+        client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+
+        let deadline = Date().addingTimeInterval(2.5)
+        while Date() < deadline {
+            if transport.connectCount >= 2 && client.state.isConnected && client.telemetry.speedKmh != nil {
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertGreaterThanOrEqual(transport.connectCount, 2)
+        XCTAssertGreaterThanOrEqual(vehicle.seenCountersPerSession.count, 2)
+        XCTAssertEqual(vehicle.seenCountersPerSession[1].first, 2)
+        XCTAssertEqual(client.telemetry.speedKmh ?? -1, 25.5, accuracy: 0.01)
+        client.disconnect()
+        client.syncBarrier()
+
+        // Part B: Unpaired vehicle (`0x5B idx == 0`) halts immediately with zero 0x5C and zero retry loop
+        let unpairedTransport = MockBLETransport()
+        let unpairedVehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        unpairedVehicle.preCommIndexToReturn = 0
+        unpairedVehicle.attach(to: unpairedTransport)
+
+        let unpairedClient = NinebotBLETelemetryClient(transport: unpairedTransport, timing: fastTiming)
+        unpairedClient.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+        Thread.sleep(forTimeInterval: 0.25)
+        unpairedClient.syncBarrier()
+        if case .keyInvalid(let msg) = unpairedClient.state {
+            XCTAssertTrue(msg.contains("配对"))
+            XCTAssertFalse(msg.contains("0x5B"))
+            XCTAssertFalse(msg.contains("0x5C"))
+        } else {
+            XCTFail("Expected .keyInvalid for unpaired vehicle, got \(unpairedClient.state)")
+        }
+        XCTAssertEqual(unpairedTransport.connectCount, 1)
+        XCTAssertFalse(unpairedVehicle.auditedRequests.contains { $0.command == 0x5C })
+
+        // Part C: `0x5D idx != 1` auth rejection halts auto-reconnect immediately
+        let badTransport = MockBLETransport()
+        let badVehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        badVehicle.authIndexToReturn = 0
+        badVehicle.attach(to: badTransport)
+
+        let badClient = NinebotBLETelemetryClient(transport: badTransport, timing: fastTiming)
+        badClient.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+        Thread.sleep(forTimeInterval: 0.25)
+        badClient.syncBarrier()
+        if case .keyInvalid(let msg) = badClient.state {
+            XCTAssertTrue(msg.contains("不匹配"))
+            XCTAssertFalse(msg.contains("0x5D"))
+            XCTAssertFalse(msg.lowercased().contains("v2"))
+        } else {
+            XCTFail("Expected .keyInvalid, got \(badClient.state)")
+        }
+        XCTAssertEqual(badTransport.connectCount, 1)
+
+        // Part D: Consecutive `0x5D` MAC failures (e.g. wrong key) stop retry loop after 2 attempts
+        let macTransport = MockBLETransport()
+        let macVehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        macVehicle.corruptAuthMAC = true
+        macVehicle.attach(to: macTransport)
+
+        let macClient = NinebotBLETelemetryClient(transport: macTransport, timing: fastTiming)
+        macClient.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+        let macDeadline = Date().addingTimeInterval(1.5)
+        while Date() < macDeadline {
+            if case .keyInvalid = macClient.state { break }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        macClient.syncBarrier()
+        if case .keyInvalid(let msg) = macClient.state {
+            XCTAssertTrue(msg.contains("不匹配"))
+            XCTAssertFalse(msg.contains("MAC"))
+        } else {
+            XCTFail("Expected .keyInvalid after consecutive 0x5D MAC failures, got \(macClient.state)")
+        }
+        XCTAssertEqual(macTransport.connectCount, 2)
+    }
+
+    func testCredentialParserAndStorePersistence() throws {
+        let raw16 = try NinebotBLECredentialParser.parseKeyInput(" 0x0011 2233-4455:6677 8899AABBCCDDEEFF ")
+        XCTAssertEqual(raw16.bleKeyHex, Self.vecBLEKeyHex16)
+
+        let raw32 = try NinebotBLECredentialParser.parseKeyInput(" \(Self.vecBLEKeyHex32.uppercased()) ")
+        XCTAssertEqual(raw32.bleKeyHex, Self.vecBLEKeyHex32)
+
+        let creds = NinebotBLECredentials(
+            sn: Self.vecSN,
+            bleKeyHex: raw16.bleKeyHex,
+            preferredDeviceName: "Test0000000001"
+        )
+        XCTAssertTrue(creds.isConfigured)
+        XCTAssertEqual(creds.maskedBLEKey, "0011****eeff")
+        XCTAssertEqual(creds.effectiveBLEName, "Test0000000001")
+        XCTAssertEqual(creds.authorizationStatusSummary(), "已配置")
+
+        let creds32 = NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: raw32.bleKeyHex)
+        XCTAssertTrue(creds32.isConfigured)
+        XCTAssertEqual(creds32.effectiveBLEName, Self.vecSN)
+
+        let store = InMemoryNinebotCredentialStore()
+        try store.saveCredentials(creds)
+        try store.saveProfile(.scooterGT3)
+        XCTAssertEqual(try store.loadCredentials(), creds)
+        XCTAssertEqual(try store.loadProfile()?.vcuBoard, 0x16)
+        try store.deleteCredentials()
+        XCTAssertNil(try store.loadCredentials())
+
+        // Stored JSON with unknown extra keys & unknown legacy protocolKind still decodes cleanly to `.v2Auth`
+        let legacyEncoded = #"{"sn":"TEST0000000001","bleKeyHex":"00112233445566778899aabbccddeeff","protocolKind":"unknown_old","extraField":123}"#
+        let decodedLegacy = try JSONDecoder().decode(NinebotBLECredentials.self, from: Data(legacyEncoded.utf8))
+        XCTAssertEqual(decodedLegacy.sn, Self.vecSN)
+        XCTAssertEqual(decodedLegacy.bleKeyHex, Self.vecBLEKeyHex16)
+        XCTAssertEqual(decodedLegacy.protocolKind, .v2Auth)
+
+        XCTAssertThrowsError(try NinebotBLECredentialParser.parseKeyInput("")) { error in
+            XCTAssertEqual(error as? NinebotBLEConfigError, .emptyInput)
+        }
+        XCTAssertThrowsError(try NinebotBLECredentialParser.parseKeyInput("bad-key")) { error in
+            XCTAssertEqual(error as? NinebotBLEConfigError, .invalidHexKey)
+        }
+        XCTAssertThrowsError(try NinebotBLECredentialParser.parseKeyInput(#"{"key":"00112233445566778899aabbccddeeff"}"#)) { error in
+            XCTAssertEqual(error as? NinebotBLEConfigError, .invalidHexKey)
+        }
+
+        // UI-facing BLE error messages must not expose internal protocol or field identifiers
+        let errTransport = MockBLETransport()
+        let errClient = NinebotBLETelemetryClient(transport: errTransport)
+        errClient.connect(credentials: NinebotBLECredentials(sn: "BAD", bleKeyHex: "bad"), profile: .defaultTwoWheeler)
+        errClient.syncBarrier()
+        if case .error(let msg) = errClient.state {
+            XCTAssertFalse(msg.lowercased().contains("hex"))
+            XCTAssertFalse(msg.contains("0x5B"))
+            XCTAssertFalse(msg.contains("0x5D"))
+            XCTAssertFalse(msg.contains("V2"))
+        } else {
+            XCTFail("Expected .error for invalid credentials, got \(errClient.state)")
+        }
+    }
+
+    func testControlMessageParsingAllVariants() {
+        // 20-byte 5-inch pong
+        var pong20 = [UInt8](NinebotPacketizer.makeHeartbeat(counter: 99))
+        pong20[7] = 0x01
+        XCTAssertEqual(
+            NinebotPacketizer.parseControlMessage(Data(pong20)),
+            .heartbeatReply(counter: 99, byteCount: 20)
+        )
+
+        // 24-byte 7-inch KCP pong (subtype 5, SSRC != 0, conversation LE32 at bytes 20..23)
+        var pong24 = pong20 + [0x78, 0x56, 0x34, 0x12]
+        pong24[3] = 0x05
+        XCTAssertEqual(
+            NinebotPacketizer.parseControlMessage(Data(pong24)),
+            .sevenInchHeartbeatReply(counter: 99, conversation: 0x1234_5678, byteCount: 24)
+        )
+
+        // 16-byte 4.3-inch JPEG "mpv" reply
+        var pong16 = [UInt8](repeating: 0, count: 16)
+        pong16[0] = 0x85; pong16[1] = 0xCC; pong16[2] = 0x00; pong16[3] = 0x03
+        pong16[7] = 0x01
+        pong16[8] = 0x6D; pong16[9] = 0x70; pong16[10] = 0x76 // "mpv"
+        pong16[12] = 7
+        XCTAssertEqual(
+            NinebotPacketizer.parseControlMessage(Data(pong16)),
+            .fourThreeHeartbeatReply(counter: 7, byteCount: 16)
+        )
+
+        // SSRC == 0 echo (own probe) must NOT be treated as pong
+        let ownProbe = NinebotPacketizer.makeHeartbeat(counter: 99)
+        if case .heartbeatReply = NinebotPacketizer.parseControlMessage(ownProbe) {
+            XCTFail("Own SSRC=0 heartbeat probe must not parse as heartbeatReply")
+        }
+
+        // RTCP APP subtypes 1 (loss), 2 (fps), 3 (bitrate), 4 (mode)
+        var appLoss = [UInt8](repeating: 0, count: 16)
+        appLoss[0] = 0x81; appLoss[1] = 0xCC; appLoss[12] = 0x07
+        XCTAssertEqual(NinebotPacketizer.parseControlMessage(Data(appLoss)), .appLossReport(value: 7))
+
+        var appFps = [UInt8](repeating: 0, count: 16)
+        appFps[0] = 0x82; appFps[1] = 0xCC; appFps[12] = 15
+        XCTAssertEqual(NinebotPacketizer.parseControlMessage(Data(appFps)), .appRequestFps(fps: 15))
+
+        var appBitrate = [UInt8](repeating: 0, count: 16)
+        appBitrate[0] = 0x83; appBitrate[1] = 0xCC
+        let bps: UInt32 = 600_000
+        appBitrate[12] = UInt8(bps & 0xFF)
+        appBitrate[13] = UInt8((bps >> 8) & 0xFF)
+        appBitrate[14] = UInt8((bps >> 16) & 0xFF)
+        appBitrate[15] = UInt8((bps >> 24) & 0xFF)
+        XCTAssertEqual(NinebotPacketizer.parseControlMessage(Data(appBitrate)), .appRequestBitrate(bps: 600_000))
+
+        var appMode = [UInt8](repeating: 0, count: 16)
+        appMode[0] = 0x84; appMode[1] = 0xCC; appMode[12] = 2
+        XCTAssertEqual(NinebotPacketizer.parseControlMessage(Data(appMode)), .appModeChange(mode: 2))
+
+        // RTCP Receiver Report (PT=201 / 0xC9) with fractionLost & signed 24-bit cumulativeLost
+        var rr = [UInt8](repeating: 0, count: 32)
+        rr[0] = 0x81; rr[1] = 0xC9
+        rr[12] = 26 // ~10%
+        rr[13] = 0x00; rr[14] = 0x01; rr[15] = 0x05 // 261
+        XCTAssertEqual(
+            NinebotPacketizer.parseControlMessage(Data(rr)),
+            .receiverReport(fractionLost: 26, cumulativeLost: 261)
+        )
+        // Negative signed 24-bit cumulativeLost (-1 = 0xFFFFFF)
+        rr[13] = 0xFF; rr[14] = 0xFF; rr[15] = 0xFF
+        XCTAssertEqual(
+            NinebotPacketizer.parseControlMessage(Data(rr)),
+            .receiverReport(fractionLost: 26, cumulativeLost: -1)
+        )
+
+        // Unknown packet falls back to hex preview
+        if case .unknown(let len, let hex) = NinebotPacketizer.parseControlMessage(Data([0xDE, 0xAD, 0xBE, 0xEF])) {
+            XCTAssertEqual(len, 4)
+            XCTAssertEqual(hex, "de ad be ef")
+        } else {
+            XCTFail("Expected .unknown control message")
+        }
+    }
+
+    func testCongestionGovernorEscalationDrainAndRecovery() {
+        let gov = NinebotCongestionGovernor(baseBitrate: 900_000)
+        XCTAssertEqual(gov.level, 0)
+        XCTAssertEqual(gov.effectiveBitrate, 900_000)
+        XCTAssertFalse(gov.isDrainingQueue)
+
+        // Single mild high RTT (>=90ms) does not escalate immediately
+        XCTAssertNil(gov.recordRtt(95.0, at: 10.0))
+        XCTAssertEqual(gov.level, 0)
+
+        // Second consecutive high RTT escalates to level 1 (82%)
+        let adj1 = gov.recordRtt(100.0, at: 11.0)
+        XCTAssertEqual(adj1?.level, 1)
+        XCTAssertEqual(adj1?.targetBitrate, 738_000)
+        XCTAssertEqual(adj1?.drainingQueue, false)
+
+        // Lone transient 220ms wireless jitter spike at L1 stays at L1 (never triggers half-FPS drain)
+        XCTAssertNil(gov.recordRtt(220.0, at: 14.0))
+        XCTAssertEqual(gov.level, 1)
+        XCTAssertFalse(gov.isDrainingQueue)
+        // Next normal RTT clears the transient counter
+        XCTAssertNil(gov.recordRtt(55.0, at: 14.5))
+
+        // Severe >=260ms RTT after cooldown escalates to level 2 (65%) & activates queue drain
+        let adj2 = gov.recordRtt(280.0, at: 15.0)
+        XCTAssertEqual(adj2?.level, 2)
+        XCTAssertEqual(adj2?.targetBitrate, 585_000)
+        XCTAssertEqual(adj2?.drainingQueue, true)
+
+        // Queue drain alternates P-frame skips, NEVER skips keyframes
+        XCTAssertFalse(gov.shouldSkipFrameForDrain(isKeyframe: true))
+        XCTAssertTrue(gov.shouldSkipFrameForDrain(isKeyframe: false))
+        XCTAssertFalse(gov.shouldSkipFrameForDrain(isKeyframe: false))
+        XCTAssertTrue(gov.shouldSkipFrameForDrain(isKeyframe: false))
+        XCTAssertFalse(gov.shouldSkipFrameForDrain(isKeyframe: true))
+
+        // Dashboard bitrate ceiling caps effectiveBitrate without raising above base
+        let capAdj = gov.applyDashboardBitrateRequest(520_000, at: 16.0)
+        XCTAssertEqual(capAdj?.targetBitrate, 520_000)
+        XCTAssertEqual(gov.effectiveBitrate, 520_000)
+
+        // Explicit loss report escalates to level 3 (50% = 450k < 520k cap)
+        let lossAdj = gov.recordLossReport(at: 18.0, detail: "test loss")
+        XCTAssertEqual(lossAdj?.level, 3)
+        XCTAssertEqual(lossAdj?.targetBitrate, 450_000)
+
+        // Realistic healthy scooter Wi-Fi RTT (<70ms): L3->L2->L1 drain exits faster (3.5s), L1->L0 still waits 6.0s
+        XCTAssertNil(gov.recordRtt(55.0, at: 20.5))
+        let rec1 = gov.recordRtt(55.0, at: 21.6) // 21.6 - 18.0 = 3.6 >= 3.5
+        XCTAssertEqual(rec1?.level, 2)
+        let rec2 = gov.recordRtt(52.0, at: 25.2) // 25.2 - 21.6 = 3.6 >= 3.5 (exits half-FPS drain)
+        XCTAssertEqual(rec2?.level, 1)
+        XCTAssertFalse(gov.isDrainingQueue)
+        XCTAssertNil(gov.recordRtt(48.0, at: 29.0)) // L1->L0 must still wait full 6.0s
+        let rec3 = gov.recordRtt(48.0, at: 31.3) // 31.3 - 25.2 = 6.1 >= 6.0
+        XCTAssertEqual(rec3?.level, 0)
+        XCTAssertEqual(gov.effectiveBitrate, 900_000)
+        XCTAssertFalse(gov.isDrainingQueue)
+
+        // Verify L0->L1 still reacts to a single >=180ms spike and L1->L2 reacts to 2x consecutive >=120ms
+        let gov2 = NinebotCongestionGovernor(baseBitrate: 900_000)
+        XCTAssertEqual(gov2.recordRtt(185.0, at: 1.0)?.level, 1)
+        XCTAssertNil(gov2.recordRtt(130.0, at: 4.0))
+        XCTAssertEqual(gov2.recordRtt(125.0, at: 5.0)?.level, 2)
+
+        // Stale dashboard bitrate cap applied while already at level 0 expires cleanly after 10s of healthy RTT
+        let l0Cap = gov.applyDashboardBitrateRequest(550_000, at: 40.0)
+        XCTAssertEqual(l0Cap?.targetBitrate, 550_000)
+        XCTAssertNil(gov.recordRtt(50.0, at: 46.0))
+        let capCleared = gov.recordRtt(50.0, at: 50.5)
+        XCTAssertEqual(capCleared?.level, 0)
+        XCTAssertEqual(capCleared?.targetBitrate, 900_000)
+        XCTAssertNil(gov.dashboardBitrateCap)
+    }
+
+    func testDashboardFrameGatePreservesMotionAndFXWhileThrottlingIdle() {
+        let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        var snap = TelemetrySnapshot(
+            speedKmh: 0,
+            longitudinalG: 0.02, // tiny parked IMU noise within ±0.08g deadband
+            telemetrySource: .vehicleBLE,
+            vehiclePowerWatts: 0,
+            peakPowerWatts: 2500,
+            vehicleBatteryPercent: 85,
+            vehicleRangeKm: 52.0,
+            bleConnected: true,
+            isSimulated: false,
+            dashboardConnected: true,
+            maxScaleKmh: 80
+        )
+
+        // First parked frame sends immediately
+        XCTAssertTrue(gate.shouldSend(snapshot: snap, theme: .hyperdrive, uptime: 100.0))
+
+        // Parked idle with tiny IMU jitter suppresses intermediate frames (<0.5s)
+        snap.longitudinalG = -0.03
+        XCTAssertFalse(gate.shouldSend(snapshot: snap, theme: .hyperdrive, uptime: 100.07))
+        XCTAssertFalse(gate.shouldSend(snapshot: snap, theme: .hyperdrive, uptime: 100.25))
+        // Keepalive fires at 0.5s (2 FPS)
+        XCTAssertTrue(gate.shouldSend(snapshot: snap, theme: .hyperdrive, uptime: 100.51))
+
+        // Theme change while parked wakes immediately
+        XCTAssertTrue(gate.shouldSend(snapshot: snap, theme: .motoSport, uptime: 100.58))
+
+        // Twist throttle (power > 25W) immediately unlocks full FPS
+        snap.vehiclePowerWatts = 650
+        XCTAssertTrue(gate.shouldSend(snapshot: snap, theme: .motoSport, uptime: 100.65))
+        XCTAssertTrue(gate.shouldSend(snapshot: snap, theme: .motoSport, uptime: 100.72))
+
+        // Release throttle back to 0W -> PowerFX peak-hold decay keeps full FPS for ~1.8s
+        snap.vehiclePowerWatts = 0
+        XCTAssertTrue(gate.shouldSend(snapshot: snap, theme: .motoSport, uptime: 101.20))
+        XCTAssertTrue(gate.shouldSend(snapshot: snap, theme: .motoSport, uptime: 101.27))
+
+        // After decay window expires (>1.8s after last power), settles back to 2 FPS idle keepalive
+        XCTAssertTrue(gate.shouldSend(snapshot: snap, theme: .motoSport, uptime: 102.60))
+        XCTAssertFalse(gate.shouldSend(snapshot: snap, theme: .motoSport, uptime: 102.67))
+
+        // Moving (speed >= 0.4 km/h) always streams full FPS (including hyperdrive dynamic warp streaks)
+        snap.speedKmh = 18.5
+        XCTAssertTrue(gate.shouldSend(snapshot: snap, theme: .hyperdrive, uptime: 102.74))
+        XCTAssertTrue(gate.shouldSend(snapshot: snap, theme: .hyperdrive, uptime: 102.81))
+
+        // Anti-preempt mode tightens standstill keepalive from 0.5s (2 FPS) to 0.2s (5 FPS)
+        let antiGate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        let parked = TelemetrySnapshot(speedKmh: 0, longitudinalG: 0.01, vehiclePowerWatts: 0, isSimulated: false)
+        XCTAssertTrue(antiGate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 200.0, antiPreempt: true))
+        XCTAssertFalse(antiGate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 200.10, antiPreempt: true))
+        XCTAssertTrue(antiGate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 200.21, antiPreempt: true))
+    }
+
+    func testUDPSocketConflictDetectionEphemeralFallbackAndEventDrivenReceive() throws {
+        // 1. Occupy a local port on wildcard 0.0.0.0 (simulating official Ninebot app in background)
+        let holder = try NinebotUDPSocket(localIP: "0.0.0.0", localPort: 0, remoteIP: "127.0.0.1", remotePort: 9)
+        let occupiedPort = holder.boundPort
+        XCTAssertGreaterThan(occupiedPort, 0)
+        XCTAssertFalse(holder.fellBackToEphemeralPort)
+
+        // 2. Exclusive bind on 127.0.0.1:<occupiedPort> with fallback MUST detect conflict and pick ephemeral port
+        let fallbackSock = try NinebotUDPSocket(
+            localIP: "127.0.0.1",
+            localPort: occupiedPort,
+            remoteIP: "127.0.0.1",
+            remotePort: 9,
+            allowEphemeralFallback: true
+        )
+        XCTAssertTrue(fallbackSock.fellBackToEphemeralPort, "Wildcard holder must trigger EADDRINUSE conflict detection")
+        XCTAssertNotEqual(fallbackSock.boundPort, occupiedPort)
+        XCTAssertGreaterThan(fallbackSock.boundPort, 0)
+        fallbackSock.close()
+        holder.close()
+
+        // 3. Event-driven loopback receive + synchronous port release on close()
+        let receiver = try NinebotUDPSocket(localIP: "127.0.0.1", localPort: 0, remoteIP: "127.0.0.1", remotePort: 9)
+        let rxPort = receiver.boundPort
+        let sender = try NinebotUDPSocket(localIP: "127.0.0.1", localPort: 0, remoteIP: "127.0.0.1", remotePort: rxPort)
+        let recvQueue = DispatchQueue(label: "NinebotDash.test.udp")
+        let sem = DispatchSemaphore(value: 0)
+        var receivedPacket: Data?
+        var receivedAt: Double = 0
+        // Re-bind receiver connected to sender's port so connected UDP socket accepts datagrams from sender
+        receiver.close()
+        let connectedReceiver = try NinebotUDPSocket(
+            localIP: "127.0.0.1",
+            localPort: rxPort,
+            remoteIP: "127.0.0.1",
+            remotePort: sender.boundPort
+        )
+        connectedReceiver.startReading(on: recvQueue) { pkt, ts in
+            receivedPacket = pkt
+            receivedAt = ts
+            sem.signal()
+        }
+
+        let probe = NinebotPacketizer.makeHeartbeat(counter: 7)
+        try sender.send(probe)
+        XCTAssertEqual(sem.wait(timeout: .now() + 2.0), .success)
+        XCTAssertEqual(receivedPacket, probe)
+        XCTAssertGreaterThan(receivedAt, 0)
+
+        // Closing socket with active readSource releases port synchronously for immediate rebind
+        connectedReceiver.close()
+        let rebound = try NinebotUDPSocket(
+            localIP: "127.0.0.1",
+            localPort: rxPort,
+            remoteIP: "127.0.0.1",
+            remotePort: sender.boundPort,
+            allowEphemeralFallback: true
+        )
+        XCTAssertFalse(rebound.fellBackToEphemeralPort, "Synchronous close() must free UDP port immediately")
+        XCTAssertEqual(rebound.boundPort, rxPort)
+        rebound.close()
+        sender.close()
+    }
+
+    func testEncoderLiveBitrateUpdate() throws {
+        let renderer = DashboardRenderer()
+        var frames: [EncodedH264Frame] = []
+        let encoder = try NinebotH264Encoder(width: 848, height: 480, fps: 15, bitrate: 1_150_000) { result in
+            if case .success(let f) = result { frames.append(f) }
+        }
+        let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: TelemetrySnapshot(speedKmh: 0), theme: .hyperdrive))
+        // Simulate parked 2 FPS cadence: 1 crisp IDR + intervening P-frames with actual 0.5s duration
+        try encoder.encode(pb, pts: CMTime(seconds: 0.0, preferredTimescale: 1_000_000), forceKeyframe: true, frameDurationSec: 0.5)
+        encoder.flush()
+        XCTAssertTrue(encoder.updateBitrate(805_000))
+        try encoder.encode(pb, pts: CMTime(seconds: 0.5, preferredTimescale: 1_000_000), forceKeyframe: false, frameDurationSec: 0.5)
+        encoder.flush()
+        XCTAssertTrue(encoder.updateBitrate(1_150_000))
+        try encoder.encode(pb, pts: CMTime(seconds: 1.0, preferredTimescale: 1_000_000), forceKeyframe: false, frameDurationSec: 0.5)
+        encoder.flush()
+        XCTAssertGreaterThanOrEqual(frames.count, 3)
+        XCTAssertTrue(frames[0].isKeyframe)
+        XCTAssertGreaterThan(frames[0].annexB.count, 10_000, "Parked IDR should carry crisp quality budget (got \(frames[0].annexB.count)B)")
+        XCTAssertFalse(frames[1].isKeyframe, "Intervening parked frame must be a refinement P-frame, not forced all-intra IDR")
+    }
+
+    func testLegacyThemeKeyMigrationAndFallback() throws {
+        XCTAssertEqual(DashboardTheme.fromSaved("motosport"), .motoSport)
+        XCTAssertEqual(DashboardTheme.fromSaved("bmw"), .motoSport)
+        XCTAssertEqual(DashboardTheme.fromSaved(" BMW "), .motoSport)
+        XCTAssertNil(DashboardTheme.fromSaved("firefly"))
+        XCTAssertNil(DashboardTheme.fromSaved(""))
+        XCTAssertEqual(DashboardTheme.allCases.count, 9)
+
+        let renderer = DashboardRenderer()
+        let gpsSnap = TelemetrySnapshot(
+            speedKmh: 46.0, maxSpeedKmh: 58.0, avgSpeedKmh: 32.0,
+            tripDistanceKm: 6.5, tripDurationSec: 720, altitudeMeters: 112.0,
+            headingDegrees: 220.0, gpsAccuracyMeters: 4.0, hasGPSFix: true,
+            longitudinalG: 0.28, telemetrySource: .gpsIMU, bleConnected: false,
+            batteryLevel: 0.78, speedHistory: [10, 22, 36, 46],
+            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+        )
+        let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: gpsSnap, theme: .motoSport))
+        let cg = try XCTUnwrap(renderer.makeCGImage(from: pb))
+        let jpg = try XCTUnwrap(renderer.encodeJPEG(from: cg, quality: 0.85))
+        XCTAssertGreaterThan(jpg.count, 20_000)
+    }
+
+    // MARK: - Battery Abstraction, Xiaoha Broadcast, Voltage Estimator & BLE Voltage Probing Tests
+
+    func testXiaohaAdvertisementParserAndBinding() {
+        // Real hardware verified broadcast from rider's Xiaoha battery
+        let real = XiaohaAdvertisementParser.parse(
+            name: "HBB1000000001SOC046",
+            deviceID: "DEV-UUID-1",
+            rssi: -62,
+            advertisedServiceUUIDs: ["FFE0"],
+            uptime: 120.0
+        )
+        XCTAssertNotNil(real)
+        XCTAssertEqual(real?.percent, 46)
+        XCTAssertEqual(real?.devicePrefix, "HBB1000000001")
+        XCTAssertEqual(real?.advertisedServiceUUIDs, ["FFE0"])
+
+        // Edge cases: 0%, 51%, 100%, lowercase & whitespace
+        XCTAssertEqual(XiaohaAdvertisementParser.parse(name: "HBB12345SOC051", deviceID: "A", rssi: -70, uptime: 1)?.percent, 51)
+        XCTAssertEqual(XiaohaAdvertisementParser.parse(name: "  hbb999soc000 ", deviceID: "A", rssi: -70, uptime: 1)?.percent, 0)
+        XCTAssertEqual(XiaohaAdvertisementParser.parse(name: "HBB999SOC100", deviceID: "A", rssi: -70, uptime: 1)?.percent, 100)
+
+        // Invalid names rejected
+        XCTAssertNil(XiaohaAdvertisementParser.parse(name: "HBB999SOC150", deviceID: "A", rssi: -70, uptime: 1))
+        XCTAssertNil(XiaohaAdvertisementParser.parse(name: "NINEBOT_1234", deviceID: "A", rssi: -70, uptime: 1))
+        XCTAssertNil(XiaohaAdvertisementParser.parse(name: "HBB_NO_SOC", deviceID: "A", rssi: -70, uptime: 1))
+        XCTAssertNil(XiaohaAdvertisementParser.parse(name: "", deviceID: "A", rssi: -70, uptime: 1))
+
+        // Binding match logic
+        let neighbor = XiaohaAdvertisementParser.parse(name: "HBB1111111111SOC088", deviceID: "DEV-UUID-2", rssi: -55, uptime: 121.0)!
+        XCTAssertTrue(XiaohaAdvertisementParser.matchesBinding(real!, boundPrefix: nil, boundDeviceID: nil))
+        XCTAssertTrue(XiaohaAdvertisementParser.matchesBinding(real!, boundPrefix: "HBB1000000001", boundDeviceID: nil))
+        XCTAssertFalse(XiaohaAdvertisementParser.matchesBinding(neighbor, boundPrefix: "HBB1000000001", boundDeviceID: nil))
+        XCTAssertTrue(XiaohaAdvertisementParser.matchesBinding(real!, boundPrefix: nil, boundDeviceID: "DEV-UUID-1"))
+        XCTAssertFalse(XiaohaAdvertisementParser.matchesBinding(neighbor, boundPrefix: nil, boundDeviceID: "DEV-UUID-1"))
+    }
+
+    func testVoltageBatteryEstimatorAutoPlatformSagHysteresisAndAhRate() {
+        // 1. Auto-detect 72V on real hardware measurement (73.89V @ 46% real Xiaoha SOC)
+        let est72 = VoltageBatteryEstimator()
+        let cfg = BatterySettingsConfig(voltagePlatform: .auto48Or72, batteryChemistry: .ternaryLithium, batteryCapacityAh: 50)
+        let r72 = est72.update(voltageVolts: 73.89, powerWatts: 0, config: cfg, uptime: 10.0)
+        XCTAssertEqual(r72.nominalVoltage, 72)
+        XCTAssertTrue(r72.percent >= 40 && r72.percent <= 52, "Expected ~45% for 73.89V 20S NCM, got \(r72.percent)")
+
+        // Heavy load sag down to 58.5V under 2500W must NOT falsely flip locked 72V platform to 48V
+        let sagged = est72.update(voltageVolts: 58.5, powerWatts: 2500, config: cfg, uptime: 12.0)
+        XCTAssertEqual(sagged.nominalVoltage, 72)
+
+        // 2. Auto-detect 60V pack (NCM, LFP, Lead-Acid) + load-sag lock
+        let est60 = VoltageBatteryEstimator()
+        let r60 = est60.update(voltageVolts: 61.5, powerWatts: 0, config: cfg, uptime: 10.0)
+        XCTAssertEqual(r60.nominalVoltage, 60)
+        XCTAssertTrue(r60.percent >= 55 && r60.percent <= 75, "Expected ~65% for 61.5V 16S NCM, got \(r60.percent)")
+        let sag60 = est60.update(voltageVolts: 49.0, powerWatts: 2000, config: cfg, uptime: 12.0)
+        XCTAssertEqual(sag60.nominalVoltage, 60)
+        XCTAssertEqual(VoltageBatteryEstimator.detectNominalVoltage(voltage: 69.5, chemistry: .lfp), 60)
+        XCTAssertEqual(VoltageBatteryEstimator.detectNominalVoltage(voltage: 60.5, chemistry: .leadAcid), 60)
+
+        // 3. Auto-detect 48V pack
+        let est48 = VoltageBatteryEstimator()
+        let r48 = est48.update(voltageVolts: 51.2, powerWatts: 0, config: cfg, uptime: 10.0)
+        XCTAssertEqual(r48.nominalVoltage, 48)
+        XCTAssertTrue(r48.percent >= 60 && r48.percent <= 85)
+
+        // 3. Capacity Ah scales discharge rate proportionally under identical power load
+        let estSmall = VoltageBatteryEstimator()
+        let estLarge = VoltageBatteryEstimator()
+        let cfg20 = BatterySettingsConfig(voltagePlatform: .v72, batteryChemistry: .ternaryLithium, batteryCapacityAh: 20)
+        let cfg60 = BatterySettingsConfig(voltagePlatform: .v72, batteryChemistry: .ternaryLithium, batteryCapacityAh: 60)
+        var lastSmall = estSmall.update(voltageVolts: 79.0, powerWatts: 0, config: cfg20, uptime: 0)
+        var lastLarge = estLarge.update(voltageVolts: 79.0, powerWatts: 0, config: cfg60, uptime: 0)
+        var t = 0.0
+        for step in 1...600 { // 10 minutes at 1440 W = 240 Wh with physically realistic terminal sag
+            t += 1.0
+            let frac = Double(step) / 600.0
+            // 20Ah pack OCV drops ~3x faster and sags more under 19A than 60Ah pack
+            let vSmall = 79.0 - 3.2 * frac - 3.3
+            let vLarge = 79.0 - 1.1 * frac - 1.1
+            lastSmall = estSmall.update(voltageVolts: vSmall, powerWatts: 1440, config: cfg20, uptime: t)
+            lastLarge = estLarge.update(voltageVolts: vLarge, powerWatts: 1440, config: cfg60, uptime: t)
+        }
+        // 20Ah 72V = 1440Wh (240Wh -> ~17.7% drop), 60Ah 72V = 4320Wh (240Wh -> ~5.9% drop)
+        XCTAssertLessThan(lastSmall.percent, lastLarge.percent)
+        XCTAssertGreaterThan(lastLarge.percent - lastSmall.percent, 7)
+
+        // 4. Recharge jump while parked for several seconds snaps SOC upward cleanly
+        var recharged = lastSmall
+        for _ in 0..<15 {
+            t += 1.0
+            recharged = estSmall.update(voltageVolts: 83.2, powerWatts: 0, config: cfg20, uptime: t)
+        }
+        XCTAssertGreaterThan(recharged.percent, 90)
+    }
+
+    func testBatteryTelemetryResolverMatrixAndZeroPhoneFallback() {
+        let resolver = BatteryTelemetryResolver()
+        var cfg = BatterySettingsConfig(xiaohaEnabled: true, voltagePlatform: .auto48Or72, batteryChemistry: .ternaryLithium, batteryCapacityAh: 50)
+
+        // Case 1: Pure GPS / disconnected (no BLE, no Xiaoha) -> .none, percent == nil (NEVER phone battery!)
+        let disconnected = resolver.resolve(
+            isDemoMode: false, demoPercent: nil, demoVoltage: nil,
+            bleConnected: false, bleBatteryPercent: nil, bleVoltageVolts: nil, blePowerWatts: nil,
+            xiaohaReading: nil, config: cfg, uptime: 100.0
+        )
+        XCTAssertEqual(disconnected.sourceKind, .none)
+        XCTAssertNil(disconnected.percent)
+        XCTAssertNil(disconnected.voltageVolts)
+        XCTAssertFalse(disconnected.hasAnyData)
+
+        // Case 2: Disconnected from vehicle BLE, Xiaoha enabled & fresh -> .xiaohaBLE
+        let xiaoha = XiaohaAdvertisementParser.parse(name: "HBB1000000001SOC051", deviceID: "X1", rssi: -60, uptime: 95.0)!
+        let xiaohaOnly = resolver.resolve(
+            isDemoMode: false, demoPercent: nil, demoVoltage: nil,
+            bleConnected: false, bleBatteryPercent: nil, bleVoltageVolts: nil, blePowerWatts: nil,
+            xiaohaReading: xiaoha, config: cfg, uptime: 100.0
+        )
+        XCTAssertEqual(xiaohaOnly.sourceKind, .xiaohaBLE)
+        XCTAssertEqual(xiaohaOnly.percent, 51)
+        XCTAssertNil(xiaohaOnly.voltageVolts)
+        XCTAssertFalse(xiaohaOnly.isEstimated)
+
+        // Case 3: Xiaoha stale (> TTL) -> falls back to .none
+        let xiaohaStale = resolver.resolve(
+            isDemoMode: false, demoPercent: nil, demoVoltage: nil,
+            bleConnected: false, bleBatteryPercent: nil, bleVoltageVolts: nil, blePowerWatts: nil,
+            xiaohaReading: xiaoha, config: cfg, uptime: 500.0
+        )
+        XCTAssertEqual(xiaohaStale.sourceKind, .none)
+        XCTAssertNil(xiaohaStale.percent)
+
+        // Case 4: BLE connected WITHOUT metering module (0xB5 == 0%) + 73.89V -> .voltageEstimated + mandatory voltage
+        cfg.xiaohaEnabled = false
+        let noMeter = resolver.resolve(
+            isDemoMode: false, demoPercent: nil, demoVoltage: nil,
+            bleConnected: true, bleBatteryPercent: 0, bleVoltageVolts: 73.89, blePowerWatts: 0,
+            xiaohaReading: nil, config: cfg, uptime: 110.0
+        )
+        XCTAssertEqual(noMeter.sourceKind, .voltageEstimated)
+        XCTAssertTrue(noMeter.isEstimated)
+        XCTAssertTrue(noMeter.alwaysShowVoltage)
+        XCTAssertEqual(noMeter.voltageVolts ?? 0, 73.89, accuracy: 0.01)
+        XCTAssertEqual(noMeter.nominalVoltage, 72)
+        XCTAssertNotNil(noMeter.percent)
+
+        // Case 5: BLE connected WITH Xiaoha enabled -> Xiaoha SOC + live BLE voltage combined!
+        cfg.xiaohaEnabled = true
+        let combo = resolver.resolve(
+            isDemoMode: false, demoPercent: nil, demoVoltage: nil,
+            bleConnected: true, bleBatteryPercent: 0, bleVoltageVolts: 73.89, blePowerWatts: 0,
+            xiaohaReading: xiaoha, config: cfg, uptime: 110.0
+        )
+        XCTAssertEqual(combo.sourceKind, .xiaohaBLE)
+        XCTAssertEqual(combo.percent, 51)
+        XCTAssertEqual(combo.voltageVolts ?? 0, 73.89, accuracy: 0.01)
+        XCTAssertFalse(combo.isEstimated)
+
+        // Case 6: BLE connected WITH factory metering module (0xB5 == 84%) -> .vehicleBLE + live voltage
+        cfg.xiaohaEnabled = false
+        let native = resolver.resolve(
+            isDemoMode: false, demoPercent: nil, demoVoltage: nil,
+            bleConnected: true, bleBatteryPercent: 84, bleVoltageVolts: 78.5, blePowerWatts: 400,
+            xiaohaReading: nil, config: cfg, uptime: 120.0
+        )
+        XCTAssertEqual(native.sourceKind, .vehicleBLE)
+        XCTAssertEqual(native.percent, 84)
+        XCTAssertEqual(native.voltageVolts ?? 0, 78.5, accuracy: 0.01)
+        XCTAssertFalse(native.isEstimated)
+
+        // Verify resolveBatteryPresentation NEVER leaks phone batteryLevel when disconnected
+        let gpsSnapWithHighPhoneBattery = TelemetrySnapshot(
+            speedKmh: 28.0,
+            telemetrySource: .gpsIMU,
+            vehicleBatteryPercent: nil,
+            vehicleBatteryVoltage: nil,
+            batterySourceKind: .none,
+            bleConnected: false,
+            batteryLevel: 0.99
+        )
+        let pres = resolveBatteryPresentation(s: gpsSnapWithHighPhoneBattery)
+        XCTAssertFalse(pres.hasData)
+        XCTAssertNil(pres.percent)
+        XCTAssertEqual(pres.percentText, "--")
+        XCTAssertEqual(pres.compactLabel, "电量 --")
+    }
+
+    func testBLEVoltagePollingFallbackProbeAndNeverProbesDis0x1A() throws {
+        let timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.05,
+            pollIntervalSec: 0.01,
+            registerCooldownSec: 10.0,
+            maxConsecutiveTimeouts: 4,
+            maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.06,
+            reconnectMaxDelaySec: 0.12
+        )
+
+        // Part A: Real-vehicle primary register DIS 0x01:0x33 returns 73.90 V (7390)
+        do {
+            let transport = MockBLETransport()
+            let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+            vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 120)
+            vehicle.setRegister(board: 0x01, register: 0xB5, uint16LE: 0)    // no metering module
+            vehicle.setRegister(board: 0x01, register: 0x33, uint16LE: 7390) // 73.90 V
+            vehicle.attach(to: transport)
+
+            let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+            client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+
+            let deadline = Date().addingTimeInterval(2.5)
+            while Date() < deadline {
+                if client.telemetry.packVoltageVolts != nil && client.telemetry.batteryPercent != nil { break }
+                Thread.sleep(forTimeInterval: 0.015)
+            }
+            XCTAssertTrue(client.state.isConnected)
+            XCTAssertEqual(client.telemetry.packVoltageVolts ?? 0, 73.90, accuracy: 0.01)
+            XCTAssertEqual(client.telemetry.batteryPercent, 0)
+            XCTAssertTrue(client.telemetry.activeVoltageSourceDesc?.contains("0x01:0x33") == true)
+            client.disconnect()
+            client.syncBarrier()
+            XCTAssertNil(client.telemetry.packVoltageVolts)
+            XCTAssertNil(client.telemetry.batteryPercent)
+        }
+
+        // Part B: DIS 0x01:0x33 times out, BMS 0x07/0x06/0x05:0x1A time out -> falls back to DIS 0x01:0xB1 (71.41V)
+        // WITHOUT dropping the link AND NEVER probing DIS 0x01:0x1A (dashboard firmware version)!
+        do {
+            let transport = MockBLETransport()
+            let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+            vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 200)
+            vehicle.setRegister(board: 0x01, register: 0xB5, uint16LE: 0)
+            vehicle.dropRegister(board: 0x01, register: 0x33)
+            vehicle.dropRegister(board: 0x07, register: 0x1A)
+            vehicle.dropRegister(board: 0x06, register: 0x1A)
+            vehicle.dropRegister(board: 0x05, register: 0x1A)
+            vehicle.setRegister(board: 0x01, register: 0xB1, uint16LE: 7141) // 71.41 V lead-acid fallback
+            vehicle.attach(to: transport)
+
+            let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+            client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+
+            let deadline = Date().addingTimeInterval(3.5)
+            while Date() < deadline {
+                if let v = client.telemetry.packVoltageVolts, v > 70.0 { break }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            XCTAssertTrue(client.state.isConnected)
+            XCTAssertEqual(transport.connectCount, 1, "Fallback probe timeouts must not trigger reconnect")
+            XCTAssertEqual(client.telemetry.packVoltageVolts ?? 0, 71.41, accuracy: 0.01)
+            XCTAssertTrue(client.telemetry.activeVoltageSourceDesc?.contains("0x01:0xB1") == true)
+
+            for req in vehicle.auditedRequests where !req.isHandshake {
+                XCTAssertEqual(req.command, 0x01, "Strictly read-only")
+                XCTAssertFalse(req.board == 0x01 && req.register == 0x1A, "Must NEVER probe DIS 0x01:0x1A as voltage")
+            }
+            client.disconnect()
+            client.syncBarrier()
+        }
+    }
+
+    func testBladeSportThemePowerBandDualModeSmoothSwitchAndKeepouts() throws {
+        // 1. Animation state: snaps on first frame, glides (no hard cut) when power drops out, snaps after long gaps
+        let fx = BladeFXState()
+        let power = PowerFXState()
+        let t0 = Date(timeIntervalSinceReferenceDate: 1_000)
+        let ble = TelemetrySnapshot(
+            speedKmh: 45, longitudinalG: 0.1, telemetrySource: .vehicleBLE,
+            vehiclePowerWatts: 1500, peakPowerWatts: 2800, bleConnected: true, timestamp: t0
+        )
+        updateBladeFX(fx: fx, s: ble, reading: computePowerReading(state: power, s: ble), hasBatteryPercent: true)
+        XCTAssertEqual(fx.powerMix, 1.0, accuracy: 1e-9)
+        XCTAssertEqual(fx.scaleKW, 3.0, accuracy: 1e-9)
+        XCTAssertEqual(fx.fill, 0.5, accuracy: 1e-6)
+
+        var gps = TelemetrySnapshot(speedKmh: 45, longitudinalG: 0.4, telemetrySource: .gpsIMU, bleConnected: false)
+        gps.timestamp = t0.addingTimeInterval(0.05)
+        updateBladeFX(fx: fx, s: gps, reading: computePowerReading(state: power, s: gps), hasBatteryPercent: false)
+        XCTAssertGreaterThan(fx.powerMix, 0.5, "power -> accel switch must cross-fade, not hard cut")
+        XCTAssertLessThan(fx.powerMix, 1.0)
+        for i in 2...30 {
+            gps.timestamp = t0.addingTimeInterval(0.05 * Double(i))
+            updateBladeFX(fx: fx, s: gps, reading: computePowerReading(state: power, s: gps), hasBatteryPercent: false)
+        }
+        XCTAssertLessThan(fx.powerMix, 0.01)
+        XCTAssertEqual(fx.fill, 0.37 / 0.47, accuracy: 0.02)
+
+        gps.timestamp = t0.addingTimeInterval(10.0)
+        gps.longitudinalG = -0.5
+        updateBladeFX(fx: fx, s: gps, reading: computePowerReading(state: power, s: gps), hasBatteryPercent: false)
+        XCTAssertEqual(fx.fill, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(fx.back, 1.0, accuracy: 1e-9)
+
+        // 2. Rendered frames keep both native keep-out zones completely empty (pure black) in both modes
+        let renderer = DashboardRenderer()
+        for snap in [ble, gps] {
+            let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: snap, theme: .bladeSport))
+            CVPixelBufferLockBaseAddress(pb, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+            let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
+            let bpr = CVPixelBufferGetBytesPerRow(pb)
+            var lit = 0
+            for y in stride(from: 0, to: 268, by: 2) {
+                for x in stride(from: 0, to: 848, by: 2) {
+                    let inTop = y < 48
+                    let inBox = x >= 616 && x < 844 && y >= 48
+                    guard inTop || inBox else { continue }
+                    let o = y * bpr + x * 4
+                    if Int(base[o]) + Int(base[o + 1]) + Int(base[o + 2]) > 12 { lit += 1 }
+                }
+            }
+            XCTAssertEqual(lit, 0, "blade theme drew into a native keep-out zone")
+        }
+    }
+
+    func testKinetikRaceThemePowerRingDualModeSmoothSwitchAndKeepouts() throws {
+        // 1. Animation state: snaps on first frame, smoothly cross-fades power -> G-force, snaps after long gaps
+        let fx = KinetikFXState()
+        let power = PowerFXState()
+        let t0 = Date(timeIntervalSinceReferenceDate: 2_000)
+        let ble = TelemetrySnapshot(
+            speedKmh: 58, maxSpeedKmh: 74, avgSpeedKmh: 46, tripDistanceKm: 18.4,
+            longitudinalG: 0.12, telemetrySource: .vehicleBLE,
+            vehiclePowerWatts: 1800, peakPowerWatts: 3000, peakRegenWatts: -620,
+            vehicleBatteryPercent: 78, vehicleBatteryVoltage: 76.8,
+            batterySourceKind: .vehicleBLE, vehicleRangeKm: 52.0,
+            bleConnected: true, timestamp: t0
+        )
+        let rBle = computePowerReading(state: power, s: ble)
+        updateKinetikFX(fx: fx, s: ble, reading: rBle, bat: resolveBatteryPresentation(s: ble))
+        XCTAssertEqual(fx.powerMix, 1.0, accuracy: 1e-9)
+        XCTAssertEqual(fx.scaleKW, 3.0, accuracy: 1e-9)
+        XCTAssertEqual(fx.outputFill, 0.6, accuracy: 1e-6)
+        XCTAssertEqual(fx.regenFill, 0.0, accuracy: 1e-9)
+
+        // Switching to GPS-only (no power) must cross-fade smoothly rather than hard-cutting in one frame
+        var gps = TelemetrySnapshot(
+            speedKmh: 58, maxSpeedKmh: 74, avgSpeedKmh: 46, tripDistanceKm: 18.4,
+            longitudinalG: 0.34, telemetrySource: .gpsIMU, bleConnected: false,
+            timestamp: t0.addingTimeInterval(0.05)
+        )
+        updateKinetikFX(fx: fx, s: gps, reading: computePowerReading(state: power, s: gps), bat: resolveBatteryPresentation(s: gps))
+        XCTAssertGreaterThan(fx.powerMix, 0.5, "power -> G-force switch must cross-fade smoothly")
+        XCTAssertLessThan(fx.powerMix, 1.0)
+        for i in 2...30 {
+            gps.timestamp = t0.addingTimeInterval(0.05 * Double(i))
+            updateKinetikFX(fx: fx, s: gps, reading: computePowerReading(state: power, s: gps), bat: resolveBatteryPresentation(s: gps))
+        }
+        XCTAssertLessThan(fx.powerMix, 0.01)
+        let expectedG = (0.34 - 0.03) / (0.65 - 0.03)
+        XCTAssertEqual(fx.outputFill, expectedG, accuracy: 0.015)
+        XCTAssertEqual(fx.holdFill, expectedG, accuracy: 0.015, "peak hold must share G-force deadzone scale")
+
+        // Long gap (> 2s) snaps directly to braking G-force target without stale state
+        gps.timestamp = t0.addingTimeInterval(10.0)
+        gps.longitudinalG = -0.65
+        updateKinetikFX(fx: fx, s: gps, reading: computePowerReading(state: power, s: gps), bat: resolveBatteryPresentation(s: gps))
+        XCTAssertEqual(fx.outputFill, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(fx.regenFill, 1.0, accuracy: 1e-9)
+
+        // 2. Rendered frames keep both Ninebot native keep-out zones strictly empty (pure black)
+        let renderer = DashboardRenderer()
+        let redlineBle = TelemetrySnapshot(
+            speedKmh: 74, maxSpeedKmh: 76, avgSpeedKmh: 48, tripDistanceKm: 28.9,
+            longitudinalG: 0.58, telemetrySource: .vehicleBLE,
+            vehiclePowerWatts: 3300, peakPowerWatts: 3400,
+            vehicleBatteryPercent: 72, vehicleRangeKm: 48.5,
+            bleConnected: true, timestamp: t0.addingTimeInterval(20.0)
+        )
+        for snap in [ble, redlineBle, gps] {
+            let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: snap, theme: .kinetikRace))
+            CVPixelBufferLockBaseAddress(pb, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+            let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
+            let bpr = CVPixelBufferGetBytesPerRow(pb)
+            var lit = 0
+            for y in stride(from: 0, to: 268, by: 2) {
+                for x in stride(from: 0, to: 848, by: 2) {
+                    let inTop = y < 48
+                    let inBox = x >= 616 && x < 844 && y >= 48
+                    guard inTop || inBox else { continue }
+                    let o = y * bpr + x * 4
+                    if Int(base[o]) + Int(base[o + 1]) + Int(base[o + 2]) > 12 { lit += 1 }
+                }
+            }
+            XCTAssertEqual(lit, 0, "kinetik theme drew into a native keep-out zone")
+        }
+    }
+
+    func testVirtualCockpitThemeDualModeSmoothSwitchAndKeepouts() throws {
+        // 1. Animation state: snaps on first frame, smoothly cross-fades power -> G-force, snaps after long gaps
+        let fx = VirtualCockpitFXState()
+        let power = PowerFXState()
+        let t0 = Date(timeIntervalSinceReferenceDate: 3_000)
+        let ble = TelemetrySnapshot(
+            speedKmh: 48, maxSpeedKmh: 76, avgSpeedKmh: 44, tripDistanceKm: 15.2,
+            headingDegrees: 128, longitudinalG: 0.14, telemetrySource: .vehicleBLE,
+            vehiclePowerWatts: 1500, peakPowerWatts: 3000, peakRegenWatts: -620,
+            vehicleBatteryPercent: 80, vehicleBatteryVoltage: 77.2,
+            batterySourceKind: .vehicleBLE, vehicleRangeKm: 56.0,
+            bleConnected: true, timestamp: t0, maxScaleKmh: 80
+        )
+        let rBle = computePowerReading(state: power, s: ble)
+        updateVirtualCockpitFX(fx: fx, s: ble, reading: rBle, bat: resolveBatteryPresentation(s: ble))
+        XCTAssertEqual(fx.powerMix, 1.0, accuracy: 1e-9)
+        XCTAssertEqual(fx.speedFrac, 0.6, accuracy: 1e-6)
+        XCTAssertEqual(fx.powerOutFill, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(fx.batFill, 0.8, accuracy: 1e-6)
+
+        // Switching to GPS-only (no power, no battery) must cross-fade smoothly rather than hard-cutting
+        var gps = TelemetrySnapshot(
+            speedKmh: 52, maxSpeedKmh: 62, avgSpeedKmh: 35, tripDistanceKm: 8.4,
+            headingDegrees: 215, longitudinalG: 0.36, telemetrySource: .gpsIMU,
+            bleConnected: false, timestamp: t0.addingTimeInterval(0.05), maxScaleKmh: 80
+        )
+        updateVirtualCockpitFX(fx: fx, s: gps, reading: computePowerReading(state: power, s: gps), bat: resolveBatteryPresentation(s: gps))
+        XCTAssertGreaterThan(fx.powerMix, 0.5, "power -> G-force switch must cross-fade smoothly")
+        XCTAssertLessThan(fx.powerMix, 1.0)
+        for i in 2...30 {
+            gps.timestamp = t0.addingTimeInterval(0.05 * Double(i))
+            updateVirtualCockpitFX(fx: fx, s: gps, reading: computePowerReading(state: power, s: gps), bat: resolveBatteryPresentation(s: gps))
+        }
+        XCTAssertLessThan(fx.powerMix, 0.01)
+        let expectedG = (0.36 - 0.03) / (0.65 - 0.03)
+        XCTAssertEqual(fx.powerOutFill, expectedG, accuracy: 0.015)
+
+        // Long gap (> 2s) snaps directly to braking G-force target
+        gps.timestamp = t0.addingTimeInterval(10.0)
+        gps.longitudinalG = -0.65
+        updateVirtualCockpitFX(fx: fx, s: gps, reading: computePowerReading(state: power, s: gps), bat: resolveBatteryPresentation(s: gps))
+        XCTAssertEqual(fx.powerOutFill, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(fx.powerRegFill, 1.0, accuracy: 1e-9)
+
+        // 2. Rendered frames keep both Ninebot native keep-out zones strictly empty (pure black)
+        let renderer = DashboardRenderer()
+        let redlineBle = TelemetrySnapshot(
+            speedKmh: 74, maxSpeedKmh: 76, avgSpeedKmh: 48, tripDistanceKm: 28.9,
+            headingDegrees: 285, longitudinalG: 0.58, telemetrySource: .vehicleBLE,
+            vehiclePowerWatts: 3250, peakPowerWatts: 3420,
+            vehicleBatteryPercent: 72, vehicleRangeKm: 48.5,
+            bleConnected: true, timestamp: t0.addingTimeInterval(20.0), maxScaleKmh: 80
+        )
+        for snap in [ble, redlineBle, gps] {
+            let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: snap, theme: .virtualCockpit))
+            CVPixelBufferLockBaseAddress(pb, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+            let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
+            let bpr = CVPixelBufferGetBytesPerRow(pb)
+            var lit = 0
+            for y in stride(from: 0, to: 268, by: 2) {
+                for x in stride(from: 0, to: 848, by: 2) {
+                    let inTop = y < 48
+                    let inBox = x >= 616 && x < 844 && y >= 48
+                    guard inTop || inBox else { continue }
+                    let o = y * bpr + x * 4
+                    if Int(base[o]) + Int(base[o + 1]) + Int(base[o + 2]) > 12 { lit += 1 }
+                }
+            }
+            XCTAssertEqual(lit, 0, "cockpit theme drew into a native keep-out zone")
+        }
+    }
+
+    func testAllSixThemesRenderNoBatteryXiaohaAndVoltageEstimatedStates() throws {
+        let renderer = DashboardRenderer()
+        let snaps: [TelemetrySnapshot] = [
+            TelemetrySnapshot(
+                speedKmh: 38.0, telemetrySource: .gpsIMU,
+                vehicleBatteryPercent: nil, vehicleBatteryVoltage: nil,
+                batterySourceKind: .none, bleConnected: false, batteryLevel: 0.99
+            ),
+            TelemetrySnapshot(
+                speedKmh: 38.0, telemetrySource: .gpsIMU,
+                vehicleBatteryPercent: 46, vehicleBatteryVoltage: nil,
+                batterySourceKind: .xiaohaBLE, bleConnected: false, batteryLevel: 0.99
+            ),
+            TelemetrySnapshot(
+                speedKmh: 42.0, telemetrySource: .vehicleBLE,
+                vehiclePowerWatts: 1200, vehicleBatteryPercent: 45,
+                vehicleBatteryVoltage: 73.9, batterySourceKind: .voltageEstimated,
+                batteryNominalVoltage: 72, batteryIsEstimated: true, bleConnected: true, batteryLevel: 0.99
+            )
+        ]
+        for snap in snaps {
+            for theme in DashboardTheme.allCases {
+                let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: snap, theme: theme))
+                let cg = try XCTUnwrap(renderer.makeCGImage(from: pb))
+                let jpg = try XCTUnwrap(renderer.encodeJPEG(from: cg, quality: 0.85))
+                XCTAssertGreaterThan(jpg.count, 5_000, "Failed rendering \(theme.rawValue) for \(snap.batterySourceKind.rawValue)")
+            }
+        }
+    }
+
+    func testMultiScreenModelsJPEGPacketizerScalerAndKCPLoopback() throws {
+        // 1. Model presets & AspectFit geometry
+        XCTAssertEqual(NinebotDashboardModel.fiveInch.defaultIP, "192.168.1.1")
+        XCTAssertEqual(NinebotDashboardModel.fourThreeInch.defaultIP, "192.168.169.1")
+        XCTAssertEqual(NinebotDashboardModel.fourThreeInch.maxFps, 10)
+        XCTAssertEqual(NinebotDashboardModel.sevenInch.width, 1024)
+        XCTAssertEqual(NinebotDashboardModel.sevenInch.height, 600)
+        XCTAssertTrue(NinebotDashboardModel.isKnownDefaultIP("192.168.1.1"))
+        XCTAssertTrue(NinebotDashboardModel.isKnownDefaultIP("192.168.169.1"))
+        XCTAssertFalse(NinebotDashboardModel.isKnownDefaultIP("192.168.50.99"))
+
+        let fit43 = NinebotDashboardModel.aspectFitRect(sourceWidth: 848, sourceHeight: 480, targetWidth: 480, targetHeight: 272)
+        XCTAssertEqual(fit43.width, 480.0, accuracy: 0.5)
+        XCTAssertEqual(fit43.height, 271.7, accuracy: 0.5)
+
+        let fit7 = NinebotDashboardModel.aspectFitRect(sourceWidth: 848, sourceHeight: 480, targetWidth: 1024, targetHeight: 600)
+        XCTAssertEqual(fit7.width, 1024.0, accuracy: 0.5)
+        XCTAssertEqual(fit7.height, 579.6, accuracy: 0.5)
+        XCTAssertEqual(fit7.y, 10.2, accuracy: 0.5)
+
+        // 2. 4.3-inch JPEG RTP packetizer (1400B payload, SSRC, 16B "mpv" heartbeat, 72B RTCP SR+BYE)
+        let jpegPkt = NinebotJPEGPacketizer(ssrc: 0x1122_3344)
+        XCTAssertThrowsError(try jpegPkt.makeVideoPackets(jpeg: Data([0x00, 0x01, 0x02, 0x03]), timestampMs: 100))
+
+        var fakeJpeg = Data([0xFF, 0xD8])
+        fakeJpeg.append(Data(repeating: 0x5A, count: 2996))
+        fakeJpeg.append(contentsOf: [0xFF, 0xD9])
+        let jPackets = try jpegPkt.makeVideoPackets(jpeg: fakeJpeg, timestampMs: 1234)
+        XCTAssertEqual(jPackets.count, 3)
+        XCTAssertEqual(jPackets[0].count, 1420)
+        XCTAssertEqual(jPackets[2].count, 220)
+        XCTAssertEqual(jPackets[0][0], 0x90)
+        XCTAssertEqual(jPackets[0][1], 0x20)
+        XCTAssertEqual(jPackets[2][1], 0xA0)
+        XCTAssertEqual([UInt8](jPackets[0][8..<12]), [0x11, 0x22, 0x33, 0x44])
+        XCTAssertEqual(jPackets[0][15], 0x01)
+        XCTAssertEqual(jPackets[0][17], 0x01)
+
+        let hb43 = NinebotJPEGPacketizer.makeHeartbeat(counter: 0)
+        XCTAssertEqual(hb43.count, 16)
+        XCTAssertEqual(hb43[0], 0x85)
+        XCTAssertEqual(hb43[1], 0xCC)
+        XCTAssertEqual(hb43[3], 0x03)
+        XCTAssertEqual([UInt8](hb43[8..<11]), [0x6D, 0x70, 0x76])
+
+        let bye72 = jpegPkt.makeBye(timestampMs: 1234, unixMilliseconds: 1_700_000_000_500)
+        XCTAssertEqual(bye72.count, 72)
+        XCTAssertEqual(bye72[0], 0x80)
+        XCTAssertEqual(bye72[1], 200)
+        XCTAssertEqual(bye72[28], 0x81)
+        XCTAssertEqual(bye72[29], 203)
+        XCTAssertTrue(String(data: bye72[37..<58], encoding: .utf8) == "jlibrtp says bye bye!")
+
+        // 3. Pure-CPU FrameScaler (5" zero-copy, 4.3" JPEG 480x272, 7" 1024x600 H.264 Baseline 3.1)
+        let renderer = DashboardRenderer()
+        let scaler = NinebotFrameScaler()
+        let masterPB = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: TelemetrySnapshot(speedKmh: 54.0), theme: .motoSport))
+        let samePB = try XCTUnwrap(scaler.scalePixelBuffer(masterPB, toWidth: 848, height: 480))
+        XCTAssertTrue(samePB === masterPB, "5-inch must stay zero-copy")
+
+        let scaledJpg = try XCTUnwrap(scaler.encodeScaledJPEG(from: masterPB, width: 480, height: 272, quality: 0.80))
+        XCTAssertGreaterThan(scaledJpg.count, 2_000)
+        XCTAssertEqual(scaledJpg[0], 0xFF)
+        XCTAssertEqual(scaledJpg[1], 0xD8)
+        XCTAssertEqual(scaledJpg[scaledJpg.count - 2], 0xFF)
+        XCTAssertEqual(scaledJpg[scaledJpg.count - 1], 0xD9)
+
+        let pb7 = try XCTUnwrap(scaler.scalePixelBuffer(masterPB, toWidth: 1024, height: 600))
+        XCTAssertEqual(CVPixelBufferGetWidth(pb7), 1024)
+        XCTAssertEqual(CVPixelBufferGetHeight(pb7), 600)
+        var encoded7: [EncodedH264Frame] = []
+        let enc7 = try NinebotH264Encoder(
+            width: 1024,
+            height: 600,
+            fps: 20,
+            bitrate: 1_600_000,
+            profileLevel: kVTProfileLevel_H264_Baseline_3_1
+        ) { res in
+            if case .success(let f) = res { encoded7.append(f) }
+        }
+        try enc7.encode(pb7, pts: CMTime(value: 0, timescale: 20), forceKeyframe: true)
+        enc7.flush()
+        let first7 = try XCTUnwrap(encoded7.first)
+        XCTAssertTrue(first7.isKeyframe)
+        XCTAssertTrue(AnnexBConverter.containsNALType(7, in: first7.annexB))
+        XCTAssertTrue(AnnexBConverter.containsNALType(8, in: first7.annexB))
+
+        // 4. Pure-Swift KCP loopback with 1400B RTP fragmentation & simulated first-datagram packet loss
+        var clientToServer: [Data] = []
+        var serverToClient: [Data] = []
+        var droppedFirst = false
+        let kcpClient = NinebotKCP(conversation: 77) { dgram in
+            if !droppedFirst {
+                droppedFirst = true
+                return // simulate UDP packet drop of fragment 0
+            }
+            clientToServer.append(dgram)
+        }
+        let kcpServer = NinebotKCP(conversation: 77) { dgram in
+            serverToClient.append(dgram)
+        }
+
+        let msg1 = Data((0..<1400).map { UInt8($0 & 0xFF) }) // splits into 2 KCP fragments (frg=1, 0)
+        let msg2 = Data((0..<800).map { UInt8((255 - $0) & 0xFF) })
+        XCTAssertTrue(kcpClient.enqueueFrame([msg1, msg2]))
+        var simTime = 1.0
+        var received: [Data] = []
+        for _ in 0..<40 {
+            simTime += 0.015
+            _ = kcpClient.update(at: simTime)
+            while !clientToServer.isEmpty {
+                let d = clientToServer.removeFirst()
+                XCTAssertLessThanOrEqual(d.count, NinebotKCP.mtu)
+                kcpServer.input(d, at: simTime)
+            }
+            while let m = kcpServer.receive() {
+                received.append(m)
+            }
+            _ = kcpServer.update(at: simTime)
+            while !serverToClient.isEmpty {
+                let d = serverToClient.removeFirst()
+                kcpClient.input(d, at: simTime)
+            }
+            if received.count == 2 && kcpClient.waitSendCount == 0 { break }
+        }
+        XCTAssertEqual(received, [msg1, msg2])
+        XCTAssertEqual(kcpClient.waitSendCount, 0)
+        XCTAssertTrue(kcpClient.hasReceivedAck)
+
+        // 5. Stale peer `rcv_nxt` (`una > sndNxt`) auto-alignment on reused conv=0
+        var c2sStale: [Data] = []
+        let freshClient = NinebotKCP(conversation: 0) { c2sStale.append($0) }
+        freshClient.update(at: 10.0)
+        let probeMsg = Data((0..<400).map { UInt8($0 & 0xFF) })
+        XCTAssertTrue(freshClient.enqueueFrame([probeMsg]))
+        freshClient.flush(at: 10.01)
+        XCTAssertEqual(c2sStale.count, 1)
+
+        // Simulate a 7-inch dashboard that already advanced rcv_nxt to 5000 from an earlier conv=0 session:
+        // ikcp_input still returns CMD_ACK(sn=0, una=5000) while discarding sn=0.
+        var staleAck = [UInt8](repeating: 0, count: 24)
+        staleAck[4] = 82 // CMD_ACK
+        staleAck[6] = 0x00; staleAck[7] = 0x28 // wnd = 10240
+        let remoteUna: UInt32 = 5000
+        staleAck[16] = UInt8(remoteUna & 0xFF)
+        staleAck[17] = UInt8((remoteUna >> 8) & 0xFF)
+        staleAck[18] = UInt8((remoteUna >> 16) & 0xFF)
+        staleAck[19] = UInt8((remoteUna >> 24) & 0xFF)
+        XCTAssertTrue(freshClient.input(Data(staleAck), at: 10.02))
+        let resync = freshClient.consumePendingResync()
+        XCTAssertEqual(resync?.fromSn, 1)
+        XCTAssertEqual(resync?.toUna, 5000)
+        XCTAssertEqual(freshClient.waitSendCount, 0)
+        XCTAssertEqual(freshClient.lastPeerUna, 5000)
+        XCTAssertEqual(freshClient.lastPeerWnd, 10240)
+
+        // Next IDR packet must start at sn == 5000 so dashboard accepts it immediately
+        c2sStale.removeAll()
+        XCTAssertTrue(freshClient.enqueueFrame([probeMsg]))
+        freshClient.flush(at: 10.03)
+        XCTAssertEqual(c2sStale.count, 1)
+        let nextHdr = [UInt8](c2sStale[0])
+        let nextSn = UInt32(nextHdr[12]) | (UInt32(nextHdr[13]) << 8) | (UInt32(nextHdr[14]) << 16) | (UInt32(nextHdr[15]) << 24)
+        XCTAssertEqual(nextSn, 5000)
+    }
+
+    func testTFTProjectionWhitelistCryptoSerialKeepaliveExitAndFallback() throws {
+        // 1. Whitelisted 0x23:0x71 encryption/decryption (including 0-byte 0xFF ACK) + forbidden-board rejection
+        let keyData = try XCTUnwrap(Data(ninebotHexString: Self.vecBLEKeyHex16))
+        let txCipher = NinebotV2SessionCipher()
+        let rxCipher = NinebotV2SessionCipher()
+        try txCipher.activateAuthSession(bleKey: keyData, authParam: Self.vecAuthParam)
+        try rxCipher.activateAuthSession(bleKey: keyData, authParam: Self.vecAuthParam)
+
+        let (wireStart, ctrStart) = try txCipher.encryptTFTProjectionCommand(tftBoard: 0x23, command: .start(.mapNavi))
+        let (plainStart, decCtrStart) = try rxCipher.decryptFrame(wireStart)
+        XCTAssertEqual(decCtrStart, ctrStart)
+        XCTAssertEqual([UInt8](plainStart), [0x5A, 0xA5, 0x01, 0x3E, 0x23, 0x71, 0x00, 0x02])
+
+        let (wireSimple, _) = try txCipher.encryptTFTProjectionCommand(tftBoard: 0x23, command: .start(.simpleNavi))
+        XCTAssertEqual([UInt8](try rxCipher.decryptFrame(wireSimple).plain), [0x5A, 0xA5, 0x01, 0x3E, 0x23, 0x71, 0x00, 0x01])
+
+        let (wireStop, _) = try txCipher.encryptTFTProjectionCommand(tftBoard: 0x23, command: .stop)
+        XCTAssertEqual([UInt8](try rxCipher.decryptFrame(wireStop).plain), [0x5A, 0xA5, 0x01, 0x3E, 0x23, 0x71, 0x00, 0x00])
+
+        let (wireKeepalive, _) = try txCipher.encryptTFTProjectionCommand(tftBoard: 0x23, command: .keepaliveReply)
+        XCTAssertEqual([UInt8](try rxCipher.decryptFrame(wireKeepalive).plain), [0x5A, 0xA5, 0x01, 0x3E, 0x23, 0x71, 0x30, 0x01])
+
+        // 0-byte payload exit ACK (`5A A5 00 3E 23 71 FF`, 13 bytes total on wire)
+        let (wireExitAck, _) = try txCipher.encryptTFTProjectionCommand(tftBoard: 0x23, command: .exitAck)
+        XCTAssertEqual(wireExitAck.count, 13)
+        XCTAssertEqual([UInt8](try rxCipher.decryptFrame(wireExitAck).plain), [0x5A, 0xA5, 0x00, 0x3E, 0x23, 0x71, 0xFF])
+
+        for forbidden: UInt8 in [0x01, 0x04, 0x09, 0x16, 0x3E] {
+            XCTAssertThrowsError(try txCipher.encryptTFTProjectionCommand(tftBoard: forbidden, command: .start(.mapNavi))) { err in
+                XCTAssertEqual(err as? NinebotV2CryptoError, .forbiddenTargetBoard(forbidden))
+            }
+        }
+
+        // 2. Dashboard Wi-Fi subnet auto-detection helper (iOS Feature #1)
+        let direct49 = LocalNetworkAddress.detectDashboardWiFi(wifiIP: "192.168.49.128", configuredTargetIP: "192.168.1.1")
+        XCTAssertEqual(direct49?.gatewayIP, "192.168.49.1")
+        XCTAssertEqual(direct49?.isUnambiguousDashboardSubnet, true)
+        XCTAssertTrue(NinebotDashboardModel.isKnownDefaultIP("192.168.49.1"))
+
+        // Verify DIS 0x01:0xB9 single-trip distance unit is 0.1 km (raw 68 -> 6.8 km on Mz330 / Mmax90)
+        var telCheck = VehicleBLETelemetry()
+        XCTAssertTrue(telCheck.applyDecodedPayload(Data([68, 0]), for: .tripDistance))
+        XCTAssertEqual(telCheck.tripDistanceKm ?? -1, 6.8, accuracy: 0.001)
+
+        let ap43 = LocalNetworkAddress.detectDashboardWiFi(wifiIP: "192.168.169.42", configuredTargetIP: "192.168.1.1")
+        XCTAssertEqual(ap43?.gatewayIP, "192.168.169.1")
+        XCTAssertEqual(ap43?.isUnambiguousDashboardSubnet, true)
+        XCTAssertEqual(ap43?.suggestedModel, .fourThreeInch)
+
+        let homeOrAp = LocalNetworkAddress.detectDashboardWiFi(wifiIP: "192.168.1.88", configuredTargetIP: "192.168.1.1")
+        XCTAssertEqual(homeOrAp?.gatewayIP, "192.168.1.1")
+        XCTAssertEqual(homeOrAp?.isUnambiguousDashboardSubnet, false)
+        XCTAssertNil(LocalNetworkAddress.detectDashboardWiFi(wifiIP: "10.0.0.15", configuredTargetIP: "192.168.1.1"))
+
+        // 3. Full client state machine: default OFF read-only, opt-in ON 0x71 empty ACK, 0x30 keepalive, 0xFF exit ACK, timeout fallback
+        let transport = MockBLETransport()
+        let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 365) // 36.5 km/h
+        vehicle.setRegister(board: 0x01, register: 0xBD, int16LE: 120)  // 1200 W
+        vehicle.attach(to: transport)
+
+        let timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.12,
+            pollIntervalSec: 0.01,
+            registerCooldownSec: 5.0,
+            maxRegisterCooldownSec: 30.0,
+            maxConsecutiveTimeouts: 4,
+            maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.1,
+            reconnectMaxDelaySec: 0.2,
+            tftCommandTimeoutSec: 0.06,
+            tftRetryDelaySec: 0.06,
+            tftMaxStartAttempts: 2
+        )
+        let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+        var exitNotifiedCount = 0
+        client.onTFTDashboardExited = { exitNotifiedCount += 1 }
+
+        client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+        let waitConnected = Date().addingTimeInterval(2.0)
+        while Date() < waitConnected && !(client.state.isConnected && (client.telemetry.speedKmh ?? 0) > 30.0) {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertTrue(client.state.isConnected)
+
+        // Default OFF -> requesting start MUST emit zero 0x71 frames (100% strictly read-only)
+        client.requestTFTProjectionStart(mode: .mapNavi)
+        Thread.sleep(forTimeInterval: 0.05)
+        client.syncBarrier()
+        XCTAssertTrue(vehicle.auditedRequests.filter { !$0.isHandshake }.allSatisfy { $0.command == 0x01 })
+
+        // Enable opt-in TFT projection -> start MapNavi (0x02) -> receives Mz330 empty-payload ACK
+        client.configureTFTProjection(enabled: true, mode: .mapNavi)
+        client.requestTFTProjectionStart(mode: .mapNavi, resetDashboardExit: true)
+        let waitActive = Date().addingTimeInterval(1.5)
+        while Date() < waitActive && client.tftProjectionState != .active(mode: .mapNavi, keepaliveReplies: 0) {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertEqual(client.tftProjectionState, .active(mode: .mapNavi, keepaliveReplies: 0))
+        XCTAssertTrue(vehicle.auditedRequests.contains {
+            $0.board == 0x23 && $0.command == 0x71 && $0.register == 0x00 && $0.payload == Data([0x02])
+        })
+
+        // Inject unsolicited 0x71/0x30 keepalive inquiry -> client automatically replies [0x01]
+        vehicle.injectTFTKeepaliveInquiry(to: transport)
+        let waitKeepalive = Date().addingTimeInterval(1.5)
+        while Date() < waitKeepalive && client.tftProjectionStats.keepaliveRepliesSent < 1 {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertEqual(client.tftProjectionStats.keepaliveRepliesSent, 1)
+        XCTAssertEqual(client.tftProjectionState, .active(mode: .mapNavi, keepaliveReplies: 1))
+        XCTAssertTrue(vehicle.auditedRequests.contains {
+            $0.board == 0x23 && $0.command == 0x71 && $0.register == 0x30 && $0.payload == Data([0x01])
+        })
+
+        // Graceful stop -> sends [0x00] and returns to .idle while keeping BLE connected
+        client.requestTFTProjectionStop()
+        let waitStop = Date().addingTimeInterval(1.5)
+        while Date() < waitStop && client.tftProjectionState != .idle {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertEqual(client.tftProjectionState, .idle)
+        XCTAssertTrue(client.state.isConnected)
+        XCTAssertTrue(vehicle.auditedRequests.contains {
+            $0.board == 0x23 && $0.command == 0x71 && $0.register == 0x00 && $0.payload == Data([0x00])
+        })
+
+        // Re-start then inject dashboard-initiated exit (0xFF [0x00]) -> sends empty 0xFF ACK + fires callback + locks retry
+        client.requestTFTProjectionStart(mode: .mapNavi, resetDashboardExit: true)
+        let waitRestart = Date().addingTimeInterval(1.5)
+        while Date() < waitRestart && !client.tftProjectionState.isActiveOrStarting {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        vehicle.injectTFTDashboardExit(to: transport)
+        let waitExit = Date().addingTimeInterval(1.5)
+        while Date() < waitExit && (client.tftProjectionStats.exitAcksSent < 1 || exitNotifiedCount < 1) {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertEqual(client.tftProjectionState, .dashboardExited)
+        XCTAssertEqual(exitNotifiedCount, 1)
+        XCTAssertEqual(client.tftProjectionStats.exitAcksSent, 1)
+        XCTAssertTrue(vehicle.auditedRequests.contains {
+            $0.board == 0x23 && $0.command == 0x71 && $0.register == 0xFF && $0.payload.isEmpty
+        })
+
+        // Verify all counters in this session remained strictly monotonically increasing with zero reordering
+        let ctrs = try XCTUnwrap(vehicle.seenCountersPerSession.last)
+        XCTAssertGreaterThan(ctrs.count, 8)
+        for i in 1..<ctrs.count {
+            XCTAssertGreaterThan(ctrs[i], ctrs[i - 1], "V2 counter must stay strictly monotonic across telemetry + 0x71")
+        }
+
+        // Timeout fallback: drop 0x71 replies -> 2 attempts -> .noAckFallback while BLE stays connected
+        vehicle.dropTFTProjectionCommands = true
+        client.requestTFTProjectionStart(mode: .simpleNavi, resetDashboardExit: true)
+        let waitFallback = Date().addingTimeInterval(1.5)
+        var reachedFallback = false
+        while Date() < waitFallback {
+            if case .noAckFallback = client.tftProjectionState {
+                reachedFallback = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        XCTAssertTrue(reachedFallback, "Expected graceful .noAckFallback after 2 unresponsive 0x71 attempts")
+        XCTAssertTrue(client.state.isConnected, "Unresponsive TFT 0x71 must never disconnect BLE telemetry")
+        client.disconnect()
+        client.syncBarrier()
+    }
+
+    func testSpeedFusionTurnRealignmentConflictGuardAndCalmCruiseBias() {
+        // Part A: 90° right turn + acceleration WITH GPS course in an arbitrarily rotated horizontal IMU plane
+        do {
+            let fusion = SpeedFusionEngine()
+            fusion.gpsInternalLagSeconds = 1.4
+            let northAngle = 1.1 // arbitrary horizontal plane azimuth for true North (rad)
+            let eastAngle = northAngle - .pi / 2.0
+
+            var t = 10.0
+            fusion.ingestGPSSpeed(gpsSpeedMps: 0.0, speedAccuracyMps: 0.5, fixAgeSeconds: 0.05, uptime: t, courseDegrees: 0.0, courseAccuracyDeg: 8.0)
+
+            // Straight launch heading North (course = 0°) -> calibrates worldNorthOffsetRad
+            for step in 1...150 {
+                t += 0.02
+                fusion.ingestHorizontalWorldAccel(
+                    axMps2: cos(northAngle) * 2.4,
+                    ayMps2: sin(northAngle) * 2.4,
+                    rotationRateMag: 0.08,
+                    uptime: t
+                )
+                if step % 50 == 0 {
+                    let gpsMps = Double(step / 50) * 2.2
+                    fusion.ingestGPSSpeed(gpsSpeedMps: gpsMps, speedAccuracyMps: 0.6, fixAgeSeconds: 0.05, uptime: t, courseDegrees: 0.0, courseAccuracyDeg: 8.0)
+                }
+            }
+
+            // Cornering slow-down then accelerating out of 90° right turn (course = 90° East)
+            let exitGps = [3.6, 5.8, 7.8, 9.0] // 13.0 -> 20.9 -> 28.1 -> 32.4 km/h
+            for (idx, gpsMps) in exitGps.enumerated() {
+                for _ in 0..<50 {
+                    t += 0.02
+                    let aMag = idx == 0 ? 0.5 : 2.2
+                    fusion.ingestHorizontalWorldAccel(
+                        axMps2: cos(eastAngle) * aMag,
+                        ayMps2: sin(eastAngle) * aMag,
+                        rotationRateMag: idx == 0 ? 0.85 : 0.12,
+                        uptime: t
+                    )
+                }
+                fusion.ingestGPSSpeed(gpsSpeedMps: gpsMps, speedAccuracyMps: 0.7, fixAgeSeconds: 0.05, uptime: t, courseDegrees: 90.0, courseAccuracyDeg: 10.0)
+                if idx >= 1 {
+                    XCTAssertGreaterThanOrEqual(fusion.diagnostics.imuDeltaKmhOverTau, -0.01, "Turn exit acceleration must not produce negative ΔIMU")
+                }
+            }
+            for _ in 0..<25 {
+                t += 0.02
+                fusion.ingestHorizontalWorldAccel(axMps2: 0.0, ayMps2: 0.0, rotationRateMag: 0.05, uptime: t)
+            }
+            XCTAssertGreaterThan(fusion.speedKmh, 29.0, "Post-turn speed must track 32.4 km/h instead of stalling in teens (got \(fusion.speedKmh))")
+        }
+
+        // Part B: 90° turn + acceleration WITHOUT GPS course (perpendicular re-alignment + trend-conflict guard)
+        do {
+            let fusion = SpeedFusionEngine()
+            var t = 20.0
+            fusion.ingestGPSSpeed(gpsSpeedMps: 0.0, speedAccuracyMps: 0.6, fixAgeSeconds: 0.05, uptime: t)
+            for step in 1...100 {
+                t += 0.02
+                fusion.ingestHorizontalWorldAccel(axMps2: 2.5, ayMps2: 0.0, rotationRateMag: 0.08, uptime: t)
+                if step % 50 == 0 {
+                    fusion.ingestGPSSpeed(gpsSpeedMps: Double(step / 50) * 2.2, speedAccuracyMps: 0.6, fixAgeSeconds: 0.05, uptime: t)
+                }
+            }
+            // Now accelerate perpendicular (+Y) after a 90° turn while GPS climbs 3.8 -> 6.8 -> 8.5 m/s
+            let climbGps = [3.8, 6.8, 8.5]
+            for (idx, gpsMps) in climbGps.enumerated() {
+                for _ in 0..<50 {
+                    t += 0.02
+                    fusion.ingestHorizontalWorldAccel(axMps2: 0.0, ayMps2: 2.5, rotationRateMag: 0.15, uptime: t)
+                }
+                fusion.ingestGPSSpeed(gpsSpeedMps: gpsMps, speedAccuracyMps: 0.8, fixAgeSeconds: 0.05, uptime: t)
+                if idx >= 1 {
+                    XCTAssertGreaterThanOrEqual(fusion.diagnostics.imuDeltaKmhOverTau, -0.01)
+                }
+            }
+            for _ in 0..<25 {
+                t += 0.02
+                fusion.ingestHorizontalWorldAccel(axMps2: 0.0, ayMps2: 0.0, rotationRateMag: 0.05, uptime: t)
+            }
+            XCTAssertGreaterThan(fusion.speedKmh, 26.0, "Course-free 90° turn exit must catch up smoothly (got \(fusion.speedKmh))")
+        }
+
+        // Part C: Steady cruise with -0.25 m/s² pitch bias must not continuously leak downward
+        do {
+            let fusion = SpeedFusionEngine()
+            var t = 30.0
+            let cruiseMps = 25.0 / 3.6
+            fusion.ingestGPSSpeed(gpsSpeedMps: cruiseMps, speedAccuracyMps: 0.5, fixAgeSeconds: 0.05, uptime: t)
+            for step in 1...250 {
+                t += 0.02
+                fusion.ingestHorizontalWorldAccel(axMps2: -0.25, ayMps2: 0.0, rotationRateMag: 0.05, uptime: t)
+                if step % 50 == 0 {
+                    fusion.ingestGPSSpeed(gpsSpeedMps: cruiseMps, speedAccuracyMps: 0.5, fixAgeSeconds: 0.05, uptime: t)
+                }
+            }
+            XCTAssertGreaterThanOrEqual(fusion.speedKmh, 23.8)
+            XCTAssertLessThanOrEqual(fusion.speedKmh, 25.8)
+            XCTAssertLessThan(abs(fusion.diagnostics.imuDeltaKmhOverTau), 0.5)
+        }
+    }
+
+    func testBatteryTelemetryResolverBackgroundXiaohaHoldAndBLEYield() throws {
+        let resolver = BatteryTelemetryResolver(xiaohaStaleTimeoutSec: 180.0, xiaohaBackgroundHoldTimeoutSec: 1800.0)
+        let cfg = BatterySettingsConfig(xiaohaEnabled: true)
+        let xiaoha = try XCTUnwrap(XiaohaAdvertisementParser.parse(
+            name: "HBB1000000002SOC078",
+            deviceID: "XH-1",
+            rssi: -62,
+            uptime: 100.0
+        ))
+
+        // Default (foreground / unrestricted): stale at +500s expires to .none
+        let expiredDefault = resolver.resolve(
+            isDemoMode: false, demoPercent: nil, demoVoltage: nil,
+            bleConnected: false, bleBatteryPercent: nil, bleVoltageVolts: nil, blePowerWatts: nil,
+            xiaohaReading: xiaoha, config: cfg, uptime: 600.0
+        )
+        XCTAssertEqual(expiredDefault.sourceKind, .none)
+        XCTAssertNil(expiredDefault.percent)
+
+        // Restricted background streaming hold: keeps 78% within 1800s when no live BLE battery exists
+        let held = resolver.resolve(
+            isDemoMode: false, demoPercent: nil, demoVoltage: nil,
+            bleConnected: false, bleBatteryPercent: nil, bleVoltageVolts: nil, blePowerWatts: nil,
+            xiaohaReading: xiaoha, config: cfg, uptime: 600.0,
+            allowStaleXiaohaHold: true
+        )
+        XCTAssertEqual(held.sourceKind, .xiaohaBLE)
+        XCTAssertEqual(held.percent, 78)
+        XCTAssertEqual(held.xiaohaAgeSec ?? 0, 500.0, accuracy: 0.1)
+
+        // If Ninebot vehicle BLE IS online, fresh BLE battery still takes priority over stale held Xiaoha
+        let bleWins = resolver.resolve(
+            isDemoMode: false, demoPercent: nil, demoVoltage: nil,
+            bleConnected: true, bleBatteryPercent: 82, bleVoltageVolts: 76.5, blePowerWatts: 300,
+            xiaohaReading: xiaoha, config: cfg, uptime: 600.0,
+            allowStaleXiaohaHold: true
+        )
+        XCTAssertEqual(bleWins.sourceKind, .vehicleBLE)
+        XCTAssertEqual(bleWins.percent, 82)
+
+        // Beyond 1800s cap, even background hold expires cleanly to .none
+        let expiredHold = resolver.resolve(
+            isDemoMode: false, demoPercent: nil, demoVoltage: nil,
+            bleConnected: false, bleBatteryPercent: nil, bleVoltageVolts: nil, blePowerWatts: nil,
+            xiaohaReading: xiaoha, config: cfg, uptime: 2000.0,
+            allowStaleXiaohaHold: true
+        )
+        XCTAssertEqual(expiredHold.sourceKind, .none)
+        XCTAssertNil(expiredHold.percent)
+    }
+
+    func testHeartbeatPacerSpacingAndBacklogAutoDrain() {
+        let pacer = NinebotHeartbeatPacer()
+
+        // 1. Spacing guard blocks double-sends inside 0.85s (e.g. recovery + periodic timer overlap)
+        XCTAssertTrue(pacer.consumePeriodicTick(at: 10.0))
+        pacer.recordSent(at: 10.0)
+        XCTAssertFalse(pacer.canSendImmediateRecovery(at: 10.2))
+        XCTAssertFalse(pacer.consumePeriodicTick(at: 10.5))
+        XCTAssertEqual(pacer.remainingDelayUntilNextSend(at: 10.2), 0.65, accuracy: 0.01)
+        XCTAssertTrue(pacer.canSendImmediateRecovery(at: 10.9))
+
+        // 2. Normal healthy replies (lag=0, low RTT) feed congestion governor and never trigger drain
+        let ok = pacer.recordReply(echoed: 5, currentCounter: 5, rttMs: 42.0, at: 15.0)
+        XCTAssertTrue(ok.feedCongestionGovernor)
+        XCTAssertEqual(ok.startedDrainSkipTicks, 0)
+        XCTAssertFalse(ok.finishedDrain)
+        XCTAssertFalse(pacer.isDraining)
+
+        // 3. Simulate dashboard 5013 RX queue lagging by 2 packets (~2050 ms RTT) for 3 consecutive replies
+        let b1 = pacer.recordReply(echoed: 18, currentCounter: 20, rttMs: 2030.0, at: 20.0)
+        XCTAssertEqual(b1.startedDrainSkipTicks, 0)
+        XCTAssertTrue(b1.feedCongestionGovernor)
+
+        let b2 = pacer.recordReply(echoed: 19, currentCounter: 21, rttMs: 2045.0, at: 21.0)
+        XCTAssertEqual(b2.startedDrainSkipTicks, 0)
+        XCTAssertTrue(b2.feedCongestionGovernor)
+
+        let b3 = pacer.recordReply(echoed: 20, currentCounter: 22, rttMs: 2060.0, at: 22.0)
+        XCTAssertEqual(b3.startedDrainSkipTicks, 2)
+        XCTAssertEqual(b3.lagPackets, 2)
+        XCTAssertFalse(b3.feedCongestionGovernor)
+        XCTAssertTrue(pacer.isDraining)
+
+        // 4. While draining, next 2 periodic ticks are skipped and stale flushing pongs do NOT poison governor
+        XCTAssertFalse(pacer.consumePeriodicTick(at: 23.0))
+        let flush1 = pacer.recordReply(echoed: 21, currentCounter: 22, rttMs: 1050.0, at: 23.1)
+        XCTAssertFalse(flush1.feedCongestionGovernor)
+        XCTAssertFalse(flush1.finishedDrain)
+
+        XCTAssertFalse(pacer.consumePeriodicTick(at: 24.0))
+        // Next tick at 25.0s resumes sending
+        XCTAssertTrue(pacer.consumePeriodicTick(at: 25.0))
+        pacer.recordSent(at: 25.0)
+
+        // 5. Fresh reply (lag=0, 45ms) exits drain cleanly and requests smoothed RTT snap
+        let recovered = pacer.recordReply(echoed: 23, currentCounter: 23, rttMs: 45.0, at: 25.05)
+        XCTAssertTrue(recovered.feedCongestionGovernor)
+        XCTAssertTrue(recovered.snapSmoothedRtt)
+        XCTAssertTrue(recovered.finishedDrain)
+        XCTAssertFalse(pacer.isDraining)
+
+        // 6. Drain cooldown (12s) prevents immediate re-triggering before t=34s
+        _ = pacer.recordReply(echoed: 24, currentCounter: 26, rttMs: 2000.0, at: 26.0)
+        _ = pacer.recordReply(echoed: 25, currentCounter: 27, rttMs: 2000.0, at: 27.0)
+        let cooled = pacer.recordReply(echoed: 26, currentCounter: 28, rttMs: 2000.0, at: 28.0)
+        XCTAssertEqual(cooled.startedDrainSkipTicks, 0)
+    }
+
+    func testDISStatus0xB2LockBitDecodingAndPowerCyclePolling() {
+        // 1. Direct decoding of real mzmix25 DIS 0x01:0xB2 values (0xD801 unlocked/on <-> 0xD803 locked/off)
+        var tel = VehicleBLETelemetry()
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x7E, 0x05]), for: .mainPower)) // VCU 0x03 = 1406 (non-zero even when off)
+        XCTAssertEqual(tel.effectiveVehiclePoweredOn, true)
+
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x01, 0xD8]), for: .disStatus)) // 0xD801: bit 1 == 0 -> unlocked/on
+        XCTAssertEqual(tel.disStatusRaw, 0xD801)
+        XCTAssertEqual(tel.isVehicleLocked, false)
+        XCTAssertEqual(tel.effectiveVehiclePoweredOn, true)
+
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x03, 0xD8]), for: .disStatus)) // 0xD803: bit 1 == 1 -> locked/off
+        XCTAssertEqual(tel.disStatusRaw, 0xD803)
+        XCTAssertEqual(tel.isVehicleLocked, true)
+        XCTAssertEqual(tel.effectiveVehiclePoweredOn, false, "DIS 0x01:0xB2 lock bit must override non-zero VCU 0x03")
+
+        tel.clearLiveReadings()
+        XCTAssertNil(tel.disStatusRaw)
+        XCTAssertNil(tel.mainPowerRaw)
+        XCTAssertNil(tel.effectiveVehiclePoweredOn)
+
+        // 2. Backwards-compatible profile decoding fills default DIS 0x01:0xB2 when missing from older JSON
+        let legacyJSON = #"{"preset":"mainstream_2w","bleBoard":4,"disBoard":1,"vcuBoard":9,"tftBoard":35}"#.data(using: .utf8)!
+        let decodedProfile = try? JSONDecoder().decode(NinebotVehicleProfile.self, from: legacyJSON)
+        XCTAssertEqual(decodedProfile?.disStatusReg, NinebotRegisterSpec(board: 0x01, register: 0xB2, length: 2))
+
+        // 3. End-to-end read-only BLE polling catches 0xD801 -> 0xD803 -> 0xD801 transition
+        let transport = MockBLETransport()
+        let vehicle = try! MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 0)
+        vehicle.setRegister(board: 0x01, register: 0xB2, uint16LE: 0xD801) // unlocked/on
+        vehicle.setRegister(board: 0x09, register: 0x03, uint16LE: 0x057E) // constant 1406
+        vehicle.attach(to: transport)
+
+        let fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.2,
+            pollIntervalSec: 0.005
+        )
+        let client = NinebotBLETelemetryClient(transport: transport, timing: fastTiming)
+        client.connect(
+            credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16),
+            profile: .defaultTwoWheeler
+        )
+
+        func waitFor(_ predicate: () -> Bool, timeout: TimeInterval = 2.0) -> Bool {
+            let deadline = Date().addingTimeInterval(timeout)
+            while Date() < deadline {
+                if predicate() { return true }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            return predicate()
+        }
+
+        XCTAssertTrue(waitFor { client.telemetry.disStatusRaw == 0xD801 })
+        XCTAssertEqual(client.telemetry.effectiveVehiclePoweredOn, true)
+
+        vehicle.setRegister(board: 0x01, register: 0xB2, uint16LE: 0xD803) // power off / lock
+        XCTAssertTrue(waitFor { client.telemetry.disStatusRaw == 0xD803 })
+        XCTAssertEqual(client.telemetry.isVehicleLocked, true)
+        XCTAssertEqual(client.telemetry.effectiveVehiclePoweredOn, false)
+
+        vehicle.setRegister(board: 0x01, register: 0xB2, uint16LE: 0xD801) // power back on / unlock
+        XCTAssertTrue(waitFor { client.telemetry.disStatusRaw == 0xD801 })
+        XCTAssertEqual(client.telemetry.isVehicleLocked, false)
+        XCTAssertEqual(client.telemetry.effectiveVehiclePoweredOn, true)
+
+        for req in vehicle.auditedRequests where !req.isHandshake {
+            XCTAssertEqual(req.command, 0x01, "DIS 0xB2 polling must remain strictly read-only cmd=0x01")
+        }
+        client.disconnect()
+        client.syncBarrier()
+    }
+
+    func testAppUpdateCheckerSemVerAndParsersAndURLPinning() {
+        // 1. Semantic version parsing & comparison
+        let v135 = AppSemanticVersion.parse("v1.3.5")
+        let v1310 = AppSemanticVersion.parse("1.3.10")
+        let v135Beta2 = AppSemanticVersion.parse("v1.3.5-beta.2")
+        let v135Beta10 = AppSemanticVersion.parse("v1.3.5-beta.10")
+        XCTAssertNotNil(v135)
+        XCTAssertNotNil(v1310)
+        XCTAssertNotNil(v135Beta2)
+        XCTAssertNotNil(v135Beta10)
+        XCTAssertTrue(v1310! > v135!)
+        XCTAssertTrue(v135! > v135Beta10!)
+        XCTAssertTrue(v135Beta10! > v135Beta2!)
+        XCTAssertFalse(AppUpdateChecker.isNewer(remote: v135!, thanCurrent: "1.3.5"))
+        XCTAssertTrue(AppUpdateChecker.isNewer(remote: v1310!, thanCurrent: "1.3.5"))
+        XCTAssertNil(AppSemanticVersion.parse("404"))
+        XCTAssertNil(AppSemanticVersion.parse(""))
+        XCTAssertNil(AppSemanticVersion.parse("not-a-version"))
+
+        // 2. jsDelivr parser ignores prerelease for stable installs and picks highest version
+        let jsDelivrJSON = Data("""
+        {
+          "type": "gh",
+          "name": "zyfzsi/NinebotDash",
+          "versions": [
+            { "version": "1.3.6-beta.1" },
+            { "version": "1.3.4" },
+            { "version": "1.3.5" }
+          ]
+        }
+        """.utf8)
+        let stableParsed = AppUpdateChecker.parseJsDelivrVersions(data: jsDelivrJSON, allowPrerelease: false)
+        XCTAssertEqual(stableParsed?.version, v135)
+        XCTAssertEqual(stableParsed?.releaseURL, AppUpdateChecker.defaultReleasesPageURL)
+
+        let betaParsed = AppUpdateChecker.parseJsDelivrVersions(data: jsDelivrJSON, allowPrerelease: true)
+        XCTAssertEqual(betaParsed?.tagName, "v1.3.6-beta.1")
+
+        // 3. GitHub Releases Atom parser extracts tag, title, and pinned URL
+        let atomXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <id>tag:github.com,2008:Repository/1/v1.3.7-beta.1</id>
+            <link rel="alternate" type="text/html" href="https://github.com/zyfzsi/NinebotDash/releases/tag/v1.3.7-beta.1"/>
+            <title>NinebotDash v1.3.7-beta.1</title>
+          </entry>
+          <entry>
+            <id>tag:github.com,2008:Repository/1/v1.3.6</id>
+            <link rel="alternate" type="text/html" href="https://github.com/zyfzsi/NinebotDash/releases/tag/v1.3.6"/>
+            <title>NinebotDash v1.3.6 (Build 15)</title>
+          </entry>
+        </feed>
+        """
+        let atomParsed = AppUpdateChecker.parseGitHubReleasesAtom(xmlText: atomXML, allowPrerelease: false, sourceName: "gh-proxy.com")
+        XCTAssertEqual(atomParsed?.tagName, "v1.3.6")
+        XCTAssertEqual(atomParsed?.title, "NinebotDash v1.3.6 (Build 15)")
+        XCTAssertEqual(atomParsed?.releaseURL, "https://github.com/zyfzsi/NinebotDash/releases/tag/v1.3.6")
+        XCTAssertEqual(atomParsed?.sourceName, "gh-proxy.com")
+
+        // 4. Shields JSON parser
+        let shieldsJSON = Data(#"{"label":"release","message":"v1.3.6","value":"v1.3.6"}"#.utf8)
+        let shieldsParsed = AppUpdateChecker.parseShieldsReleaseJSON(data: shieldsJSON, allowPrerelease: false)
+        XCTAssertEqual(shieldsParsed?.tagName, "v1.3.6")
+        XCTAssertEqual(shieldsParsed?.releaseURL, AppUpdateChecker.defaultReleasesPageURL)
+
+        // 5. GitHub Latest Release JSON parser + strict URL pinning against proxy hijack
+        let ghHijackedJSON = Data("""
+        {
+          "tag_name": "v1.3.6",
+          "name": "NinebotDash v1.3.6",
+          "html_url": "https://evil.example.com/phishing.apk",
+          "draft": false,
+          "prerelease": false
+        }
+        """.utf8)
+        let ghParsed = AppUpdateChecker.parseGitHubLatestReleaseJSON(data: ghHijackedJSON, allowPrerelease: false)
+        XCTAssertEqual(ghParsed?.tagName, "v1.3.6")
+        XCTAssertEqual(ghParsed?.releaseURL, AppUpdateChecker.defaultReleasesPageURL)
+
+        let ghDraftJSON = Data(#"{"tag_name":"v1.4.0","draft":true,"prerelease":false}"#.utf8)
+        XCTAssertNil(AppUpdateChecker.parseGitHubLatestReleaseJSON(data: ghDraftJSON, allowPrerelease: true))
+    }
+
+    func testV2HandshakeDiagnosticsRedaction32ByteKeyAndMixedCaseBLEName() throws {
+        let fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.05,
+            pollIntervalSec: 0.01,
+            registerCooldownSec: 10.0,
+            maxConsecutiveTimeouts: 4,
+            maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.06,
+            reconnectMaxDelaySec: 0.12
+        )
+
+        // 1. 32-byte (64-HEX) V2 key + mixed-case advertised BLE name connects & reads telemetry with sanitized logs
+        let mixedBleName = "Ninebot_Test01"
+        let okTransport = MockBLETransport()
+        let okVehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex32, bleName: mixedBleName)
+        okVehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 325) // 32.5 km/h
+        okVehicle.attach(to: okTransport)
+
+        var okLogs: [String] = []
+        let okClient = NinebotBLETelemetryClient(transport: okTransport, timing: fastTiming)
+        okClient.onLog = { okLogs.append($0) }
+        okClient.connect(
+            credentials: NinebotBLECredentials(
+                sn: Self.vecSN,
+                bleKeyHex: Self.vecBLEKeyHex32,
+                preferredDeviceName: mixedBleName
+            ),
+            profile: .defaultTwoWheeler
+        )
+
+        let deadline = Date().addingTimeInterval(2.0)
+        while Date() < deadline {
+            if okClient.state.isConnected, let spd = okClient.telemetry.speedKmh, abs(spd - 32.5) < 0.01 {
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        okClient.syncBarrier()
+        XCTAssertTrue(okClient.state.isConnected)
+        XCTAssertEqual(okClient.telemetry.speedKmh ?? -1, 32.5, accuracy: 0.01)
+
+        let joinedOkLogs = okLogs.joined(separator: "\n").lowercased()
+        XCTAssertTrue(okLogs.contains { $0.contains("0x5B") && $0.contains("0x5D") })
+        // Strictly zero secret key bytes or authParam bytes in logs
+        XCTAssertFalse(joinedOkLogs.contains(Self.vecBLEKeyHex16))
+        XCTAssertFalse(joinedOkLogs.contains(Self.vecBLEKeyHex32))
+        XCTAssertFalse(joinedOkLogs.contains(Self.vecAuthParam.ninebotHexString))
+        for req in okVehicle.auditedRequests {
+            XCTAssertNotEqual(req.command, 0x5C, "SET_PWD (0x5C) must NEVER be sent")
+            if !req.isHandshake {
+                XCTAssertEqual(req.command, 0x01)
+            }
+        }
+        okClient.disconnect()
+        okClient.syncBarrier()
+
+        // 2. Rejected 0x5D logs sanitized diagnostic summary while UI message stays plain Chinese
+        let rejTransport = MockBLETransport()
+        let rejVehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        rejVehicle.authIndexToReturn = 2
+        rejVehicle.attach(to: rejTransport)
+
+        var rejLogs: [String] = []
+        let rejClient = NinebotBLETelemetryClient(transport: rejTransport, timing: fastTiming)
+        rejClient.onLog = { rejLogs.append($0) }
+        rejClient.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+        Thread.sleep(forTimeInterval: 0.25)
+        rejClient.syncBarrier()
+
+        if case .keyInvalid(let uiMsg) = rejClient.state {
+            XCTAssertTrue(uiMsg.contains("不匹配"))
+            XCTAssertFalse(uiMsg.contains("0x5B"))
+            XCTAssertFalse(uiMsg.contains("0x5D"))
+            XCTAssertFalse(uiMsg.contains("0x5C"))
+            XCTAssertFalse(uiMsg.contains("V2"))
+        } else {
+            XCTFail("Expected .keyInvalid, got \(rejClient.state)")
+        }
+        XCTAssertEqual(rejTransport.connectCount, 1)
+        XCTAssertTrue(rejLogs.contains { $0.contains("0x5D摘要：") && $0.contains("idx=2") })
+        XCTAssertFalse(rejLogs.joined(separator: "\n").lowercased().contains(Self.vecBLEKeyHex16))
+        rejClient.disconnect()
+        rejClient.syncBarrier()
+    }
+
+    func testAmapGeoMathAndNavigationParsers() throws {
+        // 1. WGS-84 -> GCJ-02 inside mainland China shifts ~300-700m, outside China passes through unchanged
+        let beijingWgs = NavigationGeoPoint(latitude: 39.9087, longitude: 116.3975)
+        let beijingGcj = GeoCoordMath.wgs84ToGcj02(beijingWgs)
+        let shift = GeoCoordMath.haversineMeters(beijingWgs, beijingGcj)
+        XCTAssertGreaterThan(shift, 200.0)
+        XCTAssertLessThan(shift, 900.0)
+
+        let nyWgs = NavigationGeoPoint(latitude: 40.7128, longitude: -74.0060)
+        XCTAssertEqual(GeoCoordMath.wgs84ToGcj02(nyWgs), nyWgs)
+
+        // 2. Web Mercator pixel round-trip accuracy
+        let px = GeoCoordMath.latLngToWorldPx(beijingGcj, zoom: 16)
+        let back = GeoCoordMath.worldPxToLatLng(px, zoom: 16)
+        XCTAssertEqual(back.latitude, beijingGcj.latitude, accuracy: 1e-6)
+        XCTAssertEqual(back.longitude, beijingGcj.longitude, accuracy: 1e-6)
+
+        // 3. Key redactor never exposes middle characters
+        XCTAssertEqual(AmapKeyRedactor.mask("abcdef1234567890wxyz"), "abcd****wxyz")
+        XCTAssertEqual(AmapKeyRedactor.mask(""), "(未配置)")
+
+        // 4. Inputtips parser handles array-typed empty fields (`city: []`, `address: []`) & drops empty locations
+        let tipsJSON = """
+        {"status":"1","info":"OK","infocode":"10000","tips":[
+          {"id":"B01","name":"天安门","district":"北京市东城区","location":"116.397463,39.909187","address":"长安街北侧","city":[]},
+          {"id":"B02","name":"朝阳区","district":"北京市","location":"","address":[]}
+        ]}
+        """.data(using: .utf8)!
+        let tips = try AmapWebServiceClient.parseInputTipsResponse(tipsJSON, nearGcj02: beijingGcj)
+        XCTAssertEqual(tips.count, 1)
+        XCTAssertEqual(tips[0].name, "天安门")
+        XCTAssertNotNil(tips[0].distanceMeters)
+
+        // 5. Place/Text v5 parser
+        let placeJSON = """
+        {"status":"1","info":"OK","infocode":"10000","pois":[
+          {"id":"P1","name":"三里屯","address":"工体北路","cityname":"北京市","adname":"朝阳区","location":"116.455294,39.937492"}
+        ]}
+        """.data(using: .utf8)!
+        let pois = try AmapWebServiceClient.parsePlaceTextResponse(placeJSON, nearGcj02: beijingGcj)
+        XCTAssertEqual(pois.count, 1)
+        XCTAssertEqual(pois[0].district, "北京市朝阳区")
+
+        // 6. Direction v5 electrobike parser handles mixed String/Int distance & nested cost.duration + navi.action
+        let dirJSON = """
+        {"status":"1","info":"OK","infocode":"10000","route":{
+          "origin":"116.481028,39.989643","destination":"116.480000,39.992000",
+          "paths":[{"distance":"320","duration":"62","steps":[
+            {"instruction":"向北骑行120米左转","orientation":"北","road_name":"阜荣街","step_distance":120,
+             "cost":{"duration":"24"},"navi":{"action":"左转","assistant_action":""},
+             "polyline":"116.481028,39.989643;116.481028,39.990723"},
+            {"instruction":"沿望京街向西骑行200米到达目的地","orientation":"西","road_name":"望京街","step_distance":"200",
+             "cost":{"duration":"38"},"navi":{"action":"","assistant_action":"到达目的地"},
+             "polyline":"116.481028,39.990723;116.478700,39.990723"}
+          ]}]
+        }}
+        """.data(using: .utf8)!
+        let route = try AmapWebServiceClient.parseDirectionV5Response(
+            dirJSON,
+            mode: .electrobike,
+            fallbackOrigin: beijingGcj,
+            fallbackDestination: beijingGcj,
+            destinationName: "望京SOHO"
+        )
+        XCTAssertEqual(route.steps.count, 2)
+        XCTAssertEqual(route.totalDistanceMeters, 320.0, accuracy: 0.1)
+        XCTAssertEqual(route.totalDurationSeconds, 62.0, accuracy: 0.1)
+        XCTAssertEqual(route.steps[0].maneuver, .left)
+        XCTAssertEqual(route.steps[1].maneuver, .arrive)
+
+        // 7. Key platform mismatch infocode maps to friendly Chinese guidance
+        let errJSON = #"{"status":"0","info":"USERKEY_PLAT_NOMATCH","infocode":"10009"}"#.data(using: .utf8)!
+        XCTAssertThrowsError(try AmapWebServiceClient.parseInputTipsResponse(errJSON)) { err in
+            XCTAssertTrue(err.localizedDescription.contains("Web服务"))
+        }
+    }
+
+    func testCyclingNavigationEngineProgressionOffRouteAndArrival() {
+        // Use coordinates outside China so WGS-84 == GCJ-02 for exact geometric assertions
+        let p0 = NavigationGeoPoint(latitude: 35.0000, longitude: 139.0000)
+        let p1 = NavigationGeoPoint(latitude: 35.0020, longitude: 139.0000) // ~222 m North
+        let p2 = NavigationGeoPoint(latitude: 35.0020, longitude: 138.9980) // ~182 m West
+
+        let route = NavigationRoute(
+            travelMode: .electrobike,
+            origin: p0,
+            destination: p2,
+            destinationName: "测试目的地",
+            totalDistanceMeters: 404.0,
+            totalDurationSeconds: 80.0,
+            steps: [
+                NavigationRouteStep(
+                    instruction: "向北骑行222米左转", roadName: "主干道", orientation: "北",
+                    distanceMeters: 222.0, durationSeconds: 44.0, maneuver: .left, rawAction: "左转",
+                    polyline: [p0, p1]
+                ),
+                NavigationRouteStep(
+                    instruction: "向西骑行182米到达目的地", roadName: "西街", orientation: "西",
+                    distanceMeters: 182.0, durationSeconds: 36.0, maneuver: .arrive, rawAction: "到达目的地",
+                    polyline: [p1, p2]
+                )
+            ]
+        )
+
+        let engine = CyclingNavigationEngine()
+        engine.startRoute(route, at: 10.0)
+
+        // Midpoint of leg 1 heading North (0 deg): turn vertex p1 must project straight ahead (-Y, x ≈ 0)
+        let mid1 = NavigationGeoPoint(latitude: 35.0010, longitude: 139.0000)
+        let out1 = engine.update(wgs84Point: mid1, gpsAccuracyMeters: 5.0, headingDegrees: 0.0, speedKmh: 28.0, uptime: 12.0)
+        XCTAssertEqual(out1.hudState.status, .navigating)
+        XCTAssertEqual(out1.hudState.maneuver, .left)
+        XCTAssertEqual(out1.hudState.nextRoadName, "西街")
+        XCTAssertGreaterThan(out1.hudState.nextTurnDistanceMeters, 90.0)
+        XCTAssertLessThan(out1.hudState.nextTurnDistanceMeters, 130.0)
+        XCTAssertTrue(out1.hudState.hasNextTurnPoint)
+        XCTAssertEqual(out1.hudState.nextTurnX, 0.0, accuracy: 2.0)
+        XCTAssertLessThan(out1.hudState.nextTurnY, -40.0)
+        XCTAssertFalse(out1.shouldRequestReroute)
+
+        // Off-route ~120 m East sustained for >= 4s -> triggers automatic reroute once, then respects cooldown
+        let offPt = NavigationGeoPoint(latitude: 35.0010, longitude: 139.0013)
+        let off1 = engine.update(wgs84Point: offPt, gpsAccuracyMeters: 6.0, headingDegrees: 90.0, speedKmh: 20.0, uptime: 26.0)
+        XCTAssertFalse(off1.shouldRequestReroute)
+        let off2 = engine.update(wgs84Point: offPt, gpsAccuracyMeters: 6.0, headingDegrees: 90.0, speedKmh: 20.0, uptime: 30.5)
+        XCTAssertTrue(off2.shouldRequestReroute)
+        XCTAssertEqual(off2.hudState.status, .rerouting)
+        // Within 15s cooldown: must not spam reroute
+        let off3 = engine.update(wgs84Point: offPt, gpsAccuracyMeters: 6.0, headingDegrees: 90.0, speedKmh: 20.0, uptime: 35.0)
+        XCTAssertFalse(off3.shouldRequestReroute)
+
+        // Snap back onto leg 2 and arrive at destination
+        let onLeg2 = NavigationGeoPoint(latitude: 35.0020, longitude: 138.9990)
+        let back = engine.update(wgs84Point: onLeg2, gpsAccuracyMeters: 5.0, headingDegrees: 270.0, speedKmh: 20.0, uptime: 38.0)
+        XCTAssertEqual(back.hudState.status, .navigating)
+
+        let arrived = engine.update(wgs84Point: p2, gpsAccuracyMeters: 5.0, headingDegrees: 270.0, speedKmh: 5.0, uptime: 45.0)
+        XCTAssertEqual(arrived.hudState.status, .arrived)
+    }
+
+    func testNavHudThemeKeepoutZeroOverlapAndFrameGateNavSensitivity() throws {
+        let renderer = DashboardRenderer()
+        let sim = DemoRideSimulator()
+        var snap = TelemetrySnapshot()
+        for _ in 0..<80 { snap = sim.advance(dt: 0.04, dashboardConnected: true) }
+
+        let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: snap, theme: .navHud, drawKeepoutGuides: false))
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
+        let bpr = CVPixelBufferGetBytesPerRow(pb)
+
+        // Top forbidden bar (0..848 x 0..48) must be strictly pure black (0 non-black pixels)
+        for y in 0..<48 {
+            for x in 0..<848 {
+                let off = y * bpr + x * 4
+                XCTAssertEqual(base[off], 0, "Top bar pixel (\(x),\(y)) B non-zero")
+                XCTAssertEqual(base[off + 1], 0, "Top bar pixel (\(x),\(y)) G non-zero")
+                XCTAssertEqual(base[off + 2], 0, "Top bar pixel (\(x),\(y)) R non-zero")
+            }
+        }
+        // Right forbidden floating box (616..844 x 48..268) must be strictly pure black
+        for y in 48..<268 {
+            for x in 616..<844 {
+                let off = y * bpr + x * 4
+                XCTAssertEqual(base[off], 0, "Right box pixel (\(x),\(y)) B non-zero")
+                XCTAssertEqual(base[off + 1], 0, "Right box pixel (\(x),\(y)) G non-zero")
+                XCTAssertEqual(base[off + 2], 0, "Right box pixel (\(x),\(y)) R non-zero")
+            }
+        }
+        // Left symmetric navigation box (4..232 x 48..268) must have rich drawn content
+        var litLeftPixels = 0
+        for y in 48..<268 {
+            for x in 4..<232 {
+                let off = y * bpr + x * 4
+                if base[off] > 20 || base[off + 1] > 20 || base[off + 2] > 20 {
+                    litLeftPixels += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(litLeftPixels, 3000)
+
+        // Frame gate must immediately wake when parked navigation tile token or road name updates
+        let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        var parkedNav = TelemetrySnapshot(
+            speedKmh: 0.0, longitudinalG: 0.0, vehiclePowerWatts: 0.0, isSimulated: false,
+            navigation: NavigationHUDState(status: .navigating, maneuver: .left, nextTurnDistanceMeters: 120.0, nextRoadName: "阜荣街", mapBackdropToken: 1)
+        )
+        XCTAssertTrue(gate.shouldSend(snapshot: parkedNav, theme: .navHud, uptime: 50.0))
+        XCTAssertFalse(gate.shouldSend(snapshot: parkedNav, theme: .navHud, uptime: 50.1))
+        parkedNav.navigation = NavigationHUDState(status: .navigating, maneuver: .left, nextTurnDistanceMeters: 120.0, nextRoadName: "阜荣街", mapBackdropToken: 2)
+        XCTAssertTrue(gate.shouldSend(snapshot: parkedNav, theme: .navHud, uptime: 50.15))
+        parkedNav.navigation = NavigationHUDState(status: .navigating, maneuver: .left, nextTurnDistanceMeters: 120.0, nextRoadName: "望京街", mapBackdropToken: 2)
+        XCTAssertTrue(gate.shouldSend(snapshot: parkedNav, theme: .navHud, uptime: 50.2))
+        // Toggling Simple Mode while parked must immediately wake frame gate
+        parkedNav.navigation = NavigationHUDState(status: .navigating, maneuver: .left, nextTurnDistanceMeters: 120.0, nextRoadName: "望京街", mapBackdropToken: 2, simpleMode: true)
+        XCTAssertTrue(gate.shouldSend(snapshot: parkedNav, theme: .navHud, uptime: 50.25))
+
+        // Simple mode renders large arrow + distance inside left box with strictly 0 keepout bleed and suppresses backdrop in engine
+        let simpleEngine = CyclingNavigationEngine()
+        let simpleOut = simpleEngine.update(
+            wgs84Point: NavigationGeoPoint(latitude: 39.9087, longitude: 116.3975),
+            gpsAccuracyMeters: 5.0,
+            headingDegrees: 0.0,
+            speedKmh: 20.0,
+            uptime: 1.0,
+            tileAlignment: NavigationTileAlignment(zoom: 16, centerWorldPx: GeoCoordMath.MercatorPixel(x: 0.0, y: 0.0), token: 7),
+            simpleMode: true
+        )
+        XCTAssertTrue(simpleOut.hudState.simpleMode)
+        XCTAssertFalse(simpleOut.hudState.hasMapBackdrop)
+
+        var simpleSnap = snap
+        simpleSnap.navigation = NavigationHUDState(
+            status: .navigating,
+            travelMode: .electrobike,
+            destinationName: "三里屯",
+            maneuver: .left,
+            nextTurnDistanceMeters: 120.0,
+            nextRoadName: "工体北路",
+            remainingDistanceMeters: 4200.0,
+            remainingDurationSeconds: 780.0,
+            simpleMode: true
+        )
+        let simplePB = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: simpleSnap, theme: .navHud, drawKeepoutGuides: false))
+        CVPixelBufferLockBaseAddress(simplePB, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(simplePB, .readOnly) }
+        let simpleBase = try XCTUnwrap(CVPixelBufferGetBaseAddress(simplePB)).assumingMemoryBound(to: UInt8.self)
+        let simpleBpr = CVPixelBufferGetBytesPerRow(simplePB)
+        for y in 0..<48 {
+            for x in 0..<848 {
+                let off = y * simpleBpr + x * 4
+                XCTAssertEqual(simpleBase[off] | simpleBase[off + 1] | simpleBase[off + 2], 0)
+            }
+        }
+        for y in 48..<268 {
+            for x in 616..<844 {
+                let off = y * simpleBpr + x * 4
+                XCTAssertEqual(simpleBase[off] | simpleBase[off + 1] | simpleBase[off + 2], 0)
+            }
+        }
+        var litSimpleLeft = 0
+        for y in 52..<264 {
+            for x in 8..<228 {
+                let off = y * simpleBpr + x * 4
+                if simpleBase[off] > 25 || simpleBase[off + 1] > 25 || simpleBase[off + 2] > 25 {
+                    litSimpleLeft += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(litSimpleLeft, 2500)
+
+        // Asymmetric bitmap tile anchor + rotation verification: render real dynamic backdrop with nonzero offset & heading
+        let cs = CGColorSpaceCreateDeviceRGB()
+        var tileBytes = [UInt8](repeating: 0, count: 512 * 512 * 4)
+        for y in 0..<512 {
+            for x in 0..<512 {
+                let off = (y * 512 + x) * 4
+                tileBytes[off] = x < 256 ? 30 : 90
+                tileBytes[off + 1] = y < 256 ? 40 : 110
+                tileBytes[off + 2] = 140
+                tileBytes[off + 3] = 255
+            }
+        }
+        let tileCtx = try XCTUnwrap(CGContext(
+            data: &tileBytes,
+            width: 512,
+            height: 512,
+            bitsPerComponent: 8,
+            bytesPerRow: 512 * 4,
+            space: cs,
+            bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let tileImg = try XCTUnwrap(tileCtx.makeImage())
+        renderer.setDynamicMapBackdrop(tileImg)
+        defer { renderer.setDynamicMapBackdrop(nil) }
+        var mapSnap = snap
+        mapSnap.navigation = NavigationHUDState(
+            status: .navigating,
+            travelMode: .electrobike,
+            destinationName: "三里屯",
+            maneuver: .slightRight,
+            nextTurnDistanceMeters: 85.0,
+            nextRoadName: "工体北路",
+            remainingDistanceMeters: 1200.0,
+            remainingDurationSeconds: 240.0,
+            hasMapBackdrop: true,
+            mapBackdropOffsetX: 38.0,
+            mapBackdropOffsetY: -26.0,
+            mapBackdropScale: 1.25,
+            mapBackdropToken: 9,
+            mapHeadingDeg: 90.0,
+            upcomingPoints: [NavigationMapPoint(x: 0.0, y: 0.0), NavigationMapPoint(x: 0.0, y: -60.0), NavigationMapPoint(x: 40.0, y: -90.0)]
+        )
+        let mapPB = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: mapSnap, theme: .navHud, drawKeepoutGuides: false))
+        CVPixelBufferLockBaseAddress(mapPB, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(mapPB, .readOnly) }
+        let mapBase = try XCTUnwrap(CVPixelBufferGetBaseAddress(mapPB)).assumingMemoryBound(to: UInt8.self)
+        let mapBpr = CVPixelBufferGetBytesPerRow(mapPB)
+        // Top keepout and right keepout remain strictly 0 non-black pixels even with rotated 512x512 backdrop
+        for y in 0..<48 {
+            for x in 0..<848 {
+                let off = y * mapBpr + x * 4
+                XCTAssertEqual(mapBase[off] | mapBase[off + 1] | mapBase[off + 2], 0)
+            }
+        }
+        for y in 48..<268 {
+            for x in 616..<844 {
+                let off = y * mapBpr + x * 4
+                XCTAssertEqual(mapBase[off] | mapBase[off + 1] | mapBase[off + 2], 0)
+            }
+        }
+    }
+
+    func testNavigationEdgeCasesUTurnStaleFixArrivalAndMercatorAlignment() throws {
+        // 1. GCJ-02 excludes Seoul & Hanoi while keeping Beijing & Mohe inside mainland bounds
+        XCTAssertTrue(GeoCoordMath.isOutOfChina(lat: 37.5665, lng: 126.9780), "Seoul must not be shifted")
+        XCTAssertTrue(GeoCoordMath.isOutOfChina(lat: 21.0285, lng: 105.8542), "Hanoi must not be shifted")
+        XCTAssertFalse(GeoCoordMath.isOutOfChina(lat: 39.9042, lng: 116.4074), "Beijing must use GCJ-02")
+        XCTAssertFalse(GeoCoordMath.isOutOfChina(lat: 53.4500, lng: 122.3600), "Mohe must use GCJ-02")
+
+        // 2. Query encoding encodes literal '+' as %2B and error messages never leak raw text / HTTP
+        let queryURL = try XCTUnwrap(AmapWebServiceClient.buildQueryURL(path: "/v5/place/text", params: [("keywords", "A+B")]))
+        XCTAssertTrue(queryURL.absoluteString.contains("keywords=A%2BB"))
+        let secretEchoJSON = #"{"status":"0","info":"ECHO_SECRET_KEY_123456","infocode":"99999"}"#.data(using: .utf8)!
+        XCTAssertThrowsError(try AmapWebServiceClient.parseInputTipsResponse(secretEchoJSON)) { err in
+            XCTAssertFalse(err.localizedDescription.contains("ECHO_SECRET_KEY"))
+            XCTAssertFalse(err.localizedDescription.contains("HTTP"))
+        }
+
+        // 3. Non-finite duration string ("Infinity") must be filtered safely (no crash)
+        let infDurJSON = """
+        {"status":"1","info":"OK","infocode":"10000","route":{
+          "origin":"116.481028,39.989643","destination":"116.481028,39.991643",
+          "paths":[{"distance":"222","duration":"Infinity","steps":[
+            {"instruction":"直行","road_name":"测试路","step_distance":[],
+             "cost":{"duration":"Infinity"},"navi":{"action":"直行"},
+             "polyline":"116.481028,39.989643;116.481028,39.991643"}
+          ]}]
+        }}
+        """.data(using: .utf8)!
+        let infRoute = try AmapWebServiceClient.parseDirectionV5Response(
+            infDurJSON, mode: .electrobike,
+            fallbackOrigin: NavigationGeoPoint(latitude: 39.989643, longitude: 116.481028),
+            fallbackDestination: NavigationGeoPoint(latitude: 39.991643, longitude: 116.481028),
+            destinationName: "终点"
+        )
+        XCTAssertTrue(infRoute.totalDurationSeconds.isFinite)
+        XCTAssertGreaterThan(infRoute.steps[0].distanceMeters, 200.0)
+
+        // 4. Out-and-back U-turn route: holds 掉头 3 m before junction and progresses monotonically on return leg
+        let a = NavigationGeoPoint(latitude: 35.0000, longitude: 139.0000)
+        let b = NavigationGeoPoint(latitude: 35.0020, longitude: 139.0000) // 222 m North
+        let uTurnRoute = NavigationRoute(
+            travelMode: .electrobike, origin: a, destination: a, destinationName: "折返终点",
+            totalDistanceMeters: 444.0, totalDurationSeconds: 90.0,
+            steps: [
+                NavigationRouteStep(instruction: "向北222米掉头", roadName: "中轴路", orientation: "北", distanceMeters: 222.0, durationSeconds: 45.0, maneuver: .uTurn, rawAction: "掉头", polyline: [a, b]),
+                NavigationRouteStep(instruction: "向南222米到达", roadName: "中轴路", orientation: "南", distanceMeters: 222.0, durationSeconds: 45.0, maneuver: .arrive, rawAction: "到达目的地", polyline: [b, a])
+            ]
+        )
+        let uEngine = CyclingNavigationEngine()
+        uEngine.startRoute(uTurnRoute, at: 10.0)
+
+        // Start point (origin == destination!) must NEVER immediately fire ARRIVED
+        let atStart = uEngine.update(wgs84Point: a, gpsAccuracyMeters: 5.0, headingDegrees: 0.0, speedKmh: 15.0, uptime: 11.0, fixUptime: 11.0)
+        XCTAssertEqual(atStart.hudState.status, .navigating)
+        XCTAssertEqual(atStart.hudState.maneuver, .uTurn)
+
+        // 3 m before U-turn (still northbound): must STILL show 掉头 (not premature 到达)
+        let nearTurn = NavigationGeoPoint(latitude: 35.001973, longitude: 139.0000)
+        let beforeTurn = uEngine.update(wgs84Point: nearTurn, gpsAccuracyMeters: 4.0, headingDegrees: 0.0, speedKmh: 16.0, uptime: 20.0, fixUptime: 20.0)
+        XCTAssertEqual(beforeTurn.hudState.maneuver, .uTurn)
+
+        // After U-turn heading South (180 deg) halfway back: progress must advance past 0.5 and stay monotonic
+        let ret1 = uEngine.update(wgs84Point: NavigationGeoPoint(latitude: 35.0015, longitude: 139.0000), gpsAccuracyMeters: 4.0, headingDegrees: 180.0, speedKmh: 18.0, uptime: 26.0, fixUptime: 26.0)
+        let ret2 = uEngine.update(wgs84Point: NavigationGeoPoint(latitude: 35.0008, longitude: 139.0000), gpsAccuracyMeters: 4.0, headingDegrees: 180.0, speedKmh: 18.0, uptime: 32.0, fixUptime: 32.0)
+        XCTAssertGreaterThan(ret1.hudState.routeProgress, 0.55)
+        XCTAssertGreaterThan(ret2.hudState.routeProgress, ret1.hudState.routeProgress)
+
+        // 5. Stale GPS fix (fixUptime unchanged for 5s while off-route) must NOT trigger reroute
+        let offPt = NavigationGeoPoint(latitude: 35.0010, longitude: 139.0015)
+        let stale1 = uEngine.update(wgs84Point: offPt, gpsAccuracyMeters: 5.0, headingDegrees: 90.0, speedKmh: 15.0, uptime: 40.0, fixUptime: 40.0)
+        XCTAssertFalse(stale1.shouldRequestReroute)
+        let stale2 = uEngine.update(wgs84Point: offPt, gpsAccuracyMeters: 5.0, headingDegrees: 90.0, speedKmh: 15.0, uptime: 46.0, fixUptime: 40.0)
+        XCTAssertFalse(stale2.shouldRequestReroute)
+
+        // 6. Road-endpoint arrival fires cleanly even if destination pin is 46 m off-road
+        let offRoadDest = NavigationGeoPoint(latitude: 35.0020, longitude: 139.00051) // ~46 m East of b
+        let offRoadRoute = NavigationRoute(
+            travelMode: .electrobike, origin: a, destination: offRoadDest, destinationName: "园区内部",
+            totalDistanceMeters: 222.0, totalDurationSeconds: 45.0,
+            steps: [NavigationRouteStep(instruction: "直行", roadName: "园区路", orientation: "北", distanceMeters: 222.0, durationSeconds: 45.0, maneuver: .arrive, rawAction: "到达", polyline: [a, b])]
+        )
+        let endEngine = CyclingNavigationEngine()
+        endEngine.startRoute(offRoadRoute, at: 10.0)
+        _ = endEngine.update(wgs84Point: NavigationGeoPoint(latitude: 35.0012, longitude: 139.0000), gpsAccuracyMeters: 4.0, headingDegrees: 0.0, speedKmh: 20.0, uptime: 15.0, fixUptime: 15.0)
+        let atRoadEnd = endEngine.update(wgs84Point: b, gpsAccuracyMeters: 4.0, headingDegrees: 0.0, speedKmh: 6.0, uptime: 22.0, fixUptime: 22.0)
+        XCTAssertEqual(atRoadEnd.hudState.status, .arrived)
+
+        // 7. Standstill compass jitter (0 -> 180 deg at 0 km/h) must NOT rotate free-ride camera
+        let idleEngine = CyclingNavigationEngine()
+        let h1 = idleEngine.update(wgs84Point: a, gpsAccuracyMeters: 5.0, headingDegrees: 10.0, speedKmh: 0.0, uptime: 10.0, fixUptime: 10.0)
+        let h2 = idleEngine.update(wgs84Point: a, gpsAccuracyMeters: 5.0, headingDegrees: 185.0, speedKmh: 0.0, uptime: 12.0, fixUptime: 12.0)
+        XCTAssertEqual(h1.hudState.mapHeadingDeg, h2.hudState.mapHeadingDeg, accuracy: 0.1)
+
+        // 8. Unified Mercator alignment at high latitude (53.45 N) & off-route split stays glued to road
+        let hiStart = NavigationGeoPoint(latitude: 53.4500, longitude: 139.0000)
+        let hiEnd = NavigationGeoPoint(latitude: 53.45225, longitude: 139.0000) // ~250 m North
+        let hiRoute = NavigationRoute(
+            travelMode: .electrobike, origin: hiStart, destination: hiEnd, destinationName: "北极点",
+            totalDistanceMeters: 250.0, totalDurationSeconds: 45.0,
+            steps: [NavigationRouteStep(instruction: "直行", roadName: "北纬路", orientation: "北", distanceMeters: 250.0, durationSeconds: 45.0, maneuver: .straight, rawAction: "直行", polyline: [hiStart, hiEnd])]
+        )
+        let hiEngine = CyclingNavigationEngine()
+        hiEngine.startRoute(hiRoute, at: 10.0)
+        let cell = GeoCoordMath.quantizedTileCell(for: hiStart, zoom: 16, gridStepPx: 128.0)
+        let align = NavigationTileAlignment(zoom: 16, centerWorldPx: cell.centerWorldPx, token: 1)
+        let hiOut = hiEngine.update(wgs84Point: hiStart, gpsAccuracyMeters: 4.0, headingDegrees: 0.0, speedKmh: 45.0, uptime: 12.0, tileAlignment: align, fixUptime: 12.0)
+        let expectedEndY = (GeoCoordMath.latLngToWorldPx(hiEnd, zoom: 16).y - GeoCoordMath.latLngToWorldPx(hiStart, zoom: 16).y) * hiOut.hudState.mapBackdropScale
+        XCTAssertEqual(hiOut.hudState.destY, expectedEndY, accuracy: 0.05)
+
+        // Off-route 27 m East: upcoming route first vertex must be ~27 m West (NOT (0,0) on the rider!)
+        let off27m = NavigationGeoPoint(latitude: 53.4505, longitude: 139.00041)
+        let offOut = hiEngine.update(wgs84Point: off27m, gpsAccuracyMeters: 4.0, headingDegrees: 0.0, speedKmh: 20.0, uptime: 14.0, tileAlignment: align, fixUptime: 14.0)
+        let firstUpcoming = try XCTUnwrap(offOut.hudState.upcomingPoints.first)
+        XCTAssertLessThan(firstUpcoming.x, -10.0, "Off-route polyline must split on the projected road, not at raw rider (0,0)")
+    }
+
+    func testPowerDecodingModeStandardVsUnsignedTenthWattAndBackwardCompat() throws {
+        // Default factory profile must remain .standard (signed Int16 * 1 W, zero change for stock users)
+        XCTAssertEqual(NinebotVehicleProfile.defaultTwoWheeler.powerDecodingMode, .standard)
+        XCTAssertEqual(NinebotVehicleProfile.scooterGT3.powerDecodingMode, .standard)
+
+        // Standard mode: signed Int16 * 1 W preserves negative regen and positive discharge
+        var stdTel = VehicleBLETelemetry()
+        XCTAssertTrue(stdTel.applyDecodedPayload(Data([0xB0, 0x04]), for: .power, powerDecodingMode: .standard)) // +1200 W
+        XCTAssertEqual(stdTel.powerWatts ?? -1, 1200.0, accuracy: 0.01)
+        XCTAssertTrue(stdTel.applyDecodedPayload(Data([0xE4, 0xFD]), for: .power, powerDecodingMode: .standard)) // -540 W regen
+        XCTAssertEqual(stdTel.powerWatts ?? 0, -540.0, accuracy: 0.01)
+        XCTAssertEqual(stdTel.peakRegenWatts, -540.0, accuracy: 0.01)
+
+        // Opt-in SPD mode: unsigned UInt16 * 0.1 W handles real field samples without Int16 wraparound
+        var spdTel = VehicleBLETelemetry()
+        // 28000 (0x6D60) -> 2800.0 W (instead of 28.0 kW)
+        XCTAssertTrue(spdTel.applyDecodedPayload(Data([0x60, 0x6D]), for: .power, powerDecodingMode: .unsignedTenthWatt))
+        XCTAssertEqual(spdTel.powerWatts ?? -1, 2800.0, accuracy: 0.01)
+        // 39336 (0x99A8, signed -26200) -> 3933.6 W (instead of -26.2 kW)
+        XCTAssertTrue(spdTel.applyDecodedPayload(Data([0xA8, 0x99]), for: .power, powerDecodingMode: .unsignedTenthWatt))
+        XCTAssertEqual(spdTel.powerWatts ?? -1, 3933.6, accuracy: 0.01)
+        // 49736 (0xC248, signed -15800) -> 4973.6 W (instead of -15.8 kW)
+        XCTAssertTrue(spdTel.applyDecodedPayload(Data([0x48, 0xC2]), for: .power, powerDecodingMode: .unsignedTenthWatt))
+        XCTAssertEqual(spdTel.powerWatts ?? -1, 4973.6, accuracy: 0.01)
+        XCTAssertEqual(spdTel.peakPowerWatts, 4973.6, accuracy: 0.01)
+        XCTAssertEqual(spdTel.peakRegenWatts, 0.0, accuracy: 0.01)
+
+        // Codable backward compatibility: legacy saved profile JSON missing `powerDecodingMode` decodes to `.standard`
+        var legacyDict = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(NinebotVehicleProfile.defaultTwoWheeler)) as? [String: Any]
+        )
+        legacyDict.removeValue(forKey: "powerDecodingMode")
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyDict)
+        let decodedLegacy = try JSONDecoder().decode(NinebotVehicleProfile.self, from: legacyData)
+        XCTAssertEqual(decodedLegacy.powerDecodingMode, .standard)
+
+        // Round-trip persistence of `.unsignedTenthWatt`
+        var spdProfile = NinebotVehicleProfile.defaultTwoWheeler
+        spdProfile.powerDecodingMode = .unsignedTenthWatt
+        let roundTripped = try JSONDecoder().decode(NinebotVehicleProfile.self, from: JSONEncoder().encode(spdProfile))
+        XCTAssertEqual(roundTripped.powerDecodingMode, .unsignedTenthWatt)
+
+        // Switching powerDecodingMode live on client clears stale power/peaks and re-decodes cleanly
+        let transport = MockBLETransport()
+        let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 320)    // 32.0 km/h
+        vehicle.setRegister(board: 0x01, register: 0xBD, uint16LE: 39336)  // signed -26200 vs unsigned 3933.6 W
+        vehicle.attach(to: transport)
+
+        let timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0, requestTimeoutSec: 0.05, pollIntervalSec: 0.01,
+            registerCooldownSec: 10.0, maxConsecutiveTimeouts: 4, maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.06, reconnectMaxDelaySec: 0.12
+        )
+        let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+        client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+
+        let d1 = Date().addingTimeInterval(2.0)
+        while Date() < d1 {
+            if client.telemetry.powerWatts != nil { break }
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        XCTAssertEqual(client.telemetry.powerWatts ?? 0, -26200.0, accuracy: 0.1)
+
+        // Switch to SPD compatibility mode: stale -26.2kW peak must clear and next sample becomes +3933.6 W
+        client.updateProfile(spdProfile)
+        let d2 = Date().addingTimeInterval(2.0)
+        while Date() < d2 {
+            if let p = client.telemetry.powerWatts, p > 0 { break }
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        XCTAssertEqual(client.telemetry.powerWatts ?? -1, 3933.6, accuracy: 0.1)
+        XCTAssertEqual(client.telemetry.peakRegenWatts, 0.0, accuracy: 0.01)
+        client.disconnect()
+        client.syncBarrier()
+    }
+
+    func testBLEHighFrequencyPollingPrioritizesSpeedTwoToOneAndTightAnimatorTau() throws {
+        // 1. Tighter 40 ms BLE animator tau responds decisively on the very first low-speed step
+        let animator = DisplayTelemetryAnimator()
+        XCTAssertEqual(animator.bleSpeedTau, 0.040, accuracy: 1e-6)
+        _ = animator.step(target: TelemetrySnapshot(speedKmh: 0.0, telemetrySource: .vehicleBLE, bleConnected: true), dt: 1.0 / 30.0)
+        let after50ms = animator.step(target: TelemetrySnapshot(speedKmh: 15.0, telemetrySource: .vehicleBLE, bleConnected: true), dt: 0.05)
+        XCTAssertGreaterThan(after50ms.speedKmh, 10.0, "40ms BLE tau should reach >10 km/h in 50ms from 0->15, got \(after50ms.speedKmh)")
+
+        // 2. BLE high-frequency polling schedules speed:power at 2:1 while preserving low-frequency fields
+        let transport = MockBLETransport()
+        let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 140) // 14.0 km/h
+        vehicle.setRegister(board: 0x01, register: 0xBD, int16LE: 850)  // 850 W
+        vehicle.setRegister(board: 0x01, register: 0xB5, uint16LE: 92)  // 92 %
+        vehicle.attach(to: transport)
+
+        let timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0, requestTimeoutSec: 0.05, pollIntervalSec: 0.008,
+            registerCooldownSec: 10.0, maxConsecutiveTimeouts: 4, maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.06, reconnectMaxDelaySec: 0.12
+        )
+        let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+        client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+
+        let deadline = Date().addingTimeInterval(2.5)
+        while Date() < deadline {
+            if client.readStats.ok >= 24 && client.telemetry.batteryPercent != nil { break }
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        client.disconnect()
+        client.syncBarrier()
+
+        let speedPolls = vehicle.auditedRequests.filter { !$0.isHandshake && $0.board == 0x01 && $0.register == 0x26 }.count
+        let powerPolls = vehicle.auditedRequests.filter { !$0.isHandshake && $0.board == 0x01 && $0.register == 0xBD }.count
+        XCTAssertGreaterThanOrEqual(powerPolls, 3)
+        XCTAssertGreaterThan(speedPolls, powerPolls, "Speed polls (\(speedPolls)) should outnumber power polls (\(powerPolls)) under 2:1 scheduling")
+        let ratio = Double(speedPolls) / Double(max(1, powerPolls))
+        XCTAssertTrue(ratio >= 1.5 && ratio <= 2.6, "Expected ~2:1 speed:power ratio, got \(speedPolls):\(powerPolls)")
+    }
+
+    // MARK: - External Motor Controller (FarDriver Dual-Format, Auto-Params & Dual-BLE Arbiter)
+
+    func testFarDriverDualFormatChecksumsResyncAndSpeedPowerDecoding() throws {
+        // 1. New-format CRC-16 (seed 0x7F3C) & corruption rejection
+        let speedFrame = MockFarDriverFrameBuilder.newSpeedFrame(rawRpm: 2000, gear: 3, brake: true)
+        XCTAssertEqual(speedFrame.count, 16)
+        XCTAssertTrue(FarDriverChecksum.isNewFormat([UInt8](speedFrame)))
+        XCTAssertTrue(FarDriverChecksum.isValidFrame([UInt8](speedFrame)))
+        var badNew = [UInt8](speedFrame)
+        badNew[8] ^= 0x04
+        XCTAssertFalse(FarDriverChecksum.isValidFrame(badNew))
+
+        // 2. Legacy-format 16-bit Sum & corruption rejection
+        let legacySpeed = MockFarDriverFrameBuilder.buildLegacyFrame(index: 0) { f in
+            f[4] = 0x02 // gear 3
+            f[6] = 0x07; f[7] = 0xD0 // 2000 BE
+            f[9] = 0x80 // brake active
+        }
+        XCTAssertTrue(FarDriverChecksum.isLegacyFormat([UInt8](legacySpeed)))
+        XCTAssertTrue(FarDriverChecksum.isValidFrame([UInt8](legacySpeed)))
+        var badLegacy = [UInt8](legacySpeed)
+        badLegacy[7] ^= 0x01
+        XCTAssertFalse(FarDriverChecksum.isValidFrame(badLegacy))
+
+        // 3. Stream accumulator: AT+VERSION detection + garbage prefix + spurious 0xAA + 3-chunk split + coalesced frames
+        let elecFrame = MockFarDriverFrameBuilder.newElectricalFrame(voltageVolts: 72.5, lineCurrentAmps: 50.0)
+        let acc = FarDriverFrameAccumulator()
+        let atRes = acc.feed(Data("AT+VERSION\r\n".utf8))
+        XCTAssertTrue(atRes.frames.isEmpty)
+        XCTAssertTrue(atRes.sawATVersion)
+
+        var stream = Data([0x00, 0xAA, 0x99, 0x11]) // garbage + spurious 0xAA
+        stream.append(speedFrame)
+        stream.append(elecFrame)
+
+        let r1 = acc.feed(stream.prefix(9))
+        let r2 = acc.feed(stream.subdata(in: 9..<25))
+        let r3 = acc.feed(stream.subdata(in: 25..<stream.count))
+        let extracted = r1.frames + r2.frames + r3.frames
+        XCTAssertEqual(extracted.count, 2)
+        XCTAssertTrue(FarDriverChecksum.isNewFormat(extracted[0]))
+        XCTAssertTrue(FarDriverChecksum.isNewFormat(extracted[1]))
+        XCTAssertGreaterThan(r1.droppedBytes + r2.droppedBytes + r3.droppedBytes, 0)
+
+        // 4. Hub motor (20 pole pairs) speed, drive power, negative regen power, temps, SOC=0 -> nil
+        let driver = FarDriverControllerDriver()
+        var cfg = ExternalControllerConfig(
+            enabled: true,
+            kind: .fardriver,
+            deviceNameHint: "YuanQu680",
+            wheelCircumferenceMeters: 1.42,
+            motorPolePairs: 20,
+            gearRatio: 1.0,
+            speedCalibrationFactor: 1.0
+        )
+        var tel = ExternalControllerTelemetry()
+        let now = Date()
+        let res1 = driver.ingestNotification(
+            speedFrame + elecFrame + MockFarDriverFrameBuilder.newMosTempFrame(mosTempC: 48) +
+                MockFarDriverFrameBuilder.newSocAndMotorTempFrame(soc: 0, motorTempC: 62),
+            into: &tel,
+            config: cfg,
+            now: now,
+            uptime: 100.0
+        )
+        XCTAssertEqual(res1.validFrames, 4)
+        XCTAssertTrue(res1.speedUpdated)
+        // Hub: motorRpm = 2000 * 4 / 20 = 400 RPM -> 400 * 1.42 * 60 / 1000 = 34.08 km/h
+        XCTAssertEqual(tel.motorRpm ?? 0, 400.0, accuracy: 0.01)
+        XCTAssertEqual(tel.speedKmh ?? 0, 34.08, accuracy: 0.02)
+        XCTAssertEqual(tel.gear, 3)
+        XCTAssertEqual(tel.brakeActive, true)
+        XCTAssertEqual(tel.packVoltageVolts ?? 0, 72.5, accuracy: 0.05)
+        XCTAssertEqual(tel.lineCurrentAmps ?? 0, 50.0, accuracy: 0.05)
+        XCTAssertEqual(tel.powerWatts ?? 0, 3625.0, accuracy: 1.0)
+        XCTAssertEqual(tel.peakPowerWatts, 3625.0, accuracy: 1.0)
+        XCTAssertEqual(tel.controllerTempC, 48)
+        XCTAssertEqual(tel.motorTempC, 62)
+        XCTAssertNil(tel.batteryPercent, "SOC=0 must remain nil so voltage simulation or Xiaoha handles battery")
+
+        // Negative regen power & negative rawRpm clamp to 0 km/h
+        let regenFrame = MockFarDriverFrameBuilder.newElectricalFrame(voltageVolts: 74.0, lineCurrentAmps: -12.5)
+        let reverseSpeed = MockFarDriverFrameBuilder.newSpeedFrame(rawRpm: -150, gear: 1, brake: true)
+        let socFrame = MockFarDriverFrameBuilder.newSocAndMotorTempFrame(soc: 78, motorTempC: 64)
+        _ = driver.ingestNotification(regenFrame + reverseSpeed + socFrame, into: &tel, config: cfg, now: now, uptime: 101.0)
+        XCTAssertEqual(tel.speedKmh ?? -1, 0.0, accuracy: 0.001)
+        XCTAssertEqual(tel.powerWatts ?? 0, -925.0, accuracy: 1.0)
+        XCTAssertEqual(tel.peakRegenWatts, -925.0, accuracy: 1.0)
+        XCTAssertEqual(tel.peakPowerWatts, 3625.0, accuracy: 1.0)
+        XCTAssertEqual(tel.batteryPercent, 78)
+
+        // 5. Mid-drive motor (< 16 pole pairs, gearRatio=4.0) + live calibration recompute
+        cfg.motorPolePairs = 5
+        cfg.gearRatio = 4.0
+        cfg.speedCalibrationFactor = 1.05
+        var midTel = ExternalControllerTelemetry()
+        _ = driver.ingestNotification(speedFrame, into: &midTel, config: cfg, now: now, uptime: 102.0)
+        // Mid-drive: motorRpm = 2000, wheelRpm = 500 -> 500 * 1.42 * 60 / 1000 * 1.05 = 44.73 km/h
+        XCTAssertEqual(midTel.speedKmh ?? 0, 44.73, accuracy: 0.02)
+        cfg.speedCalibrationFactor = 1.0
+        driver.recomputeDerivedMetrics(into: &midTel, config: cfg)
+        XCTAssertEqual(midTel.speedKmh ?? 0, 42.60, accuracy: 0.02)
+
+        // 6. Legacy frame decoding (speed + voltage/current + pole pairs)
+        let legacyDriver = FarDriverControllerDriver()
+        let legacyElec = MockFarDriverFrameBuilder.buildLegacyFrame(index: 1) { f in
+            let v: UInt16 = 720 // 72.0V
+            let a = UInt16(bitPattern: Int16(80)) // 20.0A
+            f[2] = UInt8(v >> 8); f[3] = UInt8(v & 0xFF)
+            f[4] = UInt8(a >> 8); f[5] = UInt8(a & 0xFF)
+        }
+        let legacyPoles = MockFarDriverFrameBuilder.buildLegacyFrame(index: 8) { f in
+            f[10] = 28
+        }
+        let hubCfg = ExternalControllerConfig(enabled: true, wheelCircumferenceMeters: 1.42, motorPolePairs: 20)
+        var legacyTel = ExternalControllerTelemetry()
+        let lRes = legacyDriver.ingestNotification(legacySpeed + legacyElec + legacyPoles, into: &legacyTel, config: hubCfg, now: now, uptime: 105.0)
+        XCTAssertEqual(lRes.validFrames, 3)
+        XCTAssertEqual(legacyTel.speedKmh ?? 0, 34.08, accuracy: 0.02)
+        XCTAssertEqual(legacyTel.powerWatts ?? 0, 1440.0, accuracy: 1.0)
+        XCTAssertEqual(legacyTel.autoParams.motorPolePairs, 28)
+    }
+
+    func testFarDriverAutoReadParametersWritebackAndManualOverrideProtection() {
+        let driver = FarDriverControllerDriver()
+        let baseCfg = ExternalControllerConfig(
+            enabled: true,
+            kind: .fardriver,
+            deviceNameHint: "YuanQu72680",
+            autoSyncParamsOnConnect: true,
+            wheelCircumferenceMeters: 1.42,
+            motorPolePairs: 20,
+            gearRatio: 1.0
+        )
+
+        // Feed passive 0x12 (24 pole pairs, 72V) + 0xD0 (90/90-12 -> ~1.4665m) + 0xA0 ("ND72680")
+        let paramChunk = MockFarDriverFrameBuilder.newMotorParamsFrame(polePairs: 24, ratedVoltageVolts: 72.0) +
+            MockFarDriverFrameBuilder.newWheelParamsFrame(rimInches: 12, widthMm: 90, aspectRatioPercent: 90, rateRatio: 1000) +
+            MockFarDriverFrameBuilder.newModelNameFrame(modelName: "ND72680")
+        var paramTel = ExternalControllerTelemetry()
+        let res = driver.ingestNotification(paramChunk, into: &paramTel, config: baseCfg, now: Date(), uptime: 10.0)
+        XCTAssertTrue(res.autoParamsUpdated)
+        XCTAssertEqual(paramTel.autoParams.controllerModel, "ND72680")
+        XCTAssertEqual(paramTel.autoParams.motorPolePairs, 24)
+        XCTAssertEqual(paramTel.autoParams.tireSpecText, "90/90-12")
+        XCTAssertEqual(paramTel.autoParams.wheelCircumferenceMeters ?? 0, 1.4665, accuracy: 0.005)
+        XCTAssertNil(paramTel.autoParams.gearRatio, "Hub motor (>=16 pole pairs) must not overwrite gearRatio")
+
+        // Auto-apply writes both polePairs & wheelCircumferenceMeters
+        let (autoApplied, changed1) = baseCfg.applyingAutoParams(paramTel.autoParams)
+        XCTAssertEqual(autoApplied.motorPolePairs, 24)
+        XCTAssertEqual(autoApplied.wheelCircumferenceMeters, 1.47, accuracy: 0.005)
+        XCTAssertEqual(changed1.count, 2)
+        XCTAssertTrue(autoApplied.lastAutoSyncedSummary?.contains("ND72680") == true)
+
+        // Manual override protection: user edited wheel circumference to 1.55m -> auto sync must NOT overwrite it
+        var manualCfg = baseCfg
+        manualCfg.wheelCircumferenceMeters = 1.55
+        manualCfg.manualOverrideWheelCircumference = true
+        let (protectedCfg, changed2) = manualCfg.applyingAutoParams(paramTel.autoParams, forceOverwriteManual: false)
+        XCTAssertEqual(protectedCfg.motorPolePairs, 24, "Unmodified polePairs still auto-syncs")
+        XCTAssertEqual(protectedCfg.wheelCircumferenceMeters, 1.55, accuracy: 0.001, "Manual wheel circumference must be preserved")
+        XCTAssertEqual(changed2.count, 1)
+
+        // Explicit force re-sync overwrites manual overrides and clears flags
+        let (forcedCfg, _) = protectedCfg.applyingAutoParams(paramTel.autoParams, forceOverwriteManual: true)
+        XCTAssertEqual(forcedCfg.wheelCircumferenceMeters, 1.47, accuracy: 0.005)
+        XCTAssertFalse(forcedCfg.manualOverrideWheelCircumference)
+
+        // Zero / invalid parameter frame is cleanly rejected
+        let zeroDriver = FarDriverControllerDriver()
+        let invalidChunk = MockFarDriverFrameBuilder.newMotorParamsFrame(polePairs: 0, ratedVoltageVolts: 0.0) +
+            MockFarDriverFrameBuilder.newWheelParamsFrame(rimInches: 0, widthMm: 0, aspectRatioPercent: 0, rateRatio: 0)
+        var invalidTel = ExternalControllerTelemetry()
+        let invalidRes = zeroDriver.ingestNotification(invalidChunk, into: &invalidTel, config: baseCfg, now: Date(), uptime: 12.0)
+        XCTAssertFalse(invalidRes.autoParamsUpdated)
+        XCTAssertFalse(invalidTel.autoParams.hasAnyValue)
+
+        // Mid-drive (<16 pole pairs) extracts gear ratio from RateRatio
+        let midDriver = FarDriverControllerDriver()
+        let midChunk = MockFarDriverFrameBuilder.newMotorParamsFrame(polePairs: 5, ratedVoltageVolts: 72.0) +
+            MockFarDriverFrameBuilder.newWheelParamsFrame(rimInches: 14, widthMm: 80, aspectRatioPercent: 90, rateRatio: 4500)
+        var midTel = ExternalControllerTelemetry()
+        _ = midDriver.ingestNotification(midChunk, into: &midTel, config: baseCfg, now: Date(), uptime: 14.0)
+        XCTAssertEqual(midTel.autoParams.motorPolePairs, 5)
+        XCTAssertEqual(midTel.autoParams.gearRatio ?? 0, 4.5, accuracy: 0.01)
+    }
+
+    func testExternalControllerBLEClientEndToEndWatchdogAndReadOnlyAudit() {
+        let transport = MockControllerBLETransport()
+        var mockClock: TimeInterval = 100.0
+        let clockLock = NSLock()
+        let timing = ExternalControllerBLEClient.TimingConfig(
+            staleFrameTimeoutSec: 0.25,
+            watchdogTickSec: 0.04,
+            reconnectBaseDelaySec: 0.05,
+            reconnectMaxDelaySec: 0.12
+        )
+        let client = ExternalControllerBLEClient(
+            transport: transport,
+            timing: timing,
+            uptimeProvider: { clockLock.withLock { mockClock } }
+        )
+
+        var detectedAutoEvents: [(ExternalControllerAutoParams, Bool)] = []
+        client.onAutoParamsDetected = { params, force in
+            detectedAutoEvents.append((params, force))
+        }
+
+        let cfg = ExternalControllerConfig(
+            enabled: true,
+            kind: .fardriver,
+            deviceNameHint: "YuanQuND72680",
+            wheelCircumferenceMeters: 1.42,
+            motorPolePairs: 20
+        )
+        client.connect(config: cfg)
+        client.syncBarrier()
+        client.syncBarrier()
+        XCTAssertTrue(client.state.isConnected)
+        XCTAssertEqual(transport.connectCount, 1)
+
+        // Feed passive auto-params + 3 speed/power packets across 2 seconds of ride time
+        transport.simulateNotification(
+            MockFarDriverFrameBuilder.newMotorParamsFrame(polePairs: 20, ratedVoltageVolts: 72.0) +
+            MockFarDriverFrameBuilder.newModelNameFrame(modelName: "ND72680")
+        )
+        for step in 0..<3 {
+            clockLock.withLock { mockClock = 100.0 + Double(step) * 1.0 }
+            transport.simulateNotification(
+                MockFarDriverFrameBuilder.newSpeedFrame(rawRpm: 2500) +
+                MockFarDriverFrameBuilder.newElectricalFrame(voltageVolts: 75.0, lineCurrentAmps: 40.0)
+            )
+            client.syncBarrier()
+        }
+
+        XCTAssertEqual(detectedAutoEvents.count, 1)
+        XCTAssertEqual(detectedAutoEvents.first?.0.controllerModel, "ND72680")
+        XCTAssertEqual(detectedAutoEvents.first?.1, false)
+        XCTAssertGreaterThan(client.telemetry.speedKmh ?? 0, 40.0)
+        XCTAssertEqual(client.telemetry.powerWatts ?? 0, 3000.0, accuracy: 1.0)
+        XCTAssertGreaterThan(client.telemetry.tripDistanceKm, 0.02)
+        XCTAssertGreaterThan(client.telemetry.tripMaxSpeedKmh, 40.0)
+
+        // Explicit manual re-sync forces overwrite flag
+        client.requestReSyncAutoParams()
+        client.syncBarrier()
+        XCTAssertEqual(detectedAutoEvents.count, 2)
+        XCTAssertEqual(detectedAutoEvents.last?.1, true)
+
+        // Advance clock past staleFrameTimeoutSec -> watchdog triggers auto-reconnect
+        clockLock.withLock { mockClock += 1.0 }
+        let deadline = Date().addingTimeInterval(1.5)
+        while Date() < deadline && transport.connectCount < 2 {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertGreaterThanOrEqual(transport.connectCount, 2, "Stale frame watchdog must auto-reconnect")
+
+        // Strict read-only audit: ANY outbound bytes may ONLY be the read-only keepalive constant
+        for frame in transport.writtenFrames {
+            XCTAssertEqual(frame, FarDriverBLEConstants.readOnlyKeepalivePacket, "External controller client must remain 100% read-only")
+        }
+
+        client.disconnect()
+        client.syncBarrier()
+        XCTAssertEqual(client.state, .disconnected)
+        XCTAssertNil(client.telemetry.speedKmh)
+    }
+
+    func testDualBLETelemetrySourceArbiterBatteryIntegrationAndAnimator() throws {
+        let baseGPS = TelemetrySnapshot(
+            speedKmh: 18.0,
+            maxSpeedKmh: 22.0,
+            avgSpeedKmh: 15.0,
+            tripDistanceKm: 1.2,
+            tripDurationSec: 280.0,
+            telemetrySource: .gpsIMU,
+            bleConnected: false
+        )
+        var nbTel = VehicleBLETelemetry()
+        nbTel.speedKmh = 32.0
+        nbTel.powerWatts = 1100.0
+        nbTel.peakPowerWatts = 1500.0
+        nbTel.peakRegenWatts = -200.0
+        nbTel.batteryPercent = 82
+        nbTel.packVoltageVolts = 75.0
+        nbTel.remainingRangeKm = 54.0
+        nbTel.disStatusRaw = 0xD801 // unlocked / power ON
+        nbTel.lastSpeedUpdatedUptime = 99.8
+
+        var ctrlTel = ExternalControllerTelemetry()
+        ctrlTel.speedKmh = 58.4
+        ctrlTel.powerWatts = 3850.0
+        ctrlTel.peakPowerWatts = 4200.0
+        ctrlTel.peakRegenWatts = -850.0
+        ctrlTel.packVoltageVolts = 76.2
+        ctrlTel.batteryPercent = nil
+        ctrlTel.tripDistanceKm = 6.4
+        ctrlTel.tripMaxSpeedKmh = 62.0
+        ctrlTel.tripAvgSpeedKmh = 41.0
+        ctrlTel.tripDurationSec = 560.0
+        ctrlTel.lastSpeedUpdatedUptime = 99.9
+
+        var history: [Double] = []
+        var lastHist = 0.0
+
+        // 1. Both Ninebot BLE + External Controller connected -> External Controller wins speed & power,
+        // while Ninebot preserves vehicleMainPowerOn, vehicleRangeKm, and BMS SOC!
+        let dual = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: baseGPS,
+            nowUptime: 100.0,
+            preferNinebotBLE: true,
+            ninebotConnected: true,
+            ninebotTelemetry: nbTel,
+            ninebotSpeedHz: 10.0,
+            controllerEnabled: true,
+            useControllerSpeed: true,
+            controllerConnected: true,
+            controllerTelemetry: ctrlTel,
+            controllerSpeedHz: 16.0,
+            speedHistory: &history,
+            lastHistoryUptime: &lastHist
+        )
+        XCTAssertEqual(dual.snapshot.telemetrySource, .externalController)
+        XCTAssertEqual(dual.snapshot.speedKmh, 58.4, accuracy: 0.01)
+        XCTAssertEqual(dual.snapshot.vehiclePowerWatts ?? 0, 3850.0, accuracy: 0.1)
+        XCTAssertEqual(dual.snapshot.vehicleMainPowerOn, true)
+        XCTAssertEqual(dual.snapshot.vehicleRangeKm ?? 0, 54.0, accuracy: 0.01)
+        XCTAssertEqual(dual.effectiveBleVoltageVolts ?? 0, 76.2, accuracy: 0.01)
+        XCTAssertEqual(dual.effectiveBleBatteryPercent, 82)
+        XCTAssertEqual(dual.activeDirectSpeedHz, 16.0, accuracy: 0.01)
+
+        // 2. External Controller disconnects -> seamlessly falls back to Ninebot BLE
+        let nbFallback = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: baseGPS,
+            nowUptime: 101.0,
+            preferNinebotBLE: true,
+            ninebotConnected: true,
+            ninebotTelemetry: nbTel,
+            ninebotSpeedHz: 10.0,
+            controllerEnabled: true,
+            useControllerSpeed: true,
+            controllerConnected: false,
+            controllerTelemetry: ExternalControllerTelemetry(),
+            controllerSpeedHz: 0.0,
+            speedHistory: &history,
+            lastHistoryUptime: &lastHist
+        )
+        XCTAssertEqual(nbFallback.snapshot.telemetrySource, .vehicleBLE)
+        XCTAssertEqual(nbFallback.snapshot.speedKmh, 32.0, accuracy: 0.01)
+        XCTAssertEqual(nbFallback.snapshot.vehiclePowerWatts ?? 0, 1100.0, accuracy: 0.1)
+
+        // 3. useControllerSpeed = false -> speed falls back to Ninebot BLE while retaining controller power & voltage
+        let hybrid = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: baseGPS,
+            nowUptime: 101.5,
+            preferNinebotBLE: true,
+            ninebotConnected: true,
+            ninebotTelemetry: nbTel,
+            ninebotSpeedHz: 10.0,
+            controllerEnabled: true,
+            useControllerSpeed: false,
+            controllerConnected: true,
+            controllerTelemetry: ctrlTel,
+            controllerSpeedHz: 16.0,
+            speedHistory: &history,
+            lastHistoryUptime: &lastHist
+        )
+        XCTAssertEqual(hybrid.snapshot.telemetrySource, .vehicleBLE)
+        XCTAssertEqual(hybrid.snapshot.speedKmh, 32.0, accuracy: 0.01)
+        XCTAssertEqual(hybrid.snapshot.vehiclePowerWatts ?? 0, 3850.0, accuracy: 0.1)
+        XCTAssertEqual(hybrid.effectiveBleVoltageVolts ?? 0, 76.2, accuracy: 0.01)
+
+        // 4. FarDriver-only (Ninebot offline) with 73.9V & nil SOC -> BatteryTelemetryResolver voltage estimation + Xiaoha combo
+        let fdOnly = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: baseGPS,
+            nowUptime: 102.0,
+            preferNinebotBLE: true,
+            ninebotConnected: false,
+            ninebotTelemetry: VehicleBLETelemetry(),
+            ninebotSpeedHz: 0.0,
+            controllerEnabled: true,
+            useControllerSpeed: true,
+            controllerConnected: true,
+            controllerTelemetry: ctrlTel,
+            controllerSpeedHz: 16.0,
+            speedHistory: &history,
+            lastHistoryUptime: &lastHist
+        )
+        let resolver = BatteryTelemetryResolver()
+        let batEst = resolver.resolve(
+            isDemoMode: false, demoPercent: nil, demoVoltage: nil,
+            bleConnected: fdOnly.effectiveBleConnectedForBattery,
+            bleBatteryPercent: fdOnly.effectiveBleBatteryPercent,
+            bleVoltageVolts: fdOnly.effectiveBleVoltageVolts,
+            blePowerWatts: fdOnly.effectiveBlePowerWatts,
+            xiaohaReading: nil,
+            config: BatterySettingsConfig(xiaohaEnabled: false, voltagePlatform: .auto48Or72),
+            uptime: 102.0
+        )
+        XCTAssertEqual(batEst.sourceKind, .voltageEstimated)
+        XCTAssertEqual(batEst.nominalVoltage, 72)
+        XCTAssertEqual(batEst.voltageVolts ?? 0, 76.2, accuracy: 0.01)
+
+        // 5. DisplayTelemetryAnimator low-latency BLE tracking + all themes render .externalController cleanly
+        let anim = DisplayTelemetryAnimator()
+        _ = anim.step(target: TelemetrySnapshot(speedKmh: 0, telemetrySource: .externalController, bleConnected: true), dt: 1.0 / 30.0)
+        var tracked = 0.0
+        for _ in 0..<6 {
+            tracked = anim.step(target: TelemetrySnapshot(speedKmh: 50.0, telemetrySource: .externalController, bleConnected: true), dt: 1.0 / 30.0).speedKmh
+        }
+        XCTAssertGreaterThan(tracked, 48.0, "External controller must use low-latency direct-BLE animator tracking")
+
+        let renderer = DashboardRenderer()
+        for theme in DashboardTheme.allCases {
+            let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: dual.snapshot, theme: theme))
+            XCTAssertEqual(CVPixelBufferGetWidth(pb), 848)
+            XCTAssertEqual(CVPixelBufferGetHeight(pb), 480)
+        }
+    }
+
+    func testFarDriverScannerFilteringImuLeadCompensationAndNinebotYieldMode() throws {
+        // 1. Scanner false-positive filtering: CONTROLDM359 matches, while ANT BMS / APT / LED with FFE0 do NOT
+        let fdDevice = BLEDiscoveredDevice(id: "1", name: "CONTROLDM359", rssi: -68, advertisesNUS: false, advertisedServiceUUIDs: ["FFE0"])
+        let yqDevice = BLEDiscoveredDevice(id: "2", name: "YuanQuFOC680", rssi: -60, advertisesNUS: false, advertisedServiceUUIDs: [])
+        let antBms = BLEDiscoveredDevice(id: "3", name: "ANT@BLE24AAUB-NC28", rssi: -65, advertisesNUS: false, advertisedServiceUUIDs: ["FFE0"])
+        let aptCtrl = BLEDiscoveredDevice(id: "4", name: "APTNeoPolo", rssi: -78, advertisesNUS: false, advertisedServiceUUIDs: ["FFE0"])
+        let ledStrip = BLEDiscoveredDevice(id: "5", name: "LEDDMX-00-126D", rssi: -55, advertisesNUS: false, advertisedServiceUUIDs: ["FFE0"])
+        let yadea = BLEDiscoveredDevice(id: "6", name: "YD_2353", rssi: -70, advertisesNUS: false, advertisedServiceUUIDs: ["FFE0"])
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: fdDevice), .fardriver)
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: yqDevice), .fardriver)
+        XCTAssertNil(ExternalControllerRegistry.matchedKind(for: antBms))
+        XCTAssertNil(ExternalControllerRegistry.matchedKind(for: aptCtrl))
+        XCTAssertNil(ExternalControllerRegistry.matchedKind(for: ledStrip))
+        XCTAssertNil(ExternalControllerRegistry.matchedKind(for: yadea))
+
+        // 2. Backward-compatible JSON decode of ExternalControllerConfig without imuLeadCompensationEnabled (defaults OFF)
+        let legacyJSON = #"{"enabled":true,"kind":"fardriver","deviceNameHint":"CONTROLDM359","useControllerSpeed":true,"autoConnectOnStream":true,"autoSyncParamsOnConnect":true,"manualOverridePolePairs":false,"manualOverrideWheelCircumference":false,"manualOverrideGearRatio":false,"wheelCircumferenceMeters":1.56,"motorPolePairs":4,"gearRatio":4.0,"speedCalibrationFactor":1.0}"#
+        let decodedCfg = try JSONDecoder().decode(ExternalControllerConfig.self, from: Data(legacyJSON.utf8))
+        XCTAssertFalse(decodedCfg.imuLeadCompensationEnabled)
+        XCTAssertFalse(ExternalControllerConfig.default.imuLeadCompensationEnabled)
+        XCTAssertEqual(NinebotBLETelemetryClient.TimingConfig.standard.authTimeoutSec, 2.5, accuracy: 0.001)
+        XCTAssertEqual(decodedCfg.wheelCircumferenceMeters, 1.56, accuracy: 0.001)
+
+        // 3. SpeedFusionEngine trailing IMU delta & Arbiter lead compensation + parked zero-guard
+        let fusion = SpeedFusionEngine()
+        var t = 10.0
+        fusion.ingestGPSSpeed(gpsSpeedMps: 4.0, speedAccuracyMps: 0.5, fixAgeSeconds: 0.05, uptime: t)
+        for _ in 1...40 {
+            t += 0.02
+            fusion.ingestHorizontalWorldAccel(axMps2: 3.0, ayMps2: 0.0, rotationRateMag: 0.05, uptime: t)
+        }
+        let deltaKmh = fusion.recentForwardDeltaKmh(windowSec: 0.6, nowUptime: t)
+        XCTAssertGreaterThan(deltaKmh, 4.5, "50Hz +3.0 m/s² over 0.6s should yield strong positive lead delta (got \(deltaKmh))")
+        fusion.fusionEnabled = false
+        XCTAssertEqual(fusion.recentForwardDeltaKmh(windowSec: 0.6, nowUptime: t), 0.0, accuracy: 1e-9)
+
+        var hist: [Double] = []
+        var lastH = 0.0
+        var ctrlMoving = ExternalControllerTelemetry()
+        ctrlMoving.speedKmh = 20.3
+        ctrlMoving.powerWatts = 4000.0
+        ctrlMoving.lastSpeedUpdatedUptime = 100.0
+        let ledRes = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: TelemetrySnapshot(speedKmh: 21.0, telemetrySource: .gpsIMU),
+            nowUptime: 100.05,
+            preferNinebotBLE: true,
+            ninebotConnected: true,
+            ninebotTelemetry: VehicleBLETelemetry(),
+            ninebotSpeedHz: 0,
+            controllerEnabled: true,
+            useControllerSpeed: true,
+            controllerConnected: true,
+            controllerTelemetry: ctrlMoving,
+            controllerSpeedHz: 5.5,
+            controllerImuDeltaKmh: 6.5,
+            speedHistory: &hist,
+            lastHistoryUptime: &lastH
+        )
+        XCTAssertEqual(ledRes.rawDirectSpeedForDiag ?? 0, 20.3, accuracy: 0.01)
+        XCTAssertEqual(ledRes.compensatedDirectSpeedForDiag ?? 0, 26.8, accuracy: 0.01)
+        XCTAssertEqual(ledRes.snapshot.speedKmh, 26.8, accuracy: 0.01)
+        XCTAssertTrue(ledRes.controllerOwnsSpeedAndPower)
+
+        // Parked hand-shake guard: 0 km/h + 0W power must ignore positive IMU shake
+        var ctrlParked = ExternalControllerTelemetry()
+        ctrlParked.speedKmh = 0.0
+        ctrlParked.powerWatts = 0.0
+        ctrlParked.lastSpeedUpdatedUptime = 101.0
+        let parkedRes = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: TelemetrySnapshot(speedKmh: 0, telemetrySource: .gpsIMU),
+            nowUptime: 101.05,
+            preferNinebotBLE: true,
+            ninebotConnected: false,
+            ninebotTelemetry: VehicleBLETelemetry(),
+            ninebotSpeedHz: 0,
+            controllerEnabled: true,
+            useControllerSpeed: true,
+            controllerConnected: true,
+            controllerTelemetry: ctrlParked,
+            controllerSpeedHz: 5.0,
+            controllerImuDeltaKmh: 4.2,
+            speedHistory: &hist,
+            lastHistoryUptime: &lastH
+        )
+        XCTAssertEqual(parkedRes.snapshot.speedKmh, 0.0, accuracy: 0.001)
+
+        // 4. DisplayTelemetryAnimator 22ms ultra-crisp tracking for .externalController
+        let anim = DisplayTelemetryAnimator()
+        _ = anim.step(target: TelemetrySnapshot(speedKmh: 0, telemetrySource: .externalController, bleConnected: true), dt: 1.0 / 30.0)
+        var fast = 0.0
+        for _ in 0..<3 {
+            fast = anim.step(target: TelemetrySnapshot(speedKmh: 50.0, telemetrySource: .externalController, bleConnected: true), dt: 1.0 / 30.0).speedKmh
+        }
+        XCTAssertGreaterThan(fast, 48.0, "22ms externalController tau should reach >48 km/h in 3 frames (got \(fast))")
+
+        // 5. Ninebot BLE yield mode skips speed/power polling while preserving low-freq metadata & 0x71 commands
+        let transport = MockBLETransport()
+        let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 250)
+        vehicle.setRegister(board: 0x01, register: 0xB5, uint16LE: 65)
+        vehicle.setRegister(board: 0x01, register: 0xB2, uint16LE: 0xD801)
+        vehicle.attach(to: transport)
+
+        let fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.1,
+            pollIntervalSec: 0.01,
+            registerCooldownSec: 5.0,
+            maxConsecutiveTimeouts: 4,
+            maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.1,
+            reconnectMaxDelaySec: 0.2
+        )
+        let nbClient = NinebotBLETelemetryClient(transport: transport, timing: fastTiming)
+        nbClient.setExternalControllerYieldMode(true)
+        nbClient.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+        let deadline = Date().addingTimeInterval(2.0)
+        while Date() < deadline && !(nbClient.state.isConnected && nbClient.readStats.ok >= 1) {
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        nbClient.syncBarrier()
+        XCTAssertTrue(nbClient.state.isConnected)
+        let readReqs = vehicle.auditedRequests.filter { !$0.isHandshake && $0.command == 0x01 }
+        XCTAssertFalse(readReqs.isEmpty)
+        XCTAssertFalse(readReqs.contains { $0.board == 0x01 && ($0.register == 0x26 || $0.register == 0xBD) },
+                       "Yield mode must skip Ninebot speed (0x26) & power (0xBD) polling")
+        nbClient.disconnect()
+        nbClient.syncBarrier()
+    }
+}
+#endif

@@ -1,0 +1,473 @@
+package com.zyfzsi.ninebotdash.http
+
+import android.os.Handler
+import android.os.Looper
+import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
+import com.zyfzsi.ninebotdash.stream.AndroidNetworkAddress
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+data class PreviewStatusPayload(
+    val theme: String = DashboardTheme.CYBER_SPORT.rawValue,
+    val demoMode: Boolean = false,
+    val speedKmh: Double = 0.0,
+    val maxSpeedKmh: Double = 0.0,
+    val tripDistanceKm: Double = 0.0,
+    val leanAngleDeg: Double = 0.0,
+    val vehiclePowerWatts: Double? = null,
+    val vehicleBatteryPercent: Int? = null,
+    val vehicleBatteryVoltage: Double? = null,
+    val batterySource: String = "none",
+    val batteryEstimated: Boolean = false,
+    val vehicleRangeKm: Double? = null,
+    val bleConnected: Boolean = false,
+    val telemetrySource: String = "gps_imu",
+    val ninebotRunning: Boolean = false,
+    val ninebotConnected: Boolean = false,
+    val ninebotStatus: String = "未启动",
+    val ninebotTargetIP: String = "192.168.1.1",
+    val currentFps: Double = 0.0,
+    val currentKbps: Double = 0.0,
+    val framesSent: Long = 0L,
+    val localIP: String = "127.0.0.1",
+    val httpPort: Int = 9888
+) {
+    fun toJson(): String {
+        val pwr = vehiclePowerWatts?.let { String.format(Locale.US, "%.1f", it) } ?: "null"
+        val bat = vehicleBatteryPercent?.toString() ?: "null"
+        val volt = vehicleBatteryVoltage?.let { String.format(Locale.US, "%.2f", it) } ?: "null"
+        val rng = vehicleRangeKm?.let { String.format(Locale.US, "%.2f", it) } ?: "null"
+        return buildString(420) {
+            append('{')
+            append("\"theme\":\"").append(esc(theme)).append("\",")
+            append("\"demoMode\":").append(demoMode).append(',')
+            append("\"speedKmh\":").append(String.format(Locale.US, "%.2f", speedKmh)).append(',')
+            append("\"maxSpeedKmh\":").append(String.format(Locale.US, "%.2f", maxSpeedKmh)).append(',')
+            append("\"tripDistanceKm\":").append(String.format(Locale.US, "%.3f", tripDistanceKm)).append(',')
+            append("\"leanAngleDeg\":").append(String.format(Locale.US, "%.2f", leanAngleDeg)).append(',')
+            append("\"vehiclePowerWatts\":").append(pwr).append(',')
+            append("\"vehicleBatteryPercent\":").append(bat).append(',')
+            append("\"vehicleBatteryVoltage\":").append(volt).append(',')
+            append("\"batterySource\":\"").append(esc(batterySource)).append("\",")
+            append("\"batteryEstimated\":").append(batteryEstimated).append(',')
+            append("\"vehicleRangeKm\":").append(rng).append(',')
+            append("\"bleConnected\":").append(bleConnected).append(',')
+            append("\"telemetrySource\":\"").append(esc(telemetrySource)).append("\",")
+            append("\"ninebotRunning\":").append(ninebotRunning).append(',')
+            append("\"ninebotConnected\":").append(ninebotConnected).append(',')
+            append("\"ninebotStatus\":\"").append(esc(ninebotStatus)).append("\",")
+            append("\"ninebotTargetIP\":\"").append(esc(ninebotTargetIP)).append("\",")
+            append("\"currentFps\":").append(String.format(Locale.US, "%.2f", currentFps)).append(',')
+            append("\"currentKbps\":").append(String.format(Locale.US, "%.1f", currentKbps)).append(',')
+            append("\"framesSent\":").append(framesSent).append(',')
+            append("\"localIP\":\"").append(esc(localIP)).append("\",")
+            append("\"httpPort\":").append(httpPort)
+            append('}')
+        }
+    }
+
+    private fun esc(s: String): String =
+        s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+}
+
+/**
+ * Pure Java `ServerSocket` local HTTP/MJPEG preview server matching iOS `HTTPPreviewServer.swift`:
+ * - `GET /`            Interactive Chinese web dashboard preview & remote controls
+ * - `GET /stream`      Live MJPEG stream (`multipart/x-mixed-replace; boundary=ninebotframe`)
+ * - `GET /frame.jpg`   Latest 848x480 JPEG snapshot (optional `?keepout=1&theme=motosport` for verification)
+ * - `GET /api/status`  JSON telemetry & stream metrics
+ * - `GET /api/logs`    Plain text live diagnostic logs
+ * - `GET /logs.txt`    Downloadable full diagnostic report
+ * - `GET/POST /api/theme?name=cyber|track|daylight|motosport|hyper|blade|kinetik|cockpit|navhud`
+ * - `GET/POST /api/demo?enabled=0|1`
+ * - `GET/POST /api/action?name=zero_lean|reset_trip`
+ * - `GET /api/selftest` On-device Android hardware verification (5 themes, MediaCodec H.264, loopback UDP, Keystore)
+ */
+class AndroidHttpPreviewServer {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val acceptExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "NinebotDash-HttpAccept").apply { isDaemon = true }
+    }
+    private val clientPool = Executors.newCachedThreadPool { r ->
+        Thread(r, "NinebotDash-HttpClient").apply { isDaemon = true }
+    }
+
+    private val running = AtomicBoolean(false)
+    @Volatile
+    private var serverSocket: ServerSocket? = null
+    @Volatile
+    var port: Int = 9888
+        private set
+
+    private val latestJpeg = AtomicReference<ByteArray?>(null)
+    private val latestStatus = AtomicReference(PreviewStatusPayload())
+    private val streamClients = CopyOnWriteArrayList<MjpegClient>()
+
+    val isRunning: Boolean get() = running.get()
+    val hasActiveStreamClients: Boolean get() = streamClients.isNotEmpty()
+
+    var onSelectTheme: ((DashboardTheme) -> Unit)? = null
+    var onSetDemoMode: ((Boolean) -> Unit)? = null
+    var onAction: ((String) -> Unit)? = null
+    var onRequestLogs: (() -> String)? = null
+    var onRenderSnapshot: ((theme: DashboardTheme?, keepout: Boolean) -> ByteArray?)? = null
+    var onRunSelfTest: (() -> String)? = null
+    var onLog: ((String) -> Unit)? = null
+    var onReady: ((Int) -> Unit)? = null
+
+    private class MjpegClient(val socket: Socket, val out: OutputStream) {
+        val lock = Any()
+        @Volatile
+        var closed = false
+
+        fun writeFrame(jpeg: ByteArray): Boolean {
+            if (closed || socket.isClosed) return false
+            synchronized(lock) {
+                return try {
+                    val hdr = "--ninebotframe\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.size}\r\n\r\n"
+                    out.write(hdr.toByteArray(Charsets.US_ASCII))
+                    out.write(jpeg)
+                    out.write("\r\n".toByteArray(Charsets.US_ASCII))
+                    out.flush()
+                    true
+                } catch (_: Throwable) {
+                    closed = true
+                    runCatching { socket.close() }
+                    false
+                }
+            }
+        }
+
+        fun close() {
+            closed = true
+            runCatching { socket.close() }
+        }
+    }
+
+    fun start(requestedPort: Int = 9888) {
+        stop()
+        acceptExecutor.execute {
+            try {
+                val ss = ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(requestedPort))
+                }
+                serverSocket = ss
+                port = ss.localPort
+                running.set(true)
+                val ip = AndroidNetworkAddress.preferredIPv4()
+                emitLog("HTTP 预览服务已就绪：http://$ip:$port")
+                mainHandler.post { onReady?.invoke(port) }
+
+                while (running.get() && !ss.isClosed) {
+                    val client = try {
+                        ss.accept()
+                    } catch (_: Throwable) {
+                        break
+                    }
+                    clientPool.execute { handleClient(client) }
+                }
+            } catch (t: Throwable) {
+                running.set(false)
+                emitLog("无法启动 HTTP 预览服务：${t.message}")
+            }
+        }
+    }
+
+    fun stop() {
+        running.set(false)
+        runCatching { serverSocket?.close() }
+        serverSocket = null
+        for (c in streamClients) c.close()
+        streamClients.clear()
+    }
+
+    fun updateFrame(jpeg: ByteArray, status: PreviewStatusPayload) {
+        latestJpeg.set(jpeg)
+        latestStatus.set(status)
+        if (streamClients.isNotEmpty()) {
+            clientPool.execute {
+                for (client in streamClients) {
+                    if (!client.writeFrame(jpeg)) {
+                        streamClients.remove(client)
+                    }
+                }
+            }
+        }
+    }
+
+    fun updateStatus(status: PreviewStatusPayload) {
+        latestStatus.set(status)
+    }
+
+    private fun handleClient(socket: Socket) {
+        var keepOpenForMjpeg = false
+        try {
+            socket.soTimeout = 5_000
+            val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+            val requestLine = reader.readLine() ?: return
+            // Drain remaining request headers
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.isEmpty()) break
+            }
+
+            val parts = requestLine.split(' ')
+            if (parts.size < 2) {
+                sendResponse(socket.getOutputStream(), "400 Bad Request", "text/plain", "Bad Request".toByteArray())
+                return
+            }
+            val rawTarget = parts[1]
+            val qIdx = rawTarget.indexOf('?')
+            val path = if (qIdx >= 0) rawTarget.substring(0, qIdx) else rawTarget
+            val query = parseQuery(if (qIdx >= 0) rawTarget.substring(qIdx + 1) else "")
+            val out = socket.getOutputStream()
+
+            when (path) {
+                "/", "/index.html" -> {
+                    sendResponse(out, "200 OK", "text/html; charset=utf-8", VIEWER_HTML.toByteArray(Charsets.UTF_8))
+                }
+
+                "/frame.jpg", "/snapshot.jpg" -> {
+                    val reqKeepout = query["keepout"] == "1" || query["keepout"] == "true"
+                    val reqTheme = query["theme"]?.let { DashboardTheme.fromRaw(it) }
+                    val jpg = if (reqKeepout || reqTheme != null) {
+                        onRenderSnapshot?.invoke(reqTheme, reqKeepout) ?: latestJpeg.get()
+                    } else {
+                        latestJpeg.get()
+                    }
+                    if (jpg != null) {
+                        sendResponse(out, "200 OK", "image/jpeg", jpg)
+                    } else {
+                        sendResponse(out, "503 Service Unavailable", "text/plain; charset=utf-8", "No frame rendered yet".toByteArray())
+                    }
+                }
+
+                "/stream" -> {
+                    socket.soTimeout = 0
+                    val hdr = "HTTP/1.1 200 OK\r\n" +
+                        "Content-Type: multipart/x-mixed-replace; boundary=ninebotframe\r\n" +
+                        "Cache-Control: no-store, no-cache, must-revalidate\r\n" +
+                        "Pragma: no-cache\r\n" +
+                        "Connection: keep-alive\r\n\r\n"
+                    out.write(hdr.toByteArray(Charsets.US_ASCII))
+                    out.flush()
+                    val client = MjpegClient(socket, out)
+                    streamClients.add(client)
+                    latestJpeg.get()?.let { first ->
+                        if (!client.writeFrame(first)) {
+                            streamClients.remove(client)
+                            return
+                        }
+                    }
+                    keepOpenForMjpeg = true
+                }
+
+                "/api/status" -> {
+                    val json = latestStatus.get().toJson().toByteArray(Charsets.UTF_8)
+                    sendResponse(out, "200 OK", "application/json; charset=utf-8", json)
+                }
+
+                "/api/logs" -> {
+                    val text = onRequestLogs?.invoke() ?: "暂无日志\n"
+                    sendResponse(out, "200 OK", "text/plain; charset=utf-8", text.toByteArray(Charsets.UTF_8))
+                }
+
+                "/logs.txt" -> {
+                    val text = onRequestLogs?.invoke() ?: "暂无日志\n"
+                    sendResponse(
+                        out,
+                        "200 OK",
+                        "text/plain; charset=utf-8",
+                        text.toByteArray(Charsets.UTF_8),
+                        extraHeaders = listOf("Content-Disposition: attachment; filename=\"NinebotDash-logs.txt\"")
+                    )
+                }
+
+                "/api/theme" -> {
+                    val name = query["name"]
+                    val theme = DashboardTheme.fromRaw(name)
+                    if (theme != null) {
+                        mainHandler.post { onSelectTheme?.invoke(theme) }
+                        sendResponse(out, "200 OK", "application/json", "{\"ok\":true,\"theme\":\"${theme.rawValue}\"}".toByteArray())
+                    } else {
+                        sendResponse(out, "400 Bad Request", "application/json", "{\"ok\":false,\"error\":\"invalid theme\"}".toByteArray())
+                    }
+                }
+
+                "/api/demo" -> {
+                    val enabled = query["enabled"] == "1" || query["enabled"] == "true"
+                    mainHandler.post { onSetDemoMode?.invoke(enabled) }
+                    sendResponse(out, "200 OK", "application/json", "{\"ok\":true,\"demoMode\":$enabled}".toByteArray())
+                }
+
+                "/api/action" -> {
+                    val action = query["name"]
+                    if (!action.isNullOrBlank()) {
+                        mainHandler.post { onAction?.invoke(action) }
+                        sendResponse(out, "200 OK", "application/json", "{\"ok\":true,\"action\":\"$action\"}".toByteArray())
+                    } else {
+                        sendResponse(out, "400 Bad Request", "application/json", "{\"ok\":false}".toByteArray())
+                    }
+                }
+
+                "/api/selftest" -> {
+                    val json = onRunSelfTest?.invoke() ?: "{\"ok\":false,\"error\":\"unavailable\"}"
+                    sendResponse(out, "200 OK", "application/json; charset=utf-8", json.toByteArray(Charsets.UTF_8))
+                }
+
+                else -> {
+                    sendResponse(out, "404 Not Found", "text/plain", "Not Found".toByteArray())
+                }
+            }
+        } catch (_: Throwable) {
+            // Client disconnected
+        } finally {
+            if (!keepOpenForMjpeg) {
+                runCatching { socket.close() }
+            }
+        }
+    }
+
+    private fun sendResponse(
+        out: OutputStream,
+        status: String,
+        contentType: String,
+        body: ByteArray,
+        extraHeaders: List<String> = emptyList()
+    ) {
+        val sb = StringBuilder(256)
+        sb.append("HTTP/1.1 ").append(status).append("\r\n")
+        sb.append("Content-Type: ").append(contentType).append("\r\n")
+        sb.append("Content-Length: ").append(body.size).append("\r\n")
+        sb.append("Cache-Control: no-store, no-cache, must-revalidate\r\n")
+        sb.append("Access-Control-Allow-Origin: *\r\n")
+        sb.append("Connection: close\r\n")
+        for (h in extraHeaders) sb.append(h).append("\r\n")
+        sb.append("\r\n")
+        out.write(sb.toString().toByteArray(Charsets.US_ASCII))
+        out.write(body)
+        out.flush()
+    }
+
+    private fun parseQuery(qs: String): Map<String, String> {
+        if (qs.isBlank()) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for (pair in qs.split('&')) {
+            val eq = pair.indexOf('=')
+            if (eq > 0) {
+                val k = runCatching { URLDecoder.decode(pair.substring(0, eq), "UTF-8") }.getOrDefault(pair.substring(0, eq))
+                val v = runCatching { URLDecoder.decode(pair.substring(eq + 1), "UTF-8") }.getOrDefault(pair.substring(eq + 1))
+                out[k] = v
+            }
+        }
+        return out
+    }
+
+    private fun emitLog(msg: String) {
+        mainHandler.post { onLog?.invoke(msg) }
+    }
+
+    companion object {
+        private val VIEWER_HTML = """
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NinebotDash Android · 九号 5 寸仪表实时预览</title>
+  <style>
+    :root { --bg:#080c14; --panel:#111827; --border:rgba(148,163,184,.2); --text:#f1f5f9; --muted:#94a3b8; --accent:#0ea5e9; --green:#10b981; --amber:#f59e0b; }
+    * { box-sizing:border-box; }
+    body { margin:0; padding:20px; background:radial-gradient(circle at top,#13203b 0%,var(--bg) 55%); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Roboto","PingFang SC",sans-serif; min-height:100vh; display:flex; flex-direction:column; align-items:center; gap:18px; }
+    .header,.controls,.stats,.log-panel { width:100%; max-width:900px; }
+    .header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; }
+    .title h1 { margin:0; font-size:20px; }
+    .title p { margin:4px 0 0; font-size:13px; color:var(--muted); }
+    .badge { display:inline-flex; align-items:center; gap:8px; padding:8px 14px; border-radius:999px; background:rgba(255,255,255,.06); border:1px solid var(--border); font-size:13px; font-weight:600; }
+    .dot { width:9px; height:9px; border-radius:50%; background:var(--amber); }
+    .dot.ok { background:var(--green); box-shadow:0 0 10px var(--green); }
+    .bezel { width:100%; max-width:900px; padding:18px; border-radius:26px; background:linear-gradient(145deg,#1e293b,#0b1120); border:1px solid rgba(255,255,255,.12); box-shadow:0 24px 60px rgba(0,0,0,.55); }
+    .screen { width:100%; aspect-ratio:848/480; border-radius:14px; overflow:hidden; background:#000; border:2px solid #020617; }
+    .screen img { width:100%; height:100%; display:block; object-fit:contain; }
+    .controls,.log-panel { padding:14px 16px; border-radius:16px; background:var(--panel); border:1px solid var(--border); }
+    .controls { display:flex; flex-wrap:wrap; gap:10px; justify-content:space-between; align-items:center; }
+    .group { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    button,a.btn { appearance:none; border:1px solid var(--border); background:rgba(255,255,255,.05); color:var(--text); padding:8px 14px; border-radius:10px; font-size:13px; font-weight:600; cursor:pointer; text-decoration:none; }
+    button.active { background:var(--accent); border-color:var(--accent); color:#031525; }
+    .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+    .stat { padding:12px 14px; border-radius:14px; background:var(--panel); border:1px solid var(--border); }
+    .stat .k { font-size:12px; color:var(--muted); }
+    .stat .v { font-size:18px; font-weight:700; margin-top:4px; font-variant-numeric:tabular-nums; }
+    .log-head { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px; }
+    .log-box { margin:0; padding:12px; border-radius:10px; background:#05080f; border:1px solid rgba(148,163,184,.16); color:#cbd5e1; font-family:ui-monospace,monospace; font-size:12px; line-height:1.5; max-height:240px; overflow:auto; white-space:pre-wrap; word-break:break-all; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="title">
+      <h1>NinebotDash Android · 九号 5 寸仪表实时预览</h1>
+      <p>原生 848×480 跨平台统一渲染 · Wi-Fi Direct / 热点 UDP 5012/5013 H.264 投屏</p>
+    </div>
+    <div class="badge"><span id="statusDot" class="dot"></span><span id="statusText">连接中…</span></div>
+  </div>
+  <div class="bezel"><div class="screen"><img id="liveImg" src="/stream" alt="Ninebot 5-inch Live Dashboard" /></div></div>
+  <div class="controls">
+    <div class="group">
+      <button id="btn-cyber" onclick="setTheme('cyber')">运动霓虹</button>
+      <button id="btn-track" onclick="setTheme('track')">赛道遥测</button>
+      <button id="btn-daylight" onclick="setTheme('daylight')">极简高亮</button>
+      <button id="btn-motosport" onclick="setTheme('motosport')">Moto Sport</button>
+      <button id="btn-hyper" onclick="setTheme('hyper')">超维引擎</button>
+      <button id="btn-blade" onclick="setTheme('blade')">锋线竞速</button>
+      <button id="btn-kinetik" onclick="setTheme('kinetik')">动能竞速</button>
+      <button id="btn-cockpit" onclick="setTheme('cockpit')">超跑座舱</button>
+      <button id="btn-navhud" onclick="setTheme('navhud')">战机导航</button>
+    </div>
+    <div class="group">
+      <button id="btn-demo" onclick="toggleDemo()">模拟骑行：关</button>
+      <button onclick="sendAction('reset_trip')">里程清零</button>
+      <a class="btn" href="/frame.jpg" download="ninebot-dash-848x480.jpg">下载截图</a>
+      <a class="btn" href="/logs.txt" download="NinebotDash-logs.txt">导出日志</a>
+    </div>
+  </div>
+  <div class="stats">
+    <div class="stat"><div class="k">实时车速</div><div class="v" id="v-speed">-- km/h</div></div>
+    <div class="stat"><div class="k">电机功率 / 回收</div><div class="v" id="v-power">-- W</div></div>
+    <div class="stat"><div class="k">车电 / 续航</div><div class="v" id="v-veh">--</div></div>
+    <div class="stat"><div class="k">推流帧率 / 码率</div><div class="v" id="v-stream">--</div></div>
+  </div>
+  <div class="log-panel">
+    <div class="log-head">
+      <strong style="font-size:14px;">诊断日志（支持完整导出排查）</strong>
+      <div class="group">
+        <button onclick="refreshLogs()">刷新日志</button>
+        <a class="btn" href="/logs.txt" download="NinebotDash-logs.txt">下载 .txt</a>
+      </div>
+    </div>
+    <pre id="logBox" class="log-box">正在加载日志…</pre>
+  </div>
+  <script>
+    let currentDemo = false;
+    async function setTheme(n){ await fetch('/api/theme?name='+encodeURIComponent(n),{method:'POST'}); refreshStatus(); }
+    async function toggleDemo(){ await fetch('/api/demo?enabled='+(currentDemo?'0':'1'),{method:'POST'}); refreshStatus(); }
+    async function sendAction(n){ await fetch('/api/action?name='+encodeURIComponent(n),{method:'POST'}); refreshStatus(); }
+    async function refreshLogs(){ try{ const r=await fetch('/api/logs',{cache:'no-store'}); const t=await r.text(); const b=document.getElementById('logBox'); const atB=b.scrollHeight-b.scrollTop-b.clientHeight<40; b.textContent=t; if(atB)b.scrollTop=b.scrollHeight; }catch(e){} }
+    async function refreshStatus(){ try{ const r=await fetch('/api/status',{cache:'no-store'}); const d=await r.json(); currentDemo=!!d.demoMode; document.getElementById('statusText').textContent=d.ninebotStatus||'运行中'; document.getElementById('statusDot').classList.toggle('ok',!!d.ninebotConnected); ['cyber','track','daylight','motosport','hyper','blade','kinetik','cockpit','navhud'].forEach(t=>document.getElementById('btn-'+t).classList.toggle('active',d.theme===t)); const db=document.getElementById('btn-demo'); db.textContent='模拟骑行：'+(currentDemo?'开':'关'); db.classList.toggle('active',currentDemo); document.getElementById('v-speed').textContent=d.speedKmh.toFixed(1)+' km/h'; document.getElementById('v-power').textContent=typeof d.vehiclePowerWatts==='number'?(Math.abs(d.vehiclePowerWatts)>=1000?(d.vehiclePowerWatts/1000).toFixed(1)+' kW':Math.round(d.vehiclePowerWatts)+' W'):'-- W'; const bp=d.batterySource==='xiaoha_ble'?'小哈 ':(d.batteryEstimated?'~':''); const bat=typeof d.vehicleBatteryPercent==='number'?bp+d.vehicleBatteryPercent+'%':'--'; const volt=typeof d.vehicleBatteryVoltage==='number'?d.vehicleBatteryVoltage.toFixed(1)+'V':''; const rng=typeof d.vehicleRangeKm==='number'?d.vehicleRangeKm.toFixed(1)+' km':''; const parts=[volt,bat,rng].filter(Boolean); document.getElementById('v-veh').textContent=parts.length?parts.join(' | '):'--'; document.getElementById('v-stream').textContent=d.ninebotRunning?(d.currentFps.toFixed(1)+' FPS | '+Math.round(d.currentKbps)+' kbps'):'仅预览中'; }catch(e){} }
+    refreshStatus(); refreshLogs(); setInterval(refreshStatus,1000); setInterval(refreshLogs,2500);
+  </script>
+</body>
+</html>
+        """.trimIndent()
+    }
+}

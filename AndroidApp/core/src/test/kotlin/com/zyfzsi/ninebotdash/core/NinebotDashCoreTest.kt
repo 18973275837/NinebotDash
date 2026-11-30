@@ -1,0 +1,2495 @@
+package com.zyfzsi.ninebotdash.core
+
+import com.zyfzsi.ninebotdash.core.battery.*
+import com.zyfzsi.ninebotdash.core.ble.*
+import com.zyfzsi.ninebotdash.core.controller.*
+import com.zyfzsi.ninebotdash.core.navigation.*
+import com.zyfzsi.ninebotdash.core.stream.*
+import com.zyfzsi.ninebotdash.core.telemetry.*
+import com.zyfzsi.ninebotdash.core.update.*
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+import kotlin.math.abs
+
+class NinebotDashCoreTest {
+    companion object {
+        private const val VEC_SN = "TEST0000000001"
+        private const val VEC_BLE_KEY_HEX_16 = "00112233445566778899aabbccddeeff"
+        private const val VEC_BLE_KEY_HEX_32 = "00112233445566778899aabbccddeeff112233445566778899aabbccddeeff00"
+        private val VEC_AUTH_PARAM = byteArrayOf(
+            0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+            0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F
+        )
+    }
+
+    @Test
+    fun testHeartbeatPacketAndReplyParsing() {
+        val hb = NinebotPacketizer.makeHeartbeat(42L)
+        assertEquals(20, hb.size)
+        assertEquals(0x85, hb[0].toInt() and 0xFF)
+        assertEquals(0xCC, hb[1].toInt() and 0xFF)
+        assertEquals(0x04, hb[3].toInt() and 0xFF)
+        assertEquals(42, hb[12].toInt() and 0xFF)
+        assertEquals(0x02, hb[16].toInt() and 0xFF)
+
+        val reply = hb.copyOf()
+        reply[7] = 0x01
+        assertEquals(42L, NinebotPacketizer.parseHeartbeatReply(reply))
+        reply[7] = 0x00
+        assertNull(NinebotPacketizer.parseHeartbeatReply(reply))
+    }
+
+    @Test
+    fun testAVCCLengthBetween256And511ConvertsCleanlyAndKeyframeSpsPpsPrepend() {
+        val payload = ByteArray(300) { 0x41 }
+        val avcc = byteArrayOf(0x00, 0x00, 0x01, 0x2C) + payload
+        val annexB = AnnexBHelper.avccToAnnexB(avcc)
+        assertEquals(304, annexB.size)
+        assertArrayEquals(byteArrayOf(0, 0, 0, 1), annexB.copyOfRange(0, 4))
+        assertEquals(0x41, annexB[4].toInt())
+
+        val csd = byteArrayOf(0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x68, 0xCE.toByte())
+        val idrOnly = byteArrayOf(0, 0, 0, 1, 0x65, 0x88.toByte())
+        val merged = AnnexBHelper.ensureKeyframeConfig(idrOnly, isKeyframe = true, cachedSpsPps = csd)
+        assertTrue(AnnexBHelper.containsNalType(7, merged))
+        assertTrue(AnnexBHelper.containsNalType(8, merged))
+        assertTrue(AnnexBHelper.containsNalType(5, merged))
+
+        // Critical Android MediaCodec bugfix test: extracting SPS/PPS from an inline [SPS][PPS][IDR]
+        // buffer MUST retain ONLY NAL type 7 & 8 and strip the entire IDR slice!
+        val bigInlineIdr = csd + byteArrayOf(0, 0, 0, 1, 0x65) + ByteArray(2048) { 0x33 }
+        val extracted = AnnexBHelper.extractSpsPps(bigInlineIdr)
+        assertNotNull(extracted)
+        assertTrue(AnnexBHelper.containsNalType(7, extracted!!))
+        assertTrue(AnnexBHelper.containsNalType(8, extracted))
+        assertFalse("extractSpsPps must NEVER include IDR slice NAL 5", AnnexBHelper.containsNalType(5, extracted))
+        assertEquals(csd.size, extracted.size)
+
+        // Separate SPS-only and PPS-only buffers merge cleanly
+        val spsOnly = byteArrayOf(0, 0, 1, 0x67, 0x42, 0x00, 0x1F)
+        val ppsOnly = byteArrayOf(0, 0, 0, 1, 0x68, 0xCE.toByte(), 0x3C)
+        val step1 = AnnexBHelper.mergeSpsPps(null, spsOnly)
+        val step2 = AnnexBHelper.mergeSpsPps(step1, ppsOnly)
+        assertNotNull(step2)
+        assertTrue(AnnexBHelper.containsNalType(7, step2!!))
+        assertTrue(AnnexBHelper.containsNalType(8, step2))
+        assertFalse(AnnexBHelper.containsNalType(5, step2))
+    }
+
+    @Test
+    fun testVideoPacketizerFragmentationAndFlags() {
+        val packetizer = NinebotPacketizer()
+        val fakeFrame = ByteArray(3000) { 0x65 }
+        val packets = packetizer.makeVideoPackets(fakeFrame, timestampMs = 12345L, isKeyframe = true)
+        assertEquals(3, packets.size)
+        assertEquals(1400, packets[0].size)
+        assertEquals(260, packets[2].size)
+        assertEquals(0x90, packets[0][0].toInt() and 0xFF)
+        assertEquals(0x20, packets[0][1].toInt() and 0xFF)
+        assertEquals(0x11, packets[0][17].toInt() and 0xFF)
+        assertEquals(0x01, packets[1][17].toInt() and 0xFF)
+        assertEquals(0xA0, packets[2][1].toInt() and 0xFF)
+        assertEquals(0x09, packets[2][17].toInt() and 0xFF)
+    }
+
+    @Test
+    fun testControlMessageParsingAllVariants() {
+        val pong20 = NinebotPacketizer.makeHeartbeat(99L).apply { this[7] = 0x01 }
+        assertEquals(NinebotPacketizer.ControlMessage.HeartbeatReply(99L, 20), NinebotPacketizer.parseControlMessage(pong20))
+
+        val pong24 = pong20 + byteArrayOf(0x78, 0x56, 0x34, 0x12)
+        pong24[3] = 0x05
+        assertEquals(
+            NinebotPacketizer.ControlMessage.SevenInchHeartbeatReply(99L, 0x1234_5678L, 24),
+            NinebotPacketizer.parseControlMessage(pong24)
+        )
+
+        val pong16 = ByteArray(16).apply {
+            this[0] = 0x85.toByte(); this[1] = 0xCC.toByte(); this[3] = 0x03; this[7] = 0x01
+            this[8] = 0x6D; this[9] = 0x70; this[10] = 0x76; this[12] = 7 // "mpv"
+        }
+        assertEquals(
+            NinebotPacketizer.ControlMessage.FourThreeHeartbeatReply(7L, 16),
+            NinebotPacketizer.parseControlMessage(pong16)
+        )
+
+        val ownProbe = NinebotPacketizer.makeHeartbeat(99L)
+        assertFalse(NinebotPacketizer.parseControlMessage(ownProbe) is NinebotPacketizer.ControlMessage.HeartbeatReply)
+
+        val appLoss = ByteArray(16).apply { this[0] = 0x81.toByte(); this[1] = 0xCC.toByte(); this[12] = 7 }
+        assertEquals(NinebotPacketizer.ControlMessage.AppLossReport(7L), NinebotPacketizer.parseControlMessage(appLoss))
+
+        val appFps = ByteArray(16).apply { this[0] = 0x82.toByte(); this[1] = 0xCC.toByte(); this[12] = 15 }
+        assertEquals(NinebotPacketizer.ControlMessage.AppRequestFps(15L), NinebotPacketizer.parseControlMessage(appFps))
+
+        val bps = 600_000
+        val appBitrate = ByteArray(16).apply {
+            this[0] = 0x83.toByte(); this[1] = 0xCC.toByte()
+            this[12] = (bps and 0xFF).toByte()
+            this[13] = ((bps ushr 8) and 0xFF).toByte()
+            this[14] = ((bps ushr 16) and 0xFF).toByte()
+            this[15] = ((bps ushr 24) and 0xFF).toByte()
+        }
+        assertEquals(NinebotPacketizer.ControlMessage.AppRequestBitrate(600_000L), NinebotPacketizer.parseControlMessage(appBitrate))
+
+        val appMode = ByteArray(16).apply { this[0] = 0x84.toByte(); this[1] = 0xCC.toByte(); this[12] = 2 }
+        assertEquals(NinebotPacketizer.ControlMessage.AppModeChange(2L), NinebotPacketizer.parseControlMessage(appMode))
+
+        val rr = ByteArray(32).apply {
+            this[0] = 0x81.toByte(); this[1] = 0xC9.toByte()
+            this[12] = 26; this[13] = 0x00; this[14] = 0x01; this[15] = 0x05
+        }
+        assertEquals(NinebotPacketizer.ControlMessage.ReceiverReport(26, 261), NinebotPacketizer.parseControlMessage(rr))
+        rr[13] = 0xFF.toByte(); rr[14] = 0xFF.toByte(); rr[15] = 0xFF.toByte()
+        assertEquals(NinebotPacketizer.ControlMessage.ReceiverReport(26, -1), NinebotPacketizer.parseControlMessage(rr))
+
+        val unk = NinebotPacketizer.parseControlMessage(byteArrayOf(0xDE.toByte(), 0xAD.toByte(), 0xBE.toByte(), 0xEF.toByte()))
+        assertEquals(NinebotPacketizer.ControlMessage.Unknown(4, "de ad be ef"), unk)
+    }
+
+    @Test
+    fun testCongestionGovernorEscalationDrainAndRecovery() {
+        val gov = NinebotCongestionGovernor(900_000)
+        assertEquals(0, gov.level)
+        assertEquals(900_000, gov.effectiveBitrate)
+        assertFalse(gov.isDrainingQueue)
+
+        assertNull(gov.recordRtt(95.0, 10.0))
+        val adj1 = gov.recordRtt(100.0, 11.0)
+        assertEquals(1, adj1?.level)
+        assertEquals(738_000, adj1?.targetBitrate)
+
+        // Lone transient 220ms wireless jitter spike at L1 stays at L1 (never triggers half-FPS drain)
+        assertNull(gov.recordRtt(220.0, 14.0))
+        assertEquals(1, gov.level)
+        assertFalse(gov.isDrainingQueue)
+        assertNull(gov.recordRtt(55.0, 14.5))
+
+        val adj2 = gov.recordRtt(280.0, 15.0)
+        assertEquals(2, adj2?.level)
+        assertEquals(585_000, adj2?.targetBitrate)
+        assertEquals(true, adj2?.drainingQueue)
+
+        assertFalse(gov.shouldSkipFrameForDrain(isKeyframe = true))
+        assertTrue(gov.shouldSkipFrameForDrain(isKeyframe = false))
+        assertFalse(gov.shouldSkipFrameForDrain(isKeyframe = false))
+        assertTrue(gov.shouldSkipFrameForDrain(isKeyframe = false))
+
+        val capAdj = gov.applyDashboardBitrateRequest(520_000, 16.0)
+        assertEquals(520_000, capAdj?.targetBitrate)
+
+        val lossAdj = gov.recordLossReport(18.0, "test loss")
+        assertEquals(3, lossAdj?.level)
+        assertEquals(450_000, lossAdj?.targetBitrate)
+
+        assertNull(gov.recordRtt(55.0, 20.5))
+        assertEquals(2, gov.recordRtt(55.0, 21.6)?.level) // 3.6s >= 3.5s fast drain exit
+        assertEquals(1, gov.recordRtt(52.0, 25.2)?.level) // exits half-FPS drain
+        assertFalse(gov.isDrainingQueue)
+        assertNull(gov.recordRtt(48.0, 29.0)) // L1->L0 still waits full 6.0s
+        assertEquals(0, gov.recordRtt(48.0, 31.3)?.level)
+        assertEquals(900_000, gov.effectiveBitrate)
+        assertFalse(gov.isDrainingQueue)
+
+        // L0->L1 still reacts to a single >=180ms spike and L1->L2 reacts to 2x consecutive >=120ms
+        val gov2 = NinebotCongestionGovernor(900_000)
+        assertEquals(1, gov2.recordRtt(185.0, 1.0)?.level)
+        assertNull(gov2.recordRtt(130.0, 4.0))
+        assertEquals(2, gov2.recordRtt(125.0, 5.0)?.level)
+
+        // Stale dashboard bitrate cap applied while already at level 0 expires cleanly
+        assertEquals(550_000, gov.applyDashboardBitrateRequest(550_000, 40.0)?.targetBitrate)
+        assertNull(gov.recordRtt(50.0, 46.0))
+        val capCleared = gov.recordRtt(50.0, 50.5)
+        assertEquals(0, capCleared?.level)
+        assertEquals(900_000, capCleared?.targetBitrate)
+        assertNull(gov.dashboardBitrateCap)
+    }
+
+    @Test
+    fun testDashboardFrameGatePreservesMotionAndFXWhileThrottlingIdle() {
+        val gate = DashboardFrameGate(0.5)
+        var snap = TelemetrySnapshot(
+            speedKmh = 0.0, longitudinalG = 0.02, telemetrySource = TelemetrySource.VEHICLE_BLE,
+            vehiclePowerWatts = 0.0, peakPowerWatts = 2500.0, vehicleBatteryPercent = 85,
+            vehicleRangeKm = 52.0, bleConnected = true, isSimulated = false, dashboardConnected = true, maxScaleKmh = 80.0
+        )
+        assertTrue(gate.shouldSend(snap, DashboardTheme.HYPERDRIVE, 100.0))
+        snap = snap.copy(longitudinalG = -0.03)
+        assertFalse(gate.shouldSend(snap, DashboardTheme.HYPERDRIVE, 100.07))
+        assertFalse(gate.shouldSend(snap, DashboardTheme.HYPERDRIVE, 100.25))
+        assertTrue(gate.shouldSend(snap, DashboardTheme.HYPERDRIVE, 100.51))
+        assertTrue(gate.shouldSend(snap, DashboardTheme.MOTO_SPORT, 100.58))
+
+        snap = snap.copy(vehiclePowerWatts = 650.0)
+        assertTrue(gate.shouldSend(snap, DashboardTheme.MOTO_SPORT, 100.65))
+        assertTrue(gate.shouldSend(snap, DashboardTheme.MOTO_SPORT, 100.72))
+
+        snap = snap.copy(vehiclePowerWatts = 0.0)
+        assertTrue(gate.shouldSend(snap, DashboardTheme.MOTO_SPORT, 101.20))
+        assertTrue(gate.shouldSend(snap, DashboardTheme.MOTO_SPORT, 102.60))
+        assertFalse(gate.shouldSend(snap, DashboardTheme.MOTO_SPORT, 102.67))
+        assertEquals(DashboardTheme.MOTO_SPORT, DashboardTheme.fromRaw("bmw"))
+        assertEquals(DashboardTheme.MOTO_SPORT, DashboardTheme.fromRaw("motosport"))
+        assertNull(DashboardTheme.fromRaw("firefly"))
+
+        snap = snap.copy(speedKmh = 18.5)
+        assertTrue(gate.shouldSend(snap, DashboardTheme.HYPERDRIVE, 102.74))
+        assertTrue(gate.shouldSend(snap, DashboardTheme.HYPERDRIVE, 102.81))
+
+        // Anti-preempt mode tightens standstill keepalive from 0.5s (2 FPS) to 0.2s (5 FPS)
+        val antiGate = DashboardFrameGate(0.5)
+        val parked = TelemetrySnapshot(speedKmh = 0.0, longitudinalG = 0.01, vehiclePowerWatts = 0.0, isSimulated = false)
+        assertTrue(antiGate.shouldSend(parked, DashboardTheme.CYBER_SPORT, 200.0, antiPreempt = true))
+        assertFalse(antiGate.shouldSend(parked, DashboardTheme.CYBER_SPORT, 200.10, antiPreempt = true))
+        assertTrue(antiGate.shouldSend(parked, DashboardTheme.CYBER_SPORT, 200.21, antiPreempt = true))
+    }
+
+    @Test
+    fun testSpeedFusionSmithPredictorAndZUPTAndDisplayAnimator() {
+        val fusion = SpeedFusionEngine().apply { gpsInternalLagSeconds = 1.4 }
+        var t = 10.0
+        fusion.ingestGPSSpeed(0.0, 0.4, 0.08, t)
+        repeat(100) {
+            t += 0.02
+            fusion.ingestHorizontalWorldAccel(0.0, 0.0, 0.02, t)
+        }
+        repeat(25) {
+            t += 0.02
+            fusion.ingestHorizontalWorldAccel(4.0, -2.0, 3.0, t)
+        }
+        assertEquals(0.0, fusion.speedKmh, 1e-6)
+
+        val launchStart = t
+        for (step in 1..150) {
+            t += 0.02
+            val elapsed = t - launchStart
+            fusion.ingestHorizontalWorldAccel(2.5, 0.0, 0.08, t)
+            if (step % 50 == 0) {
+                val delayedGPS = maxOf(0.0, (elapsed - 1.5) * 2.5)
+                fusion.ingestGPSSpeed(delayedGPS, 0.9, 0.08, t)
+                if (step == 50) assertTrue(fusion.speedKmh > 6.5)
+                if (step == 100) assertTrue(fusion.speedKmh > 14.0)
+            }
+        }
+
+        val brakeStart = t
+        for (step in 1..150) {
+            t += 0.02
+            val elapsed = t - brakeStart
+            val accel = if (elapsed < 1.5) -5.0 else 0.0
+            fusion.ingestHorizontalWorldAccel(accel, 0.0, 0.05, t)
+            if (step % 50 == 0) {
+                val staleGPS = maxOf(0.0, 7.5 - maxOf(0.0, elapsed - 1.2) * 3.5)
+                fusion.ingestGPSSpeed(staleGPS, 0.9, 0.08, t)
+            }
+        }
+        assertEquals(0.0, fusion.speedKmh, 1e-6)
+
+        val animator = DisplayTelemetryAnimator()
+        animator.step(TelemetrySnapshot(speedKmh = 26.0), 1.0 / 30.0)
+        var prev = 26.0
+        var maxStep = 0.0
+        repeat(24) {
+            val out = animator.step(TelemetrySnapshot(speedKmh = 45.0), 1.0 / 30.0)
+            val d = out.speedKmh - prev
+            assertTrue(d >= -0.001)
+            maxStep = maxOf(maxStep, d)
+            prev = out.speedKmh
+        }
+        assertTrue(maxStep <= 1.8)
+        assertTrue(prev in 44.0..45.05)
+
+        val bleAnim = DisplayTelemetryAnimator()
+        bleAnim.step(TelemetrySnapshot(speedKmh = 0.0, telemetrySource = TelemetrySource.VEHICLE_BLE, bleConnected = true), 1.0 / 30.0)
+        var bleLatest = 0.0
+        repeat(6) {
+            bleLatest = bleAnim.step(
+                TelemetrySnapshot(speedKmh = 50.0, telemetrySource = TelemetrySource.VEHICLE_BLE, bleConnected = true),
+                1.0 / 30.0
+            ).speedKmh
+        }
+        assertTrue(bleLatest in 48.0..50.01)
+    }
+
+    @Test
+    fun testV2PreCommAndAuthHandshakeAndRejections() {
+        val snData = VEC_SN.toByteArray(Charsets.US_ASCII)
+        val key16 = NinebotHex.decodeOrNull(VEC_BLE_KEY_HEX_16)!!
+        val key32 = NinebotHex.decodeOrNull(VEC_BLE_KEY_HEX_32)!!
+
+        // 1. Key derivation parity: 16B & 32B V2 keys produce identical session AES key
+        assertArrayEquals(
+            NinebotV2SessionCipher.deriveKey(key16, VEC_AUTH_PARAM),
+            NinebotV2SessionCipher.deriveKey(key32, VEC_AUTH_PARAM)
+        )
+        assertArrayEquals(
+            "0123456789ABCDEF".toByteArray(Charsets.UTF_8),
+            NinebotV2SessionCipher.bleNameKeyMaterial("NINEBOT_0123456789ABCDEF")
+        )
+
+        // 2. 0x5B PRE_COMM round-trip & checksum rejection
+        val session = NinebotV2ReadOnlySession(VEC_SN, VEC_SN, key16)
+        val preComm5B = session.makePreCommChallenge(0x04)
+        assertEquals(13, preComm5B.size)
+        assertEquals(0x5A, preComm5B[0].toInt() and 0xFF)
+        assertEquals(0xA5, preComm5B[1].toInt() and 0xFF)
+        assertEquals(0x00, preComm5B[2].toInt() and 0xFF)
+
+        val vehiclePre = NinebotV2SessionCipher().apply { configurePreComm(VEC_SN) }
+        val dec5B = vehiclePre.decryptFrame(preComm5B)
+        assertEquals(0L, dec5B.counter)
+        assertArrayEquals(byteArrayOf(0x5A, 0xA5.toByte(), 0x00, 0x3E, 0x04, 0x5B, 0x00), dec5B.plain)
+
+        val paired5B = vehiclePre.encryptMockVehiclePreCommResponse(0x04, 1, VEC_AUTH_PARAM, snData)
+        val badCrc5B = paired5B.copyOf().apply { this[size - 3] = (this[size - 3].toInt() xor 0x01).toByte() }
+        assertThrows(NinebotV2CryptoException.ChecksumMismatch::class.java) {
+            session.handlePreCommResponse(badCrc5B, 0x04)
+        }
+
+        // 3. Unpaired vehicle (`0x5B idx == 0`) rejected immediately without ever generating 0x5C
+        val unpaired5B = vehiclePre.encryptMockVehiclePreCommResponse(0x04, 0, VEC_AUTH_PARAM, snData)
+        assertThrows(NinebotV2CryptoException.VehicleNotPaired::class.java) {
+            session.handlePreCommResponse(unpaired5B, 0x04)
+        }
+        assertFalse(session.isAuthenticated)
+
+        // 4. Valid 0x5B -> encrypted 0x5D AUTH (serial=2)
+        session.reset()
+        session.makePreCommChallenge(0x04)
+        val auth5D = session.handlePreCommResponse(paired5B, 0x04)
+
+        val vehicleSession = NinebotV2SessionCipher().apply { activateAuthSession(key16, VEC_AUTH_PARAM) }
+        val dec5D = vehicleSession.decryptFrame(auth5D)
+        assertEquals(2L, dec5D.counter)
+        assertEquals(0x5D, dec5D.plain[5].toInt() and 0xFF)
+        assertArrayEquals(snData, dec5D.plain.copyOfRange(7, 7 + snData.size))
+
+        val wrongKeyVehicle = NinebotV2SessionCipher().apply {
+            activateAuthSession(ByteArray(16) { 0xAA.toByte() }, VEC_AUTH_PARAM)
+        }
+        assertThrows(NinebotV2CryptoException.MacVerificationFailed::class.java) {
+            wrongKeyVehicle.decryptFrame(auth5D)
+        }
+
+        // 5. Rejected 0x5D (`idx != 1`) throws AuthRejected
+        val rej5D = vehicleSession.encryptMockVehicleAuthResponse(0x04, 0, 2L)
+        val authErr = assertThrows(NinebotV2CryptoException.AuthRejected::class.java) {
+            session.handleAuthResponse(rej5D, 0x04)
+        }
+        assertEquals(0, authErr.index)
+        assertFalse(session.isAuthenticated)
+
+        // 6. Accepted 0x5D (`idx == 1`) authenticates session
+        session.reset()
+        session.makePreCommChallenge(0x04)
+        session.handlePreCommResponse(paired5B, 0x04)
+        val ok5D = vehicleSession.encryptMockVehicleAuthResponse(0x04, 1, 2L)
+        val info = session.handleAuthResponse(ok5D, 0x04)
+        assertTrue(session.isAuthenticated)
+        assertEquals(VEC_SN, info.sn)
+        assertEquals(1, info.preCommIndex)
+        assertEquals(1, info.authIndex)
+    }
+
+    @Test
+    fun testV2SessionCipherRoundTripRolloverAndRejections() {
+        val key16 = NinebotHex.decodeOrNull(VEC_BLE_KEY_HEX_16)!!
+        val client = NinebotV2SessionCipher().apply { activateAuthSession(key16, VEC_AUTH_PARAM) }
+        val vehicle = NinebotV2SessionCipher().apply { activateAuthSession(key16, VEC_AUTH_PARAM) }
+        assertArrayEquals(client.aesKey, vehicle.aesKey)
+        assertEquals(16, client.aesKey.size)
+
+        val txSpeed = client.encryptRead(0x01, 0x26, 2)
+        assertEquals(2L, txSpeed.counter)
+        val vehDecSpeed = vehicle.decryptFrame(txSpeed.wire)
+        assertEquals(2L, vehDecSpeed.counter)
+        assertArrayEquals(byteArrayOf(0x5A, 0xA5.toByte(), 0x01, 0x3E, 0x01, 0x01, 0x26, 0x02), vehDecSpeed.plain)
+
+        val rxWire = vehicle.encryptMockVehicleReadResponse(0x01, 0x26, byteArrayOf(0xFF.toByte(), 0x00), 2L)
+        val dec = client.decryptFrame(rxWire)
+        assertEquals(2L, dec.counter)
+        assertEquals("5aa502013e0426ff00", NinebotHex.encode(dec.plain))
+
+        val txPower = client.encryptRead(0x01, 0xBD, 2)
+        assertEquals(3L, txPower.counter)
+        val vehDecPower = vehicle.decryptFrame(txPower.wire)
+        assertEquals(3L, vehDecPower.counter)
+        assertArrayEquals(byteArrayOf(0x5A, 0xA5.toByte(), 0x01, 0x3E, 0x01, 0x01, 0xBD.toByte(), 0x02), vehDecPower.plain)
+
+        val badMac = vehicle.encryptMockVehicleReadResponse(0x01, 0xBD, byteArrayOf(0x94.toByte(), 0xFD.toByte()), 3L)
+            .also { it[it.size - 3] = (it[it.size - 3].toInt() xor 0x01).toByte() }
+        assertThrows(NinebotV2CryptoException.MacVerificationFailed::class.java) { client.decryptFrame(badMac) }
+
+        val preCommWire = NinebotV2SessionCipher().apply { configurePreComm(VEC_SN) }.encryptPreComm(0x04).wire
+        assertThrows(NinebotV2CryptoException.CounterZeroDowngrade::class.java) { client.decryptFrame(preCommWire) }
+
+        assertThrows(NinebotV2CryptoException.StaleSerial::class.java) { client.decryptFrame(rxWire) }
+
+        // 16-bit serial rollover (0xFFFF -> 0x10000) across TX & RX
+        val rolloverTx = NinebotV2SessionCipher(0x0000_FFFEL, 0x0000_FFFEL).apply {
+            setKeyAndAuthParamForTesting(key16, VEC_AUTH_PARAM, VEC_AUTH_PARAM)
+        }
+        val rolloverRx = NinebotV2SessionCipher(0x0000_FFFEL, 0x0000_FFFEL).apply {
+            setKeyAndAuthParamForTesting(key16, VEC_AUTH_PARAM, VEC_AUTH_PARAM)
+        }
+        val encFFFF = rolloverTx.encryptRead(0x01, 0x26, 2)
+        assertEquals(0x0000_FFFFL, encFFFF.counter)
+        assertEquals(0x0000_FFFFL, rolloverRx.decryptFrame(encFFFF.wire).counter)
+
+        val enc10000 = rolloverTx.encryptRead(0x01, 0x26, 2)
+        assertEquals(0x0001_0000L, enc10000.counter)
+        assertEquals(0x00, enc10000.wire[enc10000.wire.size - 2].toInt() and 0xFF)
+        assertEquals(0x00, enc10000.wire[enc10000.wire.size - 1].toInt() and 0xFF)
+        assertEquals(0x0001_0000L, rolloverRx.decryptFrame(enc10000.wire).counter)
+
+        val exhausted = NinebotV2SessionCipher(0xFFFF_FFFFL, 0xFFFF_FFFFL).apply {
+            setKeyAndAuthParamForTesting(key16, VEC_AUTH_PARAM, VEC_AUTH_PARAM)
+        }
+        assertThrows(NinebotV2CryptoException.SerialExhausted::class.java) { exhausted.encryptRead(0x01, 0x26, 2) }
+
+        val rawRegen = (-620).toShort().toInt() and 0xFFFF
+        val (ok, tel) = VehicleBLETelemetry().applyDecodedPayload(
+            byteArrayOf((rawRegen and 0xFF).toByte(), ((rawRegen ushr 8) and 0xFF).toByte()),
+            NinebotTelemetryField.POWER
+        )
+        assertTrue(ok)
+        assertEquals(-620.0, tel.powerWatts!!, 1e-6)
+        assertEquals(-620.0, tel.peakRegenWatts, 1e-6)
+    }
+
+    @Test
+    fun testFrameAccumulatorSplitCoalescedAndFalseSyncResync() {
+        val snData = VEC_SN.toByteArray(Charsets.US_ASCII)
+        val key16 = NinebotHex.decodeOrNull(VEC_BLE_KEY_HEX_16)!!
+        val preCipher = NinebotV2SessionCipher().apply { configurePreComm(VEC_SN) }
+        val frame5B = preCipher.encryptMockVehiclePreCommResponse(0x04, 1, VEC_AUTH_PARAM, snData)
+        val sessCipher = NinebotV2SessionCipher().apply { activateAuthSession(key16, VEC_AUTH_PARAM) }
+        val rxWire = sessCipher.encryptMockVehicleReadResponse(0x01, 0x26, byteArrayOf(0xFF.toByte(), 0x00), 2L)
+        val acc = NinebotFrameAccumulator()
+
+        // Leading noise + false sync with LEN=250 (>242) must resync cleanly
+        val stream = byteArrayOf(0x00, 0xFF.toByte(), 0x5A, 0x5A, 0xA5.toByte(), 0xFA.toByte()) + frame5B + rxWire
+        acc.append(stream.copyOfRange(0, 16))
+        assertNull(acc.extractNextFrame())
+        acc.append(stream.copyOfRange(16, 42))
+        assertNull(acc.extractNextFrame())
+        acc.append(stream.copyOfRange(42, stream.size))
+
+        assertArrayEquals(frame5B, acc.extractNextFrame())
+        assertArrayEquals(rxWire, acc.extractNextFrame())
+        assertNull(acc.extractNextFrame())
+    }
+
+    @Test
+    fun testMockTransportSerialPollingReadOnlyAuditAndReconnectAndKeyInvalid() {
+        val transport = MockBLETransport()
+        val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16).apply {
+            splitAuthIntoChunks = 3
+            setRegisterUInt16LE(0x01, 0x26, 432)
+            setRegisterInt16LE(0x01, 0xBD, -540)
+            setRegisterUInt16LE(0x01, 0xB5, 84)
+            setRegisterUInt16LE(0x01, 0x25, 615)
+            dropRegister(0x09, 0x03)
+            attach(transport)
+        }
+        val fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0, requestTimeoutSec = 0.05, pollIntervalSec = 0.01,
+            registerCooldownSec = 10.0, maxConsecutiveTimeouts = 4, maxConsecutiveMACErrors = 2,
+            reconnectBaseDelaySec = 0.06, reconnectMaxDelaySec = 0.12
+        )
+        val client = NinebotBLETelemetryClient(transport, fastTiming)
+        client.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+
+        val deadline = System.currentTimeMillis() + 2500L
+        while (System.currentTimeMillis() < deadline) {
+            val tel = client.telemetry
+            if (tel.speedKmh != null && tel.powerWatts != null && tel.batteryPercent != null &&
+                tel.remainingRangeKm != null && client.readStats.first >= 12
+            ) break
+            Thread.sleep(15)
+        }
+        assertTrue(client.state.isConnected)
+        assertEquals(43.2, client.telemetry.speedKmh!!, 0.01)
+        assertEquals(-540.0, client.telemetry.powerWatts!!, 0.01)
+        assertEquals(84, client.telemetry.batteryPercent)
+        assertEquals(61.5, client.telemetry.remainingRangeKm!!, 0.01)
+        assertNull(client.telemetry.mainPowerRaw)
+
+        assertTrue(vehicle.auditedRequests.isNotEmpty())
+        for (req in vehicle.auditedRequests) {
+            assertNotEquals("SET_PWD (0x5C) must NEVER be sent", 0x5C, req.command)
+            if (!req.isHandshake) assertEquals(0x01, req.command)
+        }
+        val ctrs = vehicle.seenCountersPerSession.first()
+        assertEquals(2L, ctrs.first())
+        for (i in 1 until ctrs.size) {
+            assertEquals(ctrs[i - 1] + 1L, ctrs[i])
+        }
+        client.shutdown()
+
+        // MAC error auto-reconnect resets 0x5D counter cleanly to 2
+        val macTransport = MockBLETransport()
+        val macVehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16).apply {
+            setRegisterUInt16LE(0x01, 0x26, 255)
+            corruptNextMACCount = 2
+            attach(macTransport)
+        }
+        val macClient = NinebotBLETelemetryClient(macTransport, fastTiming)
+        macClient.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+        val d2 = System.currentTimeMillis() + 2500L
+        while (System.currentTimeMillis() < d2) {
+            if (macTransport.connectCount >= 2 && macClient.state.isConnected && macClient.telemetry.speedKmh != null) break
+            Thread.sleep(15)
+        }
+        assertTrue(macTransport.connectCount >= 2)
+        assertTrue(macVehicle.seenCountersPerSession.size >= 2)
+        assertEquals(2L, macVehicle.seenCountersPerSession[1].first())
+        assertEquals(25.5, macClient.telemetry.speedKmh!!, 0.01)
+        macClient.shutdown()
+
+        // Unpaired vehicle (`0x5B idx == 0`) halts immediately with zero 0x5C
+        val unpairedTransport = MockBLETransport()
+        val unpairedVehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16).apply {
+            preCommIndexToReturn = 0
+            attach(unpairedTransport)
+        }
+        val unpairedClient = NinebotBLETelemetryClient(unpairedTransport, fastTiming)
+        unpairedClient.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+        Thread.sleep(250)
+        unpairedClient.syncBarrier()
+        val unpairedState = unpairedClient.state
+        assertTrue("Expected KeyInvalid, got $unpairedState", unpairedState is NinebotBLEConnectionState.KeyInvalid)
+        assertTrue((unpairedState as NinebotBLEConnectionState.KeyInvalid).message.contains("配对"))
+        assertFalse(unpairedState.message.contains("0x5B"))
+        assertEquals(1, unpairedTransport.connectCount)
+        assertFalse(unpairedVehicle.auditedRequests.any { it.command == 0x5C })
+        unpairedClient.shutdown()
+
+        // `0x5D idx != 1` auth rejection halts immediately
+        val badTransport = MockBLETransport()
+        MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16).apply {
+            authIndexToReturn = 0
+            attach(badTransport)
+        }
+        val badClient = NinebotBLETelemetryClient(badTransport, fastTiming)
+        badClient.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+        Thread.sleep(250)
+        badClient.syncBarrier()
+        val st = badClient.state
+        assertTrue("Expected KeyInvalid, got $st", st is NinebotBLEConnectionState.KeyInvalid)
+        assertTrue((st as NinebotBLEConnectionState.KeyInvalid).message.contains("不匹配"))
+        assertFalse(st.message.contains("0x5D"))
+        assertEquals(1, badTransport.connectCount)
+        badClient.shutdown()
+
+        // Consecutive `0x5D` MAC errors (wrong key) halt after 2 attempts
+        val authMacTransport = MockBLETransport()
+        MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16).apply {
+            corruptAuthMAC = true
+            attach(authMacTransport)
+        }
+        val authMacClient = NinebotBLETelemetryClient(authMacTransport, fastTiming)
+        authMacClient.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+        val d3 = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < d3 && authMacClient.state !is NinebotBLEConnectionState.KeyInvalid) {
+            Thread.sleep(20)
+        }
+        authMacClient.syncBarrier()
+        val amSt = authMacClient.state
+        assertTrue("Expected KeyInvalid after 2x 0x5D MAC errors, got $amSt", amSt is NinebotBLEConnectionState.KeyInvalid)
+        assertFalse((amSt as NinebotBLEConnectionState.KeyInvalid).message.contains("MAC"))
+        assertEquals(2, authMacTransport.connectCount)
+        authMacClient.shutdown()
+    }
+
+    @Test
+    fun testCredentialParserStoreAndDiagnosticLogExport() {
+        val raw16 = NinebotBLECredentialParser.parseKeyInput(" 0x0011 2233-4455:6677 8899AABBCCDDEEFF ")
+        assertEquals(VEC_BLE_KEY_HEX_16, raw16.bleKeyHex)
+
+        val raw32 = NinebotBLECredentialParser.parseKeyInput(" ${VEC_BLE_KEY_HEX_32.uppercase()} ")
+        assertEquals(VEC_BLE_KEY_HEX_32, raw32.bleKeyHex)
+
+        val creds = NinebotBLECredentials(
+            sn = VEC_SN,
+            bleKeyHex = raw16.bleKeyHex,
+            preferredDeviceName = "Test0000000001"
+        )
+        assertTrue(creds.isConfigured)
+        assertEquals("0011****eeff", creds.maskedBLEKey)
+        assertEquals("Test0000000001", creds.effectiveBLEName)
+        assertEquals("已配置", creds.authorizationStatusSummary())
+
+        val creds32 = NinebotBLECredentials(sn = VEC_SN, bleKeyHex = raw32.bleKeyHex)
+        assertTrue(creds32.isConfigured)
+        assertEquals(VEC_SN, creds32.effectiveBLEName)
+
+        val store = InMemoryNinebotCredentialStore()
+        store.saveCredentials(creds)
+        store.saveProfile(NinebotVehicleProfile.SCOOTER_GT3)
+        assertEquals(creds, store.loadCredentials())
+        assertEquals(0x16, store.loadProfile()?.vcuBoard)
+        store.deleteCredentials()
+        assertNull(store.loadCredentials())
+
+        assertEquals(NinebotBLEProtocolKind.V2_AUTH, NinebotBLEProtocolKind.fromRaw("unknown_old"))
+
+        assertThrows(NinebotBLEConfigException.EmptyInput::class.java) {
+            NinebotBLECredentialParser.parseKeyInput("   ")
+        }
+        assertThrows(NinebotBLEConfigException.InvalidHexKey::class.java) {
+            NinebotBLECredentialParser.parseKeyInput("bad-key")
+        }
+        assertThrows(NinebotBLEConfigException.InvalidHexKey::class.java) {
+            NinebotBLECredentialParser.parseKeyInput("""{"key":"00112233445566778899aabbccddeeff"}""")
+        }
+
+        // UI-facing BLE error messages must not expose internal protocol or field identifiers
+        val errTransport = MockBLETransport()
+        val errClient = NinebotBLETelemetryClient(errTransport)
+        errClient.connect(NinebotBLECredentials("BAD", "bad"), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+        errClient.syncBarrier()
+        val cfgErr = errClient.state as? NinebotBLEConnectionState.Error
+        assertNotNull(cfgErr)
+        assertFalse(cfgErr!!.message.lowercase().contains("hex"))
+        assertFalse(cfgErr.message.contains("0x5B"))
+        assertFalse(cfgErr.message.contains("0x5D"))
+        assertFalse(cfgErr.message.contains("V2"))
+        errClient.shutdown()
+
+        val logs = DiagnosticLogStore()
+        logs.append("测试日志条目", "TEST")
+        val tmpDir = File(System.getProperty("java.io.tmpdir"), "ninebotdash_test_logs")
+        val out = logs.writeExportFile(tmpDir, listOf("模式" to "自测"))
+        val content = out.readText(Charsets.UTF_8)
+        assertTrue(content.contains("NinebotDash 诊断日志") && content.contains("[TEST] 测试日志条目"))
+        out.delete()
+    }
+
+    @Test
+    fun testXiaohaAdvertisementParserAndBinding() {
+        val real = XiaohaAdvertisementParser.parse(
+            name = "HBB1000000001SOC046",
+            deviceID = "AA:BB:CC:DD:EE:01",
+            rssi = -62,
+            advertisedServiceUUIDs = listOf("FFE0"),
+            uptimeSec = 120.0
+        )
+        assertNotNull(real)
+        assertEquals(46, real!!.percent)
+        assertEquals("HBB1000000001", real.devicePrefix)
+        assertEquals(listOf("FFE0"), real.advertisedServiceUUIDs)
+
+        assertEquals(51, XiaohaAdvertisementParser.parse("HBB12345SOC051", "A", -70, uptimeSec = 1.0)?.percent)
+        assertEquals(0, XiaohaAdvertisementParser.parse("  hbb999soc000 ", "A", -70, uptimeSec = 1.0)?.percent)
+        assertEquals(100, XiaohaAdvertisementParser.parse("HBB999SOC100", "A", -70, uptimeSec = 1.0)?.percent)
+
+        assertNull(XiaohaAdvertisementParser.parse("HBB999SOC150", "A", -70, uptimeSec = 1.0))
+        assertNull(XiaohaAdvertisementParser.parse("NINEBOT_1234", "A", -70, uptimeSec = 1.0))
+        assertNull(XiaohaAdvertisementParser.parse("HBB_NO_SOC", "A", -70, uptimeSec = 1.0))
+
+        val neighbor = XiaohaAdvertisementParser.parse("HBB1111111111SOC088", "AA:BB:CC:DD:EE:02", -55, uptimeSec = 121.0)!!
+        assertTrue(XiaohaAdvertisementParser.matchesBinding(real, null, null))
+        assertTrue(XiaohaAdvertisementParser.matchesBinding(real, "HBB1000000001", null))
+        assertFalse(XiaohaAdvertisementParser.matchesBinding(neighbor, "HBB1000000001", null))
+        assertTrue(XiaohaAdvertisementParser.matchesBinding(real, null, "AA:BB:CC:DD:EE:01"))
+        assertFalse(XiaohaAdvertisementParser.matchesBinding(neighbor, null, "AA:BB:CC:DD:EE:01"))
+    }
+
+    @Test
+    fun testVoltageBatteryEstimatorAutoPlatformSagHysteresisAndAhRate() {
+        val est72 = VoltageBatteryEstimator()
+        val cfg = BatterySettingsConfig(
+            voltagePlatform = BatteryVoltagePlatform.AUTO_48_OR_72,
+            batteryChemistry = BatteryChemistry.TERNARY_LITHIUM,
+            batteryCapacityAh = 50.0
+        )
+        val r72 = est72.update(73.89, 0.0, cfg, 10.0)
+        assertEquals(72, r72.nominalVoltage)
+        assertTrue("Expected ~45% for 73.89V 20S NCM, got ${r72.percent}", r72.percent in 40..52)
+
+        // Heavy load sag must not flip 72V to 48V
+        val sagged = est72.update(58.5, 2500.0, cfg, 12.0)
+        assertEquals(72, sagged.nominalVoltage)
+
+        // Auto-detect 60V pack (NCM, LFP, Lead-Acid) + load-sag lock
+        val est60 = VoltageBatteryEstimator()
+        val r60 = est60.update(61.5, 0.0, cfg, 10.0)
+        assertEquals(60, r60.nominalVoltage)
+        assertTrue("Expected ~65% for 61.5V 16S NCM, got ${r60.percent}", r60.percent in 55..75)
+        val sag60 = est60.update(49.0, 2000.0, cfg, 12.0)
+        assertEquals(60, sag60.nominalVoltage)
+        assertEquals(60, VoltageBatteryEstimator.detectNominalVoltage(69.5, BatteryChemistry.LFP))
+        assertEquals(60, VoltageBatteryEstimator.detectNominalVoltage(60.5, BatteryChemistry.LEAD_ACID))
+
+        val est48 = VoltageBatteryEstimator()
+        val r48 = est48.update(51.2, 0.0, cfg, 10.0)
+        assertEquals(48, r48.nominalVoltage)
+        assertTrue(r48.percent in 60..85)
+
+        val estSmall = VoltageBatteryEstimator()
+        val estLarge = VoltageBatteryEstimator()
+        val cfg20 = BatterySettingsConfig(voltagePlatform = BatteryVoltagePlatform.V72, batteryChemistry = BatteryChemistry.TERNARY_LITHIUM, batteryCapacityAh = 20.0)
+        val cfg60 = BatterySettingsConfig(voltagePlatform = BatteryVoltagePlatform.V72, batteryChemistry = BatteryChemistry.TERNARY_LITHIUM, batteryCapacityAh = 60.0)
+        estSmall.update(79.0, 0.0, cfg20, 0.0)
+        estLarge.update(79.0, 0.0, cfg60, 0.0)
+        var t = 0.0
+        var lastSmall = estSmall.update(79.0, 0.0, cfg20, 0.0)
+        var lastLarge = estLarge.update(79.0, 0.0, cfg60, 0.0)
+        for (step in 1..600) {
+            t += 1.0
+            val frac = step / 600.0
+            val vSmall = 79.0 - 3.2 * frac - 3.3
+            val vLarge = 79.0 - 1.1 * frac - 1.1
+            lastSmall = estSmall.update(vSmall, 1440.0, cfg20, t)
+            lastLarge = estLarge.update(vLarge, 1440.0, cfg60, t)
+        }
+        assertTrue(lastSmall.percent < lastLarge.percent)
+        assertTrue(lastLarge.percent - lastSmall.percent > 7)
+
+        var recharged = lastSmall
+        repeat(15) {
+            t += 1.0
+            recharged = estSmall.update(83.2, 0.0, cfg20, t)
+        }
+        assertTrue(recharged.percent > 90)
+    }
+
+    @Test
+    fun testBatteryTelemetryResolverMatrixAndBLEVoltageFallbackProbe() {
+        val resolver = BatteryTelemetryResolver()
+        val baseCfg = BatterySettingsConfig(
+            xiaohaEnabled = true,
+            voltagePlatform = BatteryVoltagePlatform.AUTO_48_OR_72,
+            batteryChemistry = BatteryChemistry.TERNARY_LITHIUM,
+            batteryCapacityAh = 50.0
+        )
+
+        // Pure GPS -> NONE, never phone battery
+        val disconnected = resolver.resolve(false, null, null, false, null, null, null, null, baseCfg, 100.0)
+        assertEquals(BatterySourceKind.NONE, disconnected.sourceKind)
+        assertNull(disconnected.percent)
+        assertNull(disconnected.voltageVolts)
+        assertFalse(disconnected.hasAnyData)
+
+        // Xiaoha only (BLE disconnected)
+        val xiaoha = XiaohaAdvertisementParser.parse("HBB1000000001SOC051", "X1", -60, uptimeSec = 95.0)!!
+        val xOnly = resolver.resolve(false, null, null, false, null, null, null, xiaoha, baseCfg, 100.0)
+        assertEquals(BatterySourceKind.XIAOHA_BLE, xOnly.sourceKind)
+        assertEquals(51, xOnly.percent)
+        assertNull(xOnly.voltageVolts)
+
+        // Stale Xiaoha expires
+        val xStale = resolver.resolve(false, null, null, false, null, null, null, xiaoha, baseCfg, 500.0)
+        assertEquals(BatterySourceKind.NONE, xStale.sourceKind)
+        assertNull(xStale.percent)
+
+        // BLE no metering module (0%) + 73.89V -> VOLTAGE_ESTIMATED + alwaysShowVoltage
+        val noXiaoCfg = baseCfg.copy(xiaohaEnabled = false)
+        val noMeter = resolver.resolve(false, null, null, true, 0, 73.89, 0.0, null, noXiaoCfg, 110.0)
+        assertEquals(BatterySourceKind.VOLTAGE_ESTIMATED, noMeter.sourceKind)
+        assertTrue(noMeter.isEstimated)
+        assertTrue(noMeter.alwaysShowVoltage)
+        assertEquals(73.89, noMeter.voltageVolts!!, 0.01)
+        assertEquals(72, noMeter.nominalVoltage)
+        assertNotNull(noMeter.percent)
+
+        // BLE + Xiaoha combo -> Xiaoha SOC + BLE live voltage
+        val combo = resolver.resolve(false, null, null, true, 0, 73.89, 0.0, xiaoha, baseCfg, 110.0)
+        assertEquals(BatterySourceKind.XIAOHA_BLE, combo.sourceKind)
+        assertEquals(51, combo.percent)
+        assertEquals(73.89, combo.voltageVolts!!, 0.01)
+        assertFalse(combo.isEstimated)
+
+        // BLE voltage polling: primary DIS 0x01:0x33 and fallback to DIS 0x01:0xB1 without probing DIS 0x01:0x1A
+        val fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0, requestTimeoutSec = 0.05, pollIntervalSec = 0.01,
+            registerCooldownSec = 10.0, maxConsecutiveTimeouts = 4, maxConsecutiveMACErrors = 2,
+            reconnectBaseDelaySec = 0.06, reconnectMaxDelaySec = 0.12
+        )
+
+        val t1 = MockBLETransport()
+        MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16).apply {
+            setRegisterUInt16LE(0x01, 0x26, 120)
+            setRegisterUInt16LE(0x01, 0xB5, 0)
+            setRegisterUInt16LE(0x01, 0x33, 7390)
+            attach(t1)
+        }
+        val c1 = NinebotBLETelemetryClient(t1, fastTiming)
+        c1.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+        val d1 = System.currentTimeMillis() + 2500L
+        while (System.currentTimeMillis() < d1) {
+            if (c1.telemetry.packVoltageVolts != null && c1.telemetry.batteryPercent != null) break
+            Thread.sleep(15)
+        }
+        assertTrue(c1.state.isConnected)
+        assertEquals(73.90, c1.telemetry.packVoltageVolts!!, 0.01)
+        assertEquals(0, c1.telemetry.batteryPercent)
+        assertTrue(c1.telemetry.activeVoltageSourceDesc?.contains("0x01:0x33") == true)
+        c1.shutdown()
+
+        val t2 = MockBLETransport()
+        val v2 = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16).apply {
+            setRegisterUInt16LE(0x01, 0x26, 200)
+            setRegisterUInt16LE(0x01, 0xB5, 0)
+            dropRegister(0x01, 0x33)
+            dropRegister(0x07, 0x1A)
+            dropRegister(0x06, 0x1A)
+            dropRegister(0x05, 0x1A)
+            setRegisterUInt16LE(0x01, 0xB1, 7141)
+            attach(t2)
+        }
+        val c2 = NinebotBLETelemetryClient(t2, fastTiming)
+        c2.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+        val d2 = System.currentTimeMillis() + 3500L
+        while (System.currentTimeMillis() < d2) {
+            if ((c2.telemetry.packVoltageVolts ?: 0.0) > 70.0) break
+            Thread.sleep(20)
+        }
+        assertTrue(c2.state.isConnected)
+        assertEquals(1, t2.connectCount)
+        assertEquals(71.41, c2.telemetry.packVoltageVolts!!, 0.01)
+        assertTrue(c2.telemetry.activeVoltageSourceDesc?.contains("0x01:0xB1") == true)
+        for (req in v2.auditedRequests) {
+            if (!req.isHandshake) {
+                assertEquals(0x01, req.command)
+                assertFalse("Must never probe DIS 0x01:0x1A", req.board == 0x01 && req.register == 0x1A)
+            }
+        }
+        c2.shutdown()
+    }
+
+    @Test
+    fun testMultiScreenModelsJpegPacketizerAndKcpLoopbackWithPacketLoss() {
+        // 1. Model presets & AspectFit geometry
+        assertEquals("192.168.1.1", NinebotDashboardModel.FIVE_INCH.defaultIp)
+        assertEquals("192.168.169.1", NinebotDashboardModel.FOUR_THREE_INCH.defaultIp)
+        assertEquals(10, NinebotDashboardModel.FOUR_THREE_INCH.maxFps)
+        assertEquals(1024, NinebotDashboardModel.SEVEN_INCH.width)
+        assertEquals(600, NinebotDashboardModel.SEVEN_INCH.height)
+        assertTrue(NinebotDashboardModel.isKnownDefaultIp("192.168.1.1"))
+        assertTrue(NinebotDashboardModel.isKnownDefaultIp("192.168.169.1"))
+        assertFalse(NinebotDashboardModel.isKnownDefaultIp("192.168.50.99"))
+
+        val fit43 = NinebotDashboardModel.aspectFitRect(848, 480, 480, 272)
+        assertEquals(480f, fit43.width, 0.5f)
+        assertEquals(271.7f, fit43.height, 0.5f)
+
+        val fit7 = NinebotDashboardModel.aspectFitRect(848, 480, 1024, 600)
+        assertEquals(1024f, fit7.width, 0.5f)
+        assertEquals(579.6f, fit7.height, 0.5f)
+        assertEquals(10.2f, fit7.y, 0.5f)
+
+        // 2. 4.3-inch JPEG RTP packetizer
+        val jpegPkt = NinebotJPEGPacketizer(ssrc = 0x1122_3344L)
+        assertThrows(NinebotJpegException::class.java) {
+            jpegPkt.makeVideoPackets(byteArrayOf(0, 1, 2, 3), 100L)
+        }
+        val fakeJpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte()) +
+            ByteArray(2996) { 0x5A } +
+            byteArrayOf(0xFF.toByte(), 0xD9.toByte())
+        val jPackets = jpegPkt.makeVideoPackets(fakeJpeg, 1234L)
+        assertEquals(3, jPackets.size)
+        assertEquals(1420, jPackets[0].size)
+        assertEquals(220, jPackets[2].size)
+        assertEquals(0x90, jPackets[0][0].toInt() and 0xFF)
+        assertEquals(0x20, jPackets[0][1].toInt() and 0xFF)
+        assertEquals(0xA0, jPackets[2][1].toInt() and 0xFF)
+        assertArrayEquals(byteArrayOf(0x11, 0x22, 0x33, 0x44), jPackets[0].copyOfRange(8, 12))
+        assertEquals(0x01, jPackets[0][15].toInt() and 0xFF)
+        assertEquals(0x01, jPackets[0][17].toInt() and 0xFF)
+
+        val hb43 = NinebotJPEGPacketizer.makeHeartbeat(0L)
+        assertEquals(16, hb43.size)
+        assertEquals(0x85, hb43[0].toInt() and 0xFF)
+        assertEquals(0xCC, hb43[1].toInt() and 0xFF)
+        assertEquals(0x03, hb43[3].toInt() and 0xFF)
+        assertArrayEquals(byteArrayOf(0x6D, 0x70, 0x76), hb43.copyOfRange(8, 11))
+
+        val bye72 = jpegPkt.makeBye(1234L, 1_700_000_000_500L)
+        assertEquals(72, bye72.size)
+        assertEquals(0x80, bye72[0].toInt() and 0xFF)
+        assertEquals(200, bye72[1].toInt() and 0xFF)
+        assertEquals(0x81, bye72[28].toInt() and 0xFF)
+        assertEquals(203, bye72[29].toInt() and 0xFF)
+        assertEquals("jlibrtp says bye bye!", String(bye72.copyOfRange(37, 58), Charsets.UTF_8))
+
+        // 3. Pure-Kotlin KCP loopback with 1400B fragmentation & dropped first datagram recovery
+        val c2s = ArrayDeque<ByteArray>()
+        val s2c = ArrayDeque<ByteArray>()
+        var droppedFirst = false
+        val kcpClient = NinebotKCP(77L) { dgram ->
+            if (!droppedFirst) {
+                droppedFirst = true
+                return@NinebotKCP
+            }
+            c2s.addLast(dgram)
+        }
+        val kcpServer = NinebotKCP(77L) { s2c.addLast(it) }
+
+        val msg1 = ByteArray(1400) { (it and 0xFF).toByte() }
+        val msg2 = ByteArray(800) { ((255 - it) and 0xFF).toByte() }
+        assertTrue(kcpClient.enqueueFrame(listOf(msg1, msg2)))
+
+        var simTime = 1.0
+        val received = ArrayList<ByteArray>()
+        for (i in 0 until 40) {
+            simTime += 0.015
+            kcpClient.update(simTime)
+            while (c2s.isNotEmpty()) {
+                val d = c2s.removeFirst()
+                assertTrue(d.size <= NinebotKCP.MTU)
+                kcpServer.input(d, simTime)
+            }
+            while (true) {
+                val m = kcpServer.receive() ?: break
+                received.add(m)
+            }
+            kcpServer.update(simTime)
+            while (s2c.isNotEmpty()) {
+                kcpClient.input(s2c.removeFirst(), simTime)
+            }
+            if (received.size == 2 && kcpClient.waitSendCount == 0) break
+        }
+        assertEquals(2, received.size)
+        assertArrayEquals(msg1, received[0])
+        assertArrayEquals(msg2, received[1])
+        assertEquals(0, kcpClient.waitSendCount)
+        assertTrue(kcpClient.hasReceivedAck)
+
+        // 4. Stale peer `rcv_nxt` (`una > sndNxt`) auto-alignment on reused conv=0
+        val c2sStale = ArrayDeque<ByteArray>()
+        val freshClient = NinebotKCP(0L) { c2sStale.addLast(it) }
+        freshClient.update(10.0)
+        val probeMsg = ByteArray(400) { (it and 0xFF).toByte() }
+        assertTrue(freshClient.enqueueFrame(listOf(probeMsg)))
+        freshClient.flush(10.01)
+        assertEquals(1, c2sStale.size)
+
+        val staleAck = ByteArray(24)
+        staleAck[4] = 82 // CMD_ACK
+        staleAck[6] = 0x00; staleAck[7] = 0x28 // wnd = 10240
+        val remoteUna = 5000
+        staleAck[16] = (remoteUna and 0xFF).toByte()
+        staleAck[17] = ((remoteUna ushr 8) and 0xFF).toByte()
+        staleAck[18] = ((remoteUna ushr 16) and 0xFF).toByte()
+        staleAck[19] = ((remoteUna ushr 24) and 0xFF).toByte()
+        assertTrue(freshClient.input(staleAck, 10.02))
+        val resync = freshClient.consumePendingResync()
+        assertEquals(1L to 5000L, resync)
+        assertEquals(0, freshClient.waitSendCount)
+        assertEquals(5000L, freshClient.lastPeerUna)
+        assertEquals(10240, freshClient.lastPeerWnd)
+
+        c2sStale.clear()
+        assertTrue(freshClient.enqueueFrame(listOf(probeMsg)))
+        freshClient.flush(10.03)
+        assertEquals(1, c2sStale.size)
+        val nextHdr = c2sStale.first()
+        val nextSn = (nextHdr[12].toInt() and 0xFF) or
+            ((nextHdr[13].toInt() and 0xFF) shl 8) or
+            ((nextHdr[14].toInt() and 0xFF) shl 16) or
+            ((nextHdr[15].toInt() and 0xFF) shl 24)
+        assertEquals(5000, nextSn)
+    }
+
+    @Test
+    fun testTFTProjectionWhitelistCryptoSerialKeepaliveExitAndFallback() {
+        // 1. Whitelisted 0x23:0x71 encryption/decryption (including 0-byte 0xFF ACK) + forbidden-board rejection
+        val keyData = NinebotHex.decodeOrNull(VEC_BLE_KEY_HEX_16)!!
+        val txCipher = NinebotV2SessionCipher().apply { activateAuthSession(keyData, VEC_AUTH_PARAM) }
+        val rxCipher = NinebotV2SessionCipher().apply { activateAuthSession(keyData, VEC_AUTH_PARAM) }
+
+        val encStart = txCipher.encryptTFTProjectionCommand(0x23, NinebotTFTProjectionCommand.Start(NinebotTFTProjectionMode.MAP_NAVI))
+        val decStart = rxCipher.decryptFrame(encStart.wire)
+        assertEquals(encStart.counter, decStart.counter)
+        assertArrayEquals(
+            byteArrayOf(0x5A, 0xA5.toByte(), 0x01, 0x3E, 0x23, 0x71, 0x00, 0x02),
+            decStart.plain
+        )
+
+        val encSimple = txCipher.encryptTFTProjectionCommand(0x23, NinebotTFTProjectionCommand.Start(NinebotTFTProjectionMode.SIMPLE_NAVI))
+        assertArrayEquals(
+            byteArrayOf(0x5A, 0xA5.toByte(), 0x01, 0x3E, 0x23, 0x71, 0x00, 0x01),
+            rxCipher.decryptFrame(encSimple.wire).plain
+        )
+
+        val encStop = txCipher.encryptTFTProjectionCommand(0x23, NinebotTFTProjectionCommand.Stop)
+        assertArrayEquals(
+            byteArrayOf(0x5A, 0xA5.toByte(), 0x01, 0x3E, 0x23, 0x71, 0x00, 0x00),
+            rxCipher.decryptFrame(encStop.wire).plain
+        )
+
+        val encKeepalive = txCipher.encryptTFTProjectionCommand(0x23, NinebotTFTProjectionCommand.KeepaliveReply)
+        assertArrayEquals(
+            byteArrayOf(0x5A, 0xA5.toByte(), 0x01, 0x3E, 0x23, 0x71, 0x30, 0x01),
+            rxCipher.decryptFrame(encKeepalive.wire).plain
+        )
+
+        // 0-byte payload exit ACK (`5A A5 00 3E 23 71 FF`, 13 bytes total on wire)
+        val encExitAck = txCipher.encryptTFTProjectionCommand(0x23, NinebotTFTProjectionCommand.ExitAck)
+        assertEquals(13, encExitAck.wire.size)
+        assertArrayEquals(
+            byteArrayOf(0x5A, 0xA5.toByte(), 0x00, 0x3E, 0x23, 0x71, 0xFF.toByte()),
+            rxCipher.decryptFrame(encExitAck.wire).plain
+        )
+
+        for (forbidden in listOf(0x01, 0x04, 0x09, 0x16, 0x3E)) {
+            assertThrows(NinebotV2CryptoException.ForbiddenTargetBoard::class.java) {
+                txCipher.encryptTFTProjectionCommand(forbidden, NinebotTFTProjectionCommand.Start(NinebotTFTProjectionMode.MAP_NAVI))
+            }
+        }
+        assertTrue(NinebotDashboardModel.isKnownDefaultIp("192.168.49.1"))
+
+        // Verify DIS 0x01:0xB9 single-trip distance unit is 0.1 km (raw 68 -> 6.8 km on Mz330 / Mmax90)
+        val (tripOk, tripTel) = VehicleBLETelemetry().applyDecodedPayload(byteArrayOf(68, 0), NinebotTelemetryField.TRIP_DISTANCE)
+        assertTrue(tripOk)
+        assertEquals(6.8, tripTel.tripDistanceKm!!, 0.001)
+
+        // 2. Full serial client state machine: default OFF read-only, opt-in ON empty ACK, 0x30 keepalive, 0xFF exit ACK, fallback
+        val transport = MockBLETransport()
+        val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16)
+        vehicle.setRegisterUInt16LE(0x01, 0x26, 365) // 36.5 km/h
+        vehicle.setRegisterInt16LE(0x01, 0xBD, 120)  // 1200 W
+        vehicle.attach(transport)
+
+        val timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0,
+            requestTimeoutSec = 0.12,
+            pollIntervalSec = 0.01,
+            registerCooldownSec = 5.0,
+            maxRegisterCooldownSec = 30.0,
+            maxConsecutiveTimeouts = 4,
+            maxConsecutiveMACErrors = 2,
+            reconnectBaseDelaySec = 0.1,
+            reconnectMaxDelaySec = 0.2,
+            tftCommandTimeoutSec = 0.06,
+            tftRetryDelaySec = 0.06,
+            tftMaxStartAttempts = 2
+        )
+        val client = NinebotBLETelemetryClient(transport = transport, timing = timing)
+        var exitNotifiedCount = 0
+        client.onTFTDashboardExited = { exitNotifiedCount += 1 }
+
+        client.connect(NinebotBLECredentials(sn = VEC_SN, bleKeyHex = VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+        val waitConn = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < waitConn && !(client.state.isConnected && (client.telemetry.speedKmh ?: 0.0) > 30.0)) {
+            Thread.sleep(10)
+        }
+        assertTrue(client.state.isConnected)
+
+        // Default OFF -> requesting start emits zero 0x71 frames (100% read-only)
+        client.requestTFTProjectionStart(NinebotTFTProjectionMode.MAP_NAVI)
+        Thread.sleep(50)
+        client.syncBarrier()
+        assertTrue(vehicle.auditedRequests.filter { !it.isHandshake }.all { it.command == 0x01 })
+
+        // Opt-in ON -> MapNavi (0x02) -> receives Mz330 empty-payload ACK
+        client.configureTFTProjection(enabled = true, mode = NinebotTFTProjectionMode.MAP_NAVI)
+        client.requestTFTProjectionStart(NinebotTFTProjectionMode.MAP_NAVI, resetDashboardExit = true)
+        val waitActive = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < waitActive &&
+            client.tftProjectionState != NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.MAP_NAVI, 0)
+        ) {
+            Thread.sleep(10)
+        }
+        assertEquals(NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.MAP_NAVI, 0), client.tftProjectionState)
+        assertTrue(vehicle.auditedRequests.any {
+            it.board == 0x23 && it.command == 0x71 && it.register == 0x00 && it.payload.contentEquals(byteArrayOf(0x02))
+        })
+
+        // Inject unsolicited 0x71/0x30 keepalive inquiry -> auto-reply [0x01]
+        vehicle.injectTFTKeepaliveInquiry(transport)
+        val waitKa = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < waitKa && client.tftProjectionStats.keepaliveRepliesSent < 1L) {
+            Thread.sleep(10)
+        }
+        assertEquals(1L, client.tftProjectionStats.keepaliveRepliesSent)
+        assertEquals(NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.MAP_NAVI, 1), client.tftProjectionState)
+        assertTrue(vehicle.auditedRequests.any {
+            it.board == 0x23 && it.command == 0x71 && it.register == 0x30 && it.payload.contentEquals(byteArrayOf(0x01))
+        })
+
+        // Graceful stop -> sends [0x00], returns to Idle while keeping BLE connected
+        client.requestTFTProjectionStop()
+        val waitStop = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < waitStop && client.tftProjectionState != NinebotTFTProjectionState.Idle) {
+            Thread.sleep(10)
+        }
+        assertEquals(NinebotTFTProjectionState.Idle, client.tftProjectionState)
+        assertTrue(client.state.isConnected)
+        assertTrue(vehicle.auditedRequests.any {
+            it.board == 0x23 && it.command == 0x71 && it.register == 0x00 && it.payload.contentEquals(byteArrayOf(0x00))
+        })
+
+        // Re-start then inject dashboard-initiated exit (0xFF [0x00]) -> empty 0xFF ACK + callback
+        client.requestTFTProjectionStart(NinebotTFTProjectionMode.MAP_NAVI, resetDashboardExit = true)
+        val waitRestart = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < waitRestart && !client.tftProjectionState.isActiveOrStarting) {
+            Thread.sleep(10)
+        }
+        vehicle.injectTFTDashboardExit(transport)
+        val waitExit = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < waitExit && (client.tftProjectionStats.exitAcksSent < 1L || exitNotifiedCount < 1)) {
+            Thread.sleep(10)
+        }
+        assertEquals(NinebotTFTProjectionState.DashboardExited, client.tftProjectionState)
+        assertEquals(1, exitNotifiedCount)
+        assertEquals(1L, client.tftProjectionStats.exitAcksSent)
+        assertTrue(vehicle.auditedRequests.any {
+            it.board == 0x23 && it.command == 0x71 && it.register == 0xFF && it.payload.isEmpty()
+        })
+
+        // Strict monotonic counter verification across telemetry + 0x71
+        val ctrs = vehicle.seenCountersPerSession.last()
+        assertTrue(ctrs.size > 8)
+        for (i in 1 until ctrs.size) {
+            assertTrue("V2 counter must stay strictly monotonic", ctrs[i] > ctrs[i - 1])
+        }
+
+        // Timeout fallback: drop 0x71 replies -> 2 attempts -> NoAckFallback while BLE remains connected
+        vehicle.dropTFTProjectionCommands = true
+        client.requestTFTProjectionStart(NinebotTFTProjectionMode.SIMPLE_NAVI, resetDashboardExit = true)
+        val waitFallback = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < waitFallback && client.tftProjectionState !is NinebotTFTProjectionState.NoAckFallback) {
+            Thread.sleep(15)
+        }
+        assertTrue(client.tftProjectionState is NinebotTFTProjectionState.NoAckFallback)
+        assertTrue(client.state.isConnected)
+        client.shutdown()
+    }
+
+    @Test
+    fun testSpeedFusionTurnRealignmentConflictGuardAndCalmCruiseBias() {
+        // Part A: 90° right turn + acceleration WITH GPS course in an arbitrarily rotated horizontal IMU plane
+        run {
+            val fusion = SpeedFusionEngine()
+            fusion.gpsInternalLagSeconds = 1.4
+            val northAngle = 1.1
+            val eastAngle = northAngle - kotlin.math.PI / 2.0
+
+            var t = 10.0
+            fusion.ingestGPSSpeed(0.0, 0.5, 0.05, t, courseDegrees = 0.0, courseAccuracyDeg = 8.0)
+
+            for (step in 1..150) {
+                t += 0.02
+                fusion.ingestHorizontalWorldAccel(
+                    axMps2 = kotlin.math.cos(northAngle) * 2.4,
+                    ayMps2 = kotlin.math.sin(northAngle) * 2.4,
+                    rotationRateMag = 0.08,
+                    uptime = t
+                )
+                if (step % 50 == 0) {
+                    val gpsMps = (step / 50) * 2.2
+                    fusion.ingestGPSSpeed(gpsMps, 0.6, 0.05, t, courseDegrees = 0.0, courseAccuracyDeg = 8.0)
+                }
+            }
+
+            val exitGps = listOf(3.6, 5.8, 7.8, 9.0)
+            for ((idx, gpsMps) in exitGps.withIndex()) {
+                repeat(50) {
+                    t += 0.02
+                    val aMag = if (idx == 0) 0.5 else 2.2
+                    fusion.ingestHorizontalWorldAccel(
+                        axMps2 = kotlin.math.cos(eastAngle) * aMag,
+                        ayMps2 = kotlin.math.sin(eastAngle) * aMag,
+                        rotationRateMag = if (idx == 0) 0.85 else 0.12,
+                        uptime = t
+                    )
+                }
+                fusion.ingestGPSSpeed(gpsMps, 0.7, 0.05, t, courseDegrees = 90.0, courseAccuracyDeg = 10.0)
+                if (idx >= 1) {
+                    assertTrue(
+                        "Turn exit acceleration must not produce negative ΔIMU (${fusion.diagnostics.imuDeltaKmhOverTau})",
+                        fusion.diagnostics.imuDeltaKmhOverTau >= -0.01
+                    )
+                }
+            }
+            repeat(25) {
+                t += 0.02
+                fusion.ingestHorizontalWorldAccel(0.0, 0.0, 0.05, t)
+            }
+            assertTrue("Post-turn speed must track 32.4 km/h (got ${fusion.speedKmh})", fusion.speedKmh > 29.0)
+        }
+
+        // Part B: 90° turn + acceleration WITHOUT GPS course
+        run {
+            val fusion = SpeedFusionEngine()
+            var t = 20.0
+            fusion.ingestGPSSpeed(0.0, 0.6, 0.05, t)
+            for (step in 1..100) {
+                t += 0.02
+                fusion.ingestHorizontalWorldAccel(2.5, 0.0, 0.08, t)
+                if (step % 50 == 0) {
+                    fusion.ingestGPSSpeed((step / 50) * 2.2, 0.6, 0.05, t)
+                }
+            }
+            val climbGps = listOf(3.8, 6.8, 8.5)
+            for ((idx, gpsMps) in climbGps.withIndex()) {
+                repeat(50) {
+                    t += 0.02
+                    fusion.ingestHorizontalWorldAccel(0.0, 2.5, 0.15, t)
+                }
+                fusion.ingestGPSSpeed(gpsMps, 0.8, 0.05, t)
+                if (idx >= 1) {
+                    assertTrue(fusion.diagnostics.imuDeltaKmhOverTau >= -0.01)
+                }
+            }
+            repeat(25) {
+                t += 0.02
+                fusion.ingestHorizontalWorldAccel(0.0, 0.0, 0.05, t)
+            }
+            assertTrue("Course-free 90° turn exit must catch up smoothly (got ${fusion.speedKmh})", fusion.speedKmh > 26.0)
+        }
+
+        // Part C: Steady cruise with -0.25 m/s² pitch bias must not continuously leak downward
+        run {
+            val fusion = SpeedFusionEngine()
+            var t = 30.0
+            val cruiseMps = 25.0 / 3.6
+            fusion.ingestGPSSpeed(cruiseMps, 0.5, 0.05, t)
+            for (step in 1..250) {
+                t += 0.02
+                fusion.ingestHorizontalWorldAccel(-0.25, 0.0, 0.05, t)
+                if (step % 50 == 0) {
+                    fusion.ingestGPSSpeed(cruiseMps, 0.5, 0.05, t)
+                }
+            }
+            assertTrue("Cruise speed leaked too low: ${fusion.speedKmh}", fusion.speedKmh in 23.8..25.8)
+            assertTrue(kotlin.math.abs(fusion.diagnostics.imuDeltaKmhOverTau) < 0.5)
+        }
+    }
+
+    @Test
+    fun testBatteryTelemetryResolverBackgroundXiaohaHoldAndBLEYield() {
+        val resolver = BatteryTelemetryResolver(xiaohaStaleTimeoutSec = 180.0, xiaohaBackgroundHoldTimeoutSec = 1800.0)
+        val cfg = BatterySettingsConfig(xiaohaEnabled = true)
+        val xiaoha = XiaohaAdvertisementParser.parse("HBB1000000002SOC078", "XH-1", -62, uptimeSec = 100.0)!!
+
+        val expiredDefault = resolver.resolve(false, null, null, false, null, null, null, xiaoha, cfg, 600.0)
+        assertEquals(BatterySourceKind.NONE, expiredDefault.sourceKind)
+        assertNull(expiredDefault.percent)
+
+        val held = resolver.resolve(false, null, null, false, null, null, null, xiaoha, cfg, 600.0, allowStaleXiaohaHold = true)
+        assertEquals(BatterySourceKind.XIAOHA_BLE, held.sourceKind)
+        assertEquals(78, held.percent)
+        assertEquals(500.0, held.xiaohaAgeSec!!, 0.1)
+
+        val bleWins = resolver.resolve(false, null, null, true, 82, 76.5, 300.0, xiaoha, cfg, 600.0, allowStaleXiaohaHold = true)
+        assertEquals(BatterySourceKind.VEHICLE_BLE, bleWins.sourceKind)
+        assertEquals(82, bleWins.percent)
+
+        val expiredHold = resolver.resolve(false, null, null, false, null, null, null, xiaoha, cfg, 2000.0, allowStaleXiaohaHold = true)
+        assertEquals(BatterySourceKind.NONE, expiredHold.sourceKind)
+        assertNull(expiredHold.percent)
+    }
+
+    @Test
+    fun testHeartbeatPacerSpacingAndBacklogAutoDrain() {
+        val pacer = NinebotHeartbeatPacer()
+
+        // 1. Spacing guard blocks double-sends inside 0.85s (e.g. recovery + periodic timer overlap)
+        assertTrue(pacer.consumePeriodicTick(10.0))
+        pacer.recordSent(10.0)
+        assertFalse(pacer.canSendImmediateRecovery(10.2))
+        assertFalse(pacer.consumePeriodicTick(10.5))
+        assertEquals(0.65, pacer.remainingDelayUntilNextSend(10.2), 0.01)
+        assertTrue(pacer.canSendImmediateRecovery(10.9))
+
+        // 2. Normal healthy replies (lag=0, low RTT) feed congestion governor and never trigger drain
+        val ok = pacer.recordReply(echoed = 5L, currentCounter = 5L, rttMs = 42.0, now = 15.0)
+        assertTrue(ok.feedCongestionGovernor)
+        assertEquals(0, ok.startedDrainSkipTicks)
+        assertFalse(ok.finishedDrain)
+        assertFalse(pacer.isDraining)
+
+        // 3. Simulate dashboard 5013 RX queue lagging by 2 packets (~2050 ms RTT) for 3 consecutive replies
+        val b1 = pacer.recordReply(echoed = 18L, currentCounter = 20L, rttMs = 2030.0, now = 20.0)
+        assertEquals(0, b1.startedDrainSkipTicks)
+        assertTrue(b1.feedCongestionGovernor)
+
+        val b2 = pacer.recordReply(echoed = 19L, currentCounter = 21L, rttMs = 2045.0, now = 21.0)
+        assertEquals(0, b2.startedDrainSkipTicks)
+        assertTrue(b2.feedCongestionGovernor)
+
+        val b3 = pacer.recordReply(echoed = 20L, currentCounter = 22L, rttMs = 2060.0, now = 22.0)
+        assertEquals(2, b3.startedDrainSkipTicks)
+        assertEquals(2, b3.lagPackets)
+        assertFalse(b3.feedCongestionGovernor)
+        assertTrue(pacer.isDraining)
+
+        // 4. While draining, next 2 periodic ticks are skipped and stale flushing pongs do NOT poison governor
+        assertFalse(pacer.consumePeriodicTick(23.0))
+        val flush1 = pacer.recordReply(echoed = 21L, currentCounter = 22L, rttMs = 1050.0, now = 23.1)
+        assertFalse(flush1.feedCongestionGovernor)
+        assertFalse(flush1.finishedDrain)
+
+        assertFalse(pacer.consumePeriodicTick(24.0))
+        assertTrue(pacer.consumePeriodicTick(25.0))
+        pacer.recordSent(25.0)
+
+        // 5. Fresh reply (lag=0, 45ms) exits drain cleanly and requests smoothed RTT snap
+        val recovered = pacer.recordReply(echoed = 23L, currentCounter = 23L, rttMs = 45.0, now = 25.05)
+        assertTrue(recovered.feedCongestionGovernor)
+        assertTrue(recovered.snapSmoothedRtt)
+        assertTrue(recovered.finishedDrain)
+        assertFalse(pacer.isDraining)
+
+        // 6. Drain cooldown (12s) prevents immediate re-triggering before t=34s
+        pacer.recordReply(echoed = 24L, currentCounter = 26L, rttMs = 2000.0, now = 26.0)
+        pacer.recordReply(echoed = 25L, currentCounter = 27L, rttMs = 2000.0, now = 27.0)
+        val cooled = pacer.recordReply(echoed = 26L, currentCounter = 28L, rttMs = 2000.0, now = 28.0)
+        assertEquals(0, cooled.startedDrainSkipTicks)
+    }
+
+    @Test
+    fun testBLEClientUsesInjectedBootTimeClockForSpeedFreshness() {
+        // Simulates Android CLOCK_BOOTTIME (elapsedRealtimeNanos) being 100,000s ahead of CLOCK_MONOTONIC (System.nanoTime)
+        val sleepOffsetSec = 100_000.0
+        val bootTimeClock: () -> Double = { System.nanoTime() / 1_000_000_000.0 + sleepOffsetSec }
+
+        val transport = MockBLETransport()
+        val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16)
+        vehicle.setRegisterUInt16LE(0x01, 0x26, 325) // 32.5 km/h
+        vehicle.attach(transport)
+
+        val fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0,
+            requestTimeoutSec = 0.2,
+            pollIntervalSec = 0.01
+        )
+        val client = NinebotBLETelemetryClient(
+            transport = transport,
+            timing = fastTiming,
+            clockSec = bootTimeClock
+        )
+        client.connect(
+            credentials = NinebotBLECredentials(sn = VEC_SN, bleKeyHex = VEC_BLE_KEY_HEX_16),
+            profile = NinebotVehicleProfile.DEFAULT_TWO_WHEELER
+        )
+
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (System.currentTimeMillis() < deadline) {
+            if (client.state.isConnected && client.telemetry.speedKmh != null && client.telemetry.lastSpeedUpdatedUptimeSec != null) {
+                break
+            }
+            Thread.sleep(15)
+        }
+        val snap = client.telemetry
+        assertTrue(client.state.isConnected)
+        assertEquals(32.5, snap.speedKmh ?: -1.0, 0.01)
+        val stampedUptime = snap.lastSpeedUpdatedUptimeSec
+        assertNotNull(stampedUptime)
+        val ageSec = bootTimeClock() - stampedUptime!!
+        assertTrue("Speed freshness age must match injected boot-time clock (< 2s, got $ageSec)", ageSec in -0.1..2.0)
+        client.shutdown()
+    }
+
+    @Test
+    fun testDISStatus0xB2LockBitDecodingAndPowerCyclePolling() {
+        // 1. Direct decoding of real mzmix25 DIS 0x01:0xB2 values (0xD801 unlocked/on <-> 0xD803 locked/off)
+        var tel = VehicleBLETelemetry()
+        val (okPower, t1) = tel.applyDecodedPayload(byteArrayOf(0x7E, 0x05), NinebotTelemetryField.MAIN_POWER)
+        assertTrue(okPower)
+        tel = t1
+        assertEquals(true, tel.effectiveVehiclePoweredOn)
+
+        val (okOn, t2) = tel.applyDecodedPayload(byteArrayOf(0x01, 0xD8.toByte()), NinebotTelemetryField.DIS_STATUS)
+        assertTrue(okOn)
+        tel = t2
+        assertEquals(0xD801, tel.disStatusRaw)
+        assertEquals(false, tel.isVehicleLocked)
+        assertEquals(true, tel.effectiveVehiclePoweredOn)
+
+        val (okOff, t3) = tel.applyDecodedPayload(byteArrayOf(0x03, 0xD8.toByte()), NinebotTelemetryField.DIS_STATUS)
+        assertTrue(okOff)
+        tel = t3
+        assertEquals(0xD803, tel.disStatusRaw)
+        assertEquals(true, tel.isVehicleLocked)
+        assertEquals(false, tel.effectiveVehiclePoweredOn)
+
+        val cleared = tel.clearLiveReadings()
+        assertNull(cleared.disStatusRaw)
+        assertNull(cleared.mainPowerRaw)
+        assertNull(cleared.effectiveVehiclePoweredOn)
+
+        // 2. End-to-end read-only BLE polling catches 0xD801 -> 0xD803 -> 0xD801 transition
+        val transport = MockBLETransport()
+        val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16)
+        vehicle.setRegisterUInt16LE(0x01, 0x26, 0)
+        vehicle.setRegisterUInt16LE(0x01, 0xB2, 0xD801)
+        vehicle.setRegisterUInt16LE(0x09, 0x03, 0x057E)
+        vehicle.attach(transport)
+
+        val fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0,
+            requestTimeoutSec = 0.2,
+            pollIntervalSec = 0.005
+        )
+        val client = NinebotBLETelemetryClient(transport = transport, timing = fastTiming)
+        client.connect(
+            credentials = NinebotBLECredentials(sn = VEC_SN, bleKeyHex = VEC_BLE_KEY_HEX_16),
+            profile = NinebotVehicleProfile.DEFAULT_TWO_WHEELER
+        )
+
+        fun waitFor(timeoutMs: Long = 2_000L, predicate: () -> Boolean): Boolean {
+            val deadline = System.currentTimeMillis() + timeoutMs
+            while (System.currentTimeMillis() < deadline) {
+                if (predicate()) return true
+                Thread.sleep(10)
+            }
+            return predicate()
+        }
+
+        assertTrue(waitFor { client.telemetry.disStatusRaw == 0xD801 })
+        assertEquals(true, client.telemetry.effectiveVehiclePoweredOn)
+
+        vehicle.setRegisterUInt16LE(0x01, 0xB2, 0xD803)
+        assertTrue(waitFor { client.telemetry.disStatusRaw == 0xD803 })
+        assertEquals(true, client.telemetry.isVehicleLocked)
+        assertEquals(false, client.telemetry.effectiveVehiclePoweredOn)
+
+        vehicle.setRegisterUInt16LE(0x01, 0xB2, 0xD801)
+        assertTrue(waitFor { client.telemetry.disStatusRaw == 0xD801 })
+        assertEquals(false, client.telemetry.isVehicleLocked)
+        assertEquals(true, client.telemetry.effectiveVehiclePoweredOn)
+
+        for (req in vehicle.auditedRequests) {
+            if (!req.isHandshake) assertEquals(0x01, req.command)
+        }
+        client.shutdown()
+    }
+
+    @Test
+    fun testAppUpdateCheckerSemVerAndParsersAndUrlPinning() {
+        // 1. Semantic version parsing & comparison
+        val v135 = AppSemanticVersion.parse("v1.3.5")
+        val v1310 = AppSemanticVersion.parse("1.3.10")
+        val v135Beta2 = AppSemanticVersion.parse("v1.3.5-beta.2")
+        val v135Beta10 = AppSemanticVersion.parse("v1.3.5-beta.10")
+        assertNotNull(v135)
+        assertNotNull(v1310)
+        assertNotNull(v135Beta2)
+        assertNotNull(v135Beta10)
+        assertTrue(v1310!! > v135!!)
+        assertTrue(v135 > v135Beta10!!)
+        assertTrue(v135Beta10 > v135Beta2!!)
+        assertFalse(AppUpdateChecker.isNewer(v135, "1.3.5"))
+        assertTrue(AppUpdateChecker.isNewer(v1310, "1.3.5"))
+        assertNull(AppSemanticVersion.parse("404"))
+        assertNull(AppSemanticVersion.parse(""))
+        assertNull(AppSemanticVersion.parse("not-a-version"))
+
+        // 2. jsDelivr parser ignores prerelease for stable installs and picks highest version
+        val jsDelivrJson = """
+            {
+              "type": "gh",
+              "name": "zyfzsi/NinebotDash",
+              "versions": [
+                { "version": "1.3.6-beta.1" },
+                { "version": "1.3.4" },
+                { "version": "1.3.5" }
+              ]
+            }
+        """.trimIndent()
+        val stableParsed = AppUpdateChecker.parseJsDelivrVersions(jsDelivrJson, allowPrerelease = false)
+        assertEquals(v135, stableParsed?.version)
+        assertEquals(AppUpdateChecker.DEFAULT_RELEASES_PAGE_URL, stableParsed?.releaseUrl)
+
+        val betaParsed = AppUpdateChecker.parseJsDelivrVersions(jsDelivrJson, allowPrerelease = true)
+        assertEquals("v1.3.6-beta.1", betaParsed?.tagName)
+
+        // 3. GitHub Releases Atom parser extracts tag, title, and pinned URL
+        val atomXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <id>tag:github.com,2008:Repository/1/v1.3.7-beta.1</id>
+                <link rel="alternate" type="text/html" href="https://github.com/zyfzsi/NinebotDash/releases/tag/v1.3.7-beta.1"/>
+                <title>NinebotDash v1.3.7-beta.1</title>
+              </entry>
+              <entry>
+                <id>tag:github.com,2008:Repository/1/v1.3.6</id>
+                <link rel="alternate" type="text/html" href="https://github.com/zyfzsi/NinebotDash/releases/tag/v1.3.6"/>
+                <title>NinebotDash v1.3.6 (Build 15)</title>
+              </entry>
+            </feed>
+        """.trimIndent()
+        val atomParsed = AppUpdateChecker.parseGitHubReleasesAtom(atomXml, allowPrerelease = false, sourceName = "gh-proxy.com")
+        assertEquals("v1.3.6", atomParsed?.tagName)
+        assertEquals("NinebotDash v1.3.6 (Build 15)", atomParsed?.title)
+        assertEquals("https://github.com/zyfzsi/NinebotDash/releases/tag/v1.3.6", atomParsed?.releaseUrl)
+        assertEquals("gh-proxy.com", atomParsed?.sourceName)
+
+        // 4. Shields JSON parser
+        val shieldsJson = """{"label":"release","message":"v1.3.6","value":"v1.3.6"}"""
+        val shieldsParsed = AppUpdateChecker.parseShieldsReleaseJson(shieldsJson, allowPrerelease = false)
+        assertEquals("v1.3.6", shieldsParsed?.tagName)
+        assertEquals(AppUpdateChecker.DEFAULT_RELEASES_PAGE_URL, shieldsParsed?.releaseUrl)
+
+        // 5. GitHub Latest Release JSON parser + strict URL pinning against proxy hijack
+        val ghHijackedJson = """
+            {
+              "tag_name": "v1.3.6",
+              "name": "NinebotDash v1.3.6",
+              "html_url": "https://evil.example.com/phishing.apk",
+              "draft": false,
+              "prerelease": false
+            }
+        """.trimIndent()
+        val ghParsed = AppUpdateChecker.parseGitHubLatestReleaseJson(ghHijackedJson, allowPrerelease = false)
+        assertEquals("v1.3.6", ghParsed?.tagName)
+        assertEquals(AppUpdateChecker.DEFAULT_RELEASES_PAGE_URL, ghParsed?.releaseUrl)
+
+        val ghDraftJson = """{"tag_name":"v1.4.0","draft":true,"prerelease":false}"""
+        assertNull(AppUpdateChecker.parseGitHubLatestReleaseJson(ghDraftJson, allowPrerelease = true))
+    }
+
+    @Test
+    fun testV2HandshakeDiagnosticsRedaction32ByteKeyAndMixedCaseBLEName() {
+        val fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0,
+            requestTimeoutSec = 0.05,
+            pollIntervalSec = 0.01,
+            registerCooldownSec = 10.0,
+            maxConsecutiveTimeouts = 4,
+            maxConsecutiveMACErrors = 2,
+            reconnectBaseDelaySec = 0.06,
+            reconnectMaxDelaySec = 0.12
+        )
+
+        // 1. 32-byte (64-HEX) V2 key + mixed-case BLE name connects & reads telemetry with sanitized logs
+        val mixedBleName = "Ninebot_Test01"
+        val okTransport = MockBLETransport()
+        val okVehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_32, mixedBleName).apply {
+            setRegisterUInt16LE(0x01, 0x26, 325) // 32.5 km/h
+            attach(okTransport)
+        }
+        val okLogs = java.util.Collections.synchronizedList(ArrayList<String>())
+        val okClient = NinebotBLETelemetryClient(okTransport, fastTiming).apply {
+            onLog = { okLogs.add(it) }
+        }
+        okClient.connect(
+            NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_32, preferredDeviceName = mixedBleName),
+            NinebotVehicleProfile.DEFAULT_TWO_WHEELER
+        )
+
+        val deadline = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < deadline) {
+            val spd = okClient.telemetry.speedKmh
+            if (okClient.state.isConnected && spd != null && abs(spd - 32.5) < 0.01) break
+            Thread.sleep(15)
+        }
+        okClient.syncBarrier()
+        assertTrue(okClient.state.isConnected)
+        assertEquals(32.5, okClient.telemetry.speedKmh!!, 0.01)
+
+        val joinedOkLogs = okLogs.joinToString("\n").lowercase()
+        assertTrue(okLogs.any { it.contains("0x5B") && it.contains("0x5D") })
+        assertFalse(joinedOkLogs.contains(VEC_BLE_KEY_HEX_16))
+        assertFalse(joinedOkLogs.contains(VEC_BLE_KEY_HEX_32))
+        assertFalse(joinedOkLogs.contains(NinebotHex.encode(VEC_AUTH_PARAM)))
+        for (req in okVehicle.auditedRequests) {
+            assertNotEquals("SET_PWD (0x5C) must NEVER be sent", 0x5C, req.command)
+            if (!req.isHandshake) assertEquals(0x01, req.command)
+        }
+        okClient.shutdown()
+
+        // 2. Rejected 0x5D logs sanitized diagnostic summary while UI message stays plain Chinese
+        val rejTransport = MockBLETransport()
+        MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16).apply {
+            authIndexToReturn = 2
+            attach(rejTransport)
+        }
+        val rejLogs = java.util.Collections.synchronizedList(ArrayList<String>())
+        val rejClient = NinebotBLETelemetryClient(rejTransport, fastTiming).apply {
+            onLog = { rejLogs.add(it) }
+        }
+        rejClient.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+        Thread.sleep(250)
+        rejClient.syncBarrier()
+
+        val st = rejClient.state
+        assertTrue("Expected KeyInvalid, got $st", st is NinebotBLEConnectionState.KeyInvalid)
+        val uiMsg = (st as NinebotBLEConnectionState.KeyInvalid).message
+        assertTrue(uiMsg.contains("不匹配"))
+        assertFalse(uiMsg.contains("0x5B"))
+        assertFalse(uiMsg.contains("0x5D"))
+        assertFalse(uiMsg.contains("0x5C"))
+        assertFalse(uiMsg.contains("V2"))
+        assertEquals(1, rejTransport.connectCount)
+        assertTrue(rejLogs.any { it.contains("0x5D摘要：") && it.contains("idx=2") })
+        assertFalse(rejLogs.joinToString("\n").lowercase().contains(VEC_BLE_KEY_HEX_16))
+        rejClient.shutdown()
+    }
+
+    @Test
+    fun testAmapGeoMathAndNavigationParsers() {
+        val beijingWgs = NavigationGeoPoint(39.9087, 116.3975)
+        val beijingGcj = GeoCoordMath.wgs84ToGcj02(beijingWgs)
+        val shift = GeoCoordMath.haversineMeters(beijingWgs, beijingGcj)
+        assertTrue("Expected China GCJ-02 shift in 200..900m, got $shift", shift in 200.0..900.0)
+
+        val nyWgs = NavigationGeoPoint(40.7128, -74.0060)
+        assertEquals(nyWgs, GeoCoordMath.wgs84ToGcj02(nyWgs))
+
+        val px = GeoCoordMath.latLngToWorldPx(beijingGcj, 16)
+        val back = GeoCoordMath.worldPxToLatLng(px, 16)
+        assertEquals(beijingGcj.latitude, back.latitude, 1e-6)
+        assertEquals(beijingGcj.longitude, back.longitude, 1e-6)
+
+        assertEquals("abcd****wxyz", AmapKeyRedactor.mask("abcdef1234567890wxyz"))
+        assertEquals("(未配置)", AmapKeyRedactor.mask(""))
+
+        val tipsJson = """
+            {"status":"1","info":"OK","infocode":"10000","tips":[
+              {"id":"B01","name":"天安门","district":"北京市东城区","location":"116.397463,39.909187","address":"长安街北侧","city":[]},
+              {"id":"B02","name":"朝阳区","district":"北京市","location":"","address":[]}
+            ]}
+        """.trimIndent()
+        val tips = AmapWebServiceClient.parseInputTipsResponse(tipsJson, beijingGcj)
+        assertEquals(1, tips.size)
+        assertEquals("天安门", tips[0].name)
+        assertNotNull(tips[0].distanceMeters)
+
+        val placeJson = """
+            {"status":"1","info":"OK","infocode":"10000","pois":[
+              {"id":"P1","name":"三里屯","address":"工体北路","cityname":"北京市","adname":"朝阳区","location":"116.455294,39.937492"}
+            ]}
+        """.trimIndent()
+        val pois = AmapWebServiceClient.parsePlaceTextResponse(placeJson, beijingGcj)
+        assertEquals(1, pois.size)
+        assertEquals("北京市朝阳区", pois[0].district)
+
+        val dirJson = """
+            {"status":"1","info":"OK","infocode":"10000","route":{
+              "origin":"116.481028,39.989643","destination":"116.480000,39.992000",
+              "paths":[{"distance":"320","duration":"62","steps":[
+                {"instruction":"向北骑行120米左转","orientation":"北","road_name":"阜荣街","step_distance":120,
+                 "cost":{"duration":"24"},"navi":{"action":"左转","assistant_action":""},
+                 "polyline":"116.481028,39.989643;116.481028,39.990723"},
+                {"instruction":"沿望京街向西骑行200米到达目的地","orientation":"西","road_name":"望京街","step_distance":"200",
+                 "cost":{"duration":"38"},"navi":{"action":"","assistant_action":"到达目的地"},
+                 "polyline":"116.481028,39.990723;116.478700,39.990723"}
+              ]}]
+            }}
+        """.trimIndent()
+        val route = AmapWebServiceClient.parseDirectionV5Response(
+            dirJson,
+            NavigationTravelMode.ELECTROBIKE,
+            beijingGcj,
+            beijingGcj,
+            "望京SOHO"
+        )
+        assertEquals(2, route.steps.size)
+        assertEquals(320.0, route.totalDistanceMeters, 0.1)
+        assertEquals(62.0, route.totalDurationSeconds, 0.1)
+        assertEquals(NavigationManeuver.LEFT, route.steps[0].maneuver)
+        assertEquals(NavigationManeuver.ARRIVE, route.steps[1].maneuver)
+
+        val errJson = """{"status":"0","info":"USERKEY_PLAT_NOMATCH","infocode":"10009"}"""
+        val err = assertThrows(AmapNavigationException::class.java) {
+            AmapWebServiceClient.parseInputTipsResponse(errJson)
+        }
+        assertTrue(err.message.contains("Web服务"))
+    }
+
+    @Test
+    fun testCyclingNavigationEngineAndFrameGateNavSensitivity() {
+        val p0 = NavigationGeoPoint(35.0000, 139.0000)
+        val p1 = NavigationGeoPoint(35.0020, 139.0000)
+        val p2 = NavigationGeoPoint(35.0020, 138.9980)
+
+        val route = NavigationRoute(
+            travelMode = NavigationTravelMode.ELECTROBIKE,
+            origin = p0,
+            destination = p2,
+            destinationName = "测试目的地",
+            totalDistanceMeters = 404.0,
+            totalDurationSeconds = 80.0,
+            steps = listOf(
+                NavigationRouteStep("向北骑行222米左转", "主干道", "北", 222.0, 44.0, NavigationManeuver.LEFT, "左转", listOf(p0, p1)),
+                NavigationRouteStep("向西骑行182米到达目的地", "西街", "西", 182.0, 36.0, NavigationManeuver.ARRIVE, "到达目的地", listOf(p1, p2))
+            )
+        )
+
+        val engine = CyclingNavigationEngine()
+        engine.startRoute(route, uptime = 10.0)
+
+        val mid1 = NavigationGeoPoint(35.0010, 139.0000)
+        val out1 = engine.update(mid1, 5.0, 0.0, 28.0, 12.0)
+        assertEquals(NavigationStatus.NAVIGATING, out1.hudState.status)
+        assertEquals(NavigationManeuver.LEFT, out1.hudState.maneuver)
+        assertEquals("西街", out1.hudState.nextRoadName)
+        assertTrue(out1.hudState.nextTurnDistanceMeters in 90.0..130.0)
+        assertEquals(0.0, out1.hudState.nextTurnX, 2.0)
+        assertTrue(out1.hudState.nextTurnY < -40.0)
+        assertFalse(out1.shouldRequestReroute)
+
+        val offPt = NavigationGeoPoint(35.0010, 139.0013)
+        assertFalse(engine.update(offPt, 6.0, 90.0, 20.0, 26.0).shouldRequestReroute)
+        val off2 = engine.update(offPt, 6.0, 90.0, 20.0, 30.5)
+        assertTrue(off2.shouldRequestReroute)
+        assertEquals(NavigationStatus.REROUTING, off2.hudState.status)
+        assertFalse(engine.update(offPt, 6.0, 90.0, 20.0, 35.0).shouldRequestReroute)
+
+        val back = engine.update(NavigationGeoPoint(35.0020, 138.9990), 5.0, 270.0, 20.0, 38.0)
+        assertEquals(NavigationStatus.NAVIGATING, back.hudState.status)
+        val arrived = engine.update(p2, 5.0, 270.0, 5.0, 45.0)
+        assertEquals(NavigationStatus.ARRIVED, arrived.hudState.status)
+
+        val gate = DashboardFrameGate(0.5)
+        val parked1 = TelemetrySnapshot(
+            speedKmh = 0.0, longitudinalG = 0.0, vehiclePowerWatts = 0.0, isSimulated = false,
+            navigation = NavigationHUDState(status = NavigationStatus.NAVIGATING, maneuver = NavigationManeuver.LEFT, nextTurnDistanceMeters = 120.0, nextRoadName = "阜荣街", mapBackdropToken = 1)
+        )
+        assertTrue(gate.shouldSend(parked1, DashboardTheme.NAV_HUD, 50.0))
+        assertFalse(gate.shouldSend(parked1, DashboardTheme.NAV_HUD, 50.1))
+        val parked2 = parked1.copy(navigation = parked1.navigation!!.copy(mapBackdropToken = 2))
+        assertTrue(gate.shouldSend(parked2, DashboardTheme.NAV_HUD, 50.15))
+        val parked3 = parked2.copy(navigation = parked2.navigation!!.copy(nextRoadName = "望京街"))
+        assertTrue(gate.shouldSend(parked3, DashboardTheme.NAV_HUD, 50.2))
+        val parked4 = parked3.copy(navigation = parked3.navigation!!.copy(simpleMode = true))
+        assertTrue(gate.shouldSend(parked4, DashboardTheme.NAV_HUD, 50.25))
+
+        val simpleEngine = CyclingNavigationEngine()
+        val simpleOut = simpleEngine.update(
+            wgs84Point = NavigationGeoPoint(39.9087, 116.3975),
+            gpsAccuracyMeters = 5.0,
+            headingDegrees = 0.0,
+            speedKmh = 20.0,
+            uptime = 1.0,
+            tileAlignment = NavigationTileAlignment(zoom = 16, centerWorldPx = GeoCoordMath.MercatorPixel(0.0, 0.0), token = 7),
+            simpleMode = true
+        )
+        assertTrue(simpleOut.hudState.simpleMode)
+        assertFalse(simpleOut.hudState.hasMapBackdrop)
+    }
+
+    @Test
+    fun testNavigationEdgeCasesStrictJsonUTurnStaleFixAndMercatorAlignment() {
+        // 1. GCJ-02 excludes Seoul & Hanoi while keeping Beijing & Mohe inside mainland bounds
+        assertTrue(GeoCoordMath.isOutOfChina(37.5665, 126.9780))
+        assertTrue(GeoCoordMath.isOutOfChina(21.0285, 105.8542))
+        assertFalse(GeoCoordMath.isOutOfChina(39.9042, 116.4074))
+        assertFalse(GeoCoordMath.isOutOfChina(53.4500, 122.3600))
+
+        // 2. Sanitized unknown error NEVER echoes raw provider text or key fragments
+        val secretErr = assertThrows(AmapNavigationException::class.java) {
+            AmapWebServiceClient.parseInputTipsResponse("""{"status":"0","info":"ECHO_SECRET_KEY_123456","infocode":"99999"}""")
+        }
+        assertFalse(secretErr.message.contains("ECHO_SECRET_KEY"))
+        assertFalse(secretErr.message.contains("HTTP"))
+
+        // 3. Strict MiniJsonParser rejects trailing junk, leading zero, leading dot, invalid escape, lone surrogate, bad exponent
+        val malformedPayloads = listOf(
+            """{"status":"1"} trailing""",
+            """{"status":01}""",
+            """{"status":.4}""",
+            """{"status":"1","info":"\q"}""",
+            """{"status":"1","info":"\uD83D"}""",
+            """{"status":"1","count":1e+}"""
+        )
+        for (bad in malformedPayloads) {
+            val ex = assertThrows(AmapNavigationException::class.java) {
+                AmapWebServiceClient.parseInputTipsResponse(bad)
+            }
+            assertEquals("PARSE_ERROR", ex.code)
+        }
+        // Valid escaped emoji surrogate pair still parses cleanly
+        val emojiTips = AmapWebServiceClient.parseInputTipsResponse(
+            """{"status":"1","infocode":"10000","tips":[{"id":"E1","name":"咖啡\uD83D\uDE00","district":"朝阳区","location":"116.45,39.93","address":[]}]}"""
+        )
+        assertEquals(1, emojiTips.size)
+        assertTrue(emojiTips[0].name.startsWith("咖啡"))
+
+        // 4. Out-and-back U-turn holds 掉头 3 m before junction and advances monotonically on return leg
+        val a = NavigationGeoPoint(35.0000, 139.0000)
+        val b = NavigationGeoPoint(35.0020, 139.0000)
+        val uTurnRoute = NavigationRoute(
+            travelMode = NavigationTravelMode.ELECTROBIKE,
+            origin = a,
+            destination = a,
+            destinationName = "折返终点",
+            totalDistanceMeters = 444.0,
+            totalDurationSeconds = 90.0,
+            steps = listOf(
+                NavigationRouteStep("向北222米掉头", "中轴路", "北", 222.0, 45.0, NavigationManeuver.U_TURN, "掉头", listOf(a, b)),
+                NavigationRouteStep("向南222米到达", "中轴路", "南", 222.0, 45.0, NavigationManeuver.ARRIVE, "到达目的地", listOf(b, a))
+            )
+        )
+        val uEngine = CyclingNavigationEngine()
+        uEngine.startRoute(uTurnRoute, uptime = 10.0)
+        val atStart = uEngine.update(a, 5.0, 0.0, 15.0, 11.0, fixUptime = 11.0)
+        assertEquals(NavigationStatus.NAVIGATING, atStart.hudState.status)
+        assertEquals(NavigationManeuver.U_TURN, atStart.hudState.maneuver)
+
+        val beforeTurn = uEngine.update(NavigationGeoPoint(35.001973, 139.0000), 4.0, 0.0, 16.0, 20.0, fixUptime = 20.0)
+        assertEquals(NavigationManeuver.U_TURN, beforeTurn.hudState.maneuver)
+
+        val ret1 = uEngine.update(NavigationGeoPoint(35.0015, 139.0000), 4.0, 180.0, 18.0, 26.0, fixUptime = 26.0)
+        val ret2 = uEngine.update(NavigationGeoPoint(35.0008, 139.0000), 4.0, 180.0, 18.0, 32.0, fixUptime = 32.0)
+        assertTrue(ret1.hudState.routeProgress > 0.55)
+        assertTrue(ret2.hudState.routeProgress > ret1.hudState.routeProgress)
+
+        // 5. Stale GPS fix (unchanged fixUptime for 6s) must NOT trigger reroute
+        val offPt = NavigationGeoPoint(35.0010, 139.0015)
+        assertFalse(uEngine.update(offPt, 5.0, 90.0, 15.0, 40.0, fixUptime = 40.0).shouldRequestReroute)
+        assertFalse(uEngine.update(offPt, 5.0, 90.0, 15.0, 46.0, fixUptime = 40.0).shouldRequestReroute)
+
+        // 6. Road-endpoint arrival fires cleanly even if destination pin is 46 m off-road
+        val offRoadDest = NavigationGeoPoint(35.0020, 139.00051)
+        val offRoadRoute = NavigationRoute(
+            travelMode = NavigationTravelMode.ELECTROBIKE,
+            origin = a,
+            destination = offRoadDest,
+            destinationName = "园区内部",
+            totalDistanceMeters = 222.0,
+            totalDurationSeconds = 45.0,
+            steps = listOf(NavigationRouteStep("直行", "园区路", "北", 222.0, 45.0, NavigationManeuver.ARRIVE, "到达", listOf(a, b)))
+        )
+        val endEngine = CyclingNavigationEngine()
+        endEngine.startRoute(offRoadRoute, uptime = 10.0)
+        endEngine.update(NavigationGeoPoint(35.0012, 139.0000), 4.0, 0.0, 20.0, 15.0, fixUptime = 15.0)
+        val atRoadEnd = endEngine.update(b, 4.0, 0.0, 6.0, 22.0, fixUptime = 22.0)
+        assertEquals(NavigationStatus.ARRIVED, atRoadEnd.hudState.status)
+
+        // 7. Standstill compass jitter does NOT rotate free-ride camera
+        val idleEngine = CyclingNavigationEngine()
+        val h1 = idleEngine.update(a, 5.0, 10.0, 0.0, 10.0, fixUptime = 10.0)
+        val h2 = idleEngine.update(a, 5.0, 185.0, 0.0, 12.0, fixUptime = 12.0)
+        assertEquals(h1.hudState.mapHeadingDeg, h2.hudState.mapHeadingDeg, 0.1)
+
+        // 8. Unified Mercator alignment at high latitude (53.45 N) & off-route projected split
+        val hiStart = NavigationGeoPoint(53.4500, 139.0000)
+        val hiEnd = NavigationGeoPoint(53.45225, 139.0000)
+        val hiRoute = NavigationRoute(
+            travelMode = NavigationTravelMode.ELECTROBIKE,
+            origin = hiStart,
+            destination = hiEnd,
+            destinationName = "北极点",
+            totalDistanceMeters = 250.0,
+            totalDurationSeconds = 45.0,
+            steps = listOf(NavigationRouteStep("直行", "北纬路", "北", 250.0, 45.0, NavigationManeuver.STRAIGHT, "直行", listOf(hiStart, hiEnd)))
+        )
+        val hiEngine = CyclingNavigationEngine()
+        hiEngine.startRoute(hiRoute, uptime = 10.0)
+        val cell = GeoCoordMath.quantizedTileCell(hiStart, 16, 128.0)
+        val align = NavigationTileAlignment(16, cell.centerWorldPx, 1)
+        val hiOut = hiEngine.update(hiStart, 4.0, 0.0, 45.0, 12.0, align, fixUptime = 12.0)
+        val expectedEndY = (GeoCoordMath.latLngToWorldPx(hiEnd, 16).y - GeoCoordMath.latLngToWorldPx(hiStart, 16).y) * hiOut.hudState.mapBackdropScale
+        assertEquals(expectedEndY, hiOut.hudState.destY, 0.05)
+
+        val offOut = hiEngine.update(NavigationGeoPoint(53.4505, 139.00041), 4.0, 0.0, 20.0, 14.0, align, fixUptime = 14.0)
+        assertTrue(offOut.hudState.upcomingPoints.first().x < -10.0)
+    }
+
+    @Test
+    fun testPowerDecodingModeStandardVsUnsignedTenthWattAndLiveSwitch() {
+        assertEquals(NinebotPowerDecodingMode.STANDARD, NinebotVehicleProfile.DEFAULT_TWO_WHEELER.powerDecodingMode)
+        assertEquals(NinebotPowerDecodingMode.STANDARD, NinebotVehicleProfile.SCOOTER_GT3.powerDecodingMode)
+        assertEquals(NinebotPowerDecodingMode.STANDARD, NinebotPowerDecodingMode.fromRaw(null))
+        assertEquals(NinebotPowerDecodingMode.STANDARD, NinebotPowerDecodingMode.fromRaw("unknown"))
+        assertEquals(NinebotPowerDecodingMode.UNSIGNED_TENTH_WATT, NinebotPowerDecodingMode.fromRaw("unsigned_tenth_watt"))
+
+        // Standard mode preserves signed Int16 * 1 W (positive and negative regen)
+        var stdTel = VehicleBLETelemetry()
+        stdTel = stdTel.applyDecodedPayload(byteArrayOf(0xB0.toByte(), 0x04), NinebotTelemetryField.POWER, powerDecodingMode = NinebotPowerDecodingMode.STANDARD).second
+        assertEquals(1200.0, stdTel.powerWatts!!, 0.01)
+        stdTel = stdTel.applyDecodedPayload(byteArrayOf(0xE4.toByte(), 0xFD.toByte()), NinebotTelemetryField.POWER, powerDecodingMode = NinebotPowerDecodingMode.STANDARD).second
+        assertEquals(-540.0, stdTel.powerWatts!!, 0.01)
+        assertEquals(-540.0, stdTel.peakRegenWatts, 0.01)
+
+        // Opt-in SPD mode decodes unsigned UInt16 * 0.1 W without wraparound
+        var spdTel = VehicleBLETelemetry()
+        spdTel = spdTel.applyDecodedPayload(byteArrayOf(0x60, 0x6D), NinebotTelemetryField.POWER, powerDecodingMode = NinebotPowerDecodingMode.UNSIGNED_TENTH_WATT).second
+        assertEquals(2800.0, spdTel.powerWatts!!, 0.01)
+        spdTel = spdTel.applyDecodedPayload(byteArrayOf(0xA8.toByte(), 0x99.toByte()), NinebotTelemetryField.POWER, powerDecodingMode = NinebotPowerDecodingMode.UNSIGNED_TENTH_WATT).second
+        assertEquals(3933.6, spdTel.powerWatts!!, 0.01)
+        spdTel = spdTel.applyDecodedPayload(byteArrayOf(0x48, 0xC2.toByte()), NinebotTelemetryField.POWER, powerDecodingMode = NinebotPowerDecodingMode.UNSIGNED_TENTH_WATT).second
+        assertEquals(4973.6, spdTel.powerWatts!!, 0.01)
+        assertEquals(4973.6, spdTel.peakPowerWatts, 0.01)
+        assertEquals(0.0, spdTel.peakRegenWatts, 0.01)
+
+        // Switching mode live clears stale negative peak and re-decodes next register read
+        val transport = MockBLETransport()
+        val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16).apply {
+            setRegisterUInt16LE(0x01, 0x26, 320)
+            setRegisterUInt16LE(0x01, 0xBD, 39336)
+            attach(transport)
+        }
+        val fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0, requestTimeoutSec = 0.05, pollIntervalSec = 0.01,
+            registerCooldownSec = 10.0, maxConsecutiveTimeouts = 4, maxConsecutiveMACErrors = 2,
+            reconnectBaseDelaySec = 0.06, reconnectMaxDelaySec = 0.12
+        )
+        val client = NinebotBLETelemetryClient(transport, fastTiming)
+        client.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+
+        val d1 = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < d1) {
+            if (client.telemetry.powerWatts != null) break
+            Thread.sleep(15)
+        }
+        assertEquals(-26200.0, client.telemetry.powerWatts!!, 0.1)
+
+        client.updateProfile(NinebotVehicleProfile.DEFAULT_TWO_WHEELER.copy(powerDecodingMode = NinebotPowerDecodingMode.UNSIGNED_TENTH_WATT))
+        val d2 = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < d2) {
+            if ((client.telemetry.powerWatts ?: -1.0) > 0.0) break
+            Thread.sleep(15)
+        }
+        assertEquals(3933.6, client.telemetry.powerWatts!!, 0.1)
+        assertEquals(0.0, client.telemetry.peakRegenWatts, 0.01)
+        client.shutdown()
+    }
+
+    @Test
+    fun testBLEHighFrequencyPollingPrioritizesSpeedTwoToOneAndTightAnimatorTau() {
+        val animator = DisplayTelemetryAnimator()
+        assertEquals(0.040, animator.bleSpeedTau, 1e-6)
+        animator.step(TelemetrySnapshot(speedKmh = 0.0, telemetrySource = TelemetrySource.VEHICLE_BLE, bleConnected = true), 1.0 / 30.0)
+        val after50ms = animator.step(TelemetrySnapshot(speedKmh = 15.0, telemetrySource = TelemetrySource.VEHICLE_BLE, bleConnected = true), 0.05)
+        assertTrue("40ms BLE tau should reach >10 km/h in 50ms, got ${after50ms.speedKmh}", after50ms.speedKmh > 10.0)
+
+        val transport = MockBLETransport()
+        val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16).apply {
+            setRegisterUInt16LE(0x01, 0x26, 140)
+            setRegisterInt16LE(0x01, 0xBD, 850)
+            setRegisterUInt16LE(0x01, 0xB5, 92)
+            attach(transport)
+        }
+        val fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0, requestTimeoutSec = 0.05, pollIntervalSec = 0.008,
+            registerCooldownSec = 10.0, maxConsecutiveTimeouts = 4, maxConsecutiveMACErrors = 2,
+            reconnectBaseDelaySec = 0.06, reconnectMaxDelaySec = 0.12
+        )
+        val client = NinebotBLETelemetryClient(transport, fastTiming)
+        client.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+
+        val deadline = System.currentTimeMillis() + 2500L
+        while (System.currentTimeMillis() < deadline) {
+            if (client.readStats.first >= 24 && client.telemetry.batteryPercent != null) break
+            Thread.sleep(15)
+        }
+        client.shutdown()
+
+        val speedPolls = vehicle.auditedRequests.count { !it.isHandshake && it.board == 0x01 && it.register == 0x26 }
+        val powerPolls = vehicle.auditedRequests.count { !it.isHandshake && it.board == 0x01 && it.register == 0xBD }
+        assertTrue(powerPolls >= 3)
+        assertTrue("Speed polls ($speedPolls) should outnumber power polls ($powerPolls)", speedPolls > powerPolls)
+        val ratio = speedPolls.toDouble() / powerPolls.coerceAtLeast(1).toDouble()
+        assertTrue("Expected ~2:1 speed:power ratio, got $speedPolls:$powerPolls", ratio in 1.5..2.6)
+    }
+
+    // MARK: - External Motor Controller (FarDriver Dual-Format, Auto-Params & Dual-BLE Arbiter)
+
+    @Test
+    fun testFarDriverDualFormatChecksumsResyncAndSpeedPowerDecoding() {
+        // 1. New-format CRC-16 (seed 0x7F3C) & corruption rejection
+        val speedFrame = MockFarDriverFrameBuilder.newSpeedFrame(rawRpm = 2000, gear = 3, brake = true)
+        assertEquals(16, speedFrame.size)
+        assertTrue(FarDriverChecksum.isNewFormat(speedFrame))
+        assertTrue(FarDriverChecksum.isValidFrame(speedFrame))
+        val badNew = speedFrame.copyOf().also { it[8] = (it[8].toInt() xor 0x04).toByte() }
+        assertFalse(FarDriverChecksum.isValidFrame(badNew))
+
+        // 2. Legacy-format 16-bit Sum & corruption rejection
+        val legacySpeed = MockFarDriverFrameBuilder.buildLegacyFrame(index = 0) { f ->
+            f[4] = 0x02
+            f[6] = 0x07; f[7] = 0xD0.toByte()
+            f[9] = 0x80.toByte()
+        }
+        assertTrue(FarDriverChecksum.isLegacyFormat(legacySpeed))
+        assertTrue(FarDriverChecksum.isValidFrame(legacySpeed))
+        val badLegacy = legacySpeed.copyOf().also { it[7] = (it[7].toInt() xor 0x01).toByte() }
+        assertFalse(FarDriverChecksum.isValidFrame(badLegacy))
+
+        // 3. Stream accumulator: AT+VERSION detection + spurious 0xAA + split chunks + coalesced frames
+        val elecFrame = MockFarDriverFrameBuilder.newElectricalFrame(voltageVolts = 72.5, lineCurrentAmps = 50.0)
+        val acc = FarDriverFrameAccumulator()
+        val atRes = acc.feed("AT+VERSION\r\n".toByteArray(Charsets.US_ASCII))
+        assertTrue(atRes.frames.isEmpty())
+        assertTrue(atRes.sawATVersion)
+
+        val stream = byteArrayOf(0x00, 0xAA.toByte(), 0x99.toByte(), 0x11) + speedFrame + elecFrame
+        val r1 = acc.feed(stream.copyOfRange(0, 9))
+        val r2 = acc.feed(stream.copyOfRange(9, 25))
+        val r3 = acc.feed(stream.copyOfRange(25, stream.size))
+        val extracted = r1.frames + r2.frames + r3.frames
+        assertEquals(2, extracted.size)
+        assertTrue(FarDriverChecksum.isNewFormat(extracted[0]))
+        assertTrue(FarDriverChecksum.isNewFormat(extracted[1]))
+        assertTrue(r1.droppedBytes + r2.droppedBytes + r3.droppedBytes > 0)
+
+        // 4. Hub motor (20 pole pairs) speed, drive power, regen power, temps, SOC=0 -> null
+        val driver = FarDriverControllerDriver()
+        val hubCfg = ExternalControllerConfig(
+            enabled = true,
+            kind = ExternalControllerKind.FARDRIVER,
+            deviceNameHint = "YuanQu680",
+            wheelCircumferenceMeters = 1.42,
+            motorPolePairs = 20,
+            gearRatio = 1.0,
+            speedCalibrationFactor = 1.0
+        )
+        val batch1 = speedFrame + elecFrame +
+            MockFarDriverFrameBuilder.newMosTempFrame(48) +
+            MockFarDriverFrameBuilder.newSocAndMotorTempFrame(soc = 0, motorTempC = 62)
+        val res1 = driver.ingestNotification(batch1, ExternalControllerTelemetry(), hubCfg, 1_000L, 100.0)
+        var tel = res1.telemetry
+        assertEquals(4, res1.validFrames)
+        assertTrue(res1.speedUpdated)
+        assertEquals(400.0, tel.motorRpm!!, 0.01)
+        assertEquals(34.08, tel.speedKmh!!, 0.02)
+        assertEquals(3, tel.gear)
+        assertEquals(true, tel.brakeActive)
+        assertEquals(72.5, tel.packVoltageVolts!!, 0.05)
+        assertEquals(50.0, tel.lineCurrentAmps!!, 0.05)
+        assertEquals(3625.0, tel.powerWatts!!, 1.0)
+        assertEquals(3625.0, tel.peakPowerWatts, 1.0)
+        assertEquals(48, tel.controllerTempC)
+        assertEquals(62, tel.motorTempC)
+        assertNull(tel.batteryPercent)
+
+        val batch2 = MockFarDriverFrameBuilder.newElectricalFrame(74.0, -12.5) +
+            MockFarDriverFrameBuilder.newSpeedFrame(-150, gear = 1, brake = true) +
+            MockFarDriverFrameBuilder.newSocAndMotorTempFrame(soc = 78, motorTempC = 64)
+        val res2 = driver.ingestNotification(batch2, tel, hubCfg, 2_000L, 101.0)
+        tel = res2.telemetry
+        assertEquals(0.0, tel.speedKmh!!, 0.001)
+        assertEquals(-925.0, tel.powerWatts!!, 1.0)
+        assertEquals(-925.0, tel.peakRegenWatts, 1.0)
+        assertEquals(3625.0, tel.peakPowerWatts, 1.0)
+        assertEquals(78, tel.batteryPercent)
+
+        // 5. Mid-drive (<16 pole pairs, gearRatio=4.0) + live calibration recompute
+        val midCfg = hubCfg.copy(motorPolePairs = 5, gearRatio = 4.0, speedCalibrationFactor = 1.05)
+        val midRes = driver.ingestNotification(speedFrame, ExternalControllerTelemetry(), midCfg, 3_000L, 102.0)
+        assertEquals(44.73, midRes.telemetry.speedKmh!!, 0.02)
+        val recomputed = driver.recomputeDerivedMetrics(midRes.telemetry, midCfg.copy(speedCalibrationFactor = 1.0))
+        assertEquals(42.60, recomputed.speedKmh!!, 0.02)
+
+        // 6. Legacy format decoding
+        val legacyDriver = FarDriverControllerDriver()
+        val legacyElec = MockFarDriverFrameBuilder.buildLegacyFrame(index = 1) { f ->
+            val v = 720
+            val a = 80
+            f[2] = ((v ushr 8) and 0xFF).toByte(); f[3] = (v and 0xFF).toByte()
+            f[4] = ((a ushr 8) and 0xFF).toByte(); f[5] = (a and 0xFF).toByte()
+        }
+        val legacyPoles = MockFarDriverFrameBuilder.buildLegacyFrame(index = 8) { f ->
+            f[10] = 28
+        }
+        val lRes = legacyDriver.ingestNotification(legacySpeed + legacyElec + legacyPoles, ExternalControllerTelemetry(), hubCfg, 4_000L, 105.0)
+        assertEquals(3, lRes.validFrames)
+        assertEquals(34.08, lRes.telemetry.speedKmh!!, 0.02)
+        assertEquals(1440.0, lRes.telemetry.powerWatts!!, 1.0)
+        assertEquals(28, lRes.telemetry.autoParams.motorPolePairs)
+    }
+
+    @Test
+    fun testFarDriverAutoReadParametersWritebackAndManualOverrideProtection() {
+        val driver = FarDriverControllerDriver()
+        val baseCfg = ExternalControllerConfig(
+            enabled = true,
+            kind = ExternalControllerKind.FARDRIVER,
+            deviceNameHint = "YuanQu72680",
+            autoSyncParamsOnConnect = true,
+            wheelCircumferenceMeters = 1.42,
+            motorPolePairs = 20,
+            gearRatio = 1.0
+        )
+
+        val paramChunk = MockFarDriverFrameBuilder.newMotorParamsFrame(polePairs = 24, ratedVoltageVolts = 72.0) +
+            MockFarDriverFrameBuilder.newWheelParamsFrame(rimInches = 12, widthMm = 90, aspectRatioPercent = 90, rateRatio = 1000) +
+            MockFarDriverFrameBuilder.newModelNameFrame("ND72680")
+        val res = driver.ingestNotification(paramChunk, ExternalControllerTelemetry(), baseCfg, 1_000L, 10.0)
+        assertTrue(res.autoParamsUpdated)
+        assertEquals("ND72680", res.telemetry.autoParams.controllerModel)
+        assertEquals(24, res.telemetry.autoParams.motorPolePairs)
+        assertEquals("90/90-12", res.telemetry.autoParams.tireSpecText)
+        assertEquals(1.4665, res.telemetry.autoParams.wheelCircumferenceMeters!!, 0.005)
+        assertNull(res.telemetry.autoParams.gearRatio)
+
+        val (autoApplied, changed1) = baseCfg.applyingAutoParams(res.telemetry.autoParams)
+        assertEquals(24, autoApplied.motorPolePairs)
+        assertEquals(1.47, autoApplied.wheelCircumferenceMeters, 0.005)
+        assertEquals(2, changed1.size)
+        assertTrue(autoApplied.lastAutoSyncedSummary?.contains("ND72680") == true)
+
+        val manualCfg = baseCfg.copy(wheelCircumferenceMeters = 1.55, manualOverrideWheelCircumference = true)
+        val (protectedCfg, changed2) = manualCfg.applyingAutoParams(res.telemetry.autoParams, forceOverwriteManual = false)
+        assertEquals(24, protectedCfg.motorPolePairs)
+        assertEquals(1.55, protectedCfg.wheelCircumferenceMeters, 0.001)
+        assertEquals(1, changed2.size)
+
+        val (forcedCfg, _) = protectedCfg.applyingAutoParams(res.telemetry.autoParams, forceOverwriteManual = true)
+        assertEquals(1.47, forcedCfg.wheelCircumferenceMeters, 0.005)
+        assertFalse(forcedCfg.manualOverrideWheelCircumference)
+
+        val zeroDriver = FarDriverControllerDriver()
+        val invalidChunk = MockFarDriverFrameBuilder.newMotorParamsFrame(0, 0.0) +
+            MockFarDriverFrameBuilder.newWheelParamsFrame(0, 0, 0, 0)
+        val invalidRes = zeroDriver.ingestNotification(invalidChunk, ExternalControllerTelemetry(), baseCfg, 2_000L, 12.0)
+        assertFalse(invalidRes.autoParamsUpdated)
+        assertFalse(invalidRes.telemetry.autoParams.hasAnyValue)
+
+        val midDriver = FarDriverControllerDriver()
+        val midChunk = MockFarDriverFrameBuilder.newMotorParamsFrame(5, 72.0) +
+            MockFarDriverFrameBuilder.newWheelParamsFrame(14, 80, 90, rateRatio = 4500)
+        val midRes = midDriver.ingestNotification(midChunk, ExternalControllerTelemetry(), baseCfg, 3_000L, 14.0)
+        assertEquals(5, midRes.telemetry.autoParams.motorPolePairs)
+        assertEquals(4.5, midRes.telemetry.autoParams.gearRatio!!, 0.01)
+    }
+
+    @Test
+    fun testExternalControllerBLEClientEndToEndWatchdogAndReadOnlyAudit() {
+        val transport = MockControllerBLETransport()
+        val clockLock = Any()
+        var mockClock = 100.0
+        val timing = ExternalControllerBLEClient.TimingConfig(
+            staleFrameTimeoutSec = 0.25,
+            watchdogTickSec = 0.04,
+            reconnectBaseDelaySec = 0.05,
+            reconnectMaxDelaySec = 0.12
+        )
+        val client = ExternalControllerBLEClient(
+            transport = transport,
+            timing = timing,
+            clockSec = { synchronized(clockLock) { mockClock } }
+        )
+
+        val detectedAutoEvents = java.util.Collections.synchronizedList(ArrayList<Pair<ExternalControllerAutoParams, Boolean>>())
+        client.onAutoParamsDetected = { params, force ->
+            detectedAutoEvents.add(params to force)
+        }
+
+        val cfg = ExternalControllerConfig(
+            enabled = true,
+            kind = ExternalControllerKind.FARDRIVER,
+            deviceNameHint = "YuanQuND72680",
+            wheelCircumferenceMeters = 1.42,
+            motorPolePairs = 20
+        )
+        client.connect(cfg)
+        client.syncBarrier()
+        client.syncBarrier()
+        assertTrue(client.state.isConnected)
+        assertEquals(1, transport.connectCount)
+
+        transport.simulateNotification(
+            MockFarDriverFrameBuilder.newMotorParamsFrame(20, 72.0) +
+                MockFarDriverFrameBuilder.newModelNameFrame("ND72680")
+        )
+        for (step in 0 until 3) {
+            synchronized(clockLock) { mockClock = 100.0 + step.toDouble() }
+            transport.simulateNotification(
+                MockFarDriverFrameBuilder.newSpeedFrame(2500) +
+                    MockFarDriverFrameBuilder.newElectricalFrame(75.0, 40.0)
+            )
+            client.syncBarrier()
+        }
+
+        assertEquals(1, detectedAutoEvents.size)
+        assertEquals("ND72680", detectedAutoEvents.first().first.controllerModel)
+        assertEquals(false, detectedAutoEvents.first().second)
+        assertTrue((client.telemetry.speedKmh ?: 0.0) > 40.0)
+        assertEquals(3000.0, client.telemetry.powerWatts!!, 1.0)
+        assertTrue(client.telemetry.tripDistanceKm > 0.02)
+        assertTrue(client.telemetry.tripMaxSpeedKmh > 40.0)
+
+        client.requestReSyncAutoParams()
+        client.syncBarrier()
+        assertEquals(2, detectedAutoEvents.size)
+        assertEquals(true, detectedAutoEvents.last().second)
+
+        synchronized(clockLock) { mockClock += 1.0 }
+        val deadline = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < deadline && transport.connectCount < 2) {
+            Thread.sleep(20)
+        }
+        assertTrue("Stale frame watchdog must auto-reconnect", transport.connectCount >= 2)
+
+        for (frame in transport.writtenFrames) {
+            assertArrayEquals(FarDriverBLEConstants.READ_ONLY_KEEPALIVE_PACKET, frame)
+        }
+
+        client.shutdown()
+        assertEquals(ExternalControllerConnectionState.Disconnected, client.state)
+        assertNull(client.telemetry.speedKmh)
+    }
+
+    @Test
+    fun testDualBLETelemetrySourceArbiterBatteryIntegrationAndAnimator() {
+        val baseGps = TelemetrySnapshot(
+            speedKmh = 18.0,
+            maxSpeedKmh = 22.0,
+            avgSpeedKmh = 15.0,
+            tripDistanceKm = 1.2,
+            tripDurationSec = 280.0,
+            telemetrySource = TelemetrySource.GPS_IMU,
+            bleConnected = false
+        )
+        val nbTel = VehicleBLETelemetry(
+            speedKmh = 32.0,
+            powerWatts = 1100.0,
+            peakPowerWatts = 1500.0,
+            peakRegenWatts = -200.0,
+            batteryPercent = 82,
+            packVoltageVolts = 75.0,
+            remainingRangeKm = 54.0,
+            disStatusRaw = 0xD801,
+            lastSpeedUpdatedUptimeSec = 99.8
+        )
+        val ctrlTel = ExternalControllerTelemetry(
+            speedKmh = 58.4,
+            powerWatts = 3850.0,
+            peakPowerWatts = 4200.0,
+            peakRegenWatts = -850.0,
+            packVoltageVolts = 76.2,
+            batteryPercent = null,
+            tripDistanceKm = 6.4,
+            tripMaxSpeedKmh = 62.0,
+            tripAvgSpeedKmh = 41.0,
+            tripDurationSec = 560.0,
+            lastSpeedUpdatedUptimeSec = 99.9
+        )
+
+        val history = ArrayList<Double>()
+        var lastHist = 0.0
+
+        val dual = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot = baseGps,
+            nowUptimeSec = 100.0,
+            preferNinebotBLE = true,
+            ninebotConnected = true,
+            ninebotTelemetry = nbTel,
+            ninebotSpeedHz = 10.0,
+            controllerEnabled = true,
+            useControllerSpeed = true,
+            controllerConnected = true,
+            controllerTelemetry = ctrlTel,
+            controllerSpeedHz = 16.0,
+            speedHistory = history,
+            lastHistoryUptimeSec = lastHist
+        )
+        lastHist = dual.updatedLastHistoryUptimeSec
+        assertEquals(TelemetrySource.EXTERNAL_CONTROLLER, dual.snapshot.telemetrySource)
+        assertEquals(58.4, dual.snapshot.speedKmh, 0.01)
+        assertEquals(3850.0, dual.snapshot.vehiclePowerWatts!!, 0.1)
+        assertEquals(true, dual.snapshot.vehicleMainPowerOn)
+        assertEquals(54.0, dual.snapshot.vehicleRangeKm!!, 0.01)
+        assertEquals(76.2, dual.effectiveBleVoltageVolts!!, 0.01)
+        assertEquals(82, dual.effectiveBleBatteryPercent)
+        assertEquals(16.0, dual.activeDirectSpeedHz, 0.01)
+
+        val nbFallback = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot = baseGps,
+            nowUptimeSec = 101.0,
+            preferNinebotBLE = true,
+            ninebotConnected = true,
+            ninebotTelemetry = nbTel,
+            ninebotSpeedHz = 10.0,
+            controllerEnabled = true,
+            useControllerSpeed = true,
+            controllerConnected = false,
+            controllerTelemetry = ExternalControllerTelemetry(),
+            controllerSpeedHz = 0.0,
+            speedHistory = history,
+            lastHistoryUptimeSec = lastHist
+        )
+        lastHist = nbFallback.updatedLastHistoryUptimeSec
+        assertEquals(TelemetrySource.VEHICLE_BLE, nbFallback.snapshot.telemetrySource)
+        assertEquals(32.0, nbFallback.snapshot.speedKmh, 0.01)
+        assertEquals(1100.0, nbFallback.snapshot.vehiclePowerWatts!!, 0.1)
+
+        val hybrid = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot = baseGps,
+            nowUptimeSec = 101.5,
+            preferNinebotBLE = true,
+            ninebotConnected = true,
+            ninebotTelemetry = nbTel,
+            ninebotSpeedHz = 10.0,
+            controllerEnabled = true,
+            useControllerSpeed = false,
+            controllerConnected = true,
+            controllerTelemetry = ctrlTel,
+            controllerSpeedHz = 16.0,
+            speedHistory = history,
+            lastHistoryUptimeSec = lastHist
+        )
+        lastHist = hybrid.updatedLastHistoryUptimeSec
+        assertEquals(TelemetrySource.VEHICLE_BLE, hybrid.snapshot.telemetrySource)
+        assertEquals(32.0, hybrid.snapshot.speedKmh, 0.01)
+        assertEquals(3850.0, hybrid.snapshot.vehiclePowerWatts!!, 0.1)
+        assertEquals(76.2, hybrid.effectiveBleVoltageVolts!!, 0.01)
+
+        val fdOnly = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot = baseGps,
+            nowUptimeSec = 102.0,
+            preferNinebotBLE = true,
+            ninebotConnected = false,
+            ninebotTelemetry = VehicleBLETelemetry(),
+            ninebotSpeedHz = 0.0,
+            controllerEnabled = true,
+            useControllerSpeed = true,
+            controllerConnected = true,
+            controllerTelemetry = ctrlTel,
+            controllerSpeedHz = 16.0,
+            speedHistory = history,
+            lastHistoryUptimeSec = lastHist
+        )
+        val resolver = BatteryTelemetryResolver()
+        val batEst = resolver.resolve(
+            isDemoMode = false,
+            demoPercent = null,
+            demoVoltage = null,
+            bleConnected = fdOnly.effectiveBleConnectedForBattery,
+            bleBatteryPercent = fdOnly.effectiveBleBatteryPercent,
+            bleVoltageVolts = fdOnly.effectiveBleVoltageVolts,
+            blePowerWatts = fdOnly.effectiveBlePowerWatts,
+            xiaohaReading = null,
+            config = BatterySettingsConfig(xiaohaEnabled = false, voltagePlatform = BatteryVoltagePlatform.AUTO_48_OR_72),
+            uptimeSec = 102.0
+        )
+        assertEquals(BatterySourceKind.VOLTAGE_ESTIMATED, batEst.sourceKind)
+        assertEquals(72, batEst.nominalVoltage)
+        assertEquals(76.2, batEst.voltageVolts!!, 0.01)
+
+        val anim = DisplayTelemetryAnimator()
+        anim.step(TelemetrySnapshot(speedKmh = 0.0, telemetrySource = TelemetrySource.EXTERNAL_CONTROLLER, bleConnected = true), 1.0 / 30.0)
+        var tracked = 0.0
+        repeat(6) {
+            tracked = anim.step(
+                TelemetrySnapshot(speedKmh = 50.0, telemetrySource = TelemetrySource.EXTERNAL_CONTROLLER, bleConnected = true),
+                1.0 / 30.0
+            ).speedKmh
+        }
+        assertTrue("External controller must use low-latency direct-BLE tracking (got $tracked)", tracked > 48.0)
+    }
+
+    @Test
+    fun testFarDriverScannerFilteringImuLeadCompensationAndNinebotYieldMode() {
+        // 1. Scanner false-positive filtering
+        val fdDevice = BLEDiscoveredDevice("1", "CONTROLDM359", -68, advertisesNUS = false, advertisedServiceUUIDs = listOf("FFE0"))
+        val yqDevice = BLEDiscoveredDevice("2", "YuanQuFOC680", -60, advertisesNUS = false, advertisedServiceUUIDs = emptyList())
+        val antBms = BLEDiscoveredDevice("3", "ANT@BLE24AAUB-NC28", -65, advertisesNUS = false, advertisedServiceUUIDs = listOf("FFE0"))
+        val aptCtrl = BLEDiscoveredDevice("4", "APTNeoPolo", -78, advertisesNUS = false, advertisedServiceUUIDs = listOf("FFE0"))
+        val ledStrip = BLEDiscoveredDevice("5", "LEDDMX-00-126D", -55, advertisesNUS = false, advertisedServiceUUIDs = listOf("FFE0"))
+        val yadea = BLEDiscoveredDevice("6", "YD_2353", -70, advertisesNUS = false, advertisedServiceUUIDs = listOf("FFE0"))
+        assertEquals(ExternalControllerKind.FARDRIVER, ExternalControllerRegistry.matchedKind(fdDevice))
+        assertEquals(ExternalControllerKind.FARDRIVER, ExternalControllerRegistry.matchedKind(yqDevice))
+        assertNull(ExternalControllerRegistry.matchedKind(antBms))
+        assertNull(ExternalControllerRegistry.matchedKind(aptCtrl))
+        assertNull(ExternalControllerRegistry.matchedKind(ledStrip))
+        assertNull(ExternalControllerRegistry.matchedKind(yadea))
+        assertFalse(ExternalControllerConfig.DEFAULT.imuLeadCompensationEnabled)
+        assertEquals(2.5, NinebotBLETelemetryClient.TimingConfig.STANDARD.authTimeoutSec, 0.001)
+
+        // 2. SpeedFusionEngine trailing IMU delta & Arbiter lead compensation + parked zero-guard
+        val fusion = SpeedFusionEngine()
+        var t = 10.0
+        fusion.ingestGPSSpeed(4.0, 0.5, 0.05, t)
+        repeat(40) {
+            t += 0.02
+            fusion.ingestHorizontalWorldAccel(3.0, 0.0, 0.05, t)
+        }
+        val deltaKmh = fusion.recentForwardDeltaKmh(0.6, t)
+        assertTrue("Expected strong positive IMU lead delta (got $deltaKmh)", deltaKmh > 4.5)
+        fusion.fusionEnabled = false
+        assertEquals(0.0, fusion.recentForwardDeltaKmh(0.6, t), 1e-9)
+
+        val hist = ArrayList<Double>()
+        val ctrlMoving = ExternalControllerTelemetry(
+            speedKmh = 20.3,
+            powerWatts = 4000.0,
+            lastSpeedUpdatedUptimeSec = 100.0
+        )
+        val ledRes = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot = TelemetrySnapshot(speedKmh = 21.0, telemetrySource = TelemetrySource.GPS_IMU),
+            nowUptimeSec = 100.05,
+            preferNinebotBLE = true,
+            ninebotConnected = true,
+            ninebotTelemetry = VehicleBLETelemetry(),
+            ninebotSpeedHz = 0.0,
+            controllerEnabled = true,
+            useControllerSpeed = true,
+            controllerConnected = true,
+            controllerTelemetry = ctrlMoving,
+            controllerSpeedHz = 5.5,
+            controllerImuDeltaKmh = 6.5,
+            speedHistory = hist,
+            lastHistoryUptimeSec = 0.0
+        )
+        assertEquals(20.3, ledRes.rawDirectSpeedForDiag!!, 0.01)
+        assertEquals(26.8, ledRes.compensatedDirectSpeedForDiag!!, 0.01)
+        assertEquals(26.8, ledRes.snapshot.speedKmh, 0.01)
+        assertTrue(ledRes.controllerOwnsSpeedAndPower)
+
+        val ctrlParked = ExternalControllerTelemetry(speedKmh = 0.0, powerWatts = 0.0, lastSpeedUpdatedUptimeSec = 101.0)
+        val parkedRes = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot = TelemetrySnapshot(speedKmh = 0.0, telemetrySource = TelemetrySource.GPS_IMU),
+            nowUptimeSec = 101.05,
+            preferNinebotBLE = true,
+            ninebotConnected = false,
+            ninebotTelemetry = VehicleBLETelemetry(),
+            ninebotSpeedHz = 0.0,
+            controllerEnabled = true,
+            useControllerSpeed = true,
+            controllerConnected = true,
+            controllerTelemetry = ctrlParked,
+            controllerSpeedHz = 5.0,
+            controllerImuDeltaKmh = 4.2,
+            speedHistory = hist,
+            lastHistoryUptimeSec = ledRes.updatedLastHistoryUptimeSec
+        )
+        assertEquals(0.0, parkedRes.snapshot.speedKmh, 0.001)
+
+        // 3. DisplayTelemetryAnimator 22ms tracking
+        val anim = DisplayTelemetryAnimator()
+        anim.step(TelemetrySnapshot(speedKmh = 0.0, telemetrySource = TelemetrySource.EXTERNAL_CONTROLLER, bleConnected = true), 1.0 / 30.0)
+        var fast = 0.0
+        repeat(3) {
+            fast = anim.step(
+                TelemetrySnapshot(speedKmh = 50.0, telemetrySource = TelemetrySource.EXTERNAL_CONTROLLER, bleConnected = true),
+                1.0 / 30.0
+            ).speedKmh
+        }
+        assertTrue("22ms externalController tau should reach >48 km/h in 3 frames (got $fast)", fast > 48.0)
+
+        // 4. Ninebot BLE yield mode skips speed/power polling
+        val transport = MockBLETransport()
+        val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16).apply {
+            setRegisterUInt16LE(0x01, 0x26, 250)
+            setRegisterUInt16LE(0x01, 0xB5, 65)
+            setRegisterUInt16LE(0x01, 0xB2, 0xD801)
+            attach(transport)
+        }
+        val fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0,
+            requestTimeoutSec = 0.1,
+            pollIntervalSec = 0.01,
+            registerCooldownSec = 5.0,
+            maxConsecutiveTimeouts = 4,
+            maxConsecutiveMACErrors = 2,
+            reconnectBaseDelaySec = 0.1,
+            reconnectMaxDelaySec = 0.2
+        )
+        val nbClient = NinebotBLETelemetryClient(transport, fastTiming)
+        nbClient.setExternalControllerYieldMode(true)
+        nbClient.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+        val deadline = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < deadline && !(nbClient.state.isConnected && nbClient.readStats.first >= 1L)) {
+            Thread.sleep(15)
+        }
+        nbClient.syncBarrier()
+        assertTrue(nbClient.state.isConnected)
+        val readReqs = vehicle.auditedRequests.filter { !it.isHandshake && it.command == 0x01 }
+        assertTrue(readReqs.isNotEmpty())
+        assertFalse(readReqs.any { it.board == 0x01 && (it.register == 0x26 || it.register == 0xBD) })
+        nbClient.shutdown()
+    }
+}

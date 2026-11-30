@@ -1,0 +1,435 @@
+package com.zyfzsi.ninebotdash.core.stream
+
+import com.zyfzsi.ninebotdash.core.battery.BatterySourceKind
+import com.zyfzsi.ninebotdash.core.navigation.NavigationManeuver
+import com.zyfzsi.ninebotdash.core.navigation.NavigationStatus
+import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
+import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
+import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * Adaptive congestion controller for the Ninebot 5-inch TFT UDP link.
+ * Exact 1:1 port of iOS `NinebotCongestionGovernor`.
+ */
+class NinebotCongestionGovernor(baseBitrate: Int) {
+    data class Adjustment(
+        val level: Int,
+        val targetBitrate: Int,
+        val drainingQueue: Boolean,
+        val reason: String
+    )
+
+    var baseBitrate: Int = max(MIN_BITRATE_BPS, baseBitrate)
+        private set
+    var level: Int = 0
+        private set
+    var dashboardBitrateCap: Int? = null
+        private set
+
+    private var consecutiveHighRttCount: Int = 0
+    private var lastChangeUptime: Double = Double.NEGATIVE_INFINITY
+    private var stableCleanSince: Double = 0.0
+    private var skipToggle: Boolean = false
+
+    val effectiveBitrate: Int
+        get() {
+            val ratio = BITRATE_RATIOS[min(level, BITRATE_RATIOS.size - 1)]
+            val governed = max(MIN_BITRATE_BPS, (baseBitrate * ratio).roundToInt())
+            val cap = dashboardBitrateCap
+            return if (cap != null) max(MIN_BITRATE_BPS, min(governed, cap)) else governed
+        }
+
+    val isDrainingQueue: Boolean get() = level >= 2
+
+    fun reset(newBase: Int? = null) {
+        if (newBase != null) {
+            baseBitrate = max(MIN_BITRATE_BPS, newBase)
+        }
+        level = 0
+        dashboardBitrateCap = null
+        consecutiveHighRttCount = 0
+        lastChangeUptime = Double.NEGATIVE_INFINITY
+        stableCleanSince = 0.0
+        skipToggle = false
+    }
+
+    fun recordRtt(rttMs: Double, uptime: Double): Adjustment? {
+        if (!rttMs.isFinite() || rttMs < 0.0) return null
+
+        // Level 0 -> 1 keeps fast bitrate-trim sensitivity (>=180ms single spike or 2x >=90ms).
+        // Level >= 1 requires sustained or severe congestion (>=260ms spike or 2x >=120ms) before
+        // enabling half-FPS queue draining so transient 190-220ms wireless jitter never slashes FPS.
+        val severeSpikeThreshold = if (level == 0) 180.0 else 260.0
+        val mildHighThreshold = if (level == 0) 90.0 else 120.0
+        when {
+            rttMs >= severeSpikeThreshold -> consecutiveHighRttCount += 2
+            rttMs >= mildHighThreshold -> consecutiveHighRttCount += 1
+            else -> consecutiveHighRttCount = 0
+        }
+
+        if (consecutiveHighRttCount >= 2) {
+            stableCleanSince = uptime
+            if (level < BITRATE_RATIOS.size - 1 && (uptime - lastChangeUptime) >= 2.5) {
+                level += 1
+                lastChangeUptime = uptime
+                consecutiveHighRttCount = 0
+                return Adjustment(
+                    level = level,
+                    targetBitrate = effectiveBitrate,
+                    drainingQueue = isDrainingQueue,
+                    reason = String.format(Locale.US, "RTT %.0fms 偏高", rttMs)
+                )
+            }
+            return null
+        }
+
+        if (rttMs < 70.0) {
+            if (stableCleanSince == 0.0) {
+                stableCleanSince = uptime
+            }
+            val requiredStableSec = if (level >= 2) 3.5 else 6.0
+            val requiredCooldownSec = if (level >= 2) 3.0 else 4.0
+            if (level > 0 && (uptime - stableCleanSince) >= requiredStableSec && (uptime - lastChangeUptime) >= requiredCooldownSec) {
+                level -= 1
+                lastChangeUptime = uptime
+                stableCleanSince = uptime
+                if (level == 0) {
+                    dashboardBitrateCap = null
+                }
+                return Adjustment(
+                    level = level,
+                    targetBitrate = effectiveBitrate,
+                    drainingQueue = isDrainingQueue,
+                    reason = String.format(Locale.US, "RTT %.0fms 恢复稳定", rttMs)
+                )
+            } else if (level == 0 && dashboardBitrateCap != null && (uptime - stableCleanSince) >= 10.0 && (uptime - lastChangeUptime) >= 4.0) {
+                dashboardBitrateCap = null
+                lastChangeUptime = uptime
+                stableCleanSince = uptime
+                return Adjustment(
+                    level = 0,
+                    targetBitrate = effectiveBitrate,
+                    drainingQueue = false,
+                    reason = String.format(Locale.US, "RTT %.0fms 稳定，释放码率上限", rttMs)
+                )
+            }
+        } else {
+            stableCleanSince = uptime
+        }
+        return null
+    }
+
+    fun recordLossReport(uptime: Double, detail: String = "仪表上报丢包"): Adjustment? {
+        stableCleanSince = uptime
+        consecutiveHighRttCount = 0
+        if (level >= BITRATE_RATIOS.size - 1 || (uptime - lastChangeUptime) < 1.5) return null
+        level += 1
+        lastChangeUptime = uptime
+        return Adjustment(
+            level = level,
+            targetBitrate = effectiveBitrate,
+            drainingQueue = isDrainingQueue,
+            reason = detail
+        )
+    }
+
+    fun applyDashboardBitrateRequest(requestedBps: Int, uptime: Double): Adjustment? {
+        if (requestedBps < MIN_BITRATE_BPS) return null
+        val clamped = min(baseBitrate, requestedBps)
+        val prev = effectiveBitrate
+        dashboardBitrateCap = clamped
+        stableCleanSince = uptime
+        val next = effectiveBitrate
+        if (next == prev) return null
+        lastChangeUptime = uptime
+        return Adjustment(
+            level = level,
+            targetBitrate = next,
+            drainingQueue = isDrainingQueue,
+            reason = "仪表请求码率 ${clamped / 1000} kbps"
+        )
+    }
+
+    fun shouldSkipFrameForDrain(isKeyframe: Boolean): Boolean {
+        if (isKeyframe || level < 2) {
+            if (isKeyframe) skipToggle = false
+            return false
+        }
+        skipToggle = !skipToggle
+        return skipToggle
+    }
+
+    companion object {
+        private val BITRATE_RATIOS = doubleArrayOf(1.0, 0.82, 0.65, 0.50)
+        private const val MIN_BITRATE_BPS = 450_000
+    }
+}
+
+/**
+ * Smart dirty-frame / idle-throttle gate for custom-drawn dashboards.
+ * Mirrors CarWithin, ninebot_pro, NinebotEnhance, and NinebotDash iOS v1.2.1:
+ * drops smoothly to 2 FPS (0.5s keepalive) when parked at 0 km/h to drain the TFT FIFO.
+ */
+class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
+    val idleKeepaliveInterval: Double = max(0.2, idleKeepaliveInterval)
+
+    private data class VisualState(
+        val theme: DashboardTheme,
+        val isSimulated: Boolean,
+        val telemetrySource: TelemetrySource,
+        val bleConnected: Boolean,
+        val dashboardConnected: Boolean,
+        val maxScaleBucket: Int,
+        val speedTenth: Int,
+        val powerBucket: Int,
+        val gBucket: Int,
+        val leanBucket: Int,
+        val batteryBucket: Int,
+        val voltageTenth: Int,
+        val batterySourceKind: BatterySourceKind,
+        val rangeTenth: Int,
+        val tripHundredth: Int,
+        val durationSec: Int,
+        val redlineActive: Boolean,
+        val maxPowerStrobe: Boolean,
+        val navStatus: NavigationStatus?,
+        val navManeuver: NavigationManeuver?,
+        val navTurnDistBucket: Int,
+        val navRemDistBucket: Int,
+        val navBackdropToken: Int,
+        val navHeadingBucket: Int,
+        val navRoadKey: String,
+        val navSimpleMode: Boolean
+    )
+
+    private var lastSentState: VisualState? = null
+    private var lastSentUptime: Double = Double.NEGATIVE_INFINITY
+    private var lastPowerActiveUptime: Double = Double.NEGATIVE_INFINITY
+
+    fun reset() {
+        lastSentState = null
+        lastSentUptime = Double.NEGATIVE_INFINITY
+        lastPowerActiveUptime = Double.NEGATIVE_INFINITY
+    }
+
+    fun shouldSend(
+        snapshot: TelemetrySnapshot,
+        theme: DashboardTheme,
+        uptime: Double,
+        antiPreempt: Boolean = false
+    ): Boolean {
+        val speed = max(0.0, snapshot.speedKmh)
+        val watts = snapshot.vehiclePowerWatts ?: 0.0
+        val absWatts = abs(watts)
+        val maxScale = max(40.0, snapshot.maxScaleKmh)
+        val powerScale = max(2000.0, snapshot.peakPowerWatts)
+
+        if (absWatts > 25.0) {
+            lastPowerActiveUptime = uptime
+        }
+        val redlineActive = speed >= maxScale * 0.875
+        val maxPowerStrobe = watts >= powerScale * 0.84
+        val powerDecayActive = (uptime - lastPowerActiveUptime) < 1.8
+        val significantG = abs(snapshot.longitudinalG) >= 0.08
+
+        val current = VisualState(
+            theme = theme,
+            isSimulated = snapshot.isSimulated,
+            telemetrySource = snapshot.telemetrySource,
+            bleConnected = snapshot.bleConnected,
+            dashboardConnected = snapshot.dashboardConnected,
+            maxScaleBucket = maxScale.roundToInt(),
+            speedTenth = (speed * 10.0).roundToInt(),
+            powerBucket = (watts / 15.0).roundToInt(),
+            gBucket = if (significantG) (snapshot.longitudinalG * 20.0).roundToInt() else 0,
+            leanBucket = (snapshot.leanAngleDeg / 1.5).roundToInt(),
+            batteryBucket = snapshot.vehicleBatteryPercent ?: -1,
+            voltageTenth = ((snapshot.vehicleBatteryVoltage ?: -1.0) * 10.0).roundToInt(),
+            batterySourceKind = snapshot.batterySourceKind,
+            rangeTenth = ((snapshot.vehicleRangeKm ?: -1.0) * 10.0).roundToInt(),
+            tripHundredth = (snapshot.tripDistanceKm * 100.0).roundToInt(),
+            durationSec = snapshot.tripDurationSec.toInt(),
+            redlineActive = redlineActive,
+            maxPowerStrobe = maxPowerStrobe,
+            navStatus = if (theme == DashboardTheme.NAV_HUD) snapshot.navigation?.status else null,
+            navManeuver = if (theme == DashboardTheme.NAV_HUD) snapshot.navigation?.maneuver else null,
+            navTurnDistBucket = if (theme == DashboardTheme.NAV_HUD) ((snapshot.navigation?.nextTurnDistanceMeters ?: -1.0) / 5.0).roundToInt() else -1,
+            navRemDistBucket = if (theme == DashboardTheme.NAV_HUD) ((snapshot.navigation?.remainingDistanceMeters ?: -1.0) / 10.0).roundToInt() else -1,
+            navBackdropToken = if (theme == DashboardTheme.NAV_HUD) (snapshot.navigation?.mapBackdropToken ?: 0) else 0,
+            navHeadingBucket = if (theme == DashboardTheme.NAV_HUD) (((snapshot.navigation?.mapHeadingDeg ?: 0.0) / 3.0).roundToInt()) else 0,
+            navRoadKey = if (theme == DashboardTheme.NAV_HUD) "${snapshot.navigation?.nextRoadName.orEmpty()}|${snapshot.navigation?.destinationName.orEmpty()}" else "",
+            navSimpleMode = if (theme == DashboardTheme.NAV_HUD) (snapshot.navigation?.simpleMode ?: false) else false
+        )
+
+        val activeMotionOrFX = snapshot.isSimulated ||
+            speed >= 0.4 ||
+            absWatts > 25.0 ||
+            powerDecayActive ||
+            redlineActive ||
+            maxPowerStrobe ||
+            significantG
+
+        var effectiveIdleInterval = idleKeepaliveInterval
+        if (antiPreempt) {
+            effectiveIdleInterval = min(effectiveIdleInterval, 0.2)
+        }
+        val dueKeepalive = (uptime - lastSentUptime) >= effectiveIdleInterval
+        val stateChanged = (lastSentState != current)
+
+        if (activeMotionOrFX || stateChanged || dueKeepalive) {
+            lastSentState = current
+            lastSentUptime = uptime
+            return true
+        }
+        return false
+    }
+}
+
+/**
+ * Guards UDP 5013 heartbeat spacing and auto-drains Ninebot dashboard RX-queue backlogs.
+ * Exact 1:1 port of iOS `NinebotHeartbeatPacer`.
+ */
+class NinebotHeartbeatPacer(
+    val minSendIntervalSec: Double = 0.85,
+    val backlogRttThresholdMs: Double = 850.0,
+    val cleanRttThresholdMs: Double = 750.0,
+    val drainTriggerCount: Int = 3,
+    val maxDrainSkipTicks: Int = 2,
+    val drainCooldownSec: Double = 12.0
+) {
+    data class ReplyDecision(
+        val feedCongestionGovernor: Boolean,
+        val snapSmoothedRtt: Boolean,
+        val startedDrainSkipTicks: Int,
+        val lagPackets: Int,
+        val finishedDrain: Boolean
+    )
+
+    private val clampedMinSendInterval = max(0.2, minSendIntervalSec)
+    private val clampedTriggerCount = max(1, drainTriggerCount)
+    private val clampedMaxSkip = maxDrainSkipTicks.coerceIn(1, 3)
+    private val clampedCooldown = max(2.0, drainCooldownSec)
+
+    private var lastSentAt: Double = Double.NEGATIVE_INFINITY
+    private var skipTicksRemaining: Int = 0
+    private var consecutiveBacklogReplies: Int = 0
+    private var lastDrainStartedAt: Double = Double.NEGATIVE_INFINITY
+    private var drainingUntil: Double = Double.NEGATIVE_INFINITY
+    private var drainingActive: Boolean = false
+
+    val isDraining: Boolean get() = drainingActive || skipTicksRemaining > 0
+
+    fun reset() {
+        lastSentAt = Double.NEGATIVE_INFINITY
+        skipTicksRemaining = 0
+        consecutiveBacklogReplies = 0
+        lastDrainStartedAt = Double.NEGATIVE_INFINITY
+        drainingUntil = Double.NEGATIVE_INFINITY
+        drainingActive = false
+    }
+
+    fun recordSent(now: Double) {
+        lastSentAt = now
+    }
+
+    fun remainingDelayUntilNextSend(now: Double): Double {
+        if (!lastSentAt.isFinite()) return 0.0
+        return max(0.0, (lastSentAt + clampedMinSendInterval) - now)
+    }
+
+    fun consumePeriodicTick(now: Double): Boolean {
+        if (skipTicksRemaining > 0) {
+            skipTicksRemaining -= 1
+            return false
+        }
+        if (lastSentAt.isFinite() && (now - lastSentAt) < clampedMinSendInterval) {
+            return false
+        }
+        return true
+    }
+
+    fun canSendImmediateRecovery(now: Double): Boolean {
+        if (skipTicksRemaining > 0) return false
+        if (lastSentAt.isFinite() && (now - lastSentAt) < clampedMinSendInterval) {
+            return false
+        }
+        return true
+    }
+
+    fun recordReply(
+        echoed: Long,
+        currentCounter: Long,
+        rttMs: Double,
+        now: Double
+    ): ReplyDecision {
+        val delta = (currentCounter - echoed) and 0xFFFF_FFFFL
+        val lagPackets = if (echoed == 0L || delta >= 16L) 0 else delta.toInt()
+
+        if (drainingActive) {
+            if (lagPackets == 0 && rttMs < cleanRttThresholdMs) {
+                drainingActive = false
+                skipTicksRemaining = 0
+                consecutiveBacklogReplies = 0
+                return ReplyDecision(
+                    feedCongestionGovernor = true,
+                    snapSmoothedRtt = true,
+                    startedDrainSkipTicks = 0,
+                    lagPackets = 0,
+                    finishedDrain = true
+                )
+            }
+            if (skipTicksRemaining > 0 || now < drainingUntil) {
+                return ReplyDecision(
+                    feedCongestionGovernor = false,
+                    snapSmoothedRtt = false,
+                    startedDrainSkipTicks = 0,
+                    lagPackets = lagPackets,
+                    finishedDrain = false
+                )
+            }
+            drainingActive = false
+        }
+
+        if (lagPackets >= 1 && rttMs >= backlogRttThresholdMs) {
+            consecutiveBacklogReplies += 1
+            if (consecutiveBacklogReplies >= clampedTriggerCount && (now - lastDrainStartedAt) >= clampedCooldown) {
+                val skip = min(max(lagPackets, 1), clampedMaxSkip)
+                skipTicksRemaining = skip
+                drainingActive = true
+                lastDrainStartedAt = now
+                drainingUntil = now + skip.toDouble() + 1.5
+                consecutiveBacklogReplies = 0
+                return ReplyDecision(
+                    feedCongestionGovernor = false,
+                    snapSmoothedRtt = false,
+                    startedDrainSkipTicks = skip,
+                    lagPackets = lagPackets,
+                    finishedDrain = false
+                )
+            }
+            return ReplyDecision(
+                feedCongestionGovernor = true,
+                snapSmoothedRtt = false,
+                startedDrainSkipTicks = 0,
+                lagPackets = lagPackets,
+                finishedDrain = false
+            )
+        }
+
+        if (lagPackets == 0 || rttMs < cleanRttThresholdMs) {
+            consecutiveBacklogReplies = 0
+        }
+        return ReplyDecision(
+            feedCongestionGovernor = true,
+            snapSmoothedRtt = false,
+            startedDrainSkipTicks = 0,
+            lagPackets = lagPackets,
+            finishedDrain = false
+        )
+    }
+}
