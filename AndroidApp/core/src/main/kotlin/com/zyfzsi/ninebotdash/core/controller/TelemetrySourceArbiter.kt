@@ -1,6 +1,7 @@
 package com.zyfzsi.ninebotdash.core.controller
 
 import com.zyfzsi.ninebotdash.core.ble.VehicleBLETelemetry
+import com.zyfzsi.ninebotdash.core.telemetry.NinebotRangeMode
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import java.util.Locale
@@ -38,6 +39,7 @@ object TelemetrySourceArbiter {
         ninebotConnected: Boolean,
         ninebotTelemetry: VehicleBLETelemetry,
         ninebotSpeedHz: Double,
+        ninebotRangeMode: NinebotRangeMode = NinebotRangeMode.STANDARD,
         controllerEnabled: Boolean,
         useControllerSpeed: Boolean,
         controllerConnected: Boolean,
@@ -53,11 +55,17 @@ object TelemetrySourceArbiter {
         val activeControllerConnected = controllerEnabled && controllerConnected
         var snap = baseGpsSnapshot.copy(bleConnected = activeControllerConnected || ninebotConnected)
         var nextHistoryUptime = lastHistoryUptimeSec
+        val freshNinebot = if (ninebotConnected) ninebotTelemetry.freshReadings(nowUptimeSec) else VehicleBLETelemetry()
 
         if (ninebotConnected) {
             snap = snap.copy(
-                vehicleRangeKm = ninebotTelemetry.preferredRangeKm,
-                vehicleMainPowerOn = ninebotTelemetry.effectiveVehiclePoweredOn
+                vehicleRangeKm = freshNinebot.preferredRangeKm(ninebotRangeMode),
+                vehicleMainPowerOn = freshNinebot.effectiveVehiclePoweredOn,
+                tirePressure = freshNinebot.tirePressure,
+                vehicleTripDistanceKm = freshNinebot.tripDistanceKm,
+                vehicleRunningTimeSec = freshNinebot.tripDurationSec,
+                tripDistanceKm = if (!activeControllerConnected && freshNinebot.tripDistanceKm != null) freshNinebot.tripDistanceKm else snap.tripDistanceKm,
+                tripDurationSec = if (!activeControllerConnected && freshNinebot.tripDurationSec != null) freshNinebot.tripDurationSec else snap.tripDurationSec
             )
         }
 
@@ -67,9 +75,9 @@ object TelemetrySourceArbiter {
                 peakPowerWatts = max(controllerTelemetry.peakPowerWatts, ninebotTelemetry.peakPowerWatts),
                 peakRegenWatts = min(controllerTelemetry.peakRegenWatts, ninebotTelemetry.peakRegenWatts)
             )
-        } else if (ninebotConnected && ninebotTelemetry.powerWatts != null) {
+        } else if (ninebotConnected && freshNinebot.powerWatts != null) {
             snap = snap.copy(
-                vehiclePowerWatts = ninebotTelemetry.powerWatts,
+                vehiclePowerWatts = freshNinebot.powerWatts,
                 peakPowerWatts = ninebotTelemetry.peakPowerWatts,
                 peakRegenWatts = ninebotTelemetry.peakRegenWatts
             )
@@ -81,7 +89,7 @@ object TelemetrySourceArbiter {
             )
         } else if (ninebotConnected) {
             snap = snap.copy(
-                vehiclePowerWatts = ninebotTelemetry.powerWatts,
+                vehiclePowerWatts = freshNinebot.powerWatts,
                 peakPowerWatts = ninebotTelemetry.peakPowerWatts,
                 peakRegenWatts = ninebotTelemetry.peakRegenWatts
             )
@@ -138,8 +146,8 @@ object TelemetrySourceArbiter {
                 speedHistory = speedHistory.toList()
             )
             switchReason = "已切换为外接控制器实时车速"
-        } else if (ninebotConnected && preferNinebotBLE && nbSpeedFresh && ninebotTelemetry.speedKmh != null) {
-            val nbSpeed = ninebotTelemetry.speedKmh
+        } else if (ninebotConnected && preferNinebotBLE && nbSpeedFresh && freshNinebot.speedKmh != null) {
+            val nbSpeed = freshNinebot.speedKmh
             rawDirectSpeed = nbSpeed
             compensatedDirectSpeed = nbSpeed
             directSpeedAge = nbSpeedAge
@@ -148,10 +156,10 @@ object TelemetrySourceArbiter {
             snap = snap.copy(
                 telemetrySource = TelemetrySource.VEHICLE_BLE,
                 speedKmh = nbSpeed,
-                maxSpeedKmh = max(ninebotTelemetry.tripMaxSpeedKmh ?: snap.maxSpeedKmh, nbSpeed),
-                avgSpeedKmh = ninebotTelemetry.tripAvgSpeedKmh ?: snap.avgSpeedKmh,
-                tripDistanceKm = ninebotTelemetry.tripDistanceKm ?: snap.tripDistanceKm,
-                tripDurationSec = ninebotTelemetry.tripDurationSec ?: snap.tripDurationSec,
+                maxSpeedKmh = max(freshNinebot.tripMaxSpeedKmh ?: snap.maxSpeedKmh, nbSpeed),
+                avgSpeedKmh = freshNinebot.tripAvgSpeedKmh ?: snap.avgSpeedKmh,
+                tripDistanceKm = freshNinebot.tripDistanceKm ?: snap.tripDistanceKm,
+                tripDurationSec = freshNinebot.tripDurationSec ?: snap.tripDurationSec,
                 speedHistory = speedHistory.toList()
             )
             switchReason = "已切换为九号蓝牙实时车速"
@@ -170,15 +178,15 @@ object TelemetrySourceArbiter {
         }
 
         val ctrlVoltage = if (activeControllerConnected) controllerTelemetry.packVoltageVolts else null
-        val nbVoltage = if (ninebotConnected) ninebotTelemetry.packVoltageVolts else null
+        val nbVoltage = if (ninebotConnected) freshNinebot.packVoltageVolts else null
         val effectiveVoltage = ctrlVoltage ?: nbVoltage
 
         val ctrlPower = if (activeControllerConnected) controllerTelemetry.powerWatts else null
-        val nbPower = if (ninebotConnected) ninebotTelemetry.powerWatts else null
+        val nbPower = if (ninebotConnected) freshNinebot.powerWatts else null
         val effectivePower = ctrlPower ?: nbPower
 
         val ctrlSoc = if (activeControllerConnected) controllerTelemetry.batteryPercent?.takeIf { it > 0 } else null
-        val nbSoc = if (ninebotConnected) ninebotTelemetry.batteryPercent?.takeIf { it > 0 } else null
+        val nbSoc = if (ninebotConnected) freshNinebot.batteryPercent?.takeIf { it > 0 } else null
         val effectiveSoc = ctrlSoc ?: nbSoc
 
         return Result(

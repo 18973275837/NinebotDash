@@ -28,6 +28,7 @@ public enum TelemetrySourceArbiter {
         ninebotConnected: Bool,
         ninebotTelemetry: VehicleBLETelemetry,
         ninebotSpeedHz: Double,
+        ninebotRangeMode: NinebotRangeMode = .standard,
         controllerEnabled: Bool,
         useControllerSpeed: Bool,
         controllerConnected: Bool,
@@ -44,11 +45,23 @@ public enum TelemetrySourceArbiter {
         let activeControllerConnected = controllerEnabled && controllerConnected
         snap.bleConnected = activeControllerConnected || ninebotConnected
 
-        // Preserve Ninebot-specific vehicle metadata (main power/lock state, estimated range)
-        // even when external controller drives live speed and power!
+        let freshNinebot = ninebotConnected ? ninebotTelemetry.freshReadings(at: nowUptime) : VehicleBLETelemetry()
+
+        // Preserve Ninebot-specific vehicle metadata (main power/lock state, preferred range, TPMS,
+        // and Gen2 original vehicle trip distance 0xB9 & running time 0xBA) even when GPS+IMU or an
+        // external controller drives live speed!
         if ninebotConnected {
-            snap.vehicleRangeKm = ninebotTelemetry.preferredRangeKm
-            snap.vehicleMainPowerOn = ninebotTelemetry.effectiveVehiclePoweredOn
+            snap.vehicleRangeKm = freshNinebot.preferredRangeKm(mode: ninebotRangeMode)
+            snap.vehicleMainPowerOn = freshNinebot.effectiveVehiclePoweredOn
+            snap.tirePressure = freshNinebot.tirePressure
+            snap.vehicleTripDistanceKm = freshNinebot.tripDistanceKm
+            snap.vehicleRunningTimeSec = freshNinebot.tripDurationSec
+            if !activeControllerConnected, let gen2Dist = freshNinebot.tripDistanceKm {
+                snap.tripDistanceKm = gen2Dist
+            }
+            if !activeControllerConnected, let gen2Dur = freshNinebot.tripDurationSec {
+                snap.tripDurationSec = gen2Dur
+            }
         }
 
         // Power priority: External Controller (accurate modified high-power & regen) > Ninebot BLE > Smart BMS fallback
@@ -56,7 +69,7 @@ public enum TelemetrySourceArbiter {
             snap.vehiclePowerWatts = ctrlWatts
             snap.peakPowerWatts = max(controllerTelemetry.peakPowerWatts, ninebotTelemetry.peakPowerWatts)
             snap.peakRegenWatts = min(controllerTelemetry.peakRegenWatts, ninebotTelemetry.peakRegenWatts)
-        } else if ninebotConnected, let nbWatts = ninebotTelemetry.powerWatts {
+        } else if ninebotConnected, let nbWatts = freshNinebot.powerWatts {
             snap.vehiclePowerWatts = nbWatts
             snap.peakPowerWatts = ninebotTelemetry.peakPowerWatts
             snap.peakRegenWatts = ninebotTelemetry.peakRegenWatts
@@ -65,7 +78,7 @@ public enum TelemetrySourceArbiter {
             snap.peakPowerWatts = max(snap.peakPowerWatts, max(bmsPeakPowerWatts, max(0.0, bmsWatts)))
             snap.peakRegenWatts = min(snap.peakRegenWatts, min(bmsPeakRegenWatts, min(0.0, bmsWatts)))
         } else if ninebotConnected {
-            snap.vehiclePowerWatts = ninebotTelemetry.powerWatts
+            snap.vehiclePowerWatts = freshNinebot.powerWatts
             snap.peakPowerWatts = ninebotTelemetry.peakPowerWatts
             snap.peakRegenWatts = ninebotTelemetry.peakRegenWatts
         }
@@ -130,14 +143,14 @@ public enum TelemetrySourceArbiter {
             directSpeedAge = nbSpeedAge
             activeHz = ninebotSpeedHz
 
-            if let maxV = ninebotTelemetry.tripMaxSpeedKmh {
+            if let maxV = freshNinebot.tripMaxSpeedKmh {
                 snap.maxSpeedKmh = max(maxV, nbSpeed)
             } else {
                 snap.maxSpeedKmh = max(snap.maxSpeedKmh, nbSpeed)
             }
-            if let avgV = ninebotTelemetry.tripAvgSpeedKmh { snap.avgSpeedKmh = avgV }
-            if let distKm = ninebotTelemetry.tripDistanceKm { snap.tripDistanceKm = distKm }
-            if let durSec = ninebotTelemetry.tripDurationSec { snap.tripDurationSec = durSec }
+            if let avgV = freshNinebot.tripAvgSpeedKmh { snap.avgSpeedKmh = avgV }
+            if let distKm = freshNinebot.tripDistanceKm { snap.tripDistanceKm = distKm }
+            if let durSec = freshNinebot.tripDurationSec { snap.tripDurationSec = durSec }
             appendHistory(&speedHistory, lastAt: &lastHistoryUptime, speed: nbSpeed, now: nowUptime)
             snap.speedHistory = speedHistory
             switchReason = "已切换为九号蓝牙实时车速"
@@ -159,15 +172,15 @@ public enum TelemetrySourceArbiter {
         // Prefer external controller's direct pack voltage & power when online (especially on modified bikes);
         // fall back cleanly to Ninebot BLE values when controller is offline or field is missing.
         let ctrlVoltage = activeControllerConnected ? controllerTelemetry.packVoltageVolts : nil
-        let nbVoltage = ninebotConnected ? ninebotTelemetry.packVoltageVolts : nil
+        let nbVoltage = ninebotConnected ? freshNinebot.packVoltageVolts : nil
         let effectiveVoltage = ctrlVoltage ?? nbVoltage
 
         let ctrlPower = activeControllerConnected ? controllerTelemetry.powerWatts : nil
-        let nbPower = ninebotConnected ? ninebotTelemetry.powerWatts : nil
+        let nbPower = ninebotConnected ? freshNinebot.powerWatts : nil
         let effectivePower = ctrlPower ?? nbPower
 
         let ctrlSoc = activeControllerConnected ? controllerTelemetry.batteryPercent.flatMap({ $0 > 0 ? $0 : nil }) : nil
-        let nbSoc = ninebotConnected ? ninebotTelemetry.batteryPercent.flatMap({ $0 > 0 ? $0 : nil }) : nil
+        let nbSoc = ninebotConnected ? freshNinebot.batteryPercent.flatMap({ $0 > 0 ? $0 : nil }) : nil
         let effectiveSoc = ctrlSoc ?? nbSoc
 
         return Result(

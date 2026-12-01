@@ -21,66 +21,106 @@ public enum TelemetrySource: String, Codable, Sendable {
     }
 }
 
-/// Available visual styles rendered to the 848x480 Ninebot 5-inch TFT screen.
-public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiable {
-    case cyberSport = "cyber"
-    case trackPro = "track"
-    case daylightClean = "daylight"
-    case motoSport = "motosport"
-    case hyperdrive = "hyper"
-    case bladeSport = "blade"
-    case kinetikRace = "kinetik"
-    case virtualCockpit = "cockpit"
-    case navHud = "navhud"
-    case warpTunnel = "warp"
+/// Declarative runtime capabilities advertised by each `DashboardTheme`.
+/// Host controllers, tile fetchers, and frame gates inspect this contract instead of hardcoding theme IDs.
+public struct ThemeCapabilities: Equatable, Sendable {
+    /// Built on `ReactiveThemeCore` + `ReactiveLayout`: renders natively at any `DashScreenProfile` resolution & keepout topology.
+    public let isReactiveLayout: Bool
+    /// Dynamically mounts a navigation viewport in-place when a route is active, without forcing a theme switch.
+    public let supportsNavigation: Bool
+    /// Consumes `__nav_map_backdrop` dark street map tiles when navigating in map mode.
+    public let usesMapBackdrop: Bool
+    /// Keeps a smooth ~12 FPS ambient cadence when parked instead of throttling to 2 FPS.
+    public let isContinuousDynamic: Bool
+
+    public init(
+        isReactiveLayout: Bool = false,
+        supportsNavigation: Bool = false,
+        usesMapBackdrop: Bool = false,
+        isContinuousDynamic: Bool = false
+    ) {
+        self.isReactiveLayout = isReactiveLayout
+        self.supportsNavigation = supportsNavigation
+        self.usesMapBackdrop = usesMapBackdrop
+        self.isContinuousDynamic = isContinuousDynamic
+    }
+}
+
+// NOTE: `DashboardTheme` and `dispatchRegisteredTheme(...)` are auto-generated in
+// `Sources/NinebotDashCore/GeneratedThemeRegistry.swift` by `Tools/sync_themes.py`.
+
+/// Factory Ninebot TPMS (`0x04:0x8A`, 10-byte M5 P layout) front/rear tire pressure & temperature snapshot.
+public struct TirePressureReading: Equatable, Codable, Sendable {
+    public static let payloadLength: Int = 10
+    public static let samplePreview = TirePressureReading(
+        frontPressureBar: 2.4,
+        frontTemperatureC: 25.0,
+        rearPressureBar: 2.6,
+        rearTemperatureC: 30.0,
+        isSamplePreview: true
+    )
+
+    public var frontPressureBar: Double?
+    public var frontTemperatureC: Double?
+    public var rearPressureBar: Double?
+    public var rearTemperatureC: Double?
+    public var isSamplePreview: Bool
+
+    public init(
+        frontPressureBar: Double? = nil,
+        frontTemperatureC: Double? = nil,
+        rearPressureBar: Double? = nil,
+        rearTemperatureC: Double? = nil,
+        isSamplePreview: Bool = false
+    ) {
+        self.frontPressureBar = frontPressureBar
+        self.frontTemperatureC = frontTemperatureC
+        self.rearPressureBar = rearPressureBar
+        self.rearTemperatureC = rearTemperatureC
+        self.isSamplePreview = isSamplePreview
+    }
+
+    public var hasSamples: Bool {
+        frontPressureBar != nil || frontTemperatureC != nil ||
+        rearPressureBar != nil || rearTemperatureC != nil
+    }
+
+    /// Decodes a 10-byte `rTirePressureRealTimeInfo` payload from BLE board `0x04` register `0x8A`.
+    /// Each word stores rear in the low byte and front in the high byte; `0` means no sensor sample.
+    public static func decode(_ data: Data) -> TirePressureReading? {
+        guard data.count >= payloadLength else { return nil }
+        let b = Array(data.prefix(6))
+        func sample(_ idx: Int) -> Double? {
+            b[idx] == 0 ? nil : Double(b[idx])
+        }
+        return TirePressureReading(
+            frontPressureBar: sample(3).map { $0 / 50.0 },
+            frontTemperatureC: sample(5).map { $0 - 40.0 },
+            rearPressureBar: sample(2).map { $0 / 50.0 },
+            rearTemperatureC: sample(4).map { $0 - 40.0 },
+            isSamplePreview: false
+        )
+    }
+}
+
+/// Range register preference on authenticated Ninebot V2 vehicles (`0x25` standard vs `0xAF` precise).
+public enum NinebotRangeMode: String, CaseIterable, Codable, Sendable, Identifiable {
+    case standard = "standard"
+    case precise = "precise"
 
     public var id: String { rawValue }
 
-    /// Themes with continuous ambient motion (such as the 3D warp tunnel) keep a smooth
-    /// ~12 FPS idle cadence when parked instead of throttling down to 2 FPS.
-    public var isContinuousDynamic: Bool {
-        self == .warpTunnel
-    }
-
-    /// Resolves a stored or HTTP-supplied theme key, mapping legacy `"bmw"` to `.motoSport`
-    /// and returning `nil` for removed themes (e.g. `"firefly"`) so callers fall back cleanly.
-    public static func fromSaved(_ raw: String?) -> DashboardTheme? {
-        guard let key = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !key.isEmpty else {
-            return nil
-        }
-        if key == "bmw" {
-            return .motoSport
-        }
-        return DashboardTheme(rawValue: key)
-    }
-
     public var displayName: String {
         switch self {
-        case .cyberSport: return "运动霓虹"
-        case .trackPro: return "赛道遥测"
-        case .daylightClean: return "极简高亮"
-        case .motoSport: return "Moto Sport"
-        case .hyperdrive: return "超维引擎"
-        case .bladeSport: return "锋线竞速"
-        case .kinetikRace: return "动能竞速"
-        case .virtualCockpit: return "超跑座舱"
-        case .navHud: return "战机导航"
-        case .warpTunnel: return "曲速穿梭"
+        case .standard: return "常规续航 (0x25)"
+        case .precise: return "精准续航 (0xAF)"
         }
     }
 
-    public var subtitle: String {
+    public var shortLabel: String {
         switch self {
-        case .cyberSport: return "双弧速度表 · 电机功率 · 速度曲线"
-        case .trackPro: return "顶部转速条 · 实时功率 · 赛用遥测"
-        case .daylightClean: return "超大高对比字号 · 强光直视清晰"
-        case .motoSport: return "机车运动 TFT · 150pt 主车速 · 全宽速度带"
-        case .hyperdrive: return "曲速星流 · 反应堆速度环 · 随速旋转涡轮"
-        case .bladeSport: return "折线功率条 · 超大斜体车速 · 橙黑运动风"
-        case .kinetikRace: return "中置功率弧环 · 红白竞速美学 · 峰值动态光晕"
-        case .virtualCockpit: return "金属红针表盘 · 左上大功率圆表 · 双侧对称数据区"
-        case .navHud: return "左对称高德地图 · 对称T型战机HUD · 骑行转向指引"
-        case .warpTunnel: return "动态3D曲速隧道 · 随速星流穿梭 · 等离子能量翼"
+        case .standard: return "常规"
+        case .precise: return "精准"
         }
     }
 }
@@ -141,6 +181,13 @@ public struct TelemetrySnapshot: Sendable {
     /// Optional live Amap cycling navigation HUD state consumed by navigation themes.
     public var navigation: NavigationHUDState?
 
+    /// Factory Ninebot TPMS (`0x04:0x8A`) front/rear tire pressure & temperature (empty when unsupported).
+    public var tirePressure: TirePressureReading
+
+    /// Gen2 original vehicle single-trip distance (`0x01:0xB9`, `0.1 km`) & running time (`0x01:0xBA`, `1 s`).
+    public var vehicleTripDistanceKm: Double?
+    public var vehicleRunningTimeSec: TimeInterval?
+
     public init(
         speedKmh: Double = 0,
         maxSpeedKmh: Double = 0,
@@ -174,7 +221,10 @@ public struct TelemetrySnapshot: Sendable {
         isSimulated: Bool = false,
         dashboardConnected: Bool = false,
         maxScaleKmh: Double = 80,
-        navigation: NavigationHUDState? = nil
+        navigation: NavigationHUDState? = nil,
+        tirePressure: TirePressureReading = TirePressureReading(),
+        vehicleTripDistanceKm: Double? = nil,
+        vehicleRunningTimeSec: TimeInterval? = nil
     ) {
         self.speedKmh = speedKmh
         self.maxSpeedKmh = maxSpeedKmh
@@ -209,6 +259,37 @@ public struct TelemetrySnapshot: Sendable {
         self.dashboardConnected = dashboardConnected
         self.maxScaleKmh = maxScaleKmh
         self.navigation = navigation
+        self.tirePressure = tirePressure
+        self.vehicleTripDistanceKm = vehicleTripDistanceKm
+        self.vehicleRunningTimeSec = vehicleRunningTimeSec
+    }
+
+    /// Prefers Gen2 original vehicle trip distance (`0x01:0xB9`) when live & non-simulated, falling back to App stats.
+    public var displayedTripDistanceKm: Double {
+        if !isSimulated, let vDist = vehicleTripDistanceKm {
+            return max(0.0, vDist)
+        }
+        return max(0.0, tripDistanceKm)
+    }
+
+    public var usesVehicleTripDistance: Bool {
+        !isSimulated && vehicleTripDistanceKm != nil
+    }
+
+    /// Prefers Gen2 original vehicle running time (`0x01:0xBA`) when live & non-simulated, falling back to App stats.
+    public var displayedTripDurationSec: TimeInterval {
+        if !isSimulated, let vDur = vehicleRunningTimeSec {
+            return max(0.0, vDur)
+        }
+        return max(0.0, tripDurationSec)
+    }
+
+    public var usesVehicleRunningTime: Bool {
+        !isSimulated && vehicleRunningTimeSec != nil
+    }
+
+    public var rideDurationLabel: String {
+        usesVehicleRunningTime ? "运行时长" : "骑行时长"
     }
 
     public var compassLabel: String {
@@ -220,7 +301,7 @@ public struct TelemetrySnapshot: Sendable {
     }
 
     public var formattedDuration: String {
-        let total = max(0, Int(tripDurationSec))
+        let total = max(0, Int(displayedTripDurationSec))
         let hours = total / 3600
         let minutes = (total % 3600) / 60
         let seconds = total % 60
@@ -283,7 +364,9 @@ public final class DemoRideSimulator {
         dt: TimeInterval,
         dashboardConnected: Bool,
         batteryLevel: Double = 0.84,
-        navSimpleMode: Bool = false
+        navSimpleMode: Bool = false,
+        includeNavigation: Bool = true,
+        includeTirePressure: Bool = true
     ) -> TelemetrySnapshot {
         let step = min(max(dt, 0.001), 0.25)
         elapsed += step
@@ -351,12 +434,23 @@ public final class DemoRideSimulator {
             isSimulated: true,
             dashboardConnected: dashboardConnected,
             maxScaleKmh: 80,
-            navigation: CyclingNavigationEngine.makeDemoHUDState(
-                elapsedSec: elapsed,
-                speedKmh: speed,
-                headingDegrees: heading < 0 ? heading + 360 : heading,
-                simpleMode: navSimpleMode
-            )
+            navigation: includeNavigation
+                ? CyclingNavigationEngine.makeDemoHUDState(
+                    elapsedSec: elapsed,
+                    speedKmh: speed,
+                    headingDegrees: heading < 0 ? heading + 360 : heading,
+                    simpleMode: navSimpleMode
+                )
+                : nil,
+            tirePressure: includeTirePressure
+                ? TirePressureReading(
+                    frontPressureBar: 2.4,
+                    frontTemperatureC: 25.0 + min(4.0, elapsed * 0.02),
+                    rearPressureBar: 2.6,
+                    rearTemperatureC: 30.0 + min(5.0, elapsed * 0.025),
+                    isSamplePreview: true
+                )
+                : TirePressureReading()
         )
     }
 }

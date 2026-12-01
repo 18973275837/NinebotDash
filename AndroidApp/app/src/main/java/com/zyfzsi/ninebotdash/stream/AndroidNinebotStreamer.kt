@@ -355,12 +355,16 @@ class AndroidNinebotStreamer(private val appContext: Context) {
      * synchronously so the caller can keep reusing its render bitmap without races.
      */
     fun submitFrame(bitmap: Bitmap) {
+        val srcW = bitmap.width
+        val srcH = bitmap.height
+        if (srcW <= 0 || srcH <= 0) return
         val shouldDispatch = synchronized(lock) {
             if (!active) return
-            val sb = stagingBitmap ?: Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888).also {
-                stagingBitmap = it
-                stagingCanvas = Canvas(it)
-            }
+            val sb = stagingBitmap?.takeIf { it.width == srcW && it.height == srcH }
+                ?: Bitmap.createBitmap(srcW, srcH, Bitmap.Config.ARGB_8888).also {
+                    stagingBitmap = it
+                    stagingCanvas = Canvas(it)
+                }
             stagingCanvas?.drawBitmap(bitmap, 0f, 0f, null)
             if (isProcessingFrame) {
                 if (hasPendingFrame) droppedStaleFrames += 1
@@ -391,10 +395,11 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                     isProcessingFrame = false
                     return@synchronized null
                 }
-                val eb = encodeBitmap ?: Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888).also {
-                    encodeBitmap = it
-                    encodeCanvas = Canvas(it)
-                }
+                val eb = encodeBitmap?.takeIf { it.width == sb.width && it.height == sb.height }
+                    ?: Bitmap.createBitmap(sb.width, sb.height, Bitmap.Config.ARGB_8888).also {
+                        encodeBitmap = it
+                        encodeCanvas = Canvas(it)
+                    }
                 encodeCanvas?.drawBitmap(sb, 0f, 0f, null)
                 hasPendingFrame = false
                 eb

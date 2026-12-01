@@ -1,5 +1,6 @@
 package com.zyfzsi.ninebotdash.renderer
 
+import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import java.util.Locale
 import kotlin.math.abs
@@ -50,6 +51,127 @@ data class DashRect(
     fun insetBy(dx: Double, dy: Double): DashRect =
         DashRect(x = x + dx, y = y + dy, width = width - dx * 2.0, height = height - dy * 2.0)
 }
+
+enum class KeepoutAnchor {
+    NONE,
+    TOP_RIGHT,
+    TOP_LEFT,
+    BOTTOM_RIGHT,
+    BOTTOM_LEFT
+}
+
+data class DashScreenProfile(
+    val id: String,
+    val displayName: String,
+    val width: Double,
+    val height: Double,
+    val physicalInches: Double,
+    val topInset: Double = 0.0,
+    val bottomInset: Double = 0.0,
+    val leftInset: Double = 0.0,
+    val rightInset: Double = 0.0,
+    val floatingAnchor: KeepoutAnchor = KeepoutAnchor.NONE,
+    val floatingKeepout: DashRect? = null,
+    val extraKeepouts: List<DashRect> = emptyList()
+) {
+    companion object {
+        val FIVE_INCH = DashScreenProfile(
+            id = "5inch",
+            displayName = "九号 5 寸 (848×480)",
+            width = 848.0,
+            height = 480.0,
+            physicalInches = 5.0,
+            topInset = 48.0,
+            floatingAnchor = KeepoutAnchor.TOP_RIGHT,
+            floatingKeepout = NINEBOT_RIGHT_BOX
+        )
+
+        val FOUR_THREE_INCH = DashScreenProfile(
+            id = "4.3inch",
+            displayName = "九号 4.3 寸 (480×272)",
+            width = 480.0,
+            height = 272.0,
+            physicalInches = 4.3,
+            topInset = 28.0,
+            floatingAnchor = KeepoutAnchor.TOP_RIGHT,
+            floatingKeepout = DashRect(x = 348.0, y = 28.0, width = 130.0, height = 124.0)
+        )
+
+        val SEVEN_INCH = DashScreenProfile(
+            id = "7inch",
+            displayName = "九号 7 寸 (1024×600)",
+            width = 1024.0,
+            height = 600.0,
+            physicalInches = 7.0,
+            topInset = 58.0,
+            floatingAnchor = KeepoutAnchor.TOP_RIGHT,
+            floatingKeepout = DashRect(x = 744.0, y = 58.0, width = 276.0, height = 274.0)
+        )
+
+        val CLEAN_FULL_SCREEN = DashScreenProfile(
+            id = "clean_full",
+            displayName = "全宽无悬浮框 (1024×600)",
+            width = 1024.0,
+            height = 600.0,
+            physicalInches = 7.0,
+            topInset = 36.0,
+            floatingAnchor = KeepoutAnchor.NONE,
+            floatingKeepout = null
+        )
+
+        val TOP_LEFT_KEEPOUT = DashScreenProfile(
+            id = "top_left_dock",
+            displayName = "左上遮挡+底栏 (960×540)",
+            width = 960.0,
+            height = 540.0,
+            physicalInches = 6.0,
+            topInset = 44.0,
+            bottomInset = 34.0,
+            floatingAnchor = KeepoutAnchor.TOP_LEFT,
+            floatingKeepout = DashRect(x = 4.0, y = 44.0, width = 248.0, height = 236.0)
+        )
+
+        val BOTTOM_RIGHT_KEEPOUT = DashScreenProfile(
+            id = "bottom_right_card",
+            displayName = "右下遮挡 (960×540)",
+            width = 960.0,
+            height = 540.0,
+            physicalInches = 6.0,
+            topInset = 44.0,
+            floatingAnchor = KeepoutAnchor.BOTTOM_RIGHT,
+            floatingKeepout = DashRect(x = 704.0, y = 312.0, width = 252.0, height = 224.0)
+        )
+
+        val ALL_PREVIEW_PROFILES: List<DashScreenProfile> = listOf(
+            FIVE_INCH,
+            FOUR_THREE_INCH,
+            SEVEN_INCH,
+            CLEAN_FULL_SCREEN,
+            TOP_LEFT_KEEPOUT,
+            BOTTOM_RIGHT_KEEPOUT
+        )
+
+        fun fromKey(raw: String?): DashScreenProfile? {
+            val k = raw?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() } ?: return null
+            return when (k) {
+                "5inch", "5", "848x480" -> FIVE_INCH
+                "4.3inch", "4.3", "480x272" -> FOUR_THREE_INCH
+                "7inch", "7", "1024x600" -> SEVEN_INCH
+                "clean", "clean_full", "fullscreen" -> CLEAN_FULL_SCREEN
+                "topleft", "top_left", "top_left_dock" -> TOP_LEFT_KEEPOUT
+                "bottomright", "bottom_right", "bottom_right_card" -> BOTTOM_RIGHT_KEEPOUT
+                else -> ALL_PREVIEW_PROFILES.firstOrNull { it.id == k }
+            }
+        }
+    }
+}
+
+val NinebotDashboardModel.screenProfile: DashScreenProfile
+    get() = when (this) {
+        NinebotDashboardModel.FIVE_INCH -> DashScreenProfile.FIVE_INCH
+        NinebotDashboardModel.FOUR_THREE_INCH -> DashScreenProfile.FOUR_THREE_INCH
+        NinebotDashboardModel.SEVEN_INCH -> DashScreenProfile.SEVEN_INCH
+    }
 
 enum class DashFontWeight {
     MEDIUM,
@@ -119,8 +241,11 @@ class DashPath {
 }
 
 interface DashCanvas {
+    val screen: DashScreenProfile
     fun save()
     fun restore()
+    fun translate(dx: Double, dy: Double)
+    fun scale(sx: Double, sy: Double)
     fun clipRect(rect: DashRect)
     fun clipPath(path: DashPath, evenOdd: Boolean = false)
     fun clipStrokedPath(
@@ -129,7 +254,10 @@ interface DashCanvas {
         cap: DashLineCap = DashLineCap.BUTT,
         join: DashLineJoin = DashLineJoin.MITER
     )
-    fun clipOutNinebotKeepouts()
+    fun clipOutKeepouts()
+    fun clipOutNinebotKeepouts() {
+        clipOutKeepouts()
+    }
     fun setShadow(blur: Double, color: DashColor)
     fun clearShadow()
     fun fillRect(rect: DashRect, color: DashColor)
@@ -256,6 +384,22 @@ fun lightenColor(c: DashColor, k: Double): DashColor {
 fun dMin(a: Double, b: Double): Double = min(a, b)
 fun dMax(a: Double, b: Double): Double = max(a, b)
 fun dClamp(v: Double, lo: Double, hi: Double): Double = min(max(v, lo), hi)
+fun dLerp(a: Double, b: Double, t: Double): Double =
+    a + (b - a) * dClamp(t, 0.0, 1.0)
+fun smoothstep(t: Double): Double {
+    val u = dClamp(t, 0.0, 1.0)
+    return u * u * (3.0 - 2.0 * u)
+}
+fun lerpPoint(a: DashPoint, b: DashPoint, t: Double): DashPoint =
+    DashPoint(x = dLerp(a.x, b.x, t), y = dLerp(a.y, b.y, t))
+fun lerpRect(a: DashRect, b: DashRect, t: Double): DashRect =
+    DashRect(
+        x = dLerp(a.x, b.x, t),
+        y = dLerp(a.y, b.y, t),
+        width = dLerp(a.width, b.width, t),
+        height = dLerp(a.height, b.height, t)
+    )
+fun strLen(s: String): Int = s.length
 fun iMin(a: Int, b: Int): Int = min(a, b)
 fun iMax(a: Int, b: Int): Int = max(a, b)
 fun iClamp(v: Int, lo: Int, hi: Int): Int = min(max(v, lo), hi)

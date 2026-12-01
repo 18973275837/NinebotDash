@@ -210,11 +210,15 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
     private var lastSentState: VisualState? = null
     private var lastSentUptime: Double = Double.NEGATIVE_INFINITY
     private var lastPowerActiveUptime: Double = Double.NEGATIVE_INFINITY
+    private var lastNavSessionActive: Boolean? = null
+    private var lastNavTransitionUptime: Double = Double.NEGATIVE_INFINITY
 
     fun reset() {
         lastSentState = null
         lastSentUptime = Double.NEGATIVE_INFINITY
         lastPowerActiveUptime = Double.NEGATIVE_INFINITY
+        lastNavSessionActive = null
+        lastNavTransitionUptime = Double.NEGATIVE_INFINITY
     }
 
     fun shouldSend(
@@ -244,6 +248,21 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         val powerDecayActive = (uptime - lastPowerActiveUptime) < 1.8
         val significantG = abs(snapshot.longitudinalG) >= 0.08
 
+        val supportsNav = theme.capabilities.supportsNavigation
+        val navStatusVal = snapshot.navigation?.status
+        val navSessionActive = supportsNav && (
+            navStatusVal == NavigationStatus.PLANNING ||
+                navStatusVal == NavigationStatus.NAVIGATING ||
+                navStatusVal == NavigationStatus.REROUTING ||
+                navStatusVal == NavigationStatus.ARRIVED
+            )
+        val prevNav = lastNavSessionActive
+        if (prevNav != null && prevNav != navSessionActive) {
+            lastNavTransitionUptime = uptime
+        }
+        lastNavSessionActive = navSessionActive
+        val navTransitionActive = (uptime - lastNavTransitionUptime) < 0.65
+
         val current = VisualState(
             theme = theme,
             isSimulated = snapshot.isSimulated,
@@ -263,20 +282,21 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
             durationSec = snapshot.tripDurationSec.toInt(),
             redlineActive = redlineActive,
             maxPowerStrobe = maxPowerStrobe,
-            navStatus = if (theme == DashboardTheme.NAV_HUD) snapshot.navigation?.status else null,
-            navManeuver = if (theme == DashboardTheme.NAV_HUD) snapshot.navigation?.maneuver else null,
-            navTurnDistBucket = if (theme == DashboardTheme.NAV_HUD) ((snapshot.navigation?.nextTurnDistanceMeters ?: -1.0) / 5.0).roundToInt() else -1,
-            navRemDistBucket = if (theme == DashboardTheme.NAV_HUD) ((snapshot.navigation?.remainingDistanceMeters ?: -1.0) / 10.0).roundToInt() else -1,
-            navBackdropToken = if (theme == DashboardTheme.NAV_HUD) (snapshot.navigation?.mapBackdropToken ?: 0) else 0,
-            navHeadingBucket = if (theme == DashboardTheme.NAV_HUD) (((snapshot.navigation?.mapHeadingDeg ?: 0.0) / 3.0).roundToInt()) else 0,
-            navRoadKey = if (theme == DashboardTheme.NAV_HUD) "${snapshot.navigation?.nextRoadName.orEmpty()}|${snapshot.navigation?.destinationName.orEmpty()}" else "",
-            navSimpleMode = if (theme == DashboardTheme.NAV_HUD) (snapshot.navigation?.simpleMode ?: false) else false
+            navStatus = if (navSessionActive) snapshot.navigation?.status else null,
+            navManeuver = if (navSessionActive) snapshot.navigation?.maneuver else null,
+            navTurnDistBucket = if (navSessionActive) ((snapshot.navigation?.nextTurnDistanceMeters ?: -1.0) / 5.0).roundToInt() else -1,
+            navRemDistBucket = if (navSessionActive) ((snapshot.navigation?.remainingDistanceMeters ?: -1.0) / 10.0).roundToInt() else -1,
+            navBackdropToken = if (navSessionActive) (snapshot.navigation?.mapBackdropToken ?: 0) else 0,
+            navHeadingBucket = if (navSessionActive) (((snapshot.navigation?.mapHeadingDeg ?: 0.0) / 3.0).roundToInt()) else 0,
+            navRoadKey = if (navSessionActive) "${snapshot.navigation?.nextRoadName.orEmpty()}|${snapshot.navigation?.destinationName.orEmpty()}" else "",
+            navSimpleMode = if (navSessionActive) (snapshot.navigation?.simpleMode ?: false) else false
         )
 
         val activeMotionOrFX = snapshot.isSimulated ||
             speed >= 0.4 ||
             absWatts > 25.0 ||
             powerDecayActive ||
+            navTransitionActive ||
             redlineActive ||
             maxPowerStrobe ||
             significantG

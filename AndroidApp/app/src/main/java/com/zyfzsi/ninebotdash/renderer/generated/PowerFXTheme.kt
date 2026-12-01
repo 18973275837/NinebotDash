@@ -4,8 +4,10 @@
 package com.zyfzsi.ninebotdash.renderer.generated
 
 import com.zyfzsi.ninebotdash.core.battery.BatterySourceKind
+import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
+import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
 import com.zyfzsi.ninebotdash.renderer.*
 
 

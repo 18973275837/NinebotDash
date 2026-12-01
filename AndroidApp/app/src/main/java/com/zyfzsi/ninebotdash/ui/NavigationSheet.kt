@@ -74,6 +74,7 @@ fun NavigationSheet(
     onTravelModeChange: (NavigationTravelMode) -> Unit,
     onSimpleModeChange: (Boolean) -> Unit,
     onDarkMapBackdropChange: (Boolean) -> Unit,
+    onDemoNavigationChange: (Boolean) -> Unit = {},
     onSearchSuggestions: (String) -> Unit,
     onSearchPlaces: (String) -> Unit,
     onClearSearch: (Boolean) -> Unit,
@@ -127,6 +128,21 @@ fun NavigationSheet(
                 }
             }
 
+            if (state.isDemoMode) {
+                DashCard {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("模拟导航路线演示", color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                            Text("离线实时预览组件动态插拔与整页弹性重排", color = DashColors.TextSecondary, fontSize = 12.sp)
+                        }
+                        Switch(
+                            checked = state.demoNavigationEnabled,
+                            onCheckedChange = onDemoNavigationChange
+                        )
+                    }
+                }
+            }
+
             if (state.isNavigationActive) {
                 DashCard {
                     Text("当前骑行导航", color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -146,7 +162,7 @@ fun NavigationSheet(
                     )
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        if (state.selectedTheme != DashboardTheme.NAV_HUD) {
+                        if (!state.selectedTheme.capabilities.supportsNavigation) {
                             Button(
                                 onClick = {
                                     onSwitchToNavTheme()

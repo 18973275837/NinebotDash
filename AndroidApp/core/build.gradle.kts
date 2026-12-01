@@ -14,6 +14,12 @@ kotlin {
     }
 }
 
+tasks.configureEach {
+    if (name.startsWith("compile") && name.endsWith("Kotlin")) {
+        dependsOn(rootProject.tasks.named("syncThemes"))
+    }
+}
+
 dependencies {
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")

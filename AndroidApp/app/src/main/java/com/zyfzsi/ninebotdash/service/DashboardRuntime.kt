@@ -68,6 +68,7 @@ import com.zyfzsi.ninebotdash.http.AndroidHttpPreviewServer
 import com.zyfzsi.ninebotdash.http.PreviewStatusPayload
 import com.zyfzsi.ninebotdash.nav.AndroidDarkMapTileManager
 import com.zyfzsi.ninebotdash.renderer.AndroidDashboardRenderer
+import com.zyfzsi.ninebotdash.renderer.screenProfile
 import com.zyfzsi.ninebotdash.sensor.AndroidLocationMotionProvider
 import com.zyfzsi.ninebotdash.stream.AndroidH264Encoder
 import com.zyfzsi.ninebotdash.stream.AndroidNetworkAddress
@@ -116,6 +117,8 @@ data class UpdateCheckUiState(
 data class DashboardUiState(
     val selectedTheme: DashboardTheme = DashboardTheme.CYBER_SPORT,
     val isDemoMode: Boolean = false,
+    val demoNavigationEnabled: Boolean = false,
+    val demoTirePressureEnabled: Boolean = true,
     val linkMode: LinkMode = LinkMode.WIFI_DIRECT_P2P,
     val dashboardModel: NinebotDashboardModel = NinebotDashboardModel.FIVE_INCH,
     val manualTargetIp: String = "192.168.1.1",
@@ -601,6 +604,19 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         if (enabled && (_uiState.value.isNavigationActive || activeDestinationPoi != null)) {
             stopNavigation()
         }
+    }
+
+    fun setDemoNavigationEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(demoNavigationEnabled = enabled) }
+        appendLog(
+            "模拟导航路线演示：${if (enabled) "已开启（触发动态组件挂载与布局重排）" else "已关闭（收起地图恢复巡航布局）"}",
+            "NAV"
+        )
+    }
+
+    fun setDemoTirePressureEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(demoTirePressureEnabled = enabled) }
+        appendLog("模拟胎压胎温示例：${if (enabled) "已开启" else "已隐藏"}", "BLE")
     }
 
     fun dismissWelcomeNotice() {
@@ -1595,7 +1611,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 dt = dt,
                 dashboardConnected = stats.isConnected,
                 batteryLevel = if (cachedBatteryLevel >= 0.0) cachedBatteryLevel else 0.85,
-                navSimpleMode = state.navSimpleModeEnabled
+                navSimpleMode = state.navSimpleModeEnabled,
+                includeNavigation = state.demoNavigationEnabled,
+                includeTirePressure = state.demoTirePressureEnabled
             ).copy(
                 maxScaleKmh = state.maxScaleKmh,
                 isCharging = cachedBatteryCharging
@@ -1650,6 +1668,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 ninebotConnected = bleConnected,
                 ninebotTelemetry = ble,
                 ninebotSpeedHz = bleClient.speedPollHz,
+                ninebotRangeMode = state.vehicleProfile.rangeMode,
                 controllerEnabled = state.externalControllerConfig.enabled,
                 useControllerSpeed = state.externalControllerConfig.useControllerSpeed,
                 controllerConnected = ctrlConnected,
@@ -1743,7 +1762,12 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             val tileQueryGcj = wgsPt?.let { GeoCoordMath.wgs84ToGcj02(it) } ?: navEngine.currentRoute?.origin
             val curKey = storedAmapKey
             var tileAlign: NavigationTileAlignment? = null
-            if (state.selectedTheme == DashboardTheme.NAV_HUD && !state.navSimpleModeEnabled && state.navDarkMapBackdropEnabled && tileQueryGcj != null && curKey.isNotEmpty()) {
+            val navStatusNow = navEngine.currentStatus
+            val navSessionActive = navStatusNow == NavigationStatus.PLANNING ||
+                navStatusNow == NavigationStatus.NAVIGATING ||
+                navStatusNow == NavigationStatus.REROUTING ||
+                navStatusNow == NavigationStatus.ARRIVED
+            if (state.selectedTheme.capabilities.usesMapBackdrop && navSessionActive && !state.navSimpleModeEnabled && state.navDarkMapBackdropEnabled && tileQueryGcj != null && curKey.isNotEmpty()) {
                 val tile = darkMapTiles.resolveTile(
                     gcjPoint = tileQueryGcj,
                     apiKey = curKey,
@@ -1840,7 +1864,12 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         var jpegBytes: ByteArray? = null
         if (needRender) {
             synchronized(renderLock) {
-                val bmp = renderer.renderFrame(snap, state.selectedTheme, state.drawKeepoutGuides)
+                val bmp = renderer.renderFrame(
+                    snap,
+                    state.selectedTheme,
+                    state.dashboardModel.screenProfile,
+                    state.drawKeepoutGuides
+                )
                 if (shouldSendNinebot) {
                     streamer.submitFrame(bmp)
                 }
@@ -1858,6 +1887,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             val payload = PreviewStatusPayload(
                 theme = state.selectedTheme.rawValue,
                 demoMode = state.isDemoMode,
+                demoNavEnabled = state.demoNavigationEnabled,
+                demoTirePressureEnabled = state.demoTirePressureEnabled,
                 speedKmh = snap.speedKmh,
                 maxSpeedKmh = snap.maxSpeedKmh,
                 tripDistanceKm = snap.tripDistanceKm,
@@ -1868,6 +1899,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 batterySource = snap.batterySourceKind.rawValue,
                 batteryEstimated = snap.batteryIsEstimated,
                 vehicleRangeKm = snap.vehicleRangeKm,
+                frontTireBar = snap.tirePressure.frontPressureBar,
+                rearTireBar = snap.tirePressure.rearPressureBar,
+                frontTireTempC = snap.tirePressure.frontTemperatureC,
+                rearTireTempC = snap.tirePressure.rearTemperatureC,
                 bleConnected = snap.bleConnected,
                 telemetrySource = snap.telemetrySource.rawValue,
                 ninebotRunning = stats.isRunning,
@@ -2423,13 +2458,30 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 "zero_lean" -> zeroLeanAngle()
                 "reset_trip" -> resetTrip()
                 "toggle_keepout" -> setDrawKeepoutGuides(!_uiState.value.drawKeepoutGuides)
+                "toggle_demo_nav" -> {
+                    if (!_uiState.value.isDemoMode) {
+                        setDemoMode(true)
+                    }
+                    setDemoNavigationEnabled(!_uiState.value.demoNavigationEnabled)
+                }
+                "toggle_demo_tpms" -> {
+                    if (!_uiState.value.isDemoMode) {
+                        setDemoMode(true)
+                    }
+                    setDemoTirePressureEnabled(!_uiState.value.demoTirePressureEnabled)
+                }
             }
         }
         previewServer.onRenderSnapshot = { reqTheme, keepout ->
             val snap = lastRenderedSnapshot ?: simulator.advance(0.05, false, 0.85)
             val theme = reqTheme ?: _uiState.value.selectedTheme
             val local = AndroidDashboardRenderer()
-            val bmp = local.renderStandaloneBitmap(snap, theme, keepout)
+            val bmp = local.renderStandaloneBitmap(
+                snap,
+                theme,
+                _uiState.value.dashboardModel.screenProfile,
+                keepout
+            )
             local.encodeJpeg(bmp, 88)
         }
         previewServer.onRunSelfTest = { runOnDeviceSelfTest() }
@@ -2913,7 +2965,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             )
         }
         if (autoSwitchTheme) {
-            selectTheme(DashboardTheme.NAV_HUD)
+            if (!_uiState.value.selectedTheme.capabilities.supportsNavigation) {
+                selectTheme(DashboardTheme.NAV_HUD)
+            }
             if (_uiState.value.isDemoMode) {
                 setDemoMode(false)
             }

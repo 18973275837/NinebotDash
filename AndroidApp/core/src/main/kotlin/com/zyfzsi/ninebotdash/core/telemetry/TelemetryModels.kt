@@ -26,34 +26,67 @@ enum class TelemetrySource(val rawValue: String, val shortLabel: String) {
     }
 }
 
-/** Available visual styles rendered to the 848x480 Ninebot 5-inch TFT screen. */
-enum class DashboardTheme(
-    val rawValue: String,
-    val displayName: String,
-    val subtitle: String,
-    val shortTag: String
-) {
-    CYBER_SPORT("cyber", "运动霓虹", "双弧速度表 · 电机功率 · 速度曲线", "霓虹圆弧"),
-    TRACK_PRO("track", "赛道遥测", "顶部转速条 · 实时功率 · 赛用遥测", "赛道转速条"),
-    DAYLIGHT_CLEAN("daylight", "极简高亮", "超大高对比字号 · 强光直视清晰", "强光白底"),
-    MOTO_SPORT("motosport", "Moto Sport", "机车运动 TFT · 150pt 主车速 · 全宽速度带", "机车 TFT 运动"),
-    HYPERDRIVE("hyper", "超维引擎", "曲速星流 · 反应堆速度环 · 随速旋转涡轮", "曲速反应堆"),
-    BLADE_SPORT("blade", "锋线竞速", "折线功率条 · 超大斜体车速 · 橙黑运动风", "折线功率条"),
-    KINETIK_RACE("kinetik", "动能竞速", "中置功率弧环 · 红白竞速美学 · 峰值动态光晕", "中置功率环"),
-    VIRTUAL_COCKPIT("cockpit", "超跑座舱", "金属红针表盘 · 左上大功率圆表 · 双侧对称数据区", "金属红针表盘"),
-    NAV_HUD("navhud", "战机导航", "左对称高德地图 · 对称T型战机HUD · 骑行转向指引", "对称地图导航"),
-    WARP_TUNNEL("warp", "曲速穿梭", "动态3D曲速隧道 · 随速星流穿梭 · 等离子能量翼", "动态科幻穿梭");
+/** Declarative runtime capabilities advertised by each [DashboardTheme]. */
+data class ThemeCapabilities(
+    val isReactiveLayout: Boolean = false,
+    val supportsNavigation: Boolean = false,
+    val usesMapBackdrop: Boolean = false,
+    val isContinuousDynamic: Boolean = false
+)
 
-    /** Themes with continuous ambient motion keep a smooth ~12 FPS idle cadence when parked. */
-    val isContinuousDynamic: Boolean
-        get() = this == WARP_TUNNEL
+// NOTE: `DashboardTheme` is auto-generated in `GeneratedThemeRegistry.kt` by `Tools/sync_themes.py`.
+
+/** Factory Ninebot TPMS (`0x04:0x8A`, 10-byte M5 P layout) front/rear tire pressure & temperature snapshot. */
+data class TirePressureReading(
+    val frontPressureBar: Double? = null,
+    val frontTemperatureC: Double? = null,
+    val rearPressureBar: Double? = null,
+    val rearTemperatureC: Double? = null,
+    val isSamplePreview: Boolean = false
+) {
+    val hasSamples: Boolean
+        get() = frontPressureBar != null || frontTemperatureC != null ||
+            rearPressureBar != null || rearTemperatureC != null
 
     companion object {
-        fun fromRaw(raw: String?): DashboardTheme? {
-            val key = raw?.trim()?.lowercase(Locale.US) ?: return null
-            if (key == "bmw") return MOTO_SPORT
-            return entries.firstOrNull { it.rawValue == key }
+        const val PAYLOAD_LENGTH = 10
+        val SAMPLE_PREVIEW = TirePressureReading(
+            frontPressureBar = 2.4,
+            frontTemperatureC = 25.0,
+            rearPressureBar = 2.6,
+            rearTemperatureC = 30.0,
+            isSamplePreview = true
+        )
+
+        /**
+         * Decodes a 10-byte `rTirePressureRealTimeInfo` payload from BLE board `0x04` register `0x8A`.
+         * Each word stores rear in the low byte and front in the high byte; `0` means no sensor sample.
+         */
+        fun decode(payload: ByteArray): TirePressureReading? {
+            if (payload.size < PAYLOAD_LENGTH) return null
+            fun sample(idx: Int): Double? {
+                val v = payload[idx].toInt() and 0xFF
+                return if (v == 0) null else v.toDouble()
+            }
+            return TirePressureReading(
+                frontPressureBar = sample(3)?.let { it / 50.0 },
+                frontTemperatureC = sample(5)?.let { it - 40.0 },
+                rearPressureBar = sample(2)?.let { it / 50.0 },
+                rearTemperatureC = sample(4)?.let { it - 40.0 },
+                isSamplePreview = false
+            )
         }
+    }
+}
+
+/** Range register preference on authenticated Ninebot V2 vehicles (`0x25` standard vs `0xAF` precise). */
+enum class NinebotRangeMode(val rawValue: String, val displayName: String, val shortLabel: String) {
+    STANDARD("standard", "常规续航 (0x25)", "常规"),
+    PRECISE("precise", "精准续航 (0xAF)", "精准");
+
+    companion object {
+        fun fromRaw(raw: String?): NinebotRangeMode =
+            entries.firstOrNull { it.rawValue == raw } ?: STANDARD
     }
 }
 
@@ -91,8 +124,26 @@ data class TelemetrySnapshot(
     val isSimulated: Boolean = false,
     val dashboardConnected: Boolean = false,
     val maxScaleKmh: Double = 80.0,
-    val navigation: NavigationHUDState? = null
+    val navigation: NavigationHUDState? = null,
+    val tirePressure: TirePressureReading = TirePressureReading(),
+    val vehicleTripDistanceKm: Double? = null,
+    val vehicleRunningTimeSec: Double? = null
 ) {
+    val displayedTripDistanceKm: Double
+        get() = if (!isSimulated && vehicleTripDistanceKm != null) max(0.0, vehicleTripDistanceKm) else max(0.0, tripDistanceKm)
+
+    val usesVehicleTripDistance: Boolean
+        get() = !isSimulated && vehicleTripDistanceKm != null
+
+    val displayedTripDurationSec: Double
+        get() = if (!isSimulated && vehicleRunningTimeSec != null) max(0.0, vehicleRunningTimeSec) else max(0.0, tripDurationSec)
+
+    val usesVehicleRunningTime: Boolean
+        get() = !isSimulated && vehicleRunningTimeSec != null
+
+    val rideDurationLabel: String
+        get() = if (usesVehicleRunningTime) "运行时长" else "骑行时长"
+
     val compassLabel: String
         get() {
             val normalized = ((headingDegrees % 360.0) + 360.0) % 360.0
@@ -103,7 +154,7 @@ data class TelemetrySnapshot(
 
     val formattedDuration: String
         get() {
-            val total = max(0, tripDurationSec.toInt())
+            val total = max(0, displayedTripDurationSec.toInt())
             val hours = total / 3600
             val minutes = (total % 3600) / 60
             val seconds = total % 60
@@ -164,7 +215,9 @@ class DemoRideSimulator {
         dashboardConnected: Boolean,
         batteryLevel: Double = 0.84,
         nowMs: Long = System.currentTimeMillis(),
-        navSimpleMode: Boolean = false
+        navSimpleMode: Boolean = false,
+        includeNavigation: Boolean = true,
+        includeTirePressure: Boolean = true
     ): TelemetrySnapshot {
         val step = min(max(dt, 0.001), 0.25)
         elapsed += step
@@ -234,12 +287,27 @@ class DemoRideSimulator {
             isSimulated = true,
             dashboardConnected = dashboardConnected,
             maxScaleKmh = 80.0,
-            navigation = CyclingNavigationEngine.makeDemoHUDState(
-                elapsedSec = elapsed,
-                speedKmh = speed,
-                headingDegrees = heading,
-                simpleMode = navSimpleMode
-            )
+            navigation = if (includeNavigation) {
+                CyclingNavigationEngine.makeDemoHUDState(
+                    elapsedSec = elapsed,
+                    speedKmh = speed,
+                    headingDegrees = heading,
+                    simpleMode = navSimpleMode
+                )
+            } else {
+                null
+            },
+            tirePressure = if (includeTirePressure) {
+                TirePressureReading(
+                    frontPressureBar = 2.4,
+                    frontTemperatureC = 25.0 + min(4.0, elapsed * 0.02),
+                    rearPressureBar = 2.6,
+                    rearTemperatureC = 30.0 + min(5.0, elapsed * 0.025),
+                    isSamplePreview = true
+                )
+            } else {
+                TirePressureReading()
+            }
         )
     }
 

@@ -205,7 +205,7 @@ public final class NinebotBLETelemetryClient {
 
     private let lowFreqOrder: [NinebotTelemetryField] = [
         .battery, .voltage, .disStatus, .remainingRange, .estimatedRange,
-        .tripMaxSpeed, .tripAvgSpeed, .tripDistance, .tripDuration, .mainPower
+        .tripDistance, .tripDuration, .tirePressure, .tripMaxSpeed, .tripAvgSpeed, .mainPower
     ]
 
     private var _state: NinebotBLEConnectionState = .disconnected
@@ -664,18 +664,17 @@ public final class NinebotBLETelemetryClient {
             }
 
             guard case .telemetryRead(let current) = inFlight else { return }
-            // Match response to current in-flight serial request (ignore unrelated unsolicited pushes safely)
-            guard resp.register == current.spec.register else {
+            // Match response to current in-flight serial request (board + register)
+            guard resp.sourceBoard == current.spec.board && resp.register == current.spec.register else {
                 return
             }
 
             cancelTimeoutTimer()
             inFlight = nil
             consecutiveTimeouts = 0
-            perFieldFailCounts[current.field] = 0
-            perFieldCooldownUntil.removeValue(forKey: current.field)
 
             let nowUptime = ProcessInfo.processInfo.systemUptime
+            let hadPriorTireSamples = stateLock.withLock { _telemetry.tirePressure.hasSamples }
             var updatedTelemetry: VehicleBLETelemetry?
             let decodedOK = stateLock.withLock { () -> Bool in
                 let ok = _telemetry.applyDecodedPayload(
@@ -699,6 +698,17 @@ public final class NinebotBLETelemetryClient {
                 return ok
             }
             if decodedOK {
+                perFieldFailCounts[current.field] = 0
+                if current.field == .tirePressure {
+                    // TPMS sensors report slowly; poll every 30s so 5-6 Hz speed/power stays uncontested.
+                    perFieldCooldownUntil[.tirePressure] = nowUptime + 30.0
+                    let hasNow = stateLock.withLock { _telemetry.tirePressure.hasSamples }
+                    if hasNow && !hadPriorTireSamples {
+                        emitLog("原厂胎压与胎温 (0x04:0x8A) 已收到有效回包")
+                    }
+                } else {
+                    perFieldCooldownUntil.removeValue(forKey: current.field)
+                }
                 everSucceededFields.insert(current.field)
                 if current.field == .voltage, let candIdx = current.voltageCandidateIndex {
                     if lockedVoltageCandidateIndex != candIdx {
@@ -725,7 +735,13 @@ public final class NinebotBLETelemetryClient {
             } else if current.field == .voltage {
                 advanceVoltageProbeCandidateOnQueue(reason: "返回值不在主电瓶区间 (25V..115V)")
             } else {
-                emitLog("寄存器 \(current.field.displayName) 返回长度不足（\(resp.payload.count)B），已降级显示 --")
+                let fails = (perFieldFailCounts[current.field] ?? 0) + 1
+                perFieldFailCounts[current.field] = fails
+                if current.field == .tirePressure || fails >= 2 {
+                    let cd = current.field == .tirePressure ? (fails == 1 ? 60.0 : 300.0) : timing.registerCooldownSec
+                    perFieldCooldownUntil[current.field] = nowUptime + cd
+                }
+                emitLog("寄存器 \(current.field.displayName) 返回无效值或长度不足（\(resp.payload.count)B），已降级显示 --")
             }
             if let snap = updatedTelemetry {
                 onTelemetryUpdated?(snap)
@@ -1218,11 +1234,16 @@ public final class NinebotBLETelemetryClient {
             if fieldFails == 2 {
                 emitLog("实时车速寄存器偶发超时，保持高优先重试（不降级冷却）")
             }
-        } else if fieldFails >= 2 {
-            // Exponential cooldown backoff (e.g. 15s -> 30s -> 60s -> 120s -> 240s -> 300s)
-            // so unsupported registers on a given model stop stalling the serial bus.
-            let expPower = Double(min(fieldFails - 2, 5))
-            let cooldown = min(timing.maxRegisterCooldownSec, timing.registerCooldownSec * pow(2.0, expPower))
+        } else if current.field == .tirePressure || fieldFails >= 2 {
+            let cooldown: TimeInterval
+            if current.field == .tirePressure {
+                cooldown = fieldFails == 1 ? max(60.0, timing.registerCooldownSec) : min(timing.maxRegisterCooldownSec, 300.0)
+            } else {
+                // Exponential cooldown backoff (e.g. 15s -> 30s -> 60s -> 120s -> 240s -> 300s)
+                // so unsupported registers on a given model stop stalling the serial bus.
+                let expPower = Double(min(fieldFails - 2, 5))
+                cooldown = min(timing.maxRegisterCooldownSec, timing.registerCooldownSec * pow(2.0, expPower))
+            }
             perFieldCooldownUntil[current.field] = ProcessInfo.processInfo.systemUptime + cooldown
             if current.field == .voltage {
                 voltageProbeIndex = 0

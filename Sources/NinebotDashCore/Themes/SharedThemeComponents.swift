@@ -46,9 +46,9 @@ public func resolveBatteryPresentation(s: TelemetrySnapshot) -> BatteryPresentat
     } else if s.batterySourceKind == BatterySourceKind.voltageEstimated {
         tag = "估算"
     } else if s.batterySourceKind == BatterySourceKind.vehicleBLE || s.batterySourceKind == BatterySourceKind.demo {
-        tag = "车电"
+        tag = "电量"
     } else if pct != nil {
-        tag = "车电"
+        tag = "电量"
     } else if volt != nil {
         tag = "电压"
     } else {
@@ -185,28 +185,55 @@ public func speedZoneColor(_ t: Double) -> DashColor {
 }
 
 public func drawKeepoutDebugOverlay(canvas: DashCanvas) {
-    canvas.drawPill(
-        rect: NINEBOT_TOP_BAR,
-        fill: rgba(255.0, 60.0, 80.0, 0.28),
-        stroke: rgba(255.0, 80.0, 100.0, 0.9),
-        radius: 8.0
-    )
-    canvas.drawText(
-        text: "NINEBOT FULL TOP BAR (BT / TIME / LYRICS / TCS / READY)",
-        x: NINEBOT_TOP_BAR.midX, y: NINEBOT_TOP_BAR.midY,
-        size: 13.0, weight: DashFontWeight.bold, color: rgba(255.0, 230.0, 235.0),
-        align: DashTextAlign.center
-    )
-    canvas.drawPill(
-        rect: NINEBOT_RIGHT_BOX,
-        fill: rgba(255.0, 60.0, 80.0, 0.28),
-        stroke: rgba(255.0, 80.0, 100.0, 0.9),
-        radius: 8.0
-    )
-    canvas.drawText(
-        text: "NINEBOT FLOATING BOX",
-        x: NINEBOT_RIGHT_BOX.midX, y: NINEBOT_RIGHT_BOX.midY,
-        size: 13.0, weight: DashFontWeight.bold, color: rgba(255.0, 230.0, 235.0),
-        align: DashTextAlign.center
-    )
+    let sp = canvas.screen
+    let fill = rgba(255.0, 60.0, 80.0, 0.28)
+    let stroke = rgba(255.0, 80.0, 100.0, 0.90)
+    let labelCol = rgba(255.0, 230.0, 235.0)
+
+    if sp.topInset > 0.5 {
+        let topRect = DashRect(x: 0.0, y: 0.0, width: sp.width, height: sp.topInset)
+        canvas.drawPill(rect: topRect, fill: fill, stroke: stroke, radius: 6.0)
+        canvas.drawText(
+            text: "TOP KEEP-OUT (\(roundInt(sp.width))×\(roundInt(sp.topInset)))",
+            x: topRect.midX, y: topRect.midY,
+            size: dClamp(sp.topInset * 0.34, 9.5, 13.5), weight: DashFontWeight.bold, color: labelCol,
+            align: DashTextAlign.center
+        )
+    }
+    if sp.bottomInset > 0.5 {
+        let botRect = DashRect(x: 0.0, y: sp.height - sp.bottomInset, width: sp.width, height: sp.bottomInset)
+        canvas.drawPill(rect: botRect, fill: fill, stroke: stroke, radius: 6.0)
+        canvas.drawText(
+            text: "BOTTOM KEEP-OUT (\(roundInt(sp.width))×\(roundInt(sp.bottomInset)))",
+            x: botRect.midX, y: botRect.midY,
+            size: dClamp(sp.bottomInset * 0.36, 9.5, 13.0), weight: DashFontWeight.bold, color: labelCol,
+            align: DashTextAlign.center
+        )
+    }
+    if sp.leftInset > 0.5 {
+        let lRect = DashRect(x: 0.0, y: sp.topInset, width: sp.leftInset, height: dMax(0.0, sp.height - sp.topInset - sp.bottomInset))
+        canvas.drawPill(rect: lRect, fill: fill, stroke: stroke, radius: 6.0)
+    }
+    if sp.rightInset > 0.5 {
+        let rRect = DashRect(x: sp.width - sp.rightInset, y: sp.topInset, width: sp.rightInset, height: dMax(0.0, sp.height - sp.topInset - sp.bottomInset))
+        canvas.drawPill(rect: rRect, fill: fill, stroke: stroke, radius: 6.0)
+    }
+    if let fk = sp.floatingKeepout {
+        canvas.drawPill(rect: fk, fill: fill, stroke: stroke, radius: 8.0)
+        canvas.drawText(
+            text: "NATIVE OVERLAY",
+            x: fk.midX, y: fk.midY - 8.0,
+            size: dClamp(fk.width * 0.058, 9.5, 13.5), weight: DashFontWeight.bold, color: labelCol,
+            align: DashTextAlign.center
+        )
+        canvas.drawText(
+            text: "\(roundInt(fk.width))×\(roundInt(fk.height))",
+            x: fk.midX, y: fk.midY + 9.0,
+            size: dClamp(fk.width * 0.052, 9.0, 12.0), weight: DashFontWeight.semibold, color: labelCol,
+            align: DashTextAlign.center, monoDigits: true
+        )
+    }
+    for extra in sp.extraKeepouts {
+        canvas.drawPill(rect: extra, fill: fill, stroke: stroke, radius: 6.0)
+    }
 }

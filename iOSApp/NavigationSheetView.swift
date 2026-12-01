@@ -19,6 +19,12 @@ struct NavigationSheetView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if controller.isDemoMode {
+                    Section("离线动态插拔演示") {
+                        Toggle("模拟导航路线（预览地图展开与改布局）", isOn: $controller.demoNavigationEnabled)
+                    }
+                }
+
                 if controller.isNavigationActive {
                     activeNavigationSection
                 }
@@ -75,7 +81,7 @@ struct NavigationSheetView: View {
                 }
 
                 HStack(spacing: 10) {
-                    if controller.selectedTheme != .navHud {
+                    if !controller.selectedTheme.capabilities.supportsNavigation {
                         Button {
                             controller.selectedTheme = .navHud
                             dismiss()

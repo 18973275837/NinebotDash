@@ -1,5 +1,7 @@
 package com.zyfzsi.ninebotdash.core.ble
 
+import com.zyfzsi.ninebotdash.core.telemetry.NinebotRangeMode
+import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
 import kotlin.math.max
 import kotlin.math.min
 
@@ -19,8 +21,9 @@ enum class NinebotTelemetryField(val rawValue: String, val displayName: String) 
     REMAINING_RANGE("remainingRange", "剩余续航"),
     TRIP_MAX_SPEED("tripMaxSpeed", "本次极速"),
     TRIP_AVG_SPEED("tripAvgSpeed", "本次均速"),
-    TRIP_DISTANCE("tripDistance", "本次里程"),
-    TRIP_DURATION("tripDuration", "本次时长"),
+    TRIP_DISTANCE("tripDistance", "原车本次里程"),
+    TRIP_DURATION("tripDuration", "原车运行时长"),
+    TIRE_PRESSURE("tirePressure", "原厂胎压与胎温"),
     DIS_STATUS("disStatus", "车辆状态"),
     MAIN_POWER("mainPower", "主电源状态");
 
@@ -67,10 +70,12 @@ data class NinebotVehicleProfile(
     val autoProbeVoltageRegister: Boolean = true,
     val estimatedRangeReg: NinebotRegisterSpec = NinebotRegisterSpec(disBoard, 0xAF, 2),
     val remainingRangeReg: NinebotRegisterSpec = NinebotRegisterSpec(disBoard, 0x25, 2),
+    val rangeMode: NinebotRangeMode = NinebotRangeMode.STANDARD,
     val tripMaxSpeedReg: NinebotRegisterSpec = NinebotRegisterSpec(disBoard, 0x24, 2),
     val tripAvgSpeedReg: NinebotRegisterSpec = NinebotRegisterSpec(disBoard, 0x27, 2),
     val tripDistanceReg: NinebotRegisterSpec = NinebotRegisterSpec(disBoard, 0xB9, 2),
     val tripDurationReg: NinebotRegisterSpec = NinebotRegisterSpec(disBoard, 0xBA, 2),
+    val tirePressureReg: NinebotRegisterSpec = NinebotRegisterSpec(bleBoard, 0x8A, TirePressureReading.PAYLOAD_LENGTH),
     val disStatusReg: NinebotRegisterSpec = NinebotRegisterSpec(disBoard, 0xB2, 2),
     val mainPowerReg: NinebotRegisterSpec = NinebotRegisterSpec(vcuBoard, 0x03, 2)
 ) {
@@ -95,6 +100,7 @@ data class NinebotVehicleProfile(
         NinebotTelemetryField.TRIP_AVG_SPEED -> tripAvgSpeedReg
         NinebotTelemetryField.TRIP_DISTANCE -> tripDistanceReg
         NinebotTelemetryField.TRIP_DURATION -> tripDurationReg
+        NinebotTelemetryField.TIRE_PRESSURE -> tirePressureReg
         NinebotTelemetryField.DIS_STATUS -> disStatusReg
         NinebotTelemetryField.MAIN_POWER -> mainPowerReg
     }
@@ -129,8 +135,10 @@ data class NinebotVehicleProfile(
         }
 
     fun withBoardOverrides(ble: Int, dis: Int, vcu: Int, tft: Int): NinebotVehicleProfile {
+        val oldBle = bleBoard
         val oldDis = disBoard
         val oldVcu = vcuBoard
+        fun remapBle(r: NinebotRegisterSpec) = if (r.board == oldBle) r.copy(board = ble) else r
         fun remapDis(r: NinebotRegisterSpec) = if (r.board == oldDis) r.copy(board = dis) else r
         fun remapVcu(r: NinebotRegisterSpec) = if (r.board == oldVcu) r.copy(board = vcu) else r
         return copy(
@@ -149,6 +157,7 @@ data class NinebotVehicleProfile(
             tripAvgSpeedReg = remapDis(tripAvgSpeedReg),
             tripDistanceReg = remapDis(tripDistanceReg),
             tripDurationReg = remapDis(tripDurationReg),
+            tirePressureReg = remapBle(tirePressureReg),
             disStatusReg = remapDis(disStatusReg),
             mainPowerReg = remapVcu(mainPowerReg)
         )
@@ -180,13 +189,43 @@ data class VehicleBLETelemetry(
     val tripAvgSpeedKmh: Double? = null,
     val tripDistanceKm: Double? = null,
     val tripDurationSec: Double? = null,
+    val tirePressure: TirePressureReading = TirePressureReading(),
     val disStatusRaw: Int? = null,
     val mainPowerRaw: Int? = null,
     val lastSpeedUpdatedMs: Long? = null,
     val lastSpeedUpdatedUptimeSec: Double? = null,
+    val lastPowerUpdatedUptimeSec: Double? = null,
+    val lastBatteryUpdatedUptimeSec: Double? = null,
+    val lastVoltageUpdatedUptimeSec: Double? = null,
+    val lastRangeUpdatedUptimeSec: Double? = null,
+    val lastTripDistanceUpdatedUptimeSec: Double? = null,
+    val lastTripDurationUpdatedUptimeSec: Double? = null,
+    val lastTireUpdatedUptimeSec: Double? = null,
     val lastUpdatedMs: Long? = null
 ) {
-    val preferredRangeKm: Double? get() = remainingRangeKm ?: estimatedRangeKm
+    fun preferredRangeKm(mode: NinebotRangeMode): Double? = when (mode) {
+        NinebotRangeMode.STANDARD -> remainingRangeKm ?: estimatedRangeKm
+        NinebotRangeMode.PRECISE -> estimatedRangeKm ?: remainingRangeKm
+    }
+
+    val preferredRangeKm: Double? get() = preferredRangeKm(NinebotRangeMode.STANDARD)
+
+    fun freshReadings(nowUptimeSec: Double): VehicleBLETelemetry {
+        fun expired(ts: Double?, maxAge: Double): Boolean =
+            ts != null && nowUptimeSec >= ts && (nowUptimeSec - ts) >= maxAge
+
+        return copy(
+            speedKmh = if (expired(lastSpeedUpdatedUptimeSec, 6.0)) null else speedKmh,
+            powerWatts = if (expired(lastPowerUpdatedUptimeSec, 3.0)) null else powerWatts,
+            batteryPercent = if (expired(lastBatteryUpdatedUptimeSec, 15.0)) null else batteryPercent,
+            packVoltageVolts = if (expired(lastVoltageUpdatedUptimeSec, 15.0)) null else packVoltageVolts,
+            remainingRangeKm = if (expired(lastRangeUpdatedUptimeSec, 15.0)) null else remainingRangeKm,
+            estimatedRangeKm = if (expired(lastRangeUpdatedUptimeSec, 15.0)) null else estimatedRangeKm,
+            tripDistanceKm = if (expired(lastTripDistanceUpdatedUptimeSec, 15.0)) null else tripDistanceKm,
+            tripDurationSec = if (expired(lastTripDurationUpdatedUptimeSec, 15.0)) null else tripDurationSec,
+            tirePressure = if (expired(lastTireUpdatedUptimeSec, 75.0)) TirePressureReading() else tirePressure
+        )
+    }
 
     /** Real-scooter verified (`mzmix25` DIS `0x01:0xB2`): bit 1 (`0x0002`) is `1` when locked/powered off, `0` when unlocked/on. */
     val isVehicleLocked: Boolean? get() = disStatusRaw?.let { (it and 0x0002) != 0 }
@@ -197,15 +236,16 @@ data class VehicleBLETelemetry(
 
     fun clearField(field: NinebotTelemetryField): VehicleBLETelemetry = when (field) {
         NinebotTelemetryField.SPEED -> copy(speedKmh = null, lastSpeedUpdatedMs = null, lastSpeedUpdatedUptimeSec = null)
-        NinebotTelemetryField.POWER -> copy(powerWatts = null)
-        NinebotTelemetryField.BATTERY -> copy(batteryPercent = null)
-        NinebotTelemetryField.VOLTAGE -> copy(packVoltageVolts = null, activeVoltageSourceDesc = null)
+        NinebotTelemetryField.POWER -> copy(powerWatts = null, lastPowerUpdatedUptimeSec = null)
+        NinebotTelemetryField.BATTERY -> copy(batteryPercent = null, lastBatteryUpdatedUptimeSec = null)
+        NinebotTelemetryField.VOLTAGE -> copy(packVoltageVolts = null, activeVoltageSourceDesc = null, lastVoltageUpdatedUptimeSec = null)
         NinebotTelemetryField.ESTIMATED_RANGE -> copy(estimatedRangeKm = null)
         NinebotTelemetryField.REMAINING_RANGE -> copy(remainingRangeKm = null)
         NinebotTelemetryField.TRIP_MAX_SPEED -> copy(tripMaxSpeedKmh = null)
         NinebotTelemetryField.TRIP_AVG_SPEED -> copy(tripAvgSpeedKmh = null)
-        NinebotTelemetryField.TRIP_DISTANCE -> copy(tripDistanceKm = null)
-        NinebotTelemetryField.TRIP_DURATION -> copy(tripDurationSec = null)
+        NinebotTelemetryField.TRIP_DISTANCE -> copy(tripDistanceKm = null, lastTripDistanceUpdatedUptimeSec = null)
+        NinebotTelemetryField.TRIP_DURATION -> copy(tripDurationSec = null, lastTripDurationUpdatedUptimeSec = null)
+        NinebotTelemetryField.TIRE_PRESSURE -> copy(tirePressure = TirePressureReading(), lastTireUpdatedUptimeSec = null)
         NinebotTelemetryField.DIS_STATUS -> copy(disStatusRaw = null)
         NinebotTelemetryField.MAIN_POWER -> copy(mainPowerRaw = null)
     }
@@ -218,16 +258,29 @@ data class VehicleBLETelemetry(
         activeVoltageSourceDesc = null,
         estimatedRangeKm = null,
         remainingRangeKm = null,
+        tripMaxSpeedKmh = null,
+        tripAvgSpeedKmh = null,
+        tripDistanceKm = null,
+        tripDurationSec = null,
+        tirePressure = TirePressureReading(),
         disStatusRaw = null,
         mainPowerRaw = null,
         lastSpeedUpdatedMs = null,
-        lastSpeedUpdatedUptimeSec = null
+        lastSpeedUpdatedUptimeSec = null,
+        lastPowerUpdatedUptimeSec = null,
+        lastBatteryUpdatedUptimeSec = null,
+        lastVoltageUpdatedUptimeSec = null,
+        lastRangeUpdatedUptimeSec = null,
+        lastTripDistanceUpdatedUptimeSec = null,
+        lastTripDurationUpdatedUptimeSec = null,
+        lastTireUpdatedUptimeSec = null
     )
 
     fun clearPowerReadings(): VehicleBLETelemetry = copy(
         powerWatts = null,
         peakPowerWatts = 0.0,
-        peakRegenWatts = 0.0
+        peakRegenWatts = 0.0,
+        lastPowerUpdatedUptimeSec = null
     )
 
     fun applyDecodedPayload(
@@ -239,16 +292,37 @@ data class VehicleBLETelemetry(
         nowMs: Long = System.currentTimeMillis(),
         uptimeSec: Double = System.nanoTime() / 1_000_000_000.0
     ): Pair<Boolean, VehicleBLETelemetry> {
+        if (field == NinebotTelemetryField.TIRE_PRESSURE) {
+            val tp = TirePressureReading.decode(payload) ?: return false to this
+            return true to copy(
+                tirePressure = tp,
+                lastTireUpdatedUptimeSec = uptimeSec,
+                lastUpdatedMs = nowMs
+            )
+        }
+        if (field == NinebotTelemetryField.BATTERY) {
+            if (payload.isEmpty() || payload.size > 2) return false to this
+            val low = payload[0].toInt() and 0xFF
+            if (low > 100) return false to this
+            return true to copy(
+                batteryPercent = low,
+                lastBatteryUpdatedUptimeSec = uptimeSec,
+                lastUpdatedMs = nowMs
+            )
+        }
         if (payload.size < 2) return false to this
         val u16 = (payload[0].toInt() and 0xFF) or ((payload[1].toInt() and 0xFF) shl 8)
         val i16 = u16.toShort().toInt()
         val updated = when (field) {
-            NinebotTelemetryField.SPEED -> copy(
-                speedKmh = u16 * 0.1,
-                lastSpeedUpdatedMs = nowMs,
-                lastSpeedUpdatedUptimeSec = uptimeSec,
-                lastUpdatedMs = nowMs
-            )
+            NinebotTelemetryField.SPEED -> {
+                if (u16 > 3000) return false to this
+                copy(
+                    speedKmh = u16 * 0.1,
+                    lastSpeedUpdatedMs = nowMs,
+                    lastSpeedUpdatedUptimeSec = uptimeSec,
+                    lastUpdatedMs = nowMs
+                )
+            }
             NinebotTelemetryField.POWER -> {
                 val watts = when (powerDecodingMode) {
                     NinebotPowerDecodingMode.STANDARD -> i16.toDouble()
@@ -258,10 +332,11 @@ data class VehicleBLETelemetry(
                     powerWatts = watts,
                     peakPowerWatts = max(peakPowerWatts, watts),
                     peakRegenWatts = min(peakRegenWatts, watts),
+                    lastPowerUpdatedUptimeSec = uptimeSec,
                     lastUpdatedMs = nowMs
                 )
             }
-            NinebotTelemetryField.BATTERY -> copy(batteryPercent = min(max(u16, 0), 100), lastUpdatedMs = nowMs)
+            NinebotTelemetryField.BATTERY, NinebotTelemetryField.TIRE_PRESSURE -> return false to this
             NinebotTelemetryField.VOLTAGE -> {
                 val scale = if (voltageScale > 0.0) voltageScale else 0.01
                 val volts = u16 * scale
@@ -269,16 +344,35 @@ data class VehicleBLETelemetry(
                 copy(
                     packVoltageVolts = volts,
                     activeVoltageSourceDesc = voltageSourceDesc ?: activeVoltageSourceDesc,
+                    lastVoltageUpdatedUptimeSec = uptimeSec,
                     lastUpdatedMs = nowMs
                 )
             }
-            NinebotTelemetryField.ESTIMATED_RANGE -> copy(estimatedRangeKm = u16 * 0.1, lastUpdatedMs = nowMs)
-            NinebotTelemetryField.REMAINING_RANGE -> copy(remainingRangeKm = u16 * 0.1, lastUpdatedMs = nowMs)
-            NinebotTelemetryField.TRIP_MAX_SPEED -> copy(tripMaxSpeedKmh = u16 * 0.1, lastUpdatedMs = nowMs)
-            NinebotTelemetryField.TRIP_AVG_SPEED -> copy(tripAvgSpeedKmh = u16 * 0.1, lastUpdatedMs = nowMs)
-            // Verified on Ninebot two-wheelers: DIS 0x01:0xB9 is in 0.1 km (100 m) units.
-            NinebotTelemetryField.TRIP_DISTANCE -> copy(tripDistanceKm = u16 * 0.1, lastUpdatedMs = nowMs)
-            NinebotTelemetryField.TRIP_DURATION -> copy(tripDurationSec = u16.toDouble(), lastUpdatedMs = nowMs)
+            NinebotTelemetryField.ESTIMATED_RANGE -> {
+                if (u16 == 0xFFFF) return false to this
+                copy(estimatedRangeKm = u16 * 0.1, lastRangeUpdatedUptimeSec = uptimeSec, lastUpdatedMs = nowMs)
+            }
+            NinebotTelemetryField.REMAINING_RANGE -> {
+                if (u16 == 0xFFFF) return false to this
+                copy(remainingRangeKm = u16 * 0.1, lastRangeUpdatedUptimeSec = uptimeSec, lastUpdatedMs = nowMs)
+            }
+            NinebotTelemetryField.TRIP_MAX_SPEED -> {
+                if (u16 == 0xFFFF) return false to this
+                copy(tripMaxSpeedKmh = u16 * 0.1, lastUpdatedMs = nowMs)
+            }
+            NinebotTelemetryField.TRIP_AVG_SPEED -> {
+                if (u16 == 0xFFFF) return false to this
+                copy(tripAvgSpeedKmh = u16 * 0.1, lastUpdatedMs = nowMs)
+            }
+            // Verified on Gen2 Ninebot two-wheelers: DIS 0x01:0xB9 is in 0.1 km (100 m) units; 0xFFFF = invalid.
+            NinebotTelemetryField.TRIP_DISTANCE -> {
+                if (u16 == 0xFFFF) return false to this
+                copy(tripDistanceKm = u16 * 0.1, lastTripDistanceUpdatedUptimeSec = uptimeSec, lastUpdatedMs = nowMs)
+            }
+            NinebotTelemetryField.TRIP_DURATION -> {
+                if (u16 == 0xFFFF) return false to this
+                copy(tripDurationSec = u16.toDouble(), lastTripDurationUpdatedUptimeSec = uptimeSec, lastUpdatedMs = nowMs)
+            }
             NinebotTelemetryField.DIS_STATUS -> copy(disStatusRaw = u16, lastUpdatedMs = nowMs)
             NinebotTelemetryField.MAIN_POWER -> copy(mainPowerRaw = u16, lastUpdatedMs = nowMs)
         }

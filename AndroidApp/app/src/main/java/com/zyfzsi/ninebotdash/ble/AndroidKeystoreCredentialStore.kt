@@ -181,10 +181,12 @@ class AndroidKeystoreCredentialStore(
             put("autoProbeVoltage", p.autoProbeVoltageRegister)
             put("estRange", regJson(p.estimatedRangeReg))
             put("remRange", regJson(p.remainingRangeReg))
+            put("rangeMode", p.rangeMode.rawValue)
             put("tripMax", regJson(p.tripMaxSpeedReg))
             put("tripAvg", regJson(p.tripAvgSpeedReg))
             put("tripDist", regJson(p.tripDistanceReg))
             put("tripDur", regJson(p.tripDurationReg))
+            put("tires", regJson(p.tirePressureReg))
             put("disStatus", regJson(p.disStatusReg))
             put("mainPower", regJson(p.mainPowerReg))
         }.toString()
@@ -192,20 +194,21 @@ class AndroidKeystoreCredentialStore(
 
     private fun decodeProfileJson(json: String): NinebotVehicleProfile {
         val o = JSONObject(json)
-        fun readReg(key: String, defBoard: Int, defReg: Int): NinebotRegisterSpec {
-            val r = o.optJSONObject(key) ?: return NinebotRegisterSpec(defBoard, defReg, 2)
+        fun readReg(key: String, defBoard: Int, defReg: Int, defLen: Int = 2): NinebotRegisterSpec {
+            val r = o.optJSONObject(key) ?: return NinebotRegisterSpec(defBoard, defReg, defLen)
             return NinebotRegisterSpec(
                 board = r.optInt("b", defBoard),
                 register = r.optInt("r", defReg),
-                length = r.optInt("l", 2),
+                length = r.optInt("l", defLen),
                 enabled = r.optBoolean("e", true)
             )
         }
+        val ble = o.optInt("ble", 0x04)
         val dis = o.optInt("dis", 0x01)
         val vcu = o.optInt("vcu", 0x09)
         return NinebotVehicleProfile(
             preset = NinebotVehicleProfile.Preset.fromRaw(o.optString("preset")),
-            bleBoard = o.optInt("ble", 0x04),
+            bleBoard = ble,
             disBoard = dis,
             vcuBoard = vcu,
             tftBoard = o.optInt("tft", 0x23),
@@ -218,10 +221,12 @@ class AndroidKeystoreCredentialStore(
             autoProbeVoltageRegister = o.optBoolean("autoProbeVoltage", true),
             estimatedRangeReg = readReg("estRange", dis, 0xAF),
             remainingRangeReg = readReg("remRange", dis, 0x25),
+            rangeMode = com.zyfzsi.ninebotdash.core.telemetry.NinebotRangeMode.fromRaw(o.optString("rangeMode")),
             tripMaxSpeedReg = readReg("tripMax", dis, 0x24),
             tripAvgSpeedReg = readReg("tripAvg", dis, 0x27),
             tripDistanceReg = readReg("tripDist", dis, 0xB9),
             tripDurationReg = readReg("tripDur", dis, 0xBA),
+            tirePressureReg = readReg("tires", ble, 0x8A, com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading.PAYLOAD_LENGTH),
             disStatusReg = readReg("disStatus", dis, 0xB2),
             mainPowerReg = readReg("mainPower", vcu, 0x03)
         )

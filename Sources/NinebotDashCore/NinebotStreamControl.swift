@@ -218,6 +218,8 @@ public final class DashboardFrameGate {
     private var lastSentState: VisualState?
     private var lastSentUptime: Double = -.infinity
     private var lastPowerActiveUptime: Double = -.infinity
+    private var lastNavSessionActive: Bool? = nil
+    private var lastNavTransitionUptime: Double = -.infinity
 
     public init(idleKeepaliveInterval: Double = 0.5) {
         self.idleKeepaliveInterval = max(0.2, idleKeepaliveInterval)
@@ -227,6 +229,8 @@ public final class DashboardFrameGate {
         lastSentState = nil
         lastSentUptime = -.infinity
         lastPowerActiveUptime = -.infinity
+        lastNavSessionActive = nil
+        lastNavTransitionUptime = -.infinity
     }
 
     /// Returns true if this frame should be encoded and sent to the Ninebot dashboard.
@@ -253,6 +257,17 @@ public final class DashboardFrameGate {
         let powerDecayActive = (now - lastPowerActiveUptime) < 1.8
         let significantG = abs(s.longitudinalG) >= 0.08
 
+        let supportsNav = theme.capabilities.supportsNavigation
+        let navSessionActive: Bool = {
+            guard supportsNav, let nav = s.navigation else { return false }
+            return nav.status == .planning || nav.status == .navigating || nav.status == .rerouting || nav.status == .arrived
+        }()
+        if let prevNav = lastNavSessionActive, prevNav != navSessionActive {
+            lastNavTransitionUptime = now
+        }
+        lastNavSessionActive = navSessionActive
+        let navTransitionActive = (now - lastNavTransitionUptime) < 0.65
+
         let current = VisualState(
             theme: theme,
             isSimulated: s.isSimulated,
@@ -273,20 +288,21 @@ public final class DashboardFrameGate {
             durationSec: Int(s.tripDurationSec),
             redlineActive: redlineActive,
             maxPowerStrobe: maxPowerStrobe,
-            navStatus: theme == .navHud ? s.navigation?.status : nil,
-            navManeuver: theme == .navHud ? s.navigation?.maneuver : nil,
-            navTurnDistBucket: theme == .navHud ? Int(((s.navigation?.nextTurnDistanceMeters ?? -1.0) / 5.0).rounded()) : -1,
-            navRemDistBucket: theme == .navHud ? Int(((s.navigation?.remainingDistanceMeters ?? -1.0) / 10.0).rounded()) : -1,
-            navBackdropToken: theme == .navHud ? (s.navigation?.mapBackdropToken ?? 0) : 0,
-            navHeadingBucket: theme == .navHud ? Int(((s.navigation?.mapHeadingDeg ?? 0.0) / 3.0).rounded()) : 0,
-            navRoadKey: theme == .navHud ? "\(s.navigation?.nextRoadName ?? "")|\(s.navigation?.destinationName ?? "")" : "",
-            navSimpleMode: theme == .navHud ? (s.navigation?.simpleMode ?? false) : false
+            navStatus: navSessionActive ? s.navigation?.status : nil,
+            navManeuver: navSessionActive ? s.navigation?.maneuver : nil,
+            navTurnDistBucket: navSessionActive ? Int(((s.navigation?.nextTurnDistanceMeters ?? -1.0) / 5.0).rounded()) : -1,
+            navRemDistBucket: navSessionActive ? Int(((s.navigation?.remainingDistanceMeters ?? -1.0) / 10.0).rounded()) : -1,
+            navBackdropToken: navSessionActive ? (s.navigation?.mapBackdropToken ?? 0) : 0,
+            navHeadingBucket: navSessionActive ? Int(((s.navigation?.mapHeadingDeg ?? 0.0) / 3.0).rounded()) : 0,
+            navRoadKey: navSessionActive ? "\(s.navigation?.nextRoadName ?? "")|\(s.navigation?.destinationName ?? "")" : "",
+            navSimpleMode: navSessionActive ? (s.navigation?.simpleMode ?? false) : false
         )
 
         let activeMotionOrFX = s.isSimulated
             || speed >= 0.4
             || absWatts > 25.0
             || powerDecayActive
+            || navTransitionActive
             || redlineActive
             || maxPowerStrobe
             || significantG

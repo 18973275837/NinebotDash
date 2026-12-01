@@ -1,30 +1,42 @@
 #!/usr/bin/env python3
 """
-Deterministic Swift -> Kotlin transpiler for NinebotDash cross-platform themes.
+Deterministic Swift -> Kotlin transpiler & Single-File Theme Auto-Registry for NinebotDash.
 
 Reads all pure-DashCanvas theme files from:
     Sources/NinebotDashCore/Themes/*.swift   (excluding DashCanvas.swift)
 
-And emits idiomatic Kotlin files into:
-    AndroidApp/app/src/main/java/com/zyfzsi/ninebotdash/renderer/generated/*.kt
+Parses `// @ninebot-theme` headers and emits:
+  1) Sources/NinebotDashCore/GeneratedThemeRegistry.swift
+  2) AndroidApp/core/src/main/kotlin/com/zyfzsi/ninebotdash/core/telemetry/GeneratedThemeRegistry.kt
+  3) AndroidApp/app/src/main/java/com/zyfzsi/ninebotdash/renderer/generated/GeneratedThemeDispatch.kt
+  4) AndroidApp/app/src/main/java/com/zyfzsi/ninebotdash/renderer/generated/*.kt
+  5) Refreshes NinebotDash.xcodeproj/project.pbxproj via Tools/generate_xcodeproj.py
 
 Usage:
-    python3 Tools/sync_themes.py           # Generate / sync all Android theme files
+    python3 Tools/sync_themes.py           # Generate / sync all Swift & Android theme artifacts
     python3 Tools/sync_themes.py --check   # Exit non-zero if any generated file is out of date
 """
 import argparse
 import os
 import re
 import shutil
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC_DIR = os.path.join(ROOT, "Sources", "NinebotDashCore", "Themes")
 SRC_RES_DIR = os.path.join(ROOT, "Sources", "NinebotDashCore", "Resources")
+SWIFT_REGISTRY_PATH = os.path.join(ROOT, "Sources", "NinebotDashCore", "GeneratedThemeRegistry.swift")
+KT_CORE_REGISTRY_PATH = os.path.join(
+    ROOT, "AndroidApp", "core", "src", "main", "kotlin",
+    "com", "zyfzsi", "ninebotdash", "core", "telemetry", "GeneratedThemeRegistry.kt"
+)
 DST_DIR = os.path.join(
     ROOT, "AndroidApp", "app", "src", "main", "java",
     "com", "zyfzsi", "ninebotdash", "renderer", "generated"
 )
+KT_DISPATCH_NAME = "GeneratedThemeDispatch.kt"
+KT_DISPATCH_PATH = os.path.join(DST_DIR, KT_DISPATCH_NAME)
 DST_ASSETS_DIR = os.path.join(
     ROOT, "AndroidApp", "app", "src", "main", "assets", "themes"
 )
@@ -78,6 +90,34 @@ ENUM_CASE_MAP = {
         "arrive": "ARRIVE",
         "unknown": "UNKNOWN",
     },
+    "KeepoutAnchor": {
+        "none": "NONE",
+        "topRight": "TOP_RIGHT",
+        "topLeft": "TOP_LEFT",
+        "bottomRight": "BOTTOM_RIGHT",
+        "bottomLeft": "BOTTOM_LEFT",
+    },
+    "UpperLayoutPolicy": {
+        "expandHeroWhenNoNav": "EXPAND_HERO_WHEN_NO_NAV",
+        "swapUpperLeftWidget": "SWAP_UPPER_LEFT_WIDGET",
+    },
+    "NavFrameStyle": {
+        "seamlessVignette": "SEAMLESS_VIGNETTE",
+        "sportBezel": "SPORT_BEZEL",
+    },
+    "MetricKind": {
+        "tripDistance": "TRIP_DISTANCE",
+        "maxSpeed": "MAX_SPEED",
+        "avgSpeed": "AVG_SPEED",
+        "vehicleBattery": "VEHICLE_BATTERY",
+        "batteryVoltage": "BATTERY_VOLTAGE",
+        "vehicleRange": "VEHICLE_RANGE",
+        "peakPower": "PEAK_POWER",
+        "clock": "CLOCK",
+        "sourceStatus": "SOURCE_STATUS",
+        "compassHeading": "COMPASS_HEADING",
+        "phoneBattery": "PHONE_BATTERY",
+    },
 }
 
 TYPE_MAP = {
@@ -90,6 +130,274 @@ TYPE_MAP = {
     "String": "String",
     "String?": "String?",
 }
+
+
+def camel_to_screaming_snake(name: str) -> str:
+    s1 = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", name)
+    return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s1).upper()
+
+
+def parse_bool(raw: str, default: bool) -> bool:
+    v = raw.strip().lower()
+    if v in ("true", "yes", "1"):
+        return True
+    if v in ("false", "no", "0"):
+        return False
+    return default
+
+
+def esc_str(s: str) -> str:
+    return s.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def parse_theme_metadata(source: str, filename: str) -> dict | None:
+    lines = source.splitlines()
+    start_idx = -1
+    for idx, line in enumerate(lines):
+        if line.strip() == "// @ninebot-theme":
+            start_idx = idx
+            break
+    if start_idx == -1:
+        return None
+
+    kv: dict[str, str] = {}
+    for line in lines[start_idx + 1 :]:
+        s = line.strip()
+        if not s.startswith("//"):
+            break
+        body = s[2:].strip()
+        if not body or ":" not in body:
+            continue
+        k, v = body.split(":", 1)
+        kv[k.strip()] = v.strip()
+
+    stem = filename[:-6]
+    base_stem = stem[:-5] if stem.endswith("Theme") and len(stem) > 5 else stem
+    default_swift_case = base_stem[0].lower() + base_stem[1:]
+    swift_case = kv.get("swiftCase") or default_swift_case
+    kotlin_case = kv.get("kotlinCase") or camel_to_screaming_snake(swift_case)
+    theme_id = kv.get("id", "").strip().lower()
+    display_name = kv.get("name", "").strip()
+    short_tag = kv.get("shortTag", "").strip()
+    subtitle = kv.get("subtitle", "").strip()
+    entry_fn = kv.get("entry") or f"draw{stem}"
+    order = int(kv.get("order", "500"))
+    aliases_raw = kv.get("legacyAliases", "")
+    aliases = [a.strip().lower() for a in aliases_raw.split(",") if a.strip()]
+
+    if not theme_id or not display_name or not short_tag or not subtitle:
+        raise ValueError(
+            f"{filename}: @ninebot-theme requires non-empty id, name, shortTag, and subtitle (got {kv})"
+        )
+    if f"func {entry_fn}(" not in source:
+        raise ValueError(f"{filename}: Declared entry function `{entry_fn}` not found in {filename}")
+
+    return {
+        "filename": filename,
+        "id": theme_id,
+        "swiftCase": swift_case,
+        "kotlinCase": kotlin_case,
+        "order": order,
+        "name": display_name,
+        "shortTag": short_tag,
+        "subtitle": subtitle,
+        "entry": entry_fn,
+        "reactive": parse_bool(kv.get("reactive", "true"), True),
+        "navigation": parse_bool(kv.get("navigation", "true"), True),
+        "mapBackdrop": parse_bool(kv.get("mapBackdrop", "true"), True),
+        "continuousDynamic": parse_bool(kv.get("continuousDynamic", "false"), False),
+        "legacyAliases": aliases,
+    }
+
+
+def render_swift_theme_registry(themes: list[dict]) -> str:
+    lines: list[str] = [
+        "// AUTO-GENERATED by Tools/sync_themes.py from `// @ninebot-theme` headers in Sources/NinebotDashCore/Themes/*.swift",
+        "// DO NOT EDIT DIRECTLY — add or edit a single `*Theme.swift` file and run `python3 Tools/sync_themes.py`.",
+        "",
+        "import Foundation",
+        "",
+        "/// Available visual styles rendered to Ninebot TFT screens (auto-registered from single-file themes).",
+        "public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiable {",
+    ]
+    for t in themes:
+        lines.append(f'    case {t["swiftCase"]} = "{esc_str(t["id"])}"')
+
+    lines.extend([
+        "",
+        "    public var id: String { rawValue }",
+        "",
+        "    /// Unified capability contract for host scheduling, native multi-screen layout, and dynamic widget mounting.",
+        "    public var capabilities: ThemeCapabilities {",
+        "        switch self {",
+    ])
+    for t in themes:
+        r_str = "true" if t["reactive"] else "false"
+        n_str = "true" if t["navigation"] else "false"
+        m_str = "true" if t["mapBackdrop"] else "false"
+        c_str = "true" if t["continuousDynamic"] else "false"
+        lines.append(
+            f'        case .{t["swiftCase"]}: return ThemeCapabilities(isReactiveLayout: {r_str}, supportsNavigation: {n_str}, usesMapBackdrop: {m_str}, isContinuousDynamic: {c_str})'
+        )
+    lines.extend([
+        "        }",
+        "    }",
+        "",
+        "    public var isContinuousDynamic: Bool {",
+        "        capabilities.isContinuousDynamic",
+        "    }",
+        "",
+        "    public static func fromSaved(_ raw: String?) -> DashboardTheme? {",
+        "        guard let key = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !key.isEmpty else {",
+        "            return nil",
+        "        }",
+    ])
+    for t in themes:
+        for alias in t["legacyAliases"]:
+            lines.append(f'        if key == "{esc_str(alias)}" {{ return .{t["swiftCase"]} }}')
+    lines.extend([
+        "        return DashboardTheme(rawValue: key)",
+        "    }",
+        "",
+        "    public var displayName: String {",
+        "        switch self {",
+    ])
+    for t in themes:
+        lines.append(f'        case .{t["swiftCase"]}: return "{esc_str(t["name"])}"')
+    lines.extend([
+        "        }",
+        "    }",
+        "",
+        "    public var shortTag: String {",
+        "        switch self {",
+    ])
+    for t in themes:
+        lines.append(f'        case .{t["swiftCase"]}: return "{esc_str(t["shortTag"])}"')
+    lines.extend([
+        "        }",
+        "    }",
+        "",
+        "    public var subtitle: String {",
+        "        switch self {",
+    ])
+    for t in themes:
+        lines.append(f'        case .{t["swiftCase"]}: return "{esc_str(t["subtitle"])}"')
+    lines.extend([
+        "        }",
+        "    }",
+        "}",
+        "",
+        "/// Auto-generated theme draw dispatcher invoked by `DashboardRenderer`.",
+        "public func dispatchRegisteredTheme(",
+        "    theme: DashboardTheme,",
+        "    canvas: DashCanvas,",
+        "    powerFX: PowerFXState,",
+        "    reactiveFX: ReactiveThemeState,",
+        "    snapshot: TelemetrySnapshot",
+        ") {",
+        "    switch theme {",
+    ])
+    for t in themes:
+        lines.append(
+            f'    case .{t["swiftCase"]}: {t["entry"]}(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)'
+        )
+    lines.extend([
+        "    }",
+        "}",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def render_kotlin_core_registry(themes: list[dict]) -> str:
+    lines: list[str] = [
+        "// AUTO-GENERATED by Tools/sync_themes.py from `// @ninebot-theme` headers in Sources/NinebotDashCore/Themes/*.swift",
+        "// DO NOT EDIT DIRECTLY — add or edit a single `*Theme.swift` file and run `python3 Tools/sync_themes.py`.",
+        "",
+        "package com.zyfzsi.ninebotdash.core.telemetry",
+        "",
+        "import java.util.Locale",
+        "",
+        "/** Available visual styles rendered to Ninebot TFT screens (auto-registered from single-file themes). */",
+        "enum class DashboardTheme(",
+        "    val rawValue: String,",
+        "    val displayName: String,",
+        "    val subtitle: String,",
+        "    val shortTag: String",
+        ") {",
+    ]
+    for idx, t in enumerate(themes):
+        sep = ";" if idx == len(themes) - 1 else ","
+        lines.append(
+            f'    {t["kotlinCase"]}("{esc_str(t["id"])}", "{esc_str(t["name"])}", "{esc_str(t["subtitle"])}", "{esc_str(t["shortTag"])}"){sep}'
+        )
+
+    lines.extend([
+        "",
+        "    val capabilities: ThemeCapabilities",
+        "        get() = when (this) {",
+    ])
+    for t in themes:
+        r_str = "true" if t["reactive"] else "false"
+        n_str = "true" if t["navigation"] else "false"
+        m_str = "true" if t["mapBackdrop"] else "false"
+        c_str = "true" if t["continuousDynamic"] else "false"
+        lines.append(
+            f'            {t["kotlinCase"]} -> ThemeCapabilities(isReactiveLayout = {r_str}, supportsNavigation = {n_str}, usesMapBackdrop = {m_str}, isContinuousDynamic = {c_str})'
+        )
+    lines.extend([
+        "        }",
+        "",
+        "    val isContinuousDynamic: Boolean",
+        "        get() = capabilities.isContinuousDynamic",
+        "",
+        "    companion object {",
+        "        fun fromRaw(raw: String?): DashboardTheme? {",
+        "            val key = raw?.trim()?.lowercase(Locale.US) ?: return null",
+    ])
+    for t in themes:
+        for alias in t["legacyAliases"]:
+            lines.append(f'            if (key == "{esc_str(alias)}") return {t["kotlinCase"]}')
+    lines.extend([
+        "            return entries.firstOrNull { it.rawValue == key }",
+        "        }",
+        "    }",
+        "}",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def render_kotlin_theme_dispatch(themes: list[dict]) -> str:
+    lines: list[str] = [
+        "// AUTO-GENERATED by Tools/sync_themes.py from `// @ninebot-theme` headers in Sources/NinebotDashCore/Themes/*.swift",
+        "// DO NOT EDIT DIRECTLY — add or edit a single `*Theme.swift` file and run `python3 Tools/sync_themes.py`.",
+        "",
+        f"package {PACKAGE_NAME}",
+        "",
+        "import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme",
+        "import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot",
+        "import com.zyfzsi.ninebotdash.renderer.DashCanvas",
+        "",
+        "fun dispatchGeneratedTheme(",
+        "    theme: DashboardTheme,",
+        "    canvas: DashCanvas,",
+        "    powerFX: PowerFXState,",
+        "    reactiveFX: ReactiveThemeState,",
+        "    s: TelemetrySnapshot",
+        ") {",
+        "    when (theme) {",
+    ]
+    for t in themes:
+        lines.append(
+            f'        DashboardTheme.{t["kotlinCase"]} -> {t["entry"]}(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)'
+        )
+    lines.extend([
+        "    }",
+        "}",
+        "",
+    ])
+    return "\n".join(lines)
 
 
 def map_type(t: str) -> str:
@@ -187,7 +495,6 @@ def convert_string_interpolations(expr: str) -> str:
             out.append(ch)
             i += 1
             continue
-        # inside string literal
         if ch == "\\" and i + 1 < len(expr) and expr[i + 1] == "(":
             end = find_matching_paren(expr, i + 1)
             if end != -1:
@@ -209,7 +516,6 @@ def convert_string_interpolations(expr: str) -> str:
 
 def convert_ternaries(expr: str) -> str:
     """Converts Swift ternary `cond ? a : b` (at any nesting level) to Kotlin `if (cond) a else b`."""
-    # Find the rightmost top-level '?' not part of '?.' or '??' or type optional
     depth_p = depth_b = depth_c = 0
     in_str = False
     q_idx = -1
@@ -245,10 +551,8 @@ def convert_ternaries(expr: str) -> str:
         i += 1
 
     if q_idx == -1:
-        # Recurse inside parentheses / brackets
         return transform_inside_delimiters(expr, convert_ternaries)
 
-    # Find matching ':' at top level
     depth_p = depth_b = depth_c = 0
     nested_q = 0
     in_str = False
@@ -323,7 +627,6 @@ def transform_inside_delimiters(s: str, fn) -> str:
                 parts = split_top_level(inner, ",")
                 new_parts = []
                 for p in parts:
-                    # Preserve named arg prefix `name = expr` or `name: expr` (never split `==`!)
                     m = re.match(r"^(\s*[A-Za-z_][A-Za-z0-9_]*\s*(?::|=(?!=))\s*)(.*)$", p, re.S)
                     if m and not p.strip().startswith("if "):
                         new_parts.append(m.group(1) + fn(m.group(2)))
@@ -363,10 +666,8 @@ def convert_call_named_args_and_lists(expr: str) -> str:
             i += 1
             continue
 
-        # Handle square brackets: distinguish indexing `arr[i]` from list literal `[a, b]`
         if ch == "[":
             immediate_prev = "".join(out)[-1] if out else ""
-            # Find matching ']'
             depth = 0
             k = i
             s_in = False
@@ -411,7 +712,6 @@ def convert_call_named_args_and_lists(expr: str) -> str:
                     j -= 1
                 if j >= 0:
                     prev_non_ws = out[j][-1]
-                # Check if preceding token is `if` or `while` or operator -> grouping paren, not call
                 preceding = "".join(out).rstrip()
                 is_ctrl = bool(re.search(r"\b(if|while|when)\s*$", preceding))
                 is_call = (not is_ctrl) and (prev_non_ws.isalnum() or prev_non_ws in ("_", ")"))
@@ -420,7 +720,6 @@ def convert_call_named_args_and_lists(expr: str) -> str:
                     parts = split_top_level(inner, ",")
                     new_parts = []
                     for p in parts:
-                        # Convert `label: value` (only single colon, not inside string)
                         m = re.match(r"^(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.*)$", p, re.S)
                         if m:
                             ws, label, val = m.group(1), m.group(2), m.group(3)
@@ -443,15 +742,11 @@ def replace_identifiers_outside_strings(expr: str) -> str:
     parts = re.split(r'("(?:\\.|[^"\\])*")', expr)
     for idx in range(0, len(parts), 2):
         seg = parts[idx]
-        # Nil-coalescing ?? -> ?:
         seg = seg.replace("??", "?:")
-        # nil -> null
         seg = re.sub(r"\bnil\b", "null", seg)
-        # Enum mappings: EnumName.caseName -> EnumName.CASE_NAME
         for enum_name, cases in ENUM_CASE_MAP.items():
             for sw_case, kt_case in cases.items():
                 seg = re.sub(rf"\b{enum_name}\.{sw_case}\b", f"{enum_name}.{kt_case}", seg)
-        # `.count` -> `.size` for arrays/lists, `.length` for String (we handle known string fields)
         seg = re.sub(r"\b(text|parts\.value|speedText|bat\.percentText|pctStr|pctText)\.count\b", r"\1.length", seg)
         seg = re.sub(r"\.count\b", ".size", seg)
         seg = re.sub(r"\.isEmpty\b", ".isEmpty()", seg)
@@ -479,7 +774,6 @@ def convert_params(param_str: str) -> str:
         p = raw.strip()
         if not p:
             continue
-        # Remove Swift external parameter label `_ ` or `ext int:`
         m = re.match(r"^(?:_\s+|[A-Za-z_][A-Za-z0-9_]*\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^=]+?)(?:\s*=\s*(.+))?$", p)
         if not m:
             raise ValueError(f"Unsupported Swift parameter syntax: {p!r}")
@@ -507,7 +801,7 @@ def join_multiline_statements(lines: list[str]) -> list[tuple[str, str]]:
 
         indent = raw[: len(raw) - len(raw.lstrip())]
         acc = stripped
-        # Count unclosed () or [] or trailing binary operator
+
         def needs_more(text: str) -> bool:
             dp = db = 0
             in_s = False
@@ -591,13 +885,15 @@ def transpile_swift_theme(source: str, filename: str) -> str:
             "import com.zyfzsi.ninebotdash.core.navigation.NavigationTravelMode",
         ])
     out.extend([
+        "import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme",
         "import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot",
         "import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource",
+        "import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading",
         "import com.zyfzsi.ninebotdash.renderer.*",
         "",
     ])
 
-    block_stack: list[str] = []  # tracks "struct", "class", "enum", "switch", "if_let_wrap", "other"
+    block_stack: list[str] = []
     if_let_counter = 0
     kotlin_reserved = {"val", "var", "fun", "object", "when", "in", "is", "as"}
     i = 0
@@ -618,7 +914,6 @@ def transpile_swift_theme(source: str, filename: str) -> str:
             i += 1
             continue
 
-        # Handle `public struct Foo: Equatable, Sendable {` -> Kotlin `data class Foo(...)`
         m_struct = re.match(r"^(public|private|internal)?\s*struct\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:[^{]+)?\s*\{$", stmt)
         if m_struct:
             vis = m_struct.group(1) or ""
@@ -664,7 +959,6 @@ def transpile_swift_theme(source: str, filename: str) -> str:
             i += 1
             continue
 
-        # Handle `public final class PowerFXState {`
         m_class = re.match(r"^(public|private|internal)?\s*(?:final\s+)?class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{$", stmt)
         if m_class:
             vis = m_class.group(1) or ""
@@ -675,12 +969,10 @@ def transpile_swift_theme(source: str, filename: str) -> str:
             i += 1
             continue
 
-        # Skip trivial `public init() {}` inside class
         if re.match(r"^(?:public\s+)?init\(\)\s*\{\s*\}$", stmt) and block_stack and block_stack[-1] == "class":
             i += 1
             continue
 
-        # Handle `public enum PowerLevel: ... {`
         m_enum = re.match(r"^(public|private|internal)?\s*enum\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:[^{]+)?\s*\{$", stmt)
         if m_enum:
             vis = m_enum.group(1) or ""
@@ -704,7 +996,6 @@ def transpile_swift_theme(source: str, filename: str) -> str:
             out.append(f"{indent}{kt_vis}enum class {name} {{")
             if body_lines:
                 out.append(f"{indent}    " + ", ".join(cases) + ";")
-                # Transpile computed enum properties
                 j = 0
                 while j < len(body_lines):
                     b_ind, b_stmt = body_lines[j]
@@ -716,7 +1007,6 @@ def transpile_swift_theme(source: str, filename: str) -> str:
                         while j < len(body_lines):
                             s_ind, s_stmt = body_lines[j]
                             if s_stmt == "}":
-                                # closing switch or var
                                 if j + 1 < len(body_lines) and body_lines[j + 1][1] == "}":
                                     j += 1
                                 break
@@ -734,7 +1024,6 @@ def transpile_swift_theme(source: str, filename: str) -> str:
             i += 1
             continue
 
-        # Function declaration
         m_func = re.match(
             r"^(public|private|internal)?\s*func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)\)\s*(?:->\s*([^{]+?))?\s*\{$",
             stmt,
@@ -751,7 +1040,6 @@ def transpile_swift_theme(source: str, filename: str) -> str:
             i += 1
             continue
 
-        # Switch statement
         m_sw = re.match(r"^switch\s+(.+?)\s*\{$", stmt)
         if m_sw:
             out.append(f"{indent}when ({convert_expr(m_sw.group(1))}) {{")
@@ -773,14 +1061,12 @@ def transpile_swift_theme(source: str, filename: str) -> str:
                 i += 1
                 continue
 
-        # `guard let x = expr else { return ... }`
         m_gl = re.match(r"^guard\s+let\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s+else\s*\{\s*(.+?)\s*\}$", stmt)
         if m_gl:
             out.append(f"{indent}val {m_gl.group(1)} = {convert_expr(m_gl.group(2))} ?: {convert_expr(m_gl.group(3))}")
             i += 1
             continue
 
-        # Multi-line `guard let x = expr else {`
         m_gl_m = re.match(r"^guard\s+let\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s+else\s*\{$", stmt)
         if m_gl_m:
             vname = m_gl_m.group(1)
@@ -797,14 +1083,12 @@ def transpile_swift_theme(source: str, filename: str) -> str:
             i += 1
             continue
 
-        # `guard cond else { return }`
         m_g = re.match(r"^guard\s+(.+?)\s+else\s*\{\s*(.+?)\s*\}$", stmt)
         if m_g:
             out.append(f"{indent}if (!({convert_expr(m_g.group(1))})) {{ {convert_expr(m_g.group(2))} }}")
             i += 1
             continue
 
-        # `if let x = expr {`
         m_ifl = re.match(r"^if\s+let\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*\{$", stmt)
         if m_ifl:
             if_let_counter += 1
@@ -818,20 +1102,17 @@ def transpile_swift_theme(source: str, filename: str) -> str:
             i += 1
             continue
 
-        # `} else if cond {`
         m_elif = re.match(r"^\}\s*else\s+if\s+(.+?)\s*\{$", stmt)
         if m_elif:
             out.append(f"{indent}}} else if ({convert_expr(m_elif.group(1))}) {{")
             i += 1
             continue
 
-        # `} else {`
         if re.match(r"^\}\s*else\s*\{$", stmt):
             out.append(f"{indent}}} else {{")
             i += 1
             continue
 
-        # `if cond {`
         m_if = re.match(r"^if\s+(.+?)\s*\{$", stmt)
         if m_if:
             out.append(f"{indent}if ({convert_expr(m_if.group(1))}) {{")
@@ -839,7 +1120,6 @@ def transpile_swift_theme(source: str, filename: str) -> str:
             i += 1
             continue
 
-        # `while cond {`
         m_wh = re.match(r"^while\s+(.+?)\s*\{$", stmt)
         if m_wh:
             out.append(f"{indent}while ({convert_expr(m_wh.group(1))}) {{")
@@ -847,7 +1127,6 @@ def transpile_swift_theme(source: str, filename: str) -> str:
             i += 1
             continue
 
-        # `for i in a..<b {`
         m_for_u = re.match(r"^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+(.+?)\.\.<(.+?)\s*\{$", stmt)
         if m_for_u:
             out.append(f"{indent}for ({m_for_u.group(1)} in {convert_expr(m_for_u.group(2))} until {convert_expr(m_for_u.group(3))}) {{")
@@ -855,7 +1134,6 @@ def transpile_swift_theme(source: str, filename: str) -> str:
             i += 1
             continue
 
-        # `for i in a...b {`
         m_for_i = re.match(r"^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+(.+?)\.\.\.(.+?)\s*\{$", stmt)
         if m_for_i:
             out.append(f"{indent}for ({m_for_i.group(1)} in {convert_expr(m_for_i.group(2))}..{convert_expr(m_for_i.group(3))}) {{")
@@ -863,7 +1141,6 @@ def transpile_swift_theme(source: str, filename: str) -> str:
             i += 1
             continue
 
-        # `for item in list {`
         m_for_in = re.match(r"^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+(.+?)\s*\{$", stmt)
         if m_for_in:
             vname = m_for_in.group(1)
@@ -874,7 +1151,6 @@ def transpile_swift_theme(source: str, filename: str) -> str:
             i += 1
             continue
 
-        # Closing brace
         if stmt == "}":
             if block_stack:
                 block_stack.pop()
@@ -882,7 +1158,6 @@ def transpile_swift_theme(source: str, filename: str) -> str:
             i += 1
             continue
 
-        # Variable / constant declarations (`let` / `var` with optional `public` and optional type / init)
         m_decl = re.match(
             r"^(?:(public|private)\s+)?(let|var)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*([^=]+?))?(?:\s*=\s*(.+))?$",
             stmt,
@@ -898,7 +1173,6 @@ def transpile_swift_theme(source: str, filename: str) -> str:
             kt_vis = "private " if vis == "private" else ""
             if vtype is not None:
                 kt_t = map_type(vtype)
-                # Mutable list declaration `var pts: [DashPoint] = []` -> `val pts = mutableListOf<DashPoint>()`
                 if vinit is not None and vinit.strip() == "[]" and kt_t.startswith("List<") and kt_t.endswith(">"):
                     elem_t = kt_t[5:-1]
                     out.append(f"{indent}{kt_vis}val {vname} = mutableListOf<{elem_t}>()")
@@ -911,14 +1185,12 @@ def transpile_swift_theme(source: str, filename: str) -> str:
             i += 1
             continue
 
-        # Assignment statement `lhs = rhs` (split before convert_expr so ternaries on RHS work cleanly)
         m_assign = re.match(r"^([A-Za-z_][A-Za-z0-9_.\[\]]*)\s*(\+=|-=|\*=|/=|=(?!=))\s*(.+)$", stmt)
         if m_assign:
             out.append(f"{indent}{m_assign.group(1)} {m_assign.group(2)} {convert_expr(m_assign.group(3))}")
             i += 1
             continue
 
-        # Return / expression statement
         if stmt.startswith("return "):
             out.append(f"{indent}return {convert_expr(stmt[7:])}")
         elif stmt == "return":
@@ -930,9 +1202,27 @@ def transpile_swift_theme(source: str, filename: str) -> str:
     return "\n".join(out) + "\n"
 
 
+def sync_or_check_file(path: str, content: str, check: bool, drifted: list[str]) -> bool:
+    existing = ""
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            existing = f.read()
+    if existing == content:
+        return False
+    rel = os.path.relpath(path, ROOT)
+    if check:
+        drifted.append(rel)
+    else:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(content)
+        print(f"[sync_themes] generated {rel}")
+    return True
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Sync NinebotDash Swift themes -> Android Kotlin")
-    parser.add_argument("--check", action="store_true", help="Verify generated Kotlin files match Swift sources")
+    parser = argparse.ArgumentParser(description="Sync NinebotDash Swift themes -> Registry & Android Kotlin")
+    parser.add_argument("--check", action="store_true", help="Verify generated Swift/Kotlin files match Swift sources")
     args = parser.parse_args()
 
     swift_files = sorted(
@@ -943,28 +1233,55 @@ def main() -> int:
         print(f"No theme Swift files found in {SRC_DIR}", file=sys.stderr)
         return 1
 
+    # 1. Discover & validate `@ninebot-theme` metadata headers
+    themes: list[dict] = []
+    sources_by_file: dict[str, str] = {}
+    seen_ids: set[str] = set()
+    seen_swift: set[str] = set()
+    seen_kt: set[str] = set()
+
+    for sf in swift_files:
+        src_path = os.path.join(SRC_DIR, sf)
+        with open(src_path, "r", encoding="utf-8") as f:
+            src_text = f.read()
+        sources_by_file[sf] = src_text
+        meta = parse_theme_metadata(src_text, sf)
+        if meta is not None:
+            if meta["id"] in seen_ids:
+                raise ValueError(f"Duplicate @ninebot-theme id {meta['id']!r} in {sf}")
+            if meta["swiftCase"] in seen_swift:
+                raise ValueError(f"Duplicate @ninebot-theme swiftCase {meta['swiftCase']!r} in {sf}")
+            if meta["kotlinCase"] in seen_kt:
+                raise ValueError(f"Duplicate @ninebot-theme kotlinCase {meta['kotlinCase']!r} in {sf}")
+            seen_ids.add(meta["id"])
+            seen_swift.add(meta["swiftCase"])
+            seen_kt.add(meta["kotlinCase"])
+            themes.append(meta)
+
+    if not themes:
+        print("No `// @ninebot-theme` declarations found in Sources/NinebotDashCore/Themes/*.swift", file=sys.stderr)
+        return 1
+
+    themes.sort(key=lambda t: (t["order"], t["id"]))
+    ENUM_CASE_MAP["DashboardTheme"] = {t["swiftCase"]: t["kotlinCase"] for t in themes}
+
     os.makedirs(DST_DIR, exist_ok=True)
     drifted: list[str] = []
 
+    # 2. Emit Swift & Kotlin Theme Registries + Android Theme Dispatcher
+    sync_or_check_file(SWIFT_REGISTRY_PATH, render_swift_theme_registry(themes), args.check, drifted)
+    sync_or_check_file(KT_CORE_REGISTRY_PATH, render_kotlin_core_registry(themes), args.check, drifted)
+    sync_or_check_file(KT_DISPATCH_PATH, render_kotlin_theme_dispatch(themes), args.check, drifted)
+
+    # 3. Transpile all Swift theme & widget files -> Android Kotlin
     expected_kts = {sf[:-6] + ".kt" for sf in swift_files}
+    expected_kts.add(KT_DISPATCH_NAME)
+
     for sf in swift_files:
-        src_path = os.path.join(SRC_DIR, sf)
         kt_name = sf[:-6] + ".kt"
         dst_path = os.path.join(DST_DIR, kt_name)
-        with open(src_path, "r", encoding="utf-8") as f:
-            src_text = f.read()
-        kt_text = transpile_swift_theme(src_text, sf)
-        if args.check:
-            existing = ""
-            if os.path.exists(dst_path):
-                with open(dst_path, "r", encoding="utf-8") as f:
-                    existing = f.read()
-            if existing != kt_text:
-                drifted.append(kt_name)
-        else:
-            with open(dst_path, "w", encoding="utf-8") as f:
-                f.write(kt_text)
-            print(f"[sync_themes] {sf} -> {os.path.relpath(dst_path, ROOT)}")
+        kt_text = transpile_swift_theme(sources_by_file[sf], sf)
+        sync_or_check_file(dst_path, kt_text, args.check, drifted)
 
     for existing_kt in sorted(os.listdir(DST_DIR)):
         if existing_kt.endswith(".kt") and existing_kt not in expected_kts:
@@ -975,7 +1292,7 @@ def main() -> int:
                 os.remove(stale_path)
                 print(f"[sync_themes] removed stale {os.path.relpath(stale_path, ROOT)}")
 
-    # Also sync optional theme image resources if present
+    # 4. Sync optional theme image resources if present
     synced_assets = 0
     if os.path.isdir(SRC_RES_DIR):
         for dirpath, _, filenames in os.walk(SRC_RES_DIR):
@@ -1000,11 +1317,30 @@ def main() -> int:
                     shutil.copy2(src_asset, dst_asset)
                     print(f"[sync_themes] asset {os.path.relpath(src_asset, ROOT)} -> {os.path.relpath(dst_asset, ROOT)}")
 
+    # 5. Keep Xcode project sources synchronized when generating
+    xcodeproj_script = os.path.join(ROOT, "Tools", "generate_xcodeproj.py")
+    pbxproj_path = os.path.join(ROOT, "NinebotDash.xcodeproj", "project.pbxproj")
+    if not args.check and os.path.exists(xcodeproj_script):
+        old_pbx = ""
+        if os.path.exists(pbxproj_path):
+            with open(pbxproj_path, "r", encoding="utf-8") as f:
+                old_pbx = f.read()
+        subprocess.run([sys.executable, xcodeproj_script], check=True, stdout=subprocess.DEVNULL)
+        with open(pbxproj_path, "r", encoding="utf-8") as f:
+            new_pbx = f.read()
+        if old_pbx != new_pbx:
+            print("[sync_themes] updated NinebotDash.xcodeproj/project.pbxproj")
+
     if args.check:
         if drifted:
             print(f"Theme drift detected in: {', '.join(drifted)}. Run `python3 Tools/sync_themes.py`.", file=sys.stderr)
             return 1
-        print(f"[sync_themes] OK: {len(swift_files)} Android theme files and {synced_assets} theme assets are in sync with Swift sources.")
+        print(
+            f"[sync_themes] OK: {len(themes)} registered themes, {len(swift_files)} Android theme files, "
+            f"and {synced_assets} theme assets are in sync."
+        )
+    else:
+        print(f"[sync_themes] Synced {len(themes)} registered themes: {', '.join(t['id'] for t in themes)}")
     return 0
 
 

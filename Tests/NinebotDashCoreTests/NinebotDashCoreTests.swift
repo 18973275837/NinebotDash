@@ -1276,36 +1276,66 @@ final class NinebotDashCoreTests: XCTestCase {
     }
 
     func testBladeSportThemePowerBandDualModeSmoothSwitchAndKeepouts() throws {
-        // 1. Animation state: snaps on first frame, glides (no hard cut) when power drops out, snaps after long gaps
-        let fx = BladeFXState()
+        final class TestMockCanvas: DashCanvas {
+            var screen: DashScreenProfile = .fiveInch
+            func save() {}
+            func restore() {}
+            func translate(dx: Double, dy: Double) {}
+            func scale(sx: Double, sy: Double) {}
+            func clipRect(rect: DashRect) {}
+            func clipPath(path: DashPath, evenOdd: Bool) {}
+            func clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
+            func clipOutKeepouts() {}
+            func setShadow(blur: Double, color: DashColor) {}
+            func clearShadow() {}
+            func fillRect(rect: DashRect, color: DashColor) {}
+            func fillPath(path: DashPath, color: DashColor) {}
+            func strokePath(path: DashPath, color: DashColor, lineWidth: Double, cap: DashLineCap, join: DashLineJoin, dash: [Double]?) {}
+            func fillCircle(cx: Double, cy: Double, radius: Double, color: DashColor) {}
+            func drawLine(x1: Double, y1: Double, x2: Double, y2: Double, color: DashColor, width: Double, cap: DashLineCap) {}
+            func drawArc(cx: Double, cy: Double, radius: Double, startDeg: Double, endDeg: Double, color: DashColor, lineWidth: Double, cap: DashLineCap) {}
+            func drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            func drawSolidCard(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            func drawGlassCard(rect: DashRect) {}
+            func fillLinearGradient(rect: DashRect, x1: Double, y1: Double, x2: Double, y2: Double, colors: [DashColor], locations: [Double]?) {}
+            func drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {}
+            func drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: [DashColor], locations: [Double]) {}
+            func drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Bool, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {}
+            func drawGradientText(text: String, x: Double, y: Double, size: Double, colors: [DashColor], glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Bool) {}
+            func drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Bool) {}
+        }
+
+        // 1. ReactiveThemeState: snaps on first frame, cross-fades power <-> G-force, snaps after long gaps
+        let mockCanvas = TestMockCanvas()
+        let fx = ReactiveThemeState()
         let power = PowerFXState()
         let t0 = Date(timeIntervalSinceReferenceDate: 1_000)
         let ble = TelemetrySnapshot(
             speedKmh: 45, longitudinalG: 0.1, telemetrySource: .vehicleBLE,
-            vehiclePowerWatts: 1500, peakPowerWatts: 2800, bleConnected: true, timestamp: t0
+            vehiclePowerWatts: 1500, peakPowerWatts: 2800, vehicleBatteryPercent: 80, bleConnected: true, timestamp: t0
         )
-        updateBladeFX(fx: fx, s: ble, reading: computePowerReading(state: power, s: ble), hasBatteryPercent: true)
+        _ = beginReactiveThemeFrame(themeKey: "blade", canvas: mockCanvas, state: fx, powerFX: power, s: ble)
         XCTAssertEqual(fx.powerMix, 1.0, accuracy: 1e-9)
         XCTAssertEqual(fx.scaleKW, 3.0, accuracy: 1e-9)
-        XCTAssertEqual(fx.fill, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(fx.loadOutFrac, 0.5, accuracy: 1e-6)
 
         var gps = TelemetrySnapshot(speedKmh: 45, longitudinalG: 0.4, telemetrySource: .gpsIMU, bleConnected: false)
         gps.timestamp = t0.addingTimeInterval(0.05)
-        updateBladeFX(fx: fx, s: gps, reading: computePowerReading(state: power, s: gps), hasBatteryPercent: false)
+        _ = beginReactiveThemeFrame(themeKey: "blade", canvas: mockCanvas, state: fx, powerFX: power, s: gps)
         XCTAssertGreaterThan(fx.powerMix, 0.5, "power -> accel switch must cross-fade, not hard cut")
         XCTAssertLessThan(fx.powerMix, 1.0)
-        for i in 2...30 {
+        for i in 2...35 {
             gps.timestamp = t0.addingTimeInterval(0.05 * Double(i))
-            updateBladeFX(fx: fx, s: gps, reading: computePowerReading(state: power, s: gps), hasBatteryPercent: false)
+            _ = beginReactiveThemeFrame(themeKey: "blade", canvas: mockCanvas, state: fx, powerFX: power, s: gps)
         }
         XCTAssertLessThan(fx.powerMix, 0.01)
-        XCTAssertEqual(fx.fill, 0.37 / 0.47, accuracy: 0.02)
+        XCTAssertEqual(fx.loadOutFrac, 0.37 / 0.55, accuracy: 0.02)
 
         gps.timestamp = t0.addingTimeInterval(10.0)
-        gps.longitudinalG = -0.5
-        updateBladeFX(fx: fx, s: gps, reading: computePowerReading(state: power, s: gps), hasBatteryPercent: false)
-        XCTAssertEqual(fx.fill, 0.0, accuracy: 1e-9)
-        XCTAssertEqual(fx.back, 1.0, accuracy: 1e-9)
+        gps.longitudinalG = -0.60
+        _ = beginReactiveThemeFrame(themeKey: "blade", canvas: mockCanvas, state: fx, powerFX: power, s: gps)
+        XCTAssertEqual(fx.loadOutFrac, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(fx.loadRegenFrac, 1.0, accuracy: 1e-9)
 
         // 2. Rendered frames keep both native keep-out zones completely empty (pure black) in both modes
         let renderer = DashboardRenderer()
@@ -3492,6 +3522,307 @@ final class NinebotDashCoreTests: XCTestCase {
                        "Yield mode must skip Ninebot speed (0x26) & power (0xBD) polling")
         nbClient.disconnect()
         nbClient.syncBarrier()
+    }
+
+    func testReactiveMultiScreenKeepoutMirroringAndComponentHotPlug() throws {
+        final class TopologyProbeCanvas: DashCanvas {
+            var screen: DashScreenProfile
+            init(screen: DashScreenProfile) { self.screen = screen }
+            func save() {}
+            func restore() {}
+            func translate(dx: Double, dy: Double) {}
+            func scale(sx: Double, sy: Double) {}
+            func clipRect(rect: DashRect) {}
+            func clipPath(path: DashPath, evenOdd: Bool) {}
+            func clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
+            func clipOutKeepouts() {}
+            func setShadow(blur: Double, color: DashColor) {}
+            func clearShadow() {}
+            func fillRect(rect: DashRect, color: DashColor) {}
+            func fillPath(path: DashPath, color: DashColor) {}
+            func strokePath(path: DashPath, color: DashColor, lineWidth: Double, cap: DashLineCap, join: DashLineJoin, dash: [Double]?) {}
+            func fillCircle(cx: Double, cy: Double, radius: Double, color: DashColor) {}
+            func drawLine(x1: Double, y1: Double, x2: Double, y2: Double, color: DashColor, width: Double, cap: DashLineCap) {}
+            func drawArc(cx: Double, cy: Double, radius: Double, startDeg: Double, endDeg: Double, color: DashColor, lineWidth: Double, cap: DashLineCap) {}
+            func drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            func drawSolidCard(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            func drawGlassCard(rect: DashRect) {}
+            func fillLinearGradient(rect: DashRect, x1: Double, y1: Double, x2: Double, y2: Double, colors: [DashColor], locations: [Double]?) {}
+            func drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {}
+            func drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: [DashColor], locations: [Double]) {}
+            func drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Bool, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {}
+            func drawGradientText(text: String, x: Double, y: Double, size: Double, colors: [DashColor], glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Bool) {}
+            func drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Bool) {}
+        }
+
+        // 1. Dynamic Navigation Mount / Collapse & Whole-Page Reflow on 5-inch
+        let canvas5 = TopologyProbeCanvas(screen: .fiveInch)
+        let fx = ReactiveThemeState()
+        let pfx = PowerFXState()
+        let t0 = Date(timeIntervalSinceReferenceDate: 20_000)
+
+        let cruiseSnap = TelemetrySnapshot(
+            speedKmh: 52.0, maxSpeedKmh: 68.0, avgSpeedKmh: 38.0, tripDistanceKm: 9.4,
+            vehiclePowerWatts: 1680, peakPowerWatts: 2900, vehicleBatteryPercent: 82,
+            vehicleBatteryVoltage: 78.2, bleConnected: true, timestamp: t0, navigation: nil
+        )
+        let ctxCruise = beginReactiveThemeFrame(themeKey: "blade", canvas: canvas5, state: fx, powerFX: pfx, s: cruiseSnap)
+        let stageCruise = resolveResponsiveStage(ctx: ctxCruise, policy: .expandHeroWhenNoNav)
+        XCTAssertFalse(stageCruise.navSlot.isVisible, "Navigation slot must collapse & hide when idle")
+        XCTAssertGreaterThan(stageCruise.upperHeroSlot.rect.width, 560.0, "Hero slot must expand across unobstructed width when nav is hidden")
+
+        var navSnap = cruiseSnap
+        navSnap.timestamp = t0.addingTimeInterval(0.05)
+        navSnap.navigation = CyclingNavigationEngine.makeDemoHUDState(elapsedSec: 12.0, speedKmh: 52.0, headingDegrees: 88.0)
+        let ctxMid = beginReactiveThemeFrame(themeKey: "blade", canvas: canvas5, state: fx, powerFX: pfx, s: navSnap)
+        let stageMid = resolveResponsiveStage(ctx: ctxMid, policy: .expandHeroWhenNoNav)
+        XCTAssertGreaterThan(ctxMid.fx.navMix, 0.05)
+        XCTAssertLessThan(ctxMid.fx.navMix, 0.95, "Navigation mount must animate smoothly, not snap in 1 frame")
+        XCTAssertLessThan(stageMid.upperHeroSlot.rect.width, stageCruise.upperHeroSlot.rect.width)
+
+        for step in 2...35 {
+            navSnap.timestamp = t0.addingTimeInterval(0.05 * Double(step))
+            _ = beginReactiveThemeFrame(themeKey: "blade", canvas: canvas5, state: fx, powerFX: pfx, s: navSnap)
+        }
+        let ctxFullNav = beginReactiveThemeFrame(themeKey: "blade", canvas: canvas5, state: fx, powerFX: pfx, s: navSnap)
+        let stageFullNav = resolveResponsiveStage(ctx: ctxFullNav, policy: .expandHeroWhenNoNav)
+        XCTAssertTrue(stageFullNav.navSlot.isVisible)
+        XCTAssertEqual(stageFullNav.navSlot.rect.x, 4.0, accuracy: 0.5)
+        XCTAssertEqual(stageFullNav.navSlot.rect.width, 228.0, accuracy: 0.5)
+        XCTAssertGreaterThan(stageFullNav.upperHeroSlot.rect.minX, stageFullNav.navSlot.rect.maxX)
+
+        // 2. Future Vehicle Model with Top-Left Native Keepout + Bottom Dock -> Automatic Right-Side Nav Mirroring!
+        let canvasTopLeft = TopologyProbeCanvas(screen: .topLeftKeepout)
+        let ctxMirrored = beginReactiveThemeFrame(themeKey: "navhud", canvas: canvasTopLeft, state: fx, powerFX: pfx, s: navSnap)
+        let stageMirrored = resolveResponsiveStage(ctx: ctxMirrored, policy: .swapUpperLeftWidget)
+        XCTAssertFalse(stageMirrored.navDockedLeft, "Top-left vehicle keepout must automatically mirror navigation widget to top-right")
+        XCTAssertGreaterThan(stageMirrored.navSlot.rect.minX, 680.0)
+        XCTAssertEqual(stageMirrored.workRect.maxY, 540.0 - 34.0, accuracy: 0.01, "Bottom dock inset must lift lower slots automatically")
+
+        // 3. Auto-Registry & Full Matrix Pixel Audit: All 10 Themes x 6 Screen Topologies x (Cruise + Nav+TPMS)
+        XCTAssertEqual(DashboardTheme.allCases.count, 10)
+        for theme in DashboardTheme.allCases {
+            XCTAssertTrue(theme.capabilities.isReactiveLayout, "\(theme.rawValue) must be reactive in Spec v3.1")
+            XCTAssertTrue(theme.capabilities.supportsNavigation, "\(theme.rawValue) must support pluggable navigation")
+            XCTAssertTrue(theme.capabilities.usesMapBackdrop, "\(theme.rawValue) must advertise map backdrop support")
+            XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel)
+        }
+
+        navSnap.tirePressure = .samplePreview
+        let renderer = DashboardRenderer()
+        for sp in DashScreenProfile.allPreviewProfiles {
+            let expectedW = Int(sp.width.rounded())
+            let expectedH = Int(sp.height.rounded())
+            for theme in DashboardTheme.allCases {
+                for sample in [cruiseSnap, navSnap] {
+                    let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: sample, theme: theme, screenProfile: sp, drawKeepoutGuides: false))
+                    XCTAssertEqual(CVPixelBufferGetWidth(pb), expectedW)
+                    XCTAssertEqual(CVPixelBufferGetHeight(pb), expectedH)
+
+                    CVPixelBufferLockBaseAddress(pb, .readOnly)
+                    defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+                    let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
+                    let bpr = CVPixelBufferGetBytesPerRow(pb)
+
+                    // Reference backdrop pixel inside keepout (0,0,0 for dark themes; flat #F2F5FA for daylightClean)
+                    let refB = Int(base[0])
+                    let refG = Int(base[1])
+                    let refR = Int(base[2])
+                    if theme != .daylightClean {
+                        XCTAssertEqual(refR + refG + refB, 0, "\(theme.rawValue) must paint pure black in keepouts")
+                    }
+
+                    var keepoutLeaks = 0
+                    let topLim = Int(sp.topInset.rounded())
+                    let botStart = expectedH - Int(sp.bottomInset.rounded())
+                    for y in stride(from: 0, to: expectedH, by: 2) {
+                        for x in stride(from: 0, to: expectedW, by: 2) {
+                            let inTop = y < topLim
+                            let inBot = y >= botStart && sp.bottomInset > 0
+                            var inFloat = false
+                            if let fk = sp.floatingKeepout {
+                                inFloat = Double(x) >= fk.minX && Double(x) < fk.maxX && Double(y) >= fk.minY && Double(y) < fk.maxY
+                            }
+                            guard inTop || inBot || inFloat else { continue }
+                            let off = y * bpr + x * 4
+                            let diff = abs(Int(base[off]) - refB) + abs(Int(base[off + 1]) - refG) + abs(Int(base[off + 2]) - refR)
+                            if diff > 6 {
+                                keepoutLeaks += 1
+                            }
+                        }
+                    }
+                    XCTAssertEqual(keepoutLeaks, 0, "Keepout leak (\(keepoutLeaks) px) in theme=\(theme.rawValue) screen=\(sp.id)")
+                }
+            }
+        }
+    }
+
+    func testFactoryTPMSRealVehicleSentinelGuardsAndGen2TripSync() throws {
+        // 1. Factory 10-byte TPMS (`0x04:0x8A` M5 P layout) decode
+        XCTAssertNil(TirePressureReading.decode(Data([0, 0, 130, 120, 70, 65])))
+        let emptyTp = try XCTUnwrap(TirePressureReading.decode(Data(repeating: 0, count: 10)))
+        XCTAssertFalse(emptyTp.hasSamples)
+
+        // b[2]=130 -> rear 2.6 bar, b[3]=120 -> front 2.4 bar, b[4]=70 -> rear 30°C, b[5]=65 -> front 25°C
+        let rawTp = Data([0x01, 0x00, 130, 120, 70, 65, 0x00, 0x00, 0x00, 0x00])
+        let tp = try XCTUnwrap(TirePressureReading.decode(rawTp))
+        XCTAssertTrue(tp.hasSamples)
+        XCTAssertEqual(tp.frontPressureBar ?? -1, 2.4, accuracy: 0.001)
+        XCTAssertEqual(tp.rearPressureBar ?? -1, 2.6, accuracy: 0.001)
+        XCTAssertEqual(tp.frontTemperatureC ?? -1, 25.0, accuracy: 0.001)
+        XCTAssertEqual(tp.rearTemperatureC ?? -1, 30.0, accuracy: 0.001)
+
+        // 2. Real-vehicle sentinel rejection (`0xFFFF`, `0xB5 > 100`, `0x26 > 3000`) & 1-byte battery
+        var veh = VehicleBLETelemetry()
+        let ffff = Data([0xFF, 0xFF])
+        XCTAssertFalse(veh.applyDecodedPayload(ffff, for: .remainingRange, uptime: 10.0))
+        XCTAssertFalse(veh.applyDecodedPayload(ffff, for: .estimatedRange, uptime: 10.0))
+        XCTAssertFalse(veh.applyDecodedPayload(ffff, for: .tripDistance, uptime: 10.0))
+        XCTAssertFalse(veh.applyDecodedPayload(ffff, for: .tripDuration, uptime: 10.0))
+        XCTAssertFalse(veh.applyDecodedPayload(Data([0xBB, 0x0B]), for: .speed, uptime: 10.0)) // 3003 > 3000
+        XCTAssertFalse(veh.applyDecodedPayload(Data([0xFF, 0x00]), for: .battery, uptime: 10.0)) // 255 > 100
+        XCTAssertTrue(veh.applyDecodedPayload(Data([88]), for: .battery, uptime: 10.0))
+        XCTAssertEqual(veh.batteryPercent, 88)
+
+        // Range mode preference (`standard` 0x25 vs `precise` 0xAF)
+        XCTAssertTrue(veh.applyDecodedPayload(Data([0xFC, 0x01]), for: .remainingRange, uptime: 10.0)) // 50.8 km
+        XCTAssertTrue(veh.applyDecodedPayload(Data([0xAC, 0x01]), for: .estimatedRange, uptime: 10.0)) // 42.8 km
+        XCTAssertEqual(veh.preferredRangeKm(mode: .standard) ?? -1, 50.8, accuracy: 0.01)
+        XCTAssertEqual(veh.preferredRangeKm(mode: .precise) ?? -1, 42.8, accuracy: 0.01)
+
+        // 3. Gen2 trip distance (`0xB9`) & running time (`0xBA`) + TPMS sync even when `preferNinebotBLE == false`!
+        XCTAssertTrue(veh.applyDecodedPayload(Data([186, 0]), for: .tripDistance, uptime: 10.0)) // 18.6 km
+        XCTAssertTrue(veh.applyDecodedPayload(Data([0x8C, 0x05]), for: .tripDuration, uptime: 10.0)) // 1420 s
+        XCTAssertTrue(veh.applyDecodedPayload(rawTp, for: .tirePressure, uptime: 10.0))
+        XCTAssertTrue(veh.applyDecodedPayload(Data([0xFA, 0x00]), for: .speed, uptime: 10.0)) // 25.0 km/h
+
+        var hist: [Double] = []
+        var lastH: TimeInterval = 0
+        let baseGps = TelemetrySnapshot(
+            speedKmh: 31.5, tripDistanceKm: 4.2, tripDurationSec: 320,
+            telemetrySource: .gpsIMU
+        )
+        let merged = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: baseGps,
+            nowUptime: 12.0,
+            preferNinebotBLE: false,
+            ninebotConnected: true,
+            ninebotTelemetry: veh,
+            ninebotSpeedHz: 4.5,
+            ninebotRangeMode: .precise,
+            controllerEnabled: false,
+            useControllerSpeed: false,
+            controllerConnected: false,
+            controllerTelemetry: ExternalControllerTelemetry(),
+            controllerSpeedHz: 0,
+            speedHistory: &hist,
+            lastHistoryUptime: &lastH
+        )
+        XCTAssertEqual(merged.snapshot.telemetrySource, .gpsIMU, "GPS speed preference must be respected")
+        XCTAssertEqual(merged.snapshot.speedKmh, 31.5, accuracy: 0.01)
+        XCTAssertEqual(merged.snapshot.vehicleRangeKm ?? -1, 42.8, accuracy: 0.01)
+        XCTAssertEqual(merged.snapshot.displayedTripDistanceKm, 18.6, accuracy: 0.01)
+        XCTAssertEqual(merged.snapshot.displayedTripDurationSec, 1420.0, accuracy: 0.01)
+        XCTAssertTrue(merged.snapshot.usesVehicleTripDistance)
+        XCTAssertTrue(merged.snapshot.usesVehicleRunningTime)
+        XCTAssertEqual(merged.snapshot.tirePressure.frontPressureBar ?? -1, 2.4, accuracy: 0.001)
+        XCTAssertEqual(merged.snapshot.tirePressure.rearPressureBar ?? -1, 2.6, accuracy: 0.001)
+
+        // Freshness expiry (> 15s for Gen2 trip, > 75s for TPMS) cleanly falls back to local GPS trip
+        let expiredMerge = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: baseGps,
+            nowUptime: 90.0,
+            preferNinebotBLE: false,
+            ninebotConnected: true,
+            ninebotTelemetry: veh,
+            ninebotSpeedHz: 0,
+            ninebotRangeMode: .precise,
+            controllerEnabled: false,
+            useControllerSpeed: false,
+            controllerConnected: false,
+            controllerTelemetry: ExternalControllerTelemetry(),
+            controllerSpeedHz: 0,
+            speedHistory: &hist,
+            lastHistoryUptime: &lastH
+        )
+        XCTAssertEqual(expiredMerge.snapshot.displayedTripDistanceKm, 4.2, accuracy: 0.01)
+        XCTAssertEqual(expiredMerge.snapshot.displayedTripDurationSec, 320.0, accuracy: 0.01)
+        XCTAssertFalse(expiredMerge.snapshot.tirePressure.hasSamples)
+    }
+
+    func testSpecV32FramelessClusterZeroWebCardsAndCompactTPMSSizing() throws {
+        final class SpecV32AuditCanvas: DashCanvas {
+            var screen: DashScreenProfile = .fiveInch
+            var solidCards = 0
+            var glassCards = 0
+            var borderedPills = 0
+            var tpmsSizes: [Double] = []
+
+            func reset() {
+                solidCards = 0
+                glassCards = 0
+                borderedPills = 0
+                tpmsSizes.removeAll()
+            }
+            func save() {}
+            func restore() {}
+            func translate(dx: Double, dy: Double) {}
+            func scale(sx: Double, sy: Double) {}
+            func clipRect(rect: DashRect) {}
+            func clipPath(path: DashPath, evenOdd: Bool) {}
+            func clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
+            func clipOutKeepouts() {}
+            func setShadow(blur: Double, color: DashColor) {}
+            func clearShadow() {}
+            func fillRect(rect: DashRect, color: DashColor) {}
+            func fillPath(path: DashPath, color: DashColor) {}
+            func strokePath(path: DashPath, color: DashColor, lineWidth: Double, cap: DashLineCap, join: DashLineJoin, dash: [Double]?) {}
+            func fillCircle(cx: Double, cy: Double, radius: Double, color: DashColor) {}
+            func drawLine(x1: Double, y1: Double, x2: Double, y2: Double, color: DashColor, width: Double, cap: DashLineCap) {}
+            func drawArc(cx: Double, cy: Double, radius: Double, startDeg: Double, endDeg: Double, color: DashColor, lineWidth: Double, cap: DashLineCap) {}
+            func drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {
+                if fill != stroke {
+                    borderedPills += 1
+                }
+            }
+            func drawSolidCard(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {
+                solidCards += 1
+            }
+            func drawGlassCard(rect: DashRect) {
+                glassCards += 1
+            }
+            func fillLinearGradient(rect: DashRect, x1: Double, y1: Double, x2: Double, y2: Double, colors: [DashColor], locations: [Double]?) {}
+            func drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {}
+            func drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: [DashColor], locations: [Double]) {}
+            func drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Bool, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {
+                if text == "2.4" || text == "2.6" {
+                    tpmsSizes.append(size)
+                }
+            }
+            func drawGradientText(text: String, x: Double, y: Double, size: Double, colors: [DashColor], glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Bool) {}
+            func drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Bool) {}
+        }
+
+        let canvas = SpecV32AuditCanvas()
+        let snap = TelemetrySnapshot(
+            speedKmh: 52.0, maxSpeedKmh: 68.4, avgSpeedKmh: 34.2, tripDistanceKm: 12.6,
+            telemetrySource: .vehicleBLE, vehiclePowerWatts: 1350, peakPowerWatts: 3100,
+            vehicleBatteryPercent: 84, vehicleBatteryVoltage: 78.6, vehicleRangeKm: 56.0,
+            bleConnected: true,
+            navigation: CyclingNavigationEngine.makeDemoHUDState(elapsedSec: 10.0, speedKmh: 52.0, headingDegrees: 95.0),
+            tirePressure: .samplePreview
+        )
+        for theme in DashboardTheme.allCases {
+            canvas.reset()
+            dispatchRegisteredTheme(theme: theme, canvas: canvas, powerFX: PowerFXState(), reactiveFX: ReactiveThemeState(), snapshot: snap)
+            XCTAssertEqual(canvas.solidCards, 0, "\(theme.rawValue) must not draw web-style solidCards in Spec v3.2")
+            XCTAssertEqual(canvas.glassCards, 0, "\(theme.rawValue) must not draw web-style glassCards in Spec v3.2")
+            XCTAssertEqual(canvas.borderedPills, 0, "\(theme.rawValue) must not draw bordered pills in Spec v3.2")
+            XCTAssertEqual(canvas.tpmsSizes.count, 2, "\(theme.rawValue) must render compact F/R 2.4 & 2.6 bar TPMS")
+            for sz in canvas.tpmsSizes {
+                XCTAssertLessThanOrEqual(sz, 16.0, "\(theme.rawValue) TPMS font size (\(sz)pt) must stay compact (<= 16pt) per Spec v3.2")
+            }
+        }
     }
 }
 #endif

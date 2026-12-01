@@ -181,6 +181,11 @@ class MockNinebotV2VehicleResponder(
         setRegisterUInt16LE(board, register, value and 0xFFFF)
     }
 
+    fun setRawRegister(board: Int, register: Int, data: ByteArray) {
+        val key = ((board and 0xFF) shl 8) or (register and 0xFF)
+        synchronized(lock) { registerValues[key] = data.copyOf() }
+    }
+
     fun dropRegister(board: Int, register: Int) {
         val key = ((board and 0xFF) shl 8) or (register and 0xFF)
         synchronized(lock) { dropRegisters.add(key) }
@@ -357,7 +362,8 @@ class MockNinebotV2VehicleResponder(
                     }
                     replyCtr = maxOf(decrypted.counter, lastVehicleCounter + 1L)
                     lastVehicleCounter = replyCtr
-                    payload = registerValues[key] ?: byteArrayOf(0x00, 0x00)
+                    val requestedLen = max(2, if (reqPayload.isNotEmpty()) reqPayload[0].toInt() and 0xFF else 2)
+                    payload = registerValues[key] ?: ByteArray(requestedLen)
                 }
             }
 

@@ -23,8 +23,14 @@ public final class DashboardRenderer {
     public static let ninebotTopRightBarZone = CGRect(x: 562, y: 0, width: 286, height: 48)
     public static let ninebotRightFloatingBox = CGRect(x: 616, y: 48, width: 228, height: 220)
 
+    private struct PoolSizeKey: Hashable {
+        let width: Int
+        let height: Int
+    }
+
     let colorSpace = CGColorSpaceCreateDeviceRGB()
-    private var pixelBufferPool: CVPixelBufferPool?
+    private let poolLock = NSLock()
+    private var pixelBufferPools: [PoolSizeKey: CVPixelBufferPool] = [:]
     private let fontCacheLock = NSLock()
     private var fontCache: [FontCacheKey: CTFont] = [:]
     private let imageCacheLock = NSLock()
@@ -32,30 +38,34 @@ public final class DashboardRenderer {
     private var missingImages: Set<String> = []
     private var dynamicMapBackdrop: CGImage?
     private let powerFX = PowerFXState()
-    private let bladeFX = BladeFXState()
-    private let kinetikFX = KinetikFXState()
-    private let cockpitFX = VirtualCockpitFXState()
-    private let navHudFX = NavHudFXState()
-    private let warpFX = WarpTunnelFXState()
+    private let reactiveFX = ReactiveThemeState()
 
     public init() {
-        self.pixelBufferPool = Self.createPool()
+        let defaultKey = PoolSizeKey(width: Self.width, height: Self.height)
+        if let pool = Self.createPool(width: Self.width, height: Self.height) {
+            pixelBufferPools[defaultKey] = pool
+        }
     }
 
-    /// Thread-safely updates the live dark-styled map tile rendered inside `NavHudTheme`.
+    /// Thread-safely updates the live dark-styled map tile rendered inside navigation widgets.
     public func setDynamicMapBackdrop(_ image: CGImage?) {
         imageCacheLock.withLock {
             dynamicMapBackdrop = image
         }
     }
 
-    /// Renders a telemetry frame into a newly leased 848x480 32BGRA CVPixelBuffer.
+    /// Renders a telemetry frame into a newly leased 32BGRA CVPixelBuffer matching `screenProfile`.
+    /// Reactive themes draw natively at `screenProfile.width x screenProfile.height` with zero letterboxing;
+    /// unmigrated legacy themes automatically receive a crisp vector AspectFit viewport transform.
     public func renderPixelBuffer(
         snapshot: TelemetrySnapshot,
         theme: DashboardTheme,
+        screenProfile: DashScreenProfile = .fiveInch,
         drawKeepoutGuides: Bool = false
     ) -> CVPixelBuffer? {
-        guard let buffer = leasePixelBuffer() else { return nil }
+        let renderW = max(64, Int(screenProfile.width.rounded()))
+        let renderH = max(64, Int(screenProfile.height.rounded()))
+        guard let buffer = leasePixelBuffer(width: renderW, height: renderH) else { return nil }
         CVPixelBufferLockBaseAddress(buffer, [])
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
 
@@ -65,44 +75,58 @@ public final class DashboardRenderer {
 
         guard let ctx = CGContext(
             data: baseAddress,
-            width: Self.width,
-            height: Self.height,
+            width: renderW,
+            height: renderH,
             bitsPerComponent: 8,
             bytesPerRow: bytesPerRow,
             space: colorSpace,
             bitmapInfo: bitmapInfo
         ) else { return nil }
 
-        // Flip to top-left origin (0,0 -> 848,480)
-        ctx.translateBy(x: 0, y: CGFloat(Self.height))
+        // Flip to top-left origin (0,0 -> renderW,renderH)
+        ctx.translateBy(x: 0, y: CGFloat(renderH))
         ctx.scaleBy(x: 1, y: -1)
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
         ctx.setAllowsFontSmoothing(true)
         ctx.setShouldSmoothFonts(true)
+        ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: renderW, height: renderH))
 
-        let canvas = CoreGraphicsDashCanvas(ctx: ctx, colorSpace: colorSpace, fontProvider: self)
-        switch theme {
-        case .cyberSport:
-            drawCyberSportTheme(canvas: canvas, powerFX: powerFX, s: snapshot)
-        case .trackPro:
-            drawTrackProTheme(canvas: canvas, powerFX: powerFX, s: snapshot)
-        case .daylightClean:
-            drawDaylightCleanTheme(canvas: canvas, powerFX: powerFX, s: snapshot)
-        case .motoSport:
-            drawMotoSportTheme(canvas: canvas, powerFX: powerFX, s: snapshot)
-        case .hyperdrive:
-            drawHyperdriveTheme(canvas: canvas, powerFX: powerFX, s: snapshot)
-        case .bladeSport:
-            drawBladeSportTheme(canvas: canvas, powerFX: powerFX, bladeFX: bladeFX, s: snapshot)
-        case .kinetikRace:
-            drawKinetikRaceTheme(canvas: canvas, powerFX: powerFX, kinetikFX: kinetikFX, s: snapshot)
-        case .virtualCockpit:
-            drawVirtualCockpitTheme(canvas: canvas, powerFX: powerFX, cockpitFX: cockpitFX, s: snapshot)
-        case .navHud:
-            drawNavHudTheme(canvas: canvas, powerFX: powerFX, navHudFX: navHudFX, s: snapshot)
-        case .warpTunnel:
-            drawWarpTunnelTheme(canvas: canvas, powerFX: powerFX, warpFX: warpFX, s: snapshot)
+        let canvas = CoreGraphicsDashCanvas(
+            ctx: ctx,
+            screen: screenProfile,
+            colorSpace: colorSpace,
+            fontProvider: self
+        )
+
+        let needsLegacyViewport = !theme.capabilities.isReactiveLayout && (renderW != Self.width || renderH != Self.height)
+        if needsLegacyViewport {
+            let fit = NinebotDashboardModel.aspectFitRect(
+                sourceWidth: Self.width,
+                sourceHeight: Self.height,
+                targetWidth: renderW,
+                targetHeight: renderH
+            )
+            let s = fit.width / Double(Self.width)
+            canvas.save()
+            canvas.clipRect(rect: DashRect(x: fit.x, y: fit.y, width: fit.width, height: fit.height))
+            canvas.translate(dx: fit.x, dy: fit.y)
+            canvas.scale(sx: s, sy: s)
+            canvas.screen = .fiveInch
+        }
+
+        dispatchRegisteredTheme(
+            theme: theme,
+            canvas: canvas,
+            powerFX: powerFX,
+            reactiveFX: reactiveFX,
+            snapshot: snapshot
+        )
+
+        if needsLegacyViewport {
+            canvas.restore()
+            canvas.screen = screenProfile
         }
 
         if drawKeepoutGuides {
@@ -153,7 +177,7 @@ public final class DashboardRenderer {
 
     // MARK: - Pool
 
-    private static func createPool() -> CVPixelBufferPool? {
+    private static func createPool(width: Int, height: Int) -> CVPixelBufferPool? {
         let poolAttrs: [CFString: Any] = [
             kCVPixelBufferPoolMinimumBufferCountKey: 4
         ]
@@ -170,9 +194,24 @@ public final class DashboardRenderer {
         return pool
     }
 
-    private func leasePixelBuffer() -> CVPixelBuffer? {
+    private func leasePixelBuffer(width: Int, height: Int) -> CVPixelBuffer? {
+        let key = PoolSizeKey(width: width, height: height)
+        let pool: CVPixelBufferPool? = poolLock.withLock {
+            if let existing = pixelBufferPools[key] {
+                return existing
+            }
+            if pixelBufferPools.count >= 6 {
+                pixelBufferPools.removeAll(keepingCapacity: true)
+            }
+            let created = Self.createPool(width: width, height: height)
+            if let created {
+                pixelBufferPools[key] = created
+            }
+            return created
+        }
+
         var buffer: CVPixelBuffer?
-        if let pool = pixelBufferPool,
+        if let pool,
            CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer) == kCVReturnSuccess {
             return buffer
         }
@@ -183,8 +222,8 @@ public final class DashboardRenderer {
         ]
         CVPixelBufferCreate(
             kCFAllocatorDefault,
-            Self.width,
-            Self.height,
+            width,
+            height,
             kCVPixelFormatType_32BGRA,
             attrs as CFDictionary,
             &buffer
@@ -286,18 +325,28 @@ public final class DashboardRenderer {
 // MARK: - CoreGraphics + CoreText Backend Adapter for DashCanvas
 
 private final class CoreGraphicsDashCanvas: DashCanvas {
+    var screen: DashScreenProfile
     private let ctx: CGContext
     private let colorSpace: CGColorSpace
     private let fontProvider: DashboardRenderer
 
-    init(ctx: CGContext, colorSpace: CGColorSpace, fontProvider: DashboardRenderer) {
+    init(ctx: CGContext, screen: DashScreenProfile, colorSpace: CGColorSpace, fontProvider: DashboardRenderer) {
         self.ctx = ctx
+        self.screen = screen
         self.colorSpace = colorSpace
         self.fontProvider = fontProvider
     }
 
     func save() { ctx.saveGState() }
     func restore() { ctx.restoreGState() }
+
+    func translate(dx: Double, dy: Double) {
+        ctx.translateBy(x: CGFloat(dx), y: CGFloat(dy))
+    }
+
+    func scale(sx: Double, sy: Double) {
+        ctx.scaleBy(x: CGFloat(sx), y: CGFloat(sy))
+    }
 
     func clipRect(rect: DashRect) {
         ctx.clip(to: cgRect(rect))
@@ -317,14 +366,33 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
         ctx.clip()
     }
 
+    func clipOutKeepouts() {
+        let sp = screen
+        let safeW = max(0.0, sp.width - sp.leftInset - sp.rightInset)
+        let safeH = max(0.0, sp.height - sp.topInset - sp.bottomInset)
+        ctx.clip(to: CGRect(x: sp.leftInset, y: sp.topInset, width: safeW, height: safeH))
+
+        let fullCanvas = CGRect(x: 0, y: 0, width: sp.width, height: sp.height)
+        func subtractRect(_ r: DashRect) {
+            let clamped = cgRect(r).intersection(fullCanvas)
+            guard !clamped.isNull, clamped.width > 0, clamped.height > 0 else { return }
+            let p = CGMutablePath()
+            p.addRect(fullCanvas)
+            p.addRect(clamped)
+            ctx.addPath(p)
+            ctx.clip(using: .evenOdd)
+        }
+
+        if let fk = sp.floatingKeepout {
+            subtractRect(fk)
+        }
+        for extra in sp.extraKeepouts {
+            subtractRect(extra)
+        }
+    }
+
     func clipOutNinebotKeepouts() {
-        let p = CGMutablePath()
-        p.addRect(CGRect(x: 0, y: DashboardRenderer.ninebotTopStatusBarZone.maxY,
-                         width: CGFloat(DashboardRenderer.width),
-                         height: CGFloat(DashboardRenderer.height) - DashboardRenderer.ninebotTopStatusBarZone.maxY))
-        p.addRect(DashboardRenderer.ninebotRightFloatingBox)
-        ctx.addPath(p)
-        ctx.clip(using: .evenOdd)
+        clipOutKeepouts()
     }
 
     func setShadow(blur: Double, color: DashColor) {

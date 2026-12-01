@@ -28,9 +28,17 @@ import kotlin.math.roundToInt
  * `RadialGradient` output across all Android OEM GPUs (Qualcomm, MediaTek, Exynos, Kirin).
  */
 class AndroidDashCanvas(
-    private val canvas: Canvas,
+    private var canvas: Canvas,
+    override var screen: DashScreenProfile = DashScreenProfile.FIVE_INCH,
     private val imageProvider: ((String) -> Bitmap?)? = null
 ) : DashCanvas {
+
+    fun bind(newCanvas: Canvas, newScreen: DashScreenProfile) {
+        canvas = newCanvas
+        screen = newScreen
+        shadowStack.clear()
+        currentShadow = null
+    }
 
     private data class ShadowState(val blur: Float, val colorInt: Int)
 
@@ -62,6 +70,14 @@ class AndroidDashCanvas(
         currentShadow = if (shadowStack.isNotEmpty()) shadowStack.removeLast() else null
     }
 
+    override fun translate(dx: Double, dy: Double) {
+        canvas.translate(dx.toFloat(), dy.toFloat())
+    }
+
+    override fun scale(sx: Double, sy: Double) {
+        canvas.scale(sx.toFloat(), sy.toFloat())
+    }
+
     override fun clipRect(rect: DashRect) {
         canvas.clipRect(rect.minX.toFloat(), rect.minY.toFloat(), rect.maxX.toFloat(), rect.maxY.toFloat())
     }
@@ -85,24 +101,35 @@ class AndroidDashCanvas(
         canvas.clipPath(strokedOutline)
     }
 
+    override fun clipOutKeepouts() {
+        val sp = screen
+        val safeMinX = sp.leftInset.toFloat()
+        val safeMinY = sp.topInset.toFloat()
+        val safeMaxX = (sp.width - sp.rightInset).toFloat()
+        val safeMaxY = (sp.height - sp.bottomInset).toFloat()
+        canvas.clipRect(safeMinX, safeMinY, safeMaxX, safeMaxY)
+
+        fun subtractRect(r: DashRect) {
+            val x0 = r.minX.coerceIn(0.0, sp.width).toFloat()
+            val y0 = r.minY.coerceIn(0.0, sp.height).toFloat()
+            val x1 = r.maxX.coerceIn(0.0, sp.width).toFloat()
+            val y1 = r.maxY.coerceIn(0.0, sp.height).toFloat()
+            if (x1 <= x0 || y1 <= y0) return
+            val p = Path()
+            p.addRect(0f, 0f, sp.width.toFloat(), sp.height.toFloat(), Path.Direction.CW)
+            p.addRect(x0, y0, x1, y1, Path.Direction.CW)
+            p.fillType = Path.FillType.EVEN_ODD
+            canvas.clipPath(p)
+        }
+
+        sp.floatingKeepout?.let { subtractRect(it) }
+        for (extra in sp.extraKeepouts) {
+            subtractRect(extra)
+        }
+    }
+
     override fun clipOutNinebotKeepouts() {
-        val p = Path()
-        p.addRect(
-            0f,
-            NINEBOT_TOP_BAR.maxY.toFloat(),
-            DASH_WIDTH.toFloat(),
-            DASH_HEIGHT.toFloat(),
-            Path.Direction.CW
-        )
-        p.addRect(
-            NINEBOT_RIGHT_BOX.minX.toFloat(),
-            NINEBOT_RIGHT_BOX.minY.toFloat(),
-            NINEBOT_RIGHT_BOX.maxX.toFloat(),
-            NINEBOT_RIGHT_BOX.maxY.toFloat(),
-            Path.Direction.CW
-        )
-        p.fillType = Path.FillType.EVEN_ODD
-        canvas.clipPath(p)
+        clipOutKeepouts()
     }
 
     override fun setShadow(blur: Double, color: DashColor) {

@@ -217,6 +217,13 @@ public final class MockNinebotV2VehicleResponder {
         setRegister(board: board, register: register, uint16LE: UInt16(bitPattern: value))
     }
 
+    public func setRawRegister(board: UInt8, register: UInt8, data: Data) {
+        let key = (UInt16(board) << 8) | UInt16(register)
+        lock.withLock {
+            registerValues[key] = data
+        }
+    }
+
     public func dropRegister(board: UInt8, register: UInt8) {
         let key = (UInt16(board) << 8) | UInt16(register)
         _ = lock.withLock { dropRegisters.insert(key) }
@@ -427,7 +434,8 @@ public final class MockNinebotV2VehicleResponder {
                 }
                 let rc = max(ctr, lastVehicleCounter + 1)
                 lastVehicleCounter = rc
-                let val = registerValues[key] ?? Data([0x00, 0x00])
+                let requestedLen = max(2, Int(reqPayload.first ?? 2))
+                let val = registerValues[key] ?? Data(repeating: 0x00, count: requestedLen)
                 return (false, corrupt, val, rc)
             }
 

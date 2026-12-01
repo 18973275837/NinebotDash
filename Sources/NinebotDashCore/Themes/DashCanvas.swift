@@ -64,6 +64,158 @@ public struct DashRect: Equatable, Sendable {
     }
 }
 
+/// Primary placement of a vehicle dashboard's native floating overlay card (if any).
+public enum KeepoutAnchor: String, Equatable, Sendable, Hashable {
+    case none
+    case topRight
+    case topLeft
+    case bottomRight
+    case bottomLeft
+}
+
+/// Hardware screen resolution, physical size, and native firmware overlay keep-out topology.
+/// Enables a single theme source file to reflow and auto-scale across arbitrary vehicle models.
+public struct DashScreenProfile: Equatable, Sendable {
+    public let id: String
+    public let displayName: String
+    public let width: Double
+    public let height: Double
+    public let physicalInches: Double
+    public let topInset: Double
+    public let bottomInset: Double
+    public let leftInset: Double
+    public let rightInset: Double
+    public let floatingAnchor: KeepoutAnchor
+    public let floatingKeepout: DashRect?
+    public let extraKeepouts: [DashRect]
+
+    public init(
+        id: String,
+        displayName: String,
+        width: Double,
+        height: Double,
+        physicalInches: Double,
+        topInset: Double = 0.0,
+        bottomInset: Double = 0.0,
+        leftInset: Double = 0.0,
+        rightInset: Double = 0.0,
+        floatingAnchor: KeepoutAnchor = .none,
+        floatingKeepout: DashRect? = nil,
+        extraKeepouts: [DashRect] = []
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.width = width
+        self.height = height
+        self.physicalInches = physicalInches
+        self.topInset = topInset
+        self.bottomInset = bottomInset
+        self.leftInset = leftInset
+        self.rightInset = rightInset
+        self.floatingAnchor = floatingAnchor
+        self.floatingKeepout = floatingKeepout
+        self.extraKeepouts = extraKeepouts
+    }
+
+    /// Reference Ninebot 5-inch TFT (`848x480`, top status bar `0..48` + upper-right floating box `616..844 x 48..268`).
+    public static let fiveInch = DashScreenProfile(
+        id: "5inch",
+        displayName: "九号 5 寸 (848×480)",
+        width: 848.0,
+        height: 480.0,
+        physicalInches: 5.0,
+        topInset: 48.0,
+        floatingAnchor: .topRight,
+        floatingKeepout: NINEBOT_RIGHT_BOX
+    )
+
+    /// Compact Ninebot 4.3-inch TFT (`480x272`, proportional top bar & upper-right keepout).
+    public static let fourThreeInch = DashScreenProfile(
+        id: "4.3inch",
+        displayName: "九号 4.3 寸 (480×272)",
+        width: 480.0,
+        height: 272.0,
+        physicalInches: 4.3,
+        topInset: 28.0,
+        floatingAnchor: .topRight,
+        floatingKeepout: DashRect(x: 348.0, y: 28.0, width: 130.0, height: 124.0)
+    )
+
+    /// Widescreen Ninebot 7-inch TFT (`1024x600`, proportional top bar & upper-right keepout).
+    public static let sevenInch = DashScreenProfile(
+        id: "7inch",
+        displayName: "九号 7 寸 (1024×600)",
+        width: 1024.0,
+        height: 600.0,
+        physicalInches: 7.0,
+        topInset: 58.0,
+        floatingAnchor: .topRight,
+        floatingKeepout: DashRect(x: 744.0, y: 58.0, width: 276.0, height: 274.0)
+    )
+
+    /// Future-model topology preset: Widescreen full-canvas with top status bar only (zero floating card).
+    public static let cleanFullScreen = DashScreenProfile(
+        id: "clean_full",
+        displayName: "全宽无悬浮框 (1024×600)",
+        width: 1024.0,
+        height: 600.0,
+        physicalInches: 7.0,
+        topInset: 36.0,
+        floatingAnchor: .none,
+        floatingKeepout: nil
+    )
+
+    /// Future-model topology preset: Upper-left native card + bottom status dock (`960x540`),
+    /// exercising automatic left->right navigation mirroring and bottom dock avoidance.
+    public static let topLeftKeepout = DashScreenProfile(
+        id: "top_left_dock",
+        displayName: "左上遮挡+底栏 (960×540)",
+        width: 960.0,
+        height: 540.0,
+        physicalInches: 6.0,
+        topInset: 44.0,
+        bottomInset: 34.0,
+        floatingAnchor: .topLeft,
+        floatingKeepout: DashRect(x: 4.0, y: 44.0, width: 248.0, height: 236.0)
+    )
+
+    /// Future-model topology preset: Lower-right native card (`960x540`).
+    public static let bottomRightKeepout = DashScreenProfile(
+        id: "bottom_right_card",
+        displayName: "右下遮挡 (960×540)",
+        width: 960.0,
+        height: 540.0,
+        physicalInches: 6.0,
+        topInset: 44.0,
+        floatingAnchor: .bottomRight,
+        floatingKeepout: DashRect(x: 704.0, y: 312.0, width: 252.0, height: 224.0)
+    )
+
+    public static let allPreviewProfiles: [DashScreenProfile] = [
+        .fiveInch,
+        .fourThreeInch,
+        .sevenInch,
+        .cleanFullScreen,
+        .topLeftKeepout,
+        .bottomRightKeepout
+    ]
+
+    public static func fromKey(_ raw: String?) -> DashScreenProfile? {
+        guard let k = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !k.isEmpty else {
+            return nil
+        }
+        switch k {
+        case "5inch", "5", "848x480": return .fiveInch
+        case "4.3inch", "4.3", "480x272": return .fourThreeInch
+        case "7inch", "7", "1024x600": return .sevenInch
+        case "clean", "clean_full", "fullscreen": return .cleanFullScreen
+        case "topleft", "top_left", "top_left_dock": return .topLeftKeepout
+        case "bottomright", "bottom_right", "bottom_right_card": return .bottomRightKeepout
+        default: return allPreviewProfiles.first { $0.id == k }
+        }
+    }
+}
+
 public enum DashFontWeight: String, Sendable, Hashable {
     case medium
     case semibold
@@ -133,11 +285,15 @@ public final class DashPath {
 }
 
 public protocol DashCanvas: AnyObject {
+    var screen: DashScreenProfile { get }
     func save()
     func restore()
+    func translate(dx: Double, dy: Double)
+    func scale(sx: Double, sy: Double)
     func clipRect(rect: DashRect)
     func clipPath(path: DashPath, evenOdd: Bool)
     func clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin)
+    func clipOutKeepouts()
     func clipOutNinebotKeepouts()
     func setShadow(blur: Double, color: DashColor)
     func clearShadow()
@@ -197,6 +353,10 @@ public protocol DashCanvas: AnyObject {
 }
 
 public extension DashCanvas {
+    func clipOutNinebotKeepouts() {
+        clipOutKeepouts()
+    }
+
     func clipPath(path: DashPath) {
         clipPath(path: path, evenOdd: false)
     }
@@ -316,6 +476,25 @@ public func lightenColor(_ c: DashColor, _ k: Double) -> DashColor {
 public func dMin(_ a: Double, _ b: Double) -> Double { min(a, b) }
 public func dMax(_ a: Double, _ b: Double) -> Double { max(a, b) }
 public func dClamp(_ v: Double, _ lo: Double, _ hi: Double) -> Double { min(max(v, lo), hi) }
+public func dLerp(_ a: Double, _ b: Double, _ t: Double) -> Double {
+    a + (b - a) * dClamp(t, 0.0, 1.0)
+}
+public func smoothstep(_ t: Double) -> Double {
+    let u = dClamp(t, 0.0, 1.0)
+    return u * u * (3.0 - 2.0 * u)
+}
+public func lerpPoint(_ a: DashPoint, _ b: DashPoint, _ t: Double) -> DashPoint {
+    DashPoint(x: dLerp(a.x, b.x, t), y: dLerp(a.y, b.y, t))
+}
+public func lerpRect(_ a: DashRect, _ b: DashRect, _ t: Double) -> DashRect {
+    DashRect(
+        x: dLerp(a.x, b.x, t),
+        y: dLerp(a.y, b.y, t),
+        width: dLerp(a.width, b.width, t),
+        height: dLerp(a.height, b.height, t)
+    )
+}
+public func strLen(_ s: String) -> Int { s.count }
 public func iMin(_ a: Int, _ b: Int) -> Int { min(a, b) }
 public func iMax(_ a: Int, _ b: Int) -> Int { max(a, b) }
 public func iClamp(_ v: Int, _ lo: Int, _ hi: Int) -> Int { min(max(v, lo), hi) }

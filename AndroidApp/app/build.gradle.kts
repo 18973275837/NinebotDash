@@ -79,31 +79,12 @@ kotlin {
     }
 }
 
-// Automatically sync single-source-of-truth iOS DashCanvas themes -> Android Kotlin before compiling
-val syncThemes = tasks.register<Exec>("syncThemes") {
-    group = "ninebotdash"
-    description = "Sync Swift DashCanvas themes from Sources/NinebotDashCore/Themes into Android Kotlin"
-    workingDir = rootProject.projectDir.parentFile
-    commandLine("python3", "Tools/sync_themes.py")
-    inputs.files(fileTree(File(rootProject.projectDir.parentFile, "Sources/NinebotDashCore/Themes")) {
-        include("*.swift")
-    })
-    val resRoot = File(rootProject.projectDir.parentFile, "Sources/NinebotDashCore/Resources")
-    if (resRoot.isDirectory) {
-        inputs.files(fileTree(resRoot) {
-            include("**/*.png")
-        })
-    }
-    inputs.file(File(rootProject.projectDir.parentFile, "Tools/sync_themes.py"))
-    outputs.dir(file("src/main/java/com/zyfzsi/ninebotdash/renderer/generated"))
-}
-
 tasks.configureEach {
     if ((name.startsWith("compile") && name.endsWith("Kotlin")) ||
         (name.startsWith("merge") && name.endsWith("Assets")) ||
         (name.startsWith("generate") && name.endsWith("Assets"))
     ) {
-        dependsOn(syncThemes)
+        dependsOn(rootProject.tasks.named("syncThemes"))
     }
 }
 

@@ -97,9 +97,18 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fiveInch:
             return "主力推荐 · 原生清晰度（默认）"
         case .fourThreeInch:
-            return "实验支持 · 自适应缩放显示"
+            return "实验支持 · 原生紧凑自适应显示"
         case .sevenInch:
-            return "实验支持 · 大屏自适应缩放显示"
+            return "实验支持 · 原生大屏宽幅显示"
+        }
+    }
+
+    /// Canonical screen resolution and native overlay keep-out topology for offscreen theme rendering.
+    public var screenProfile: DashScreenProfile {
+        switch self {
+        case .fiveInch: return .fiveInch
+        case .fourThreeInch: return .fourThreeInch
+        case .sevenInch: return .sevenInch
         }
     }
 

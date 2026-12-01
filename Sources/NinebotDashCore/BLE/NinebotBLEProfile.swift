@@ -27,6 +27,7 @@ public enum NinebotTelemetryField: String, CaseIterable, Codable, Sendable, Iden
     case tripAvgSpeed
     case tripDistance
     case tripDuration
+    case tirePressure
     case disStatus
     case mainPower
 
@@ -46,8 +47,9 @@ public enum NinebotTelemetryField: String, CaseIterable, Codable, Sendable, Iden
         case .remainingRange: return "剩余续航"
         case .tripMaxSpeed: return "本次极速"
         case .tripAvgSpeed: return "本次均速"
-        case .tripDistance: return "本次里程"
-        case .tripDuration: return "本次时长"
+        case .tripDistance: return "原车本次里程"
+        case .tripDuration: return "原车运行时长"
+        case .tirePressure: return "原厂胎压与胎温"
         case .disStatus: return "车辆状态"
         case .mainPower: return "主电源状态"
         }
@@ -111,10 +113,12 @@ public struct NinebotVehicleProfile: Codable, Sendable, Equatable {
     public var autoProbeVoltageRegister: Bool
     public var estimatedRangeReg: NinebotRegisterSpec
     public var remainingRangeReg: NinebotRegisterSpec
+    public var rangeMode: NinebotRangeMode
     public var tripMaxSpeedReg: NinebotRegisterSpec
     public var tripAvgSpeedReg: NinebotRegisterSpec
     public var tripDistanceReg: NinebotRegisterSpec
     public var tripDurationReg: NinebotRegisterSpec
+    public var tirePressureReg: NinebotRegisterSpec
     public var disStatusReg: NinebotRegisterSpec
     public var mainPowerReg: NinebotRegisterSpec
 
@@ -149,10 +153,12 @@ public struct NinebotVehicleProfile: Codable, Sendable, Equatable {
         autoProbeVoltageRegister: Bool = true,
         estimatedRangeReg: NinebotRegisterSpec? = nil,
         remainingRangeReg: NinebotRegisterSpec? = nil,
+        rangeMode: NinebotRangeMode = .standard,
         tripMaxSpeedReg: NinebotRegisterSpec? = nil,
         tripAvgSpeedReg: NinebotRegisterSpec? = nil,
         tripDistanceReg: NinebotRegisterSpec? = nil,
         tripDurationReg: NinebotRegisterSpec? = nil,
+        tirePressureReg: NinebotRegisterSpec? = nil,
         disStatusReg: NinebotRegisterSpec? = nil,
         mainPowerReg: NinebotRegisterSpec? = nil
     ) {
@@ -171,10 +177,13 @@ public struct NinebotVehicleProfile: Codable, Sendable, Equatable {
         self.autoProbeVoltageRegister = autoProbeVoltageRegister
         self.estimatedRangeReg = estimatedRangeReg ?? NinebotRegisterSpec(board: disBoard, register: 0xAF, length: 2)
         self.remainingRangeReg = remainingRangeReg ?? NinebotRegisterSpec(board: disBoard, register: 0x25, length: 2)
+        self.rangeMode = rangeMode
         self.tripMaxSpeedReg = tripMaxSpeedReg ?? NinebotRegisterSpec(board: disBoard, register: 0x24, length: 2)
         self.tripAvgSpeedReg = tripAvgSpeedReg ?? NinebotRegisterSpec(board: disBoard, register: 0x27, length: 2)
         self.tripDistanceReg = tripDistanceReg ?? NinebotRegisterSpec(board: disBoard, register: 0xB9, length: 2)
         self.tripDurationReg = tripDurationReg ?? NinebotRegisterSpec(board: disBoard, register: 0xBA, length: 2)
+        // Factory TPMS (`rTirePressureRealTimeInfo`) lives on the Bluetooth board (`0x04:0x8A`, 10 bytes).
+        self.tirePressureReg = tirePressureReg ?? NinebotRegisterSpec(board: bleBoard, register: 0x8A, length: UInt8(TirePressureReading.payloadLength))
         // Verified on real Ninebot two-wheeler: DIS 0x01:0xB2 bit 1 (0x0002) = 1 when locked/powered off, 0 when unlocked/on.
         self.disStatusReg = disStatusReg ?? NinebotRegisterSpec(board: disBoard, register: 0xB2, length: 2)
         self.mainPowerReg = mainPowerReg ?? NinebotRegisterSpec(board: vcuBoard, register: 0x03, length: 2)
@@ -183,8 +192,8 @@ public struct NinebotVehicleProfile: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case preset, bleBoard, disBoard, vcuBoard, tftBoard
         case speedReg, powerReg, powerDecodingMode, batteryReg, voltageReg, voltageScale, autoProbeVoltageRegister
-        case estimatedRangeReg, remainingRangeReg, tripMaxSpeedReg, tripAvgSpeedReg
-        case tripDistanceReg, tripDurationReg, disStatusReg, mainPowerReg
+        case estimatedRangeReg, remainingRangeReg, rangeMode, tripMaxSpeedReg, tripAvgSpeedReg
+        case tripDistanceReg, tripDurationReg, tirePressureReg, disStatusReg, mainPowerReg
     }
 
     public init(from decoder: Decoder) throws {
@@ -209,10 +218,12 @@ public struct NinebotVehicleProfile: Codable, Sendable, Equatable {
             autoProbeVoltageRegister: try c.decodeIfPresent(Bool.self, forKey: .autoProbeVoltageRegister) ?? true,
             estimatedRangeReg: try c.decodeIfPresent(NinebotRegisterSpec.self, forKey: .estimatedRangeReg),
             remainingRangeReg: try c.decodeIfPresent(NinebotRegisterSpec.self, forKey: .remainingRangeReg),
+            rangeMode: try c.decodeIfPresent(NinebotRangeMode.self, forKey: .rangeMode) ?? .standard,
             tripMaxSpeedReg: try c.decodeIfPresent(NinebotRegisterSpec.self, forKey: .tripMaxSpeedReg),
             tripAvgSpeedReg: try c.decodeIfPresent(NinebotRegisterSpec.self, forKey: .tripAvgSpeedReg),
             tripDistanceReg: try c.decodeIfPresent(NinebotRegisterSpec.self, forKey: .tripDistanceReg),
             tripDurationReg: try c.decodeIfPresent(NinebotRegisterSpec.self, forKey: .tripDurationReg),
+            tirePressureReg: try c.decodeIfPresent(NinebotRegisterSpec.self, forKey: .tirePressureReg),
             disStatusReg: try c.decodeIfPresent(NinebotRegisterSpec.self, forKey: .disStatusReg),
             mainPowerReg: try c.decodeIfPresent(NinebotRegisterSpec.self, forKey: .mainPowerReg)
         )
@@ -230,6 +241,7 @@ public struct NinebotVehicleProfile: Codable, Sendable, Equatable {
         case .tripAvgSpeed: return tripAvgSpeedReg
         case .tripDistance: return tripDistanceReg
         case .tripDuration: return tripDurationReg
+        case .tirePressure: return tirePressureReg
         case .disStatus: return disStatusReg
         case .mainPower: return mainPowerReg
         }
@@ -260,6 +272,7 @@ public struct NinebotVehicleProfile: Codable, Sendable, Equatable {
 
     /// Rebuilds default register board targets when user updates DIS/VCU board overrides.
     public mutating func applyBoardOverrides(ble: UInt8, dis: UInt8, vcu: UInt8, tft: UInt8) {
+        let oldBle = bleBoard
         let oldDis = disBoard
         let oldVcu = vcuBoard
         bleBoard = ble
@@ -276,6 +289,7 @@ public struct NinebotVehicleProfile: Codable, Sendable, Equatable {
         if tripAvgSpeedReg.board == oldDis { tripAvgSpeedReg.board = dis }
         if tripDistanceReg.board == oldDis { tripDistanceReg.board = dis }
         if tripDurationReg.board == oldDis { tripDurationReg.board = dis }
+        if tirePressureReg.board == oldBle { tirePressureReg.board = ble }
         if disStatusReg.board == oldDis { disStatusReg.board = dis }
         if mainPowerReg.board == oldVcu { mainPowerReg.board = vcu }
     }
@@ -298,17 +312,55 @@ public struct VehicleBLETelemetry: Sendable, Equatable {
     public var tripAvgSpeedKmh: Double?
     public var tripDistanceKm: Double?
     public var tripDurationSec: TimeInterval?
+    public var tirePressure: TirePressureReading = TirePressureReading()
     public var disStatusRaw: UInt16?
     public var mainPowerRaw: UInt16?
     public var lastSpeedUpdatedAt: Date?
     public var lastSpeedUpdatedUptime: TimeInterval?
+    public var lastPowerUpdatedUptime: TimeInterval?
+    public var lastBatteryUpdatedUptime: TimeInterval?
+    public var lastVoltageUpdatedUptime: TimeInterval?
+    public var lastRangeUpdatedUptime: TimeInterval?
+    public var lastTripDistanceUpdatedUptime: TimeInterval?
+    public var lastTripDurationUpdatedUptime: TimeInterval?
+    public var lastTireUpdatedUptime: TimeInterval?
     public var lastUpdatedAt: Date?
 
     public init() {}
 
+    /// Preferred display range: respects `mode` (`standard` 0x25 vs `precise` 0xAF) and falls back cleanly if nil.
+    public func preferredRangeKm(mode: NinebotRangeMode) -> Double? {
+        switch mode {
+        case .standard: return remainingRangeKm ?? estimatedRangeKm
+        case .precise: return estimatedRangeKm ?? remainingRangeKm
+        }
+    }
+
     /// Preferred display range: remaining range (`0x25`) falling back to estimated range (`0xAF`).
     public var preferredRangeKm: Double? {
-        remainingRangeKm ?? estimatedRangeKm
+        preferredRangeKm(mode: .standard)
+    }
+
+    /// Returns a copy where any field whose monotonic timestamp has exceeded its real-vehicle freshness
+    /// window (`power` 3s, `speed` 6s, `battery`/`range`/`Gen2 trip` 15s, `tirePressure` 75s) is cleared to `nil`.
+    public func freshReadings(at nowUptime: TimeInterval) -> VehicleBLETelemetry {
+        var out = self
+        func expired(_ ts: TimeInterval?, _ maxAge: TimeInterval) -> Bool {
+            guard let ts else { return false }
+            return nowUptime >= ts && (nowUptime - ts) >= maxAge
+        }
+        if expired(lastSpeedUpdatedUptime, 6.0) { out.speedKmh = nil }
+        if expired(lastPowerUpdatedUptime, 3.0) { out.powerWatts = nil }
+        if expired(lastBatteryUpdatedUptime, 15.0) { out.batteryPercent = nil }
+        if expired(lastVoltageUpdatedUptime, 15.0) { out.packVoltageVolts = nil }
+        if expired(lastRangeUpdatedUptime, 15.0) {
+            out.remainingRangeKm = nil
+            out.estimatedRangeKm = nil
+        }
+        if expired(lastTripDistanceUpdatedUptime, 15.0) { out.tripDistanceKm = nil }
+        if expired(lastTripDurationUpdatedUptime, 15.0) { out.tripDurationSec = nil }
+        if expired(lastTireUpdatedUptime, 75.0) { out.tirePressure = TirePressureReading() }
+        return out
     }
 
     /// Real-scooter verified (`mzmix25` DIS `0x01:0xB2`): bit 1 (`0x0002`) is `1` when locked/powered off, `0` when unlocked/on.
@@ -331,19 +383,37 @@ public struct VehicleBLETelemetry: Sendable, Equatable {
             speedKmh = nil
             lastSpeedUpdatedAt = nil
             lastSpeedUpdatedUptime = nil
-        case .power: powerWatts = nil
-        case .battery: batteryPercent = nil
+        case .power:
+            powerWatts = nil
+            lastPowerUpdatedUptime = nil
+        case .battery:
+            batteryPercent = nil
+            lastBatteryUpdatedUptime = nil
         case .voltage:
             packVoltageVolts = nil
             activeVoltageSourceDesc = nil
-        case .estimatedRange: estimatedRangeKm = nil
-        case .remainingRange: remainingRangeKm = nil
-        case .tripMaxSpeed: tripMaxSpeedKmh = nil
-        case .tripAvgSpeed: tripAvgSpeedKmh = nil
-        case .tripDistance: tripDistanceKm = nil
-        case .tripDuration: tripDurationSec = nil
-        case .disStatus: disStatusRaw = nil
-        case .mainPower: mainPowerRaw = nil
+            lastVoltageUpdatedUptime = nil
+        case .estimatedRange:
+            estimatedRangeKm = nil
+        case .remainingRange:
+            remainingRangeKm = nil
+        case .tripMaxSpeed:
+            tripMaxSpeedKmh = nil
+        case .tripAvgSpeed:
+            tripAvgSpeedKmh = nil
+        case .tripDistance:
+            tripDistanceKm = nil
+            lastTripDistanceUpdatedUptime = nil
+        case .tripDuration:
+            tripDurationSec = nil
+            lastTripDurationUpdatedUptime = nil
+        case .tirePressure:
+            tirePressure = TirePressureReading()
+            lastTireUpdatedUptime = nil
+        case .disStatus:
+            disStatusRaw = nil
+        case .mainPower:
+            mainPowerRaw = nil
         }
     }
 
@@ -357,16 +427,29 @@ public struct VehicleBLETelemetry: Sendable, Equatable {
         activeVoltageSourceDesc = nil
         estimatedRangeKm = nil
         remainingRangeKm = nil
+        tripMaxSpeedKmh = nil
+        tripAvgSpeedKmh = nil
+        tripDistanceKm = nil
+        tripDurationSec = nil
+        tirePressure = TirePressureReading()
         disStatusRaw = nil
         mainPowerRaw = nil
         lastSpeedUpdatedAt = nil
         lastSpeedUpdatedUptime = nil
+        lastPowerUpdatedUptime = nil
+        lastBatteryUpdatedUptime = nil
+        lastVoltageUpdatedUptime = nil
+        lastRangeUpdatedUptime = nil
+        lastTripDistanceUpdatedUptime = nil
+        lastTripDurationUpdatedUptime = nil
+        lastTireUpdatedUptime = nil
     }
 
     public mutating func clearPowerReadings() {
         powerWatts = nil
         peakPowerWatts = 0
         peakRegenWatts = 0
+        lastPowerUpdatedUptime = nil
     }
 
     public mutating func applyDecodedPayload(
@@ -378,6 +461,24 @@ public struct VehicleBLETelemetry: Sendable, Equatable {
         now: Date = Date(),
         uptime: TimeInterval = ProcessInfo.processInfo.systemUptime
     ) -> Bool {
+        if field == .tirePressure {
+            guard let decoded = TirePressureReading.decode(payload) else { return false }
+            tirePressure = decoded
+            lastTireUpdatedUptime = uptime
+            lastUpdatedAt = now
+            return true
+        }
+
+        if field == .battery {
+            guard payload.count >= 1 && payload.count <= 2 else { return false }
+            let low = Int(payload[payload.startIndex])
+            guard low <= 100 else { return false }
+            batteryPercent = low
+            lastBatteryUpdatedUptime = uptime
+            lastUpdatedAt = now
+            return true
+        }
+
         guard payload.count >= 2 else { return false }
         let b0 = UInt16(payload[payload.startIndex])
         let b1 = UInt16(payload[payload.startIndex + 1])
@@ -386,6 +487,7 @@ public struct VehicleBLETelemetry: Sendable, Equatable {
 
         switch field {
         case .speed:
+            guard u16 <= 3000 else { return false }
             speedKmh = Double(u16) * 0.1
             lastSpeedUpdatedAt = now
             lastSpeedUpdatedUptime = uptime
@@ -395,10 +497,11 @@ public struct VehicleBLETelemetry: Sendable, Equatable {
             case .unsignedTenthWatt: Double(u16) * 0.1
             }
             powerWatts = watts
+            lastPowerUpdatedUptime = uptime
             if watts > peakPowerWatts { peakPowerWatts = watts }
             if watts < peakRegenWatts { peakRegenWatts = watts }
-        case .battery:
-            batteryPercent = min(max(Int(u16), 0), 100)
+        case .battery, .tirePressure:
+            return false
         case .voltage:
             let scale = voltageScale > 0 ? voltageScale : 0.01
             let volts = Double(u16) * scale
@@ -406,22 +509,34 @@ public struct VehicleBLETelemetry: Sendable, Equatable {
                 return false
             }
             packVoltageVolts = volts
+            lastVoltageUpdatedUptime = uptime
             if let voltageSourceDesc {
                 activeVoltageSourceDesc = voltageSourceDesc
             }
         case .estimatedRange:
+            guard u16 != 0xFFFF else { return false }
             estimatedRangeKm = Double(u16) * 0.1
+            lastRangeUpdatedUptime = uptime
         case .remainingRange:
+            guard u16 != 0xFFFF else { return false }
             remainingRangeKm = Double(u16) * 0.1
+            lastRangeUpdatedUptime = uptime
         case .tripMaxSpeed:
+            guard u16 != 0xFFFF else { return false }
             tripMaxSpeedKmh = Double(u16) * 0.1
         case .tripAvgSpeed:
+            guard u16 != 0xFFFF else { return false }
             tripAvgSpeedKmh = Double(u16) * 0.1
         case .tripDistance:
-            // Verified on Ninebot two-wheelers: DIS 0x01:0xB9 is in 0.1 km (100 m) units.
+            // Verified on Gen2 Ninebot two-wheelers (e.g. MMAX90): DIS 0x01:0xB9 is in 0.1 km (100 m) units; 0xFFFF = invalid.
+            guard u16 != 0xFFFF else { return false }
             tripDistanceKm = Double(u16) * 0.1
+            lastTripDistanceUpdatedUptime = uptime
         case .tripDuration:
+            // Gen2 original vehicle running time (`0x01:0xBA`) in 1 s units; 0xFFFF = invalid.
+            guard u16 != 0xFFFF else { return false }
             tripDurationSec = TimeInterval(u16)
+            lastTripDurationUpdatedUptime = uptime
         case .disStatus:
             disStatusRaw = u16
         case .mainPower:

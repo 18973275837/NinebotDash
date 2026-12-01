@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.AtomicReference
 data class PreviewStatusPayload(
     val theme: String = DashboardTheme.CYBER_SPORT.rawValue,
     val demoMode: Boolean = false,
+    val demoNavEnabled: Boolean = false,
+    val demoTirePressureEnabled: Boolean = true,
     val speedKmh: Double = 0.0,
     val maxSpeedKmh: Double = 0.0,
     val tripDistanceKm: Double = 0.0,
@@ -30,6 +32,10 @@ data class PreviewStatusPayload(
     val batterySource: String = "none",
     val batteryEstimated: Boolean = false,
     val vehicleRangeKm: Double? = null,
+    val frontTireBar: Double? = null,
+    val rearTireBar: Double? = null,
+    val frontTireTempC: Double? = null,
+    val rearTireTempC: Double? = null,
     val bleConnected: Boolean = false,
     val telemetrySource: String = "gps_imu",
     val ninebotRunning: Boolean = false,
@@ -47,10 +53,16 @@ data class PreviewStatusPayload(
         val bat = vehicleBatteryPercent?.toString() ?: "null"
         val volt = vehicleBatteryVoltage?.let { String.format(Locale.US, "%.2f", it) } ?: "null"
         val rng = vehicleRangeKm?.let { String.format(Locale.US, "%.2f", it) } ?: "null"
-        return buildString(420) {
+        val fBar = frontTireBar?.let { String.format(Locale.US, "%.2f", it) } ?: "null"
+        val rBar = rearTireBar?.let { String.format(Locale.US, "%.2f", it) } ?: "null"
+        val fTmp = frontTireTempC?.let { String.format(Locale.US, "%.1f", it) } ?: "null"
+        val rTmp = rearTireTempC?.let { String.format(Locale.US, "%.1f", it) } ?: "null"
+        return buildString(520) {
             append('{')
             append("\"theme\":\"").append(esc(theme)).append("\",")
             append("\"demoMode\":").append(demoMode).append(',')
+            append("\"demoNavEnabled\":").append(demoNavEnabled).append(',')
+            append("\"demoTirePressureEnabled\":").append(demoTirePressureEnabled).append(',')
             append("\"speedKmh\":").append(String.format(Locale.US, "%.2f", speedKmh)).append(',')
             append("\"maxSpeedKmh\":").append(String.format(Locale.US, "%.2f", maxSpeedKmh)).append(',')
             append("\"tripDistanceKm\":").append(String.format(Locale.US, "%.3f", tripDistanceKm)).append(',')
@@ -61,6 +73,10 @@ data class PreviewStatusPayload(
             append("\"batterySource\":\"").append(esc(batterySource)).append("\",")
             append("\"batteryEstimated\":").append(batteryEstimated).append(',')
             append("\"vehicleRangeKm\":").append(rng).append(',')
+            append("\"frontTireBar\":").append(fBar).append(',')
+            append("\"rearTireBar\":").append(rBar).append(',')
+            append("\"frontTireTempC\":").append(fTmp).append(',')
+            append("\"rearTireTempC\":").append(rTmp).append(',')
             append("\"bleConnected\":").append(bleConnected).append(',')
             append("\"telemetrySource\":\"").append(esc(telemetrySource)).append("\",")
             append("\"ninebotRunning\":").append(ninebotRunning).append(',')
@@ -379,7 +395,12 @@ class AndroidHttpPreviewServer {
     }
 
     companion object {
-        private val VIEWER_HTML = """
+        private val VIEWER_HTML: String by lazy {
+            val themeButtonsHtml = DashboardTheme.entries.joinToString("\n      ") { t ->
+                "<button id=\"btn-${t.rawValue}\" onclick=\"setTheme('${t.rawValue}')\">${t.displayName}</button>"
+            }
+            val themeIdsJs = DashboardTheme.entries.joinToString(",") { "'${it.rawValue}'" }
+            """
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -424,19 +445,12 @@ class AndroidHttpPreviewServer {
   <div class="bezel"><div class="screen"><img id="liveImg" src="/stream" alt="Ninebot 5-inch Live Dashboard" /></div></div>
   <div class="controls">
     <div class="group">
-      <button id="btn-cyber" onclick="setTheme('cyber')">运动霓虹</button>
-      <button id="btn-track" onclick="setTheme('track')">赛道遥测</button>
-      <button id="btn-daylight" onclick="setTheme('daylight')">极简高亮</button>
-      <button id="btn-motosport" onclick="setTheme('motosport')">Moto Sport</button>
-      <button id="btn-hyper" onclick="setTheme('hyper')">超维引擎</button>
-      <button id="btn-blade" onclick="setTheme('blade')">锋线竞速</button>
-      <button id="btn-kinetik" onclick="setTheme('kinetik')">动能竞速</button>
-      <button id="btn-cockpit" onclick="setTheme('cockpit')">超跑座舱</button>
-      <button id="btn-navhud" onclick="setTheme('navhud')">战机导航</button>
-      <button id="btn-warp" onclick="setTheme('warp')">曲速穿梭</button>
+      $themeButtonsHtml
     </div>
     <div class="group">
       <button id="btn-demo" onclick="toggleDemo()">模拟骑行：关</button>
+      <button id="btn-nav" onclick="sendAction('toggle_demo_nav')">模拟导航：关</button>
+      <button id="btn-tpms" onclick="sendAction('toggle_demo_tpms')">模拟胎压：开</button>
       <button onclick="sendAction('reset_trip')">里程清零</button>
       <a class="btn" href="/frame.jpg" download="ninebot-dash-848x480.jpg">下载截图</a>
       <a class="btn" href="/logs.txt" download="NinebotDash-logs.txt">导出日志</a>
@@ -445,7 +459,8 @@ class AndroidHttpPreviewServer {
   <div class="stats">
     <div class="stat"><div class="k">实时车速</div><div class="v" id="v-speed">-- km/h</div></div>
     <div class="stat"><div class="k">电机功率 / 回收</div><div class="v" id="v-power">-- W</div></div>
-    <div class="stat"><div class="k">车电 / 续航</div><div class="v" id="v-veh">--</div></div>
+    <div class="stat"><div class="k">电量 / 续航</div><div class="v" id="v-veh">--</div></div>
+    <div class="stat"><div class="k">前后胎压 / 胎温</div><div class="v" id="v-tpms">--</div></div>
     <div class="stat"><div class="k">推流帧率 / 码率</div><div class="v" id="v-stream">--</div></div>
   </div>
   <div class="log-panel">
@@ -464,11 +479,12 @@ class AndroidHttpPreviewServer {
     async function toggleDemo(){ await fetch('/api/demo?enabled='+(currentDemo?'0':'1'),{method:'POST'}); refreshStatus(); }
     async function sendAction(n){ await fetch('/api/action?name='+encodeURIComponent(n),{method:'POST'}); refreshStatus(); }
     async function refreshLogs(){ try{ const r=await fetch('/api/logs',{cache:'no-store'}); const t=await r.text(); const b=document.getElementById('logBox'); const atB=b.scrollHeight-b.scrollTop-b.clientHeight<40; b.textContent=t; if(atB)b.scrollTop=b.scrollHeight; }catch(e){} }
-    async function refreshStatus(){ try{ const r=await fetch('/api/status',{cache:'no-store'}); const d=await r.json(); currentDemo=!!d.demoMode; document.getElementById('statusText').textContent=d.ninebotStatus||'运行中'; document.getElementById('statusDot').classList.toggle('ok',!!d.ninebotConnected); ['cyber','track','daylight','motosport','hyper','blade','kinetik','cockpit','navhud','warp'].forEach(t=>document.getElementById('btn-'+t).classList.toggle('active',d.theme===t)); const db=document.getElementById('btn-demo'); db.textContent='模拟骑行：'+(currentDemo?'开':'关'); db.classList.toggle('active',currentDemo); document.getElementById('v-speed').textContent=d.speedKmh.toFixed(1)+' km/h'; document.getElementById('v-power').textContent=typeof d.vehiclePowerWatts==='number'?(Math.abs(d.vehiclePowerWatts)>=1000?(d.vehiclePowerWatts/1000).toFixed(1)+' kW':Math.round(d.vehiclePowerWatts)+' W'):'-- W'; const bp=d.batterySource==='xiaoha_ble'?'小哈 ':(d.batteryEstimated?'~':''); const bat=typeof d.vehicleBatteryPercent==='number'?bp+d.vehicleBatteryPercent+'%':'--'; const volt=typeof d.vehicleBatteryVoltage==='number'?d.vehicleBatteryVoltage.toFixed(1)+'V':''; const rng=typeof d.vehicleRangeKm==='number'?d.vehicleRangeKm.toFixed(1)+' km':''; const parts=[volt,bat,rng].filter(Boolean); document.getElementById('v-veh').textContent=parts.length?parts.join(' | '):'--'; document.getElementById('v-stream').textContent=d.ninebotRunning?(d.currentFps.toFixed(1)+' FPS | '+Math.round(d.currentKbps)+' kbps'):'仅预览中'; }catch(e){} }
+    async function refreshStatus(){ try{ const r=await fetch('/api/status',{cache:'no-store'}); const d=await r.json(); currentDemo=!!d.demoMode; document.getElementById('statusText').textContent=d.ninebotStatus||'运行中'; document.getElementById('statusDot').classList.toggle('ok',!!d.ninebotConnected); [$themeIdsJs].forEach(t=>{const el=document.getElementById('btn-'+t);if(el)el.classList.toggle('active',d.theme===t);}); const db=document.getElementById('btn-demo'); db.textContent='模拟骑行：'+(currentDemo?'开':'关'); db.classList.toggle('active',currentDemo); const nb=document.getElementById('btn-nav'); if(nb){const non=!!d.demoNavEnabled; nb.textContent='模拟导航：'+(non?'开':'关'); nb.classList.toggle('active',non);} const tb=document.getElementById('btn-tpms'); if(tb){const ton=d.demoTirePressureEnabled!==false; tb.textContent='模拟胎压：'+(ton?'开':'关'); tb.classList.toggle('active',ton);} document.getElementById('v-speed').textContent=d.speedKmh.toFixed(1)+' km/h'; document.getElementById('v-power').textContent=typeof d.vehiclePowerWatts==='number'?(Math.round(d.vehiclePowerWatts)+' W'):'-- W'; const bp=d.batterySource==='xiaoha_ble'?'小哈 ':(d.batteryEstimated?'~':''); const bat=typeof d.vehicleBatteryPercent==='number'?bp+d.vehicleBatteryPercent+'%':'--'; const volt=typeof d.vehicleBatteryVoltage==='number'?d.vehicleBatteryVoltage.toFixed(1)+'V':''; const rng=typeof d.vehicleRangeKm==='number'?d.vehicleRangeKm.toFixed(1)+' km':''; const parts=[volt,bat,rng].filter(Boolean); document.getElementById('v-veh').textContent=parts.length?parts.join(' | '):'--'; const tpe=document.getElementById('v-tpms'); if(tpe){tpe.textContent=(typeof d.frontTireBar==='number'||typeof d.rearTireBar==='number')?((typeof d.frontTireBar==='number'?'F '+d.frontTireBar.toFixed(1)+'bar':'F --')+' · '+(typeof d.rearTireBar==='number'?'R '+d.rearTireBar.toFixed(1)+'bar':'R --')):'未接入（已拔出）';} document.getElementById('v-stream').textContent=d.ninebotRunning?(d.currentFps.toFixed(1)+' FPS | '+Math.round(d.currentKbps)+' kbps'):'仅预览中'; }catch(e){} }
     refreshStatus(); refreshLogs(); setInterval(refreshStatus,1000); setInterval(refreshLogs,2500);
   </script>
 </body>
 </html>
-        """.trimIndent()
+            """.trimIndent()
+        }
     }
 }

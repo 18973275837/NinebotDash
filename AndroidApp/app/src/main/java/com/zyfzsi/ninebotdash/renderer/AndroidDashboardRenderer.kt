@@ -5,32 +5,23 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
-import com.zyfzsi.ninebotdash.renderer.generated.BladeFXState
-import com.zyfzsi.ninebotdash.renderer.generated.KinetikFXState
-import com.zyfzsi.ninebotdash.renderer.generated.NavHudFXState
 import com.zyfzsi.ninebotdash.renderer.generated.PowerFXState
-import com.zyfzsi.ninebotdash.renderer.generated.VirtualCockpitFXState
-import com.zyfzsi.ninebotdash.renderer.generated.WarpTunnelFXState
-import com.zyfzsi.ninebotdash.renderer.generated.drawBladeSportTheme
-import com.zyfzsi.ninebotdash.renderer.generated.drawCyberSportTheme
-import com.zyfzsi.ninebotdash.renderer.generated.drawDaylightCleanTheme
-import com.zyfzsi.ninebotdash.renderer.generated.drawHyperdriveTheme
+import com.zyfzsi.ninebotdash.renderer.generated.ReactiveThemeState
+import com.zyfzsi.ninebotdash.renderer.generated.dispatchGeneratedTheme
 import com.zyfzsi.ninebotdash.renderer.generated.drawKeepoutDebugOverlay
-import com.zyfzsi.ninebotdash.renderer.generated.drawKinetikRaceTheme
-import com.zyfzsi.ninebotdash.renderer.generated.drawMotoSportTheme
-import com.zyfzsi.ninebotdash.renderer.generated.drawNavHudTheme
-import com.zyfzsi.ninebotdash.renderer.generated.drawTrackProTheme
-import com.zyfzsi.ninebotdash.renderer.generated.drawVirtualCockpitTheme
-import com.zyfzsi.ninebotdash.renderer.generated.drawWarpTunnelTheme
 import java.io.ByteArrayOutputStream
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
- * Offscreen 848x480 ARGB_8888 renderer dispatching all 10 cross-platform themes synced
+ * Multi-resolution ARGB_8888 renderer dispatching all 10 cross-platform themes synced
  * from `Sources/NinebotDashCore/Themes/`.
  *
- * Designed for single-thread reuse (double-buffered or copied when handed off to Compose UI).
+ * Reactive themes draw natively at `screenProfile.width x screenProfile.height` (zero letterboxing);
+ * unmigrated legacy themes automatically receive a crisp vector AspectFit viewport transform.
  */
 class AndroidDashboardRenderer(private val appContext: Context? = null) {
     companion object {
@@ -40,18 +31,14 @@ class AndroidDashboardRenderer(private val appContext: Context? = null) {
     }
 
     private val powerFX = PowerFXState()
-    private val bladeFX = BladeFXState()
-    private val kinetikFX = KinetikFXState()
-    private val cockpitFX = VirtualCockpitFXState()
-    private val navHudFX = NavHudFXState()
-    private val warpFX = WarpTunnelFXState()
+    private val reactiveFX = ReactiveThemeState()
     @Volatile
     private var dynamicMapBackdrop: Bitmap? = null
     private val spriteCache = HashMap<String, Bitmap>()
     private val missingSprites = HashSet<String>()
-    private val bitmap: Bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
-    private val rawCanvas = Canvas(bitmap)
-    private val dashCanvas = AndroidDashCanvas(rawCanvas) { name -> loadSprite(name) }
+    private var bitmap: Bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+    private var rawCanvas: Canvas = Canvas(bitmap)
+    private val dashCanvas = AndroidDashCanvas(rawCanvas, DashScreenProfile.FIVE_INCH) { name -> loadSprite(name) }
     private val jpegBuffer = ByteArrayOutputStream(65_536)
 
     fun setDynamicMapBackdrop(bitmap: Bitmap?) {
@@ -77,28 +64,48 @@ class AndroidDashboardRenderer(private val appContext: Context? = null) {
         return null
     }
 
+    private fun ensureBitmapSize(targetW: Int, targetH: Int) {
+        if (bitmap.width != targetW || bitmap.height != targetH) {
+            bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+            rawCanvas = Canvas(bitmap)
+        }
+    }
+
     /**
-     * Renders [snapshot] with [theme] into the internal 848x480 bitmap and returns it.
+     * Renders [snapshot] with [theme] into the internal ARGB_8888 bitmap matching [screenProfile].
      * Callers must finish reading/copying/blitting before the next call to [renderFrame].
      */
     fun renderFrame(
         snapshot: TelemetrySnapshot,
         theme: DashboardTheme,
+        screenProfile: DashScreenProfile = DashScreenProfile.FIVE_INCH,
         drawKeepoutGuides: Boolean = false
     ): Bitmap {
+        val renderW = max(64, screenProfile.width.roundToInt())
+        val renderH = max(64, screenProfile.height.roundToInt())
+        ensureBitmapSize(renderW, renderH)
+
         rawCanvas.drawColor(Color.BLACK)
-        when (theme) {
-            DashboardTheme.CYBER_SPORT -> drawCyberSportTheme(dashCanvas, powerFX, snapshot)
-            DashboardTheme.TRACK_PRO -> drawTrackProTheme(dashCanvas, powerFX, snapshot)
-            DashboardTheme.DAYLIGHT_CLEAN -> drawDaylightCleanTheme(dashCanvas, powerFX, snapshot)
-            DashboardTheme.MOTO_SPORT -> drawMotoSportTheme(dashCanvas, powerFX, snapshot)
-            DashboardTheme.HYPERDRIVE -> drawHyperdriveTheme(dashCanvas, powerFX, snapshot)
-            DashboardTheme.BLADE_SPORT -> drawBladeSportTheme(dashCanvas, powerFX, bladeFX, snapshot)
-            DashboardTheme.KINETIK_RACE -> drawKinetikRaceTheme(dashCanvas, powerFX, kinetikFX, snapshot)
-            DashboardTheme.VIRTUAL_COCKPIT -> drawVirtualCockpitTheme(dashCanvas, powerFX, cockpitFX, snapshot)
-            DashboardTheme.NAV_HUD -> drawNavHudTheme(dashCanvas, powerFX, navHudFX, snapshot)
-            DashboardTheme.WARP_TUNNEL -> drawWarpTunnelTheme(dashCanvas, powerFX, warpFX, snapshot)
+        dashCanvas.bind(rawCanvas, screenProfile)
+
+        val needsLegacyViewport = !theme.capabilities.isReactiveLayout && (renderW != WIDTH || renderH != HEIGHT)
+        if (needsLegacyViewport) {
+            val fit = NinebotDashboardModel.aspectFitRect(WIDTH, HEIGHT, renderW, renderH)
+            val s = fit.width.toDouble() / WIDTH.toDouble()
+            dashCanvas.save()
+            dashCanvas.clipRect(DashRect(fit.x.toDouble(), fit.y.toDouble(), fit.width.toDouble(), fit.height.toDouble()))
+            dashCanvas.translate(fit.x.toDouble(), fit.y.toDouble())
+            dashCanvas.scale(s, s)
+            dashCanvas.screen = DashScreenProfile.FIVE_INCH
         }
+
+        dispatchGeneratedTheme(theme, dashCanvas, powerFX, reactiveFX, snapshot)
+
+        if (needsLegacyViewport) {
+            dashCanvas.restore()
+            dashCanvas.screen = screenProfile
+        }
+
         if (drawKeepoutGuides) {
             drawKeepoutDebugOverlay(dashCanvas)
         }
@@ -106,14 +113,15 @@ class AndroidDashboardRenderer(private val appContext: Context? = null) {
     }
 
     /**
-     * Renders into a freshly allocated 848x480 Bitmap (safe for independent ownership / snapshots).
+     * Renders into a freshly allocated Bitmap matching [screenProfile] (safe for independent ownership / snapshots).
      */
     fun renderStandaloneBitmap(
         snapshot: TelemetrySnapshot,
         theme: DashboardTheme,
+        screenProfile: DashScreenProfile = DashScreenProfile.FIVE_INCH,
         drawKeepoutGuides: Boolean = false
     ): Bitmap {
-        renderFrame(snapshot, theme, drawKeepoutGuides)
+        renderFrame(snapshot, theme, screenProfile, drawKeepoutGuides)
         return bitmap.copy(Bitmap.Config.ARGB_8888, false)
     }
 

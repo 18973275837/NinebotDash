@@ -39,7 +39,11 @@ private final class RenderPipeline {
     private let tileProcessor: DarkMapTileProcessor
 
     private var theme: DashboardTheme = .cyberSport
+    private var dashboardModel: NinebotDashboardModel = .fiveInch
     private var demoMode: Bool = false
+    private var demoNavigationEnabled: Bool = false
+    private var demoTirePressureEnabled: Bool = true
+    private var ninebotRangeMode: NinebotRangeMode = .standard
     private var preferBLE: Bool = true
     private var controllerConfig: ExternalControllerConfig = .default
     private var bmsConfig: BMSConfig = .default
@@ -108,7 +112,11 @@ private final class RenderPipeline {
 
     func update(
         theme: DashboardTheme? = nil,
+        dashboardModel: NinebotDashboardModel? = nil,
         demoMode: Bool? = nil,
+        demoNavigationEnabled: Bool? = nil,
+        demoTirePressureEnabled: Bool? = nil,
+        ninebotRangeMode: NinebotRangeMode? = nil,
         preferBLE: Bool? = nil,
         controllerConfig: ExternalControllerConfig? = nil,
         bmsConfig: BMSConfig? = nil,
@@ -128,7 +136,11 @@ private final class RenderPipeline {
     ) {
         lock.withLock {
             if let theme { self.theme = theme }
+            if let dashboardModel { self.dashboardModel = dashboardModel }
             if let demoMode { self.demoMode = demoMode }
+            if let demoNavigationEnabled { self.demoNavigationEnabled = demoNavigationEnabled }
+            if let demoTirePressureEnabled { self.demoTirePressureEnabled = demoTirePressureEnabled }
+            if let ninebotRangeMode { self.ninebotRangeMode = ninebotRangeMode }
             if let preferBLE { self.preferBLE = preferBLE }
             if let controllerConfig { self.controllerConfig = controllerConfig }
             if let bmsConfig { self.bmsConfig = bmsConfig }
@@ -211,8 +223,8 @@ private final class RenderPipeline {
         let dt = now - lastTickUptime
         lastTickUptime = now
 
-        let (curTheme, curDemo, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curStreaming, curAntiPreempt, curForeground, curTarget, curBat, curChg, curBatCfg, curXiaoha, curAmapKey, curDarkMap, curSimpleNav) = lock.withLock {
-            (theme, demoMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, streaming, antiPreemptKeepalive, appForeground, targetIP, batteryLevel, isCharging, batterySettings, xiaohaReading, amapKey, darkMapBackdropEnabled, navSimpleModeEnabled)
+        let (curTheme, curModel, curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curStreaming, curAntiPreempt, curForeground, curTarget, curBat, curChg, curBatCfg, curXiaoha, curAmapKey, curDarkMap, curSimpleNav) = lock.withLock {
+            (theme, dashboardModel, demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, streaming, antiPreemptKeepalive, appForeground, targetIP, batteryLevel, isCharging, batterySettings, xiaohaReading, amapKey, darkMapBackdropEnabled, navSimpleModeEnabled)
         }
         let hasHTTPStream = previewServer.hasActiveStreamClients
         if !curForeground && !curStreaming && !hasHTTPStream {
@@ -239,7 +251,9 @@ private final class RenderPipeline {
                 dt: dt,
                 dashboardConnected: stats.isConnected,
                 batteryLevel: curBat >= 0 ? curBat : 0.85,
-                navSimpleMode: curSimpleNav
+                navSimpleMode: curSimpleNav,
+                includeNavigation: curDemoNav,
+                includeTirePressure: curDemoTire
             )
             snap.maxScaleKmh = curMaxScale
             snap.isCharging = curChg
@@ -293,6 +307,7 @@ private final class RenderPipeline {
                 ninebotConnected: bleConnected,
                 ninebotTelemetry: ble,
                 ninebotSpeedHz: bleClient.speedPollHz,
+                ninebotRangeMode: curRangeMode,
                 controllerEnabled: curCtrlCfg.enabled,
                 useControllerSpeed: curCtrlCfg.useControllerSpeed,
                 controllerConnected: ctrlConnected,
@@ -399,7 +414,12 @@ private final class RenderPipeline {
             let wgsPt = liveCoord.map { NavigationGeoPoint(latitude: $0.latitude, longitude: $0.longitude) }
             let tileQueryGcj = wgsPt.map { GeoCoordMath.wgs84ToGcj02($0) } ?? navEngine.currentRoute?.origin
             var tileAlign: NavigationTileAlignment?
-            if curTheme == .navHud, !curSimpleNav, curDarkMap, let tileGcj = tileQueryGcj, !curAmapKey.isEmpty {
+            let navStatusNow = navEngine.currentStatus
+            let navSessionActive = navStatusNow == .planning
+                || navStatusNow == .navigating
+                || navStatusNow == .rerouting
+                || navStatusNow == .arrived
+            if curTheme.capabilities.usesMapBackdrop, navSessionActive, !curSimpleNav, curDarkMap, let tileGcj = tileQueryGcj, !curAmapKey.isEmpty {
                 let tile = tileProcessor.resolveTile(
                     for: tileGcj,
                     apiKey: curAmapKey,
@@ -486,7 +506,11 @@ private final class RenderPipeline {
         let needRender = curForeground || needHTTPJPEG || shouldSendNinebot
         var cgImage: CGImage?
         if needRender {
-            guard let pb = renderer.renderPixelBuffer(snapshot: snap, theme: curTheme) else { return }
+            guard let pb = renderer.renderPixelBuffer(
+                snapshot: snap,
+                theme: curTheme,
+                screenProfile: curModel.screenProfile
+            ) else { return }
             if shouldSendNinebot {
                 streamer.submitFrame(pb)
             }
@@ -502,6 +526,8 @@ private final class RenderPipeline {
             let payload = PreviewStatusPayload(
                 theme: curTheme.rawValue,
                 demoMode: curDemo,
+                demoNavEnabled: curDemoNav,
+                demoTirePressureEnabled: curDemoTire,
                 speedKmh: snap.speedKmh,
                 maxSpeedKmh: snap.maxSpeedKmh,
                 tripDistanceKm: snap.tripDistanceKm,
@@ -512,6 +538,10 @@ private final class RenderPipeline {
                 batterySource: snap.batterySourceKind.rawValue,
                 batteryEstimated: snap.batteryIsEstimated,
                 vehicleRangeKm: snap.vehicleRangeKm,
+                frontTireBar: snap.tirePressure.frontPressureBar,
+                rearTireBar: snap.tirePressure.rearPressureBar,
+                frontTireTempC: snap.tirePressure.frontTemperatureC,
+                rearTireTempC: snap.tirePressure.rearTemperatureC,
                 bleConnected: snap.bleConnected,
                 telemetrySource: snap.telemetrySource.rawValue,
                 ninebotRunning: stats.isRunning,
@@ -582,6 +612,22 @@ final class DashboardController: ObservableObject {
         }
     }
 
+    @Published var demoNavigationEnabled: Bool = false {
+        didSet {
+            guard oldValue != demoNavigationEnabled else { return }
+            pipeline.update(demoNavigationEnabled: demoNavigationEnabled)
+            appendLog("模拟导航路线演示：\(demoNavigationEnabled ? "已开启（触发动态组件挂载与布局重排）" : "已关闭（收起地图恢复巡航布局）")", category: "NAV")
+        }
+    }
+
+    @Published var demoTirePressureEnabled: Bool = true {
+        didSet {
+            guard oldValue != demoTirePressureEnabled else { return }
+            pipeline.update(demoTirePressureEnabled: demoTirePressureEnabled)
+            appendLog("模拟胎压胎温示例：\(demoTirePressureEnabled ? "已开启" : "已隐藏")", category: "BLE")
+        }
+    }
+
     @Published var targetIP: String = "192.168.1.1" {
         didSet {
             UserDefaults.standard.set(targetIP, forKey: "nd_target_ip")
@@ -593,6 +639,7 @@ final class DashboardController: ObservableObject {
         didSet {
             guard oldValue != dashboardModel else { return }
             UserDefaults.standard.set(dashboardModel.rawValue, forKey: "nd_dashboard_model")
+            pipeline.update(dashboardModel: dashboardModel)
             if NinebotDashboardModel.isKnownDefaultIP(targetIP) && targetIP != dashboardModel.defaultIP {
                 targetIP = dashboardModel.defaultIP
             }
@@ -949,7 +996,9 @@ final class DashboardController: ObservableObject {
         isInBackgroundState = inBackground
         pipeline.update(
             theme: selectedTheme,
+            dashboardModel: dashboardModel,
             demoMode: isDemoMode,
+            demoNavigationEnabled: demoNavigationEnabled,
             preferBLE: preferBLETelemetry,
             controllerConfig: externalControllerConfig,
             bmsConfig: bmsConfig,
@@ -1317,6 +1366,7 @@ final class DashboardController: ObservableObject {
     func updateVehicleProfile(_ profile: NinebotVehicleProfile) {
         vehicleProfile = profile
         bleClient.updateProfile(profile)
+        pipeline.update(ninebotRangeMode: profile.rangeMode)
         do {
             try credentialStore.saveProfile(profile)
         } catch {
@@ -1612,6 +1662,7 @@ final class DashboardController: ObservableObject {
             if let savedProfile = try credentialStore.loadProfile() {
                 vehicleProfile = savedProfile
                 bleClient.updateProfile(savedProfile)
+                pipeline.update(ninebotRangeMode: savedProfile.rangeMode)
             }
         } catch {
             appendLog("读取钥匙串 BLE 配置失败：\(error.localizedDescription)", category: "BLE")
@@ -2300,10 +2351,21 @@ final class DashboardController: ObservableObject {
         }
         previewServer.onAction = { [weak self] action in
             Task { @MainActor in
+                guard let self else { return }
                 if action == "zero_lean" {
-                    self?.zeroLeanAngle()
+                    self.zeroLeanAngle()
                 } else if action == "reset_trip" {
-                    self?.resetTrip()
+                    self.resetTrip()
+                } else if action == "toggle_demo_nav" {
+                    if !self.isDemoMode {
+                        self.isDemoMode = true
+                    }
+                    self.demoNavigationEnabled.toggle()
+                } else if action == "toggle_demo_tpms" {
+                    if !self.isDemoMode {
+                        self.isDemoMode = true
+                    }
+                    self.demoTirePressureEnabled.toggle()
                 }
             }
         }
@@ -2609,7 +2671,9 @@ final class DashboardController: ObservableObject {
         navEngine.markPlanning(destinationName: poi.name, mode: mode)
         navHUDState = NavigationHUDState(status: .planning, travelMode: mode, destinationName: poi.name)
         if autoSwitchTheme {
-            selectedTheme = .navHud
+            if !selectedTheme.capabilities.supportsNavigation {
+                selectedTheme = .navHud
+            }
             if isDemoMode {
                 isDemoMode = false
             }

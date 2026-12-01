@@ -176,10 +176,11 @@ class NinebotBLETelemetryClient(
         NinebotTelemetryField.DIS_STATUS,
         NinebotTelemetryField.REMAINING_RANGE,
         NinebotTelemetryField.ESTIMATED_RANGE,
-        NinebotTelemetryField.TRIP_MAX_SPEED,
-        NinebotTelemetryField.TRIP_AVG_SPEED,
         NinebotTelemetryField.TRIP_DISTANCE,
         NinebotTelemetryField.TRIP_DURATION,
+        NinebotTelemetryField.TIRE_PRESSURE,
+        NinebotTelemetryField.TRIP_MAX_SPEED,
+        NinebotTelemetryField.TRIP_AVG_SPEED,
         NinebotTelemetryField.MAIN_POWER
     )
 
@@ -584,15 +585,14 @@ class NinebotBLETelemetryClient(
 
             val currentTask = inFlight as? InFlightTask.TelemetryRead ?: return
             val current = currentTask.req
-            if (resp.register != current.spec.register) return
+            if (resp.sourceBoard != (current.spec.board and 0xFF) || resp.register != current.spec.register) return
 
             cancelTimeoutTimer()
             inFlight = null
             consecutiveTimeouts = 0
-            perFieldFailCounts[current.field] = 0
-            perFieldCooldownUntil.remove(current.field)
 
             val nowUptime = uptimeSec()
+            val hadPriorTireSamples = synchronized(stateLock) { _telemetry.tirePressure.hasSamples }
             var updatedSnap: VehicleBLETelemetry? = null
             val decodedOK = synchronized(stateLock) {
                 val (ok, nextTel) = _telemetry.applyDecodedPayload(
@@ -617,6 +617,16 @@ class NinebotBLETelemetryClient(
                 ok
             }
             if (decodedOK) {
+                perFieldFailCounts[current.field] = 0
+                if (current.field == NinebotTelemetryField.TIRE_PRESSURE) {
+                    perFieldCooldownUntil[NinebotTelemetryField.TIRE_PRESSURE] = nowUptime + 30.0
+                    val hasNow = synchronized(stateLock) { _telemetry.tirePressure.hasSamples }
+                    if (hasNow && !hadPriorTireSamples) {
+                        emitLog("原厂胎压与胎温 (0x04:0x8A) 已收到有效回包")
+                    }
+                } else {
+                    perFieldCooldownUntil.remove(current.field)
+                }
                 everSucceededFields.add(current.field)
                 if (current.field == NinebotTelemetryField.VOLTAGE && current.voltageCandidateIndex != null) {
                     if (lockedVoltageCandidateIndex != current.voltageCandidateIndex) {
@@ -644,7 +654,17 @@ class NinebotBLETelemetryClient(
             } else if (current.field == NinebotTelemetryField.VOLTAGE) {
                 advanceVoltageProbeCandidate("返回值不在主电瓶区间 (25V..115V)")
             } else {
-                emitLog("寄存器 ${current.field.displayName} 返回长度不足（${resp.payload.size}B），已降级显示 --")
+                val fails = (perFieldFailCounts[current.field] ?: 0) + 1
+                perFieldFailCounts[current.field] = fails
+                if (current.field == NinebotTelemetryField.TIRE_PRESSURE || fails >= 2) {
+                    val cd = if (current.field == NinebotTelemetryField.TIRE_PRESSURE) {
+                        if (fails == 1) 60.0 else 300.0
+                    } else {
+                        timing.registerCooldownSec
+                    }
+                    perFieldCooldownUntil[current.field] = nowUptime + cd
+                }
+                emitLog("寄存器 ${current.field.displayName} 返回无效值或长度不足（${resp.payload.size}B），已降级显示 --")
             }
             updatedSnap?.let { onTelemetryUpdated?.invoke(it) }
             scheduleNextPoll()
@@ -1127,9 +1147,13 @@ class NinebotBLETelemetryClient(
             if (fieldFails == 2) {
                 emitLog("实时车速寄存器偶发超时，保持高优先重试（不降级冷却）")
             }
-        } else if (fieldFails >= 2) {
-            val expPower = min(fieldFails - 2, 5).toDouble()
-            val cooldown = min(timing.maxRegisterCooldownSec, timing.registerCooldownSec * 2.0.pow(expPower))
+        } else if (current.field == NinebotTelemetryField.TIRE_PRESSURE || fieldFails >= 2) {
+            val cooldown = if (current.field == NinebotTelemetryField.TIRE_PRESSURE) {
+                if (fieldFails == 1) maxOf(60.0, timing.registerCooldownSec) else min(timing.maxRegisterCooldownSec, 300.0)
+            } else {
+                val expPower = min(fieldFails - 2, 5).toDouble()
+                min(timing.maxRegisterCooldownSec, timing.registerCooldownSec * 2.0.pow(expPower))
+            }
             perFieldCooldownUntil[current.field] = uptimeSec() + cooldown
             if (current.field == NinebotTelemetryField.VOLTAGE) {
                 voltageProbeIndex = 0

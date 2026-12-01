@@ -12,8 +12,8 @@ public enum BatterySourceKind: String, Codable, Sendable, Equatable {
     public var shortTag: String {
         switch self {
         case .none: return "电量"
-        case .demo: return "车电"
-        case .vehicleBLE: return "车电"
+        case .demo: return "电量"
+        case .vehicleBLE: return "电量"
         case .smartBMS: return "BMS"
         case .xiaohaBLE: return "小哈"
         case .voltageEstimated: return "估算"
@@ -197,8 +197,8 @@ public struct ResolvedBatteryState: Sendable, Equatable {
             if let v = voltPart, let p = pctPart { return "小哈 \(p) | 电压 \(v)" }
             return "小哈 \(pctPart ?? "--")"
         case .vehicleBLE:
-            if let v = voltPart, let p = pctPart { return "车电 \(p) | 电压 \(v)" }
-            return "车电 \(pctPart ?? "--")"
+            if let v = voltPart, let p = pctPart { return "电量 \(p) | 电压 \(v)" }
+            return "电量 \(pctPart ?? "--")"
         case .voltageEstimated:
             let nomTag = nominalVoltage.map { "\($0)V" } ?? ""
             if let v = voltPart, let p = pctPart {

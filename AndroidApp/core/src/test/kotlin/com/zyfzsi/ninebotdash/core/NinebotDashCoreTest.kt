@@ -2501,4 +2501,94 @@ class NinebotDashCoreTest {
         assertFalse(readReqs.any { it.board == 0x01 && (it.register == 0x26 || it.register == 0xBD) })
         nbClient.shutdown()
     }
+
+    @Test
+    fun testFactoryTPMSRealVehicleSentinelGuardsAndGen2TripSync() {
+        assertNull(TirePressureReading.decode(byteArrayOf(0, 0, 130.toByte(), 120, 70, 65)))
+        val emptyTp = TirePressureReading.decode(ByteArray(10))!!
+        assertFalse(emptyTp.hasSamples)
+
+        val rawTp = byteArrayOf(1, 0, 130.toByte(), 120, 70, 65, 0, 0, 0, 0)
+        val tp = TirePressureReading.decode(rawTp)!!
+        assertTrue(tp.hasSamples)
+        assertEquals(2.4, tp.frontPressureBar!!, 0.001)
+        assertEquals(2.6, tp.rearPressureBar!!, 0.001)
+        assertEquals(25.0, tp.frontTemperatureC!!, 0.001)
+        assertEquals(30.0, tp.rearTemperatureC!!, 0.001)
+
+        var veh = VehicleBLETelemetry()
+        val ffff = byteArrayOf(0xFF.toByte(), 0xFF.toByte())
+        assertFalse(veh.applyDecodedPayload(ffff, NinebotTelemetryField.REMAINING_RANGE, uptimeSec = 10.0).first)
+        assertFalse(veh.applyDecodedPayload(ffff, NinebotTelemetryField.ESTIMATED_RANGE, uptimeSec = 10.0).first)
+        assertFalse(veh.applyDecodedPayload(ffff, NinebotTelemetryField.TRIP_DISTANCE, uptimeSec = 10.0).first)
+        assertFalse(veh.applyDecodedPayload(ffff, NinebotTelemetryField.TRIP_DURATION, uptimeSec = 10.0).first)
+        assertFalse(veh.applyDecodedPayload(byteArrayOf(0xBB.toByte(), 0x0B), NinebotTelemetryField.SPEED, uptimeSec = 10.0).first)
+        assertFalse(veh.applyDecodedPayload(byteArrayOf(0xFF.toByte(), 0x00), NinebotTelemetryField.BATTERY, uptimeSec = 10.0).first)
+
+        val batRes = veh.applyDecodedPayload(byteArrayOf(88), NinebotTelemetryField.BATTERY, uptimeSec = 10.0)
+        assertTrue(batRes.first)
+        veh = batRes.second
+        assertEquals(88, veh.batteryPercent)
+
+        veh = veh.applyDecodedPayload(byteArrayOf(0xFC.toByte(), 0x01), NinebotTelemetryField.REMAINING_RANGE, uptimeSec = 10.0).second
+        veh = veh.applyDecodedPayload(byteArrayOf(0xAC.toByte(), 0x01), NinebotTelemetryField.ESTIMATED_RANGE, uptimeSec = 10.0).second
+        assertEquals(50.8, veh.preferredRangeKm(NinebotRangeMode.STANDARD)!!, 0.01)
+        assertEquals(42.8, veh.preferredRangeKm(NinebotRangeMode.PRECISE)!!, 0.01)
+
+        veh = veh.applyDecodedPayload(byteArrayOf(186.toByte(), 0), NinebotTelemetryField.TRIP_DISTANCE, uptimeSec = 10.0).second
+        veh = veh.applyDecodedPayload(byteArrayOf(0x8C.toByte(), 0x05), NinebotTelemetryField.TRIP_DURATION, uptimeSec = 10.0).second
+        veh = veh.applyDecodedPayload(rawTp, NinebotTelemetryField.TIRE_PRESSURE, uptimeSec = 10.0).second
+        veh = veh.applyDecodedPayload(byteArrayOf(0xFA.toByte(), 0x00), NinebotTelemetryField.SPEED, uptimeSec = 10.0).second
+
+        val hist = ArrayList<Double>()
+        val baseGps = TelemetrySnapshot(
+            speedKmh = 31.5, tripDistanceKm = 4.2, tripDurationSec = 320.0,
+            telemetrySource = TelemetrySource.GPS_IMU
+        )
+        val merged = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot = baseGps,
+            nowUptimeSec = 12.0,
+            preferNinebotBLE = false,
+            ninebotConnected = true,
+            ninebotTelemetry = veh,
+            ninebotSpeedHz = 4.5,
+            ninebotRangeMode = NinebotRangeMode.PRECISE,
+            controllerEnabled = false,
+            useControllerSpeed = false,
+            controllerConnected = false,
+            controllerTelemetry = ExternalControllerTelemetry(),
+            controllerSpeedHz = 0.0,
+            speedHistory = hist,
+            lastHistoryUptimeSec = 0.0
+        )
+        assertEquals(TelemetrySource.GPS_IMU, merged.snapshot.telemetrySource)
+        assertEquals(31.5, merged.snapshot.speedKmh, 0.01)
+        assertEquals(42.8, merged.snapshot.vehicleRangeKm!!, 0.01)
+        assertEquals(18.6, merged.snapshot.displayedTripDistanceKm, 0.01)
+        assertEquals(1420.0, merged.snapshot.displayedTripDurationSec, 0.01)
+        assertTrue(merged.snapshot.usesVehicleTripDistance)
+        assertTrue(merged.snapshot.usesVehicleRunningTime)
+        assertEquals(2.4, merged.snapshot.tirePressure.frontPressureBar!!, 0.001)
+        assertEquals(2.6, merged.snapshot.tirePressure.rearPressureBar!!, 0.001)
+
+        val expired = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot = baseGps,
+            nowUptimeSec = 90.0,
+            preferNinebotBLE = false,
+            ninebotConnected = true,
+            ninebotTelemetry = veh,
+            ninebotSpeedHz = 0.0,
+            ninebotRangeMode = NinebotRangeMode.PRECISE,
+            controllerEnabled = false,
+            useControllerSpeed = false,
+            controllerConnected = false,
+            controllerTelemetry = ExternalControllerTelemetry(),
+            controllerSpeedHz = 0.0,
+            speedHistory = hist,
+            lastHistoryUptimeSec = merged.updatedLastHistoryUptimeSec
+        )
+        assertEquals(4.2, expired.snapshot.displayedTripDistanceKm, 0.01)
+        assertEquals(320.0, expired.snapshot.displayedTripDurationSec, 0.01)
+        assertFalse(expired.snapshot.tirePressure.hasSamples)
+    }
 }

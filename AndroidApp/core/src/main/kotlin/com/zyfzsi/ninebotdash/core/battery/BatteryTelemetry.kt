@@ -5,8 +5,8 @@ import java.util.Locale
 /** Active resolved source supplying the dashboard's vehicle battery readout. */
 enum class BatterySourceKind(val rawValue: String, val shortTag: String) {
     NONE("none", "电量"),
-    DEMO("demo", "车电"),
-    VEHICLE_BLE("vehicle_ble", "车电"),
+    DEMO("demo", "电量"),
+    VEHICLE_BLE("vehicle_ble", "电量"),
     SMART_BMS("smart_bms", "BMS"),
     XIAOHA_BLE("xiaoha_ble", "小哈"),
     VOLTAGE_ESTIMATED("voltage_estimated", "估算");
@@ -115,8 +115,8 @@ data class ResolvedBatteryState(
                     else -> "小哈 ${pctPart ?: "--"}"
                 }
                 BatterySourceKind.VEHICLE_BLE -> when {
-                    voltPart != null && pctPart != null -> "车电 $pctPart | 电压 $voltPart"
-                    else -> "车电 ${pctPart ?: "--"}"
+                    voltPart != null && pctPart != null -> "电量 $pctPart | 电压 $voltPart"
+                    else -> "电量 ${pctPart ?: "--"}"
                 }
                 BatterySourceKind.VOLTAGE_ESTIMATED -> {
                     val nomTag = nominalVoltage?.let { "${it}V" } ?: ""

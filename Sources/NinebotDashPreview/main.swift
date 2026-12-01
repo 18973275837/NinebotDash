@@ -152,19 +152,30 @@ final class PreviewRunner {
 
     private let lock = NSLock()
     private var activeTheme: DashboardTheme
+    private var activeScreen: DashScreenProfile
     private var demoEnabled = true
+    private var demoNavEnabled = false
+    private var demoTpmsEnabled = true
     private var lastTick = ProcessInfo.processInfo.systemUptime
     private var frozenSnapshot: TelemetrySnapshot
     private let renderQueue = DispatchQueue(label: "NinebotDashPreview.render")
     private var timer: DispatchSourceTimer?
 
-    init(httpPort: UInt16, fps: Int, targetIP: String?, initialTheme: DashboardTheme, dashboardModel: NinebotDashboardModel = .fiveInch) {
+    init(
+        httpPort: UInt16,
+        fps: Int,
+        targetIP: String?,
+        initialTheme: DashboardTheme,
+        dashboardModel: NinebotDashboardModel = .fiveInch,
+        screenOverride: DashScreenProfile? = nil
+    ) {
         self.httpPort = httpPort
         self.fps = fps
         self.targetIP = targetIP
         self.activeTheme = initialTheme
         self.dashboardModel = dashboardModel
-        self.frozenSnapshot = simulator.advance(dt: 0.04, dashboardConnected: false)
+        self.activeScreen = screenOverride ?? dashboardModel.screenProfile
+        self.frozenSnapshot = simulator.advance(dt: 0.04, dashboardConnected: false, includeNavigation: false)
     }
 
     private func recordLog(_ msg: String, category: String) {
@@ -185,9 +196,22 @@ final class PreviewRunner {
             self?.recordLog("模拟骑行 -> \(enabled ? "开" : "关")", category: "UI")
         }
         previewServer.onAction = { [weak self] action in
+            guard let self else { return }
             if action == "reset_trip" {
-                self?.simulator.reset()
-                self?.recordLog("模拟里程已清零", category: "UI")
+                self.simulator.reset()
+                self.recordLog("模拟里程已清零", category: "UI")
+            } else if action == "toggle_demo_nav" {
+                let enabled = self.lock.withLock { () -> Bool in
+                    self.demoNavEnabled.toggle()
+                    return self.demoNavEnabled
+                }
+                self.recordLog("模拟导航热插拔 -> \(enabled ? "开（展开地图并重排）" : "关（收起隐藏地图）")", category: "UI")
+            } else if action == "toggle_demo_tpms" {
+                let enabled = self.lock.withLock { () -> Bool in
+                    self.demoTpmsEnabled.toggle()
+                    return self.demoTpmsEnabled
+                }
+                self.recordLog("模拟胎压热插拔 -> \(enabled ? "开（挂载优先胎压组件）" : "关（拔出收起胎压组件）")", category: "UI")
             }
         }
         previewServer.onRequestLogs = { [weak self] in
@@ -235,12 +259,20 @@ final class PreviewRunner {
         let dt = now - lastTick
         lastTick = now
 
-        let (theme, demo) = lock.withLock { (activeTheme, demoEnabled) }
+        let (theme, screen, demo, demoNav, demoTpms) = lock.withLock {
+            (activeTheme, activeScreen, demoEnabled, demoNavEnabled, demoTpmsEnabled)
+        }
         let stats = streamer.stats
 
         let snap: TelemetrySnapshot
         if demo {
-            let next = simulator.advance(dt: dt, dashboardConnected: stats.isConnected, batteryLevel: 0.88)
+            let next = simulator.advance(
+                dt: dt,
+                dashboardConnected: stats.isConnected,
+                batteryLevel: 0.88,
+                includeNavigation: demoNav,
+                includeTirePressure: demoTpms
+            )
             frozenSnapshot = next
             snap = next
         } else {
@@ -252,11 +284,15 @@ final class PreviewRunner {
             idle.isSimulated = false
             idle.timestamp = Date()
             idle.dashboardConnected = stats.isConnected
+            idle.navigation = demoNav
+                ? (idle.navigation ?? CyclingNavigationEngine.makeDemoHUDState(elapsedSec: 12.0, speedKmh: 0, headingDegrees: idle.headingDegrees))
+                : nil
+            idle.tirePressure = demoTpms ? .samplePreview : TirePressureReading()
             snap = idle
         }
 
         let animatedSnap = displayAnimator.step(target: snap, dt: dt)
-        guard let pb = renderer.renderPixelBuffer(snapshot: animatedSnap, theme: theme) else { return }
+        guard let pb = renderer.renderPixelBuffer(snapshot: animatedSnap, theme: theme, screenProfile: screen) else { return }
         if targetIP != nil {
             streamer.submitFrame(pb)
         }
@@ -265,6 +301,8 @@ final class PreviewRunner {
             let payload = PreviewStatusPayload(
                 theme: theme.rawValue,
                 demoMode: demo,
+                demoNavEnabled: demoNav,
+                demoTirePressureEnabled: demoTpms,
                 speedKmh: snap.speedKmh,
                 maxSpeedKmh: snap.maxSpeedKmh,
                 tripDistanceKm: snap.tripDistanceKm,
@@ -275,6 +313,10 @@ final class PreviewRunner {
                 batterySource: snap.batterySourceKind.rawValue,
                 batteryEstimated: snap.batteryIsEstimated,
                 vehicleRangeKm: snap.vehicleRangeKm,
+                frontTireBar: snap.tirePressure.frontPressureBar,
+                rearTireBar: snap.tirePressure.rearPressureBar,
+                frontTireTempC: snap.tirePressure.frontTemperatureC,
+                rearTireTempC: snap.tirePressure.rearTemperatureC,
                 bleConnected: snap.bleConnected,
                 telemetrySource: snap.telemetrySource.rawValue,
                 ninebotRunning: stats.isRunning,
@@ -1082,15 +1124,52 @@ if let animDir = parseArg("--dump-anim") {
     exit(0)
 }
 
+if let screensDir = parseArg("--dump-screens") {
+    let renderer = DashboardRenderer()
+    let simulator = DemoRideSimulator()
+    let theme = DashboardTheme.fromSaved(parseArg("--theme") ?? "navhud") ?? .navHud
+    let showKeepout = CommandLine.arguments.contains("--keepout-overlay")
+    try FileManager.default.createDirectory(atPath: screensDir, withIntermediateDirectories: true)
+
+    var navSnap = TelemetrySnapshot()
+    for _ in 0..<140 {
+        navSnap = simulator.advance(dt: 0.04, dashboardConnected: true, batteryLevel: 0.86, includeNavigation: true)
+    }
+    var cruiseSnap = navSnap
+    cruiseSnap.navigation = nil
+
+    for sp in DashScreenProfile.allPreviewProfiles {
+        for (modeTag, snap) in [("cruise", cruiseSnap), ("nav", navSnap)] {
+            guard let pb = renderer.renderPixelBuffer(
+                snapshot: snap,
+                theme: theme,
+                screenProfile: sp,
+                drawKeepoutGuides: showKeepout
+            ),
+                  let cg = renderer.makeCGImage(from: pb),
+                  let jpg = renderer.encodeJPEG(from: cg, quality: 0.93) else {
+                fputs("Failed to render screen profile \(sp.id) (\(modeTag))\n", stderr)
+                exit(1)
+            }
+            let outURL = URL(fileURLWithPath: screensDir)
+                .appendingPathComponent("\(theme.rawValue)_\(sp.id)_\(modeTag).jpg")
+            try jpg.write(to: outURL)
+            print("Wrote \(outURL.path) (\(Int(sp.width))x\(Int(sp.height)), \(jpg.count) bytes, keepout=\(showKeepout))")
+        }
+    }
+    exit(0)
+}
+
 if let statesDir = parseArg("--dump-states") {
     let renderer = DashboardRenderer()
     let theme = DashboardTheme.fromSaved(parseArg("--theme") ?? "motosport") ?? .motoSport
+    let screen = DashScreenProfile.fromKey(parseArg("--screen")) ?? .fiveInch
     let showKeepout = CommandLine.arguments.contains("--keepout-overlay")
     let amapKeyArg = parseArg("--amap-key") ?? ProcessInfo.processInfo.environment["AMAP_WEB_KEY"]
     try FileManager.default.createDirectory(atPath: statesDir, withIntermediateDirectories: true)
 
     // Optional live Amap dark street map + real cycling route preview when user supplies an ephemeral key
-    if theme == .navHud, let liveKey = amapKeyArg, !liveKey.isEmpty {
+    if theme.capabilities.usesMapBackdrop, let liveKey = amapKeyArg, !liveKey.isEmpty {
         final class LiveDumpResultBox: @unchecked Sendable {
             private let lock = NSLock()
             private var hud: NavigationHUDState?
@@ -1178,10 +1257,10 @@ if let statesDir = parseArg("--dump-states") {
                     timestamp: Date(), isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
                     navigation: hud
                 )
-                if let pb = renderer.renderPixelBuffer(snapshot: liveSnap, theme: .navHud, drawKeepoutGuides: showKeepout),
+                if let pb = renderer.renderPixelBuffer(snapshot: liveSnap, theme: theme, screenProfile: screen, drawKeepoutGuides: showKeepout),
                    let cg = renderer.makeCGImage(from: pb),
                    let jpg = renderer.encodeJPEG(from: cg, quality: 0.94) {
-                    let outURL = URL(fileURLWithPath: statesDir).appendingPathComponent("navhud_live_amap_darkmap.jpg")
+                    let outURL = URL(fileURLWithPath: statesDir).appendingPathComponent("\(theme.rawValue)_live_amap_darkmap.jpg")
                     try jpg.write(to: outURL)
                     print("Wrote LIVE Amap dark street map render to \(outURL.path) (\(jpg.count) bytes)")
                 }
@@ -1204,7 +1283,8 @@ if let statesDir = parseArg("--dump-states") {
             vehicleMainPowerOn: true, bleConnected: true,
             batteryLevel: 0.90, isCharging: false,
             speedHistory: Array(repeating: 0, count: 30), timestamp: now,
-            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
+            tirePressure: .samplePreview
         )),
         ("cruise_48kmh", TelemetrySnapshot(
             speedKmh: 48.2, maxSpeedKmh: 64.5, avgSpeedKmh: 36.8, tripDistanceKm: 12.64,
@@ -1216,7 +1296,8 @@ if let statesDir = parseArg("--dump-states") {
             vehicleMainPowerOn: true, bleConnected: true,
             batteryLevel: 0.84, isCharging: false,
             speedHistory: [12, 22, 31, 38, 44, 48, 52, 49, 46, 48], timestamp: now,
-            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
+            tirePressure: .samplePreview
         )),
         ("launch_18kmh", TelemetrySnapshot(
             speedKmh: 18.4, maxSpeedKmh: 64.5, avgSpeedKmh: 36.2, tripDistanceKm: 13.02,
@@ -1228,7 +1309,8 @@ if let statesDir = parseArg("--dump-states") {
             vehicleMainPowerOn: true, bleConnected: true,
             batteryLevel: 0.83, isCharging: false,
             speedHistory: [0, 2, 5, 9, 13, 16, 18.4], timestamp: now,
-            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
+            tirePressure: .samplePreview
         )),
         ("redline_74kmh", TelemetrySnapshot(
             speedKmh: 74.4, maxSpeedKmh: 76.2, avgSpeedKmh: 47.9, tripDistanceKm: 28.90,
@@ -1240,7 +1322,8 @@ if let statesDir = parseArg("--dump-states") {
             vehicleMainPowerOn: true, bleConnected: true,
             batteryLevel: 0.72, isCharging: false,
             speedHistory: [36, 44, 52, 59, 65, 70, 73, 75, 74, 74.4], timestamp: now,
-            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
+            tirePressure: .samplePreview
         )),
         ("regen_32kmh", TelemetrySnapshot(
             speedKmh: 32.0, maxSpeedKmh: 76.2, avgSpeedKmh: 44.1, tripDistanceKm: 29.40,
@@ -1252,7 +1335,8 @@ if let statesDir = parseArg("--dump-states") {
             vehicleMainPowerOn: true, bleConnected: true,
             batteryLevel: 0.71, isCharging: false,
             speedHistory: [74, 68, 60, 52, 44, 38, 32], timestamp: now,
-            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
+            tirePressure: .samplePreview
         )),
         ("gps_only_52kmh", TelemetrySnapshot(
             speedKmh: 52.4, maxSpeedKmh: 61.8, avgSpeedKmh: 35.4, tripDistanceKm: 8.42,
@@ -1295,7 +1379,7 @@ if let statesDir = parseArg("--dump-states") {
     ]
 
     for (name, snap) in cases {
-        guard let pb = renderer.renderPixelBuffer(snapshot: snap, theme: theme, drawKeepoutGuides: showKeepout),
+        guard let pb = renderer.renderPixelBuffer(snapshot: snap, theme: theme, screenProfile: screen, drawKeepoutGuides: showKeepout),
               let cg = renderer.makeCGImage(from: pb),
               let jpg = renderer.encodeJPEG(from: cg, quality: 0.94) else {
             fputs("Failed to render state \(name)\n", stderr)
@@ -1305,7 +1389,7 @@ if let statesDir = parseArg("--dump-states") {
         try jpg.write(to: outURL)
         print("Wrote \(outURL.path) (\(jpg.count) bytes, keepout=\(showKeepout))")
     }
-    if theme == .navHud {
+    if theme.capabilities.supportsNavigation {
         let extraNavCases: [(String, NavigationHUDState)] = [
             ("map_nav_large_font", NavigationHUDState(
                 status: .navigating,
@@ -1368,7 +1452,7 @@ if let statesDir = parseArg("--dump-states") {
             s.headingDegrees = 311
             s.navigation = navState
             renderer.setDynamicMapBackdrop(nil)
-            guard let pb = renderer.renderPixelBuffer(snapshot: s, theme: theme, drawKeepoutGuides: showKeepout),
+            guard let pb = renderer.renderPixelBuffer(snapshot: s, theme: theme, screenProfile: screen, drawKeepoutGuides: showKeepout),
                   let cg = renderer.makeCGImage(from: pb),
                   let jpg = renderer.encodeJPEG(from: cg, quality: 0.94) else {
                 fputs("Failed to render nav state \(extraName)\n", stderr)
@@ -1385,16 +1469,20 @@ if let statesDir = parseArg("--dump-states") {
 if let dumpDir = parseArg("--dump-dir") {
     let renderer = DashboardRenderer()
     let simulator = DemoRideSimulator()
+    let screen = DashScreenProfile.fromKey(parseArg("--screen")) ?? .fiveInch
     let showKeepout = CommandLine.arguments.contains("--keepout-overlay")
     try FileManager.default.createDirectory(atPath: dumpDir, withIntermediateDirectories: true)
 
     var snap = TelemetrySnapshot()
     for _ in 0..<180 {
-        snap = simulator.advance(dt: 0.04, dashboardConnected: true, batteryLevel: 0.86)
+        snap = simulator.advance(dt: 0.04, dashboardConnected: true, batteryLevel: 0.86, includeNavigation: true)
     }
+    var cruiseSnap = snap
+    cruiseSnap.navigation = nil
 
     for theme in DashboardTheme.allCases {
-        guard let pb = renderer.renderPixelBuffer(snapshot: snap, theme: theme, drawKeepoutGuides: showKeepout),
+        let themeSnap = (theme == .navHud) ? snap : cruiseSnap
+        guard let pb = renderer.renderPixelBuffer(snapshot: themeSnap, theme: theme, screenProfile: screen, drawKeepoutGuides: showKeepout),
               let cg = renderer.makeCGImage(from: pb),
               let jpg = renderer.encodeJPEG(from: cg, quality: 0.92) else {
             fputs("Failed to render theme: \(theme.rawValue)\n", stderr)
@@ -1402,7 +1490,7 @@ if let dumpDir = parseArg("--dump-dir") {
         }
         let outURL = URL(fileURLWithPath: dumpDir).appendingPathComponent("\(theme.rawValue).jpg")
         try jpg.write(to: outURL)
-        print("Wrote \(outURL.path) (\(jpg.count) bytes, 848x480, keepout=\(showKeepout))")
+        print("Wrote \(outURL.path) (\(jpg.count) bytes, \(Int(screen.width))x\(Int(screen.height)), keepout=\(showKeepout))")
     }
     exit(0)
 }
@@ -1412,6 +1500,14 @@ let fps = max(10, min(30, Int(parseArg("--fps") ?? "25") ?? 25))
 let targetIP = parseArg("--target")
 let activeTheme = DashboardTheme.fromSaved(parseArg("--theme") ?? "cyber") ?? .cyberSport
 let activeModel = NinebotDashboardModel(rawValue: parseArg("--model") ?? "5inch") ?? .fiveInch
+let screenOverride = DashScreenProfile.fromKey(parseArg("--screen"))
 
-let runner = PreviewRunner(httpPort: httpPort, fps: fps, targetIP: targetIP, initialTheme: activeTheme, dashboardModel: activeModel)
+let runner = PreviewRunner(
+    httpPort: httpPort,
+    fps: fps,
+    targetIP: targetIP,
+    initialTheme: activeTheme,
+    dashboardModel: activeModel,
+    screenOverride: screenOverride
+)
 runner.run()

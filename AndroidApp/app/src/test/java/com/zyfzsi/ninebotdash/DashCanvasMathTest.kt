@@ -1,8 +1,10 @@
 package com.zyfzsi.ninebotdash
 
 import com.zyfzsi.ninebotdash.core.battery.BatterySourceKind
+import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
+import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
 import com.zyfzsi.ninebotdash.renderer.*
 import com.zyfzsi.ninebotdash.renderer.generated.*
 import org.junit.Assert.assertEquals
@@ -12,8 +14,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Verifies cross-platform math parity between `DashCanvas.kt` / generated Kotlin themes
- * and `Sources/NinebotDashCore/Themes/DashCanvas.swift` on JVM.
+ * Verifies cross-platform math parity, single-file auto-registry dispatch, Spec v3.1 priority
+ * tire pressure rendering, and mandatory telemetry invariants across all 10 registered themes on JVM.
  */
 class DashCanvasMathTest {
 
@@ -25,7 +27,6 @@ class DashCanvasMathTest {
             assertEquals(h1, h2, 0.0)
             assertTrue("hashUnit($i, 11)=$h1 out of [0,1)", h1 in 0.0..<1.0)
         }
-        // Specific deterministic vector matching Swift UInt32 wrapping math
         val x0 = hashUnit(0, 11)
         val x1 = hashUnit(1, 23)
         assertTrue(x0 != x1)
@@ -55,10 +56,8 @@ class DashCanvasMathTest {
         val r2 = computePowerReading(state, snapRegen)
         assertEquals(PowerLevel.REGEN, r2.level)
         assertTrue(r2.isRegen)
-        // Peak hold should remain frozen within 0.9s window
         assertTrue(r2.holdFrac > 0.9)
 
-        // Adaptive ceiling scales smoothly from low-power 500W to high-power 13kW+
         assertEquals(500.0, adaptivePowerOutputScale(0.0), 0.01)
         assertEquals(800.0, adaptivePowerOutputScale(780.0), 0.01)
         assertEquals(1500.0, adaptivePowerOutputScale(1450.0), 0.01)
@@ -69,16 +68,26 @@ class DashCanvasMathTest {
     }
 
     @Test
-    fun allSixThemesDrawThroughMockDashCanvasWithoutThrowing() {
-        val counts = IntArray(9)
+    fun allTenAutoRegisteredThemesDrawAcrossAllScreenProfilesWithoutThrowing() {
+        assertEquals(10, DashboardTheme.entries.size)
+        for (theme in DashboardTheme.entries) {
+            assertTrue("${theme.rawValue} must be reactive in Spec v3.1", theme.capabilities.isReactiveLayout)
+            assertTrue("${theme.rawValue} must support pluggable navigation", theme.capabilities.supportsNavigation)
+            assertTrue("${theme.rawValue} must advertise map backdrop", theme.capabilities.usesMapBackdrop)
+            assertEquals(theme == DashboardTheme.WARP_TUNNEL, theme.isContinuousDynamic)
+        }
+
         val recordingCanvas = object : DashCanvas {
+            override var screen: DashScreenProfile = DashScreenProfile.FIVE_INCH
             var ops = 0
             override fun save() { ops++ }
             override fun restore() { ops++ }
+            override fun translate(dx: Double, dy: Double) { ops++ }
+            override fun scale(sx: Double, sy: Double) { ops++ }
             override fun clipRect(rect: DashRect) { ops++ }
             override fun clipPath(path: DashPath, evenOdd: Boolean) { ops++ }
             override fun clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) { ops++ }
-            override fun clipOutNinebotKeepouts() { ops++ }
+            override fun clipOutKeepouts() { ops++ }
             override fun setShadow(blur: Double, color: DashColor) { ops++ }
             override fun clearShadow() { ops++ }
             override fun fillRect(rect: DashRect, color: DashColor) { ops++ }
@@ -109,35 +118,39 @@ class DashCanvasMathTest {
             peakRegenWatts = -420.0,
             vehicleBatteryPercent = 82,
             vehicleRangeKm = 54.0,
+            tirePressure = TirePressureReading.SAMPLE_PREVIEW,
             bleConnected = true,
             speedHistory = listOf(10.0, 25.0, 48.0, 68.5),
             timestampMs = 50_000L
         )
         val fx = PowerFXState()
-        drawCyberSportTheme(recordingCanvas, fx, snap); counts[0] = recordingCanvas.ops; recordingCanvas.ops = 0
-        drawTrackProTheme(recordingCanvas, fx, snap); counts[1] = recordingCanvas.ops; recordingCanvas.ops = 0
-        drawDaylightCleanTheme(recordingCanvas, fx, snap); counts[2] = recordingCanvas.ops; recordingCanvas.ops = 0
-        drawMotoSportTheme(recordingCanvas, fx, snap); counts[3] = recordingCanvas.ops; recordingCanvas.ops = 0
-        drawHyperdriveTheme(recordingCanvas, fx, snap); counts[4] = recordingCanvas.ops; recordingCanvas.ops = 0
-        drawBladeSportTheme(recordingCanvas, fx, BladeFXState(), snap); counts[5] = recordingCanvas.ops; recordingCanvas.ops = 0
-        drawKinetikRaceTheme(recordingCanvas, fx, KinetikFXState(), snap); counts[6] = recordingCanvas.ops; recordingCanvas.ops = 0
-        drawVirtualCockpitTheme(recordingCanvas, fx, VirtualCockpitFXState(), snap); counts[7] = recordingCanvas.ops; recordingCanvas.ops = 0
-        drawNavHudTheme(recordingCanvas, fx, NavHudFXState(), snap); counts[8] = recordingCanvas.ops; recordingCanvas.ops = 0
-        counts.forEachIndexed { idx, c ->
-            assertTrue("Theme $idx drew too few ops: $c", c > 30)
+        for (profile in DashScreenProfile.ALL_PREVIEW_PROFILES) {
+            recordingCanvas.screen = profile
+            for (theme in DashboardTheme.entries) {
+                recordingCanvas.ops = 0
+                dispatchGeneratedTheme(theme, recordingCanvas, fx, ReactiveThemeState(), snap)
+                assertTrue("Theme ${theme.rawValue} on ${profile.id} drew too few ops: ${recordingCanvas.ops}", recordingCanvas.ops > 30)
+            }
         }
     }
 
     @Test
-    fun allSixThemesHandleNoBatteryXiaohaAndMandatoryVoltageDisplay() {
+    fun allTenThemesHandleNoBatteryVoltageIntegerWattsAndPriorityTirePressure() {
         val texts = mutableListOf<String>()
+        var solidCardCount = 0
+        var glassCardCount = 0
+        var borderedPillCount = 0
+        val tpmsSizes = mutableListOf<Double>()
         val recordingCanvas = object : DashCanvas {
+            override var screen: DashScreenProfile = DashScreenProfile.FIVE_INCH
             override fun save() {}
             override fun restore() {}
+            override fun translate(dx: Double, dy: Double) {}
+            override fun scale(sx: Double, sy: Double) {}
             override fun clipRect(rect: DashRect) {}
             override fun clipPath(path: DashPath, evenOdd: Boolean) {}
             override fun clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
-            override fun clipOutNinebotKeepouts() {}
+            override fun clipOutKeepouts() {}
             override fun setShadow(blur: Double, color: DashColor) {}
             override fun clearShadow() {}
             override fun fillRect(rect: DashRect, color: DashColor) {}
@@ -146,14 +159,23 @@ class DashCanvasMathTest {
             override fun fillCircle(cx: Double, cy: Double, radius: Double, color: DashColor) {}
             override fun drawLine(x1: Double, y1: Double, x2: Double, y2: Double, color: DashColor, width: Double, cap: DashLineCap) {}
             override fun drawArc(cx: Double, cy: Double, radius: Double, startDeg: Double, endDeg: Double, color: DashColor, lineWidth: Double, cap: DashLineCap) {}
-            override fun drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
-            override fun drawSolidCard(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
-            override fun drawGlassCard(rect: DashRect) {}
+            override fun drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {
+                if (fill != stroke) borderedPillCount++
+            }
+            override fun drawSolidCard(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {
+                solidCardCount++
+            }
+            override fun drawGlassCard(rect: DashRect) {
+                glassCardCount++
+            }
             override fun fillLinearGradient(rect: DashRect, x1: Double, y1: Double, x2: Double, y2: Double, colors: List<DashColor>, locations: List<Double>?) {}
             override fun drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {}
             override fun drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: List<DashColor>, locations: List<Double>) {}
             override fun drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Boolean, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {
                 texts.add(text)
+                if (text == "2.4" || text == "2.6") {
+                    tpmsSizes.add(size)
+                }
             }
             override fun drawGradientText(text: String, x: Double, y: Double, size: Double, colors: List<DashColor>, glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Boolean) {
                 texts.add(text)
@@ -161,7 +183,7 @@ class DashCanvasMathTest {
             override fun drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Boolean) {}
         }
 
-        // 1. Pure GPS disconnected -> must NEVER leak 99% phone battery!
+        // 1. Pure GPS disconnected -> must NEVER leak 99% phone battery (except navhud explicit GPS fallback) and zero `-- bar` TPMS placeholders!
         val noBatSnap = TelemetrySnapshot(
             speedKmh = 35.0,
             telemetrySource = TelemetrySource.GPS_IMU,
@@ -177,7 +199,7 @@ class DashCanvasMathTest {
         assertNull(noBatPres.percent)
         assertEquals("--", noBatPres.percentText)
 
-        // 2. Voltage-simulated BLE (no metering module) -> EVERY theme MUST render "73.9V"!
+        // 2. Voltage-simulated BLE -> EVERY theme MUST render "73.9V"!
         val voltSnap = TelemetrySnapshot(
             speedKmh = 42.0,
             telemetrySource = TelemetrySource.VEHICLE_BLE,
@@ -191,34 +213,59 @@ class DashCanvasMathTest {
             batteryLevel = 0.99,
             timestampMs = 61_000L
         )
-        val fx = PowerFXState()
-        val drawers: List<Pair<String, (TelemetrySnapshot) -> Unit>> = listOf(
-            "cyber" to { s -> drawCyberSportTheme(recordingCanvas, fx, s) },
-            "track" to { s -> drawTrackProTheme(recordingCanvas, fx, s) },
-            "daylight" to { s -> drawDaylightCleanTheme(recordingCanvas, fx, s) },
-            "motosport" to { s -> drawMotoSportTheme(recordingCanvas, fx, s) },
-            "hyperdrive" to { s -> drawHyperdriveTheme(recordingCanvas, fx, s) },
-            "blade" to { s -> drawBladeSportTheme(recordingCanvas, fx, BladeFXState(), s) },
-            "kinetik" to { s -> drawKinetikRaceTheme(recordingCanvas, fx, KinetikFXState(), s) },
-            "cockpit" to { s -> drawVirtualCockpitTheme(recordingCanvas, fx, VirtualCockpitFXState(), s) }
+
+        // 3. Priority TPMS active -> EVERY theme MUST prioritize & render Front 2.4 bar / Rear 2.6 bar!
+        val tpmsSnap = voltSnap.copy(
+            tirePressure = TirePressureReading.SAMPLE_PREVIEW,
+            timestampMs = 65_000L
         )
 
-        for ((name, draw) in drawers) {
-            texts.clear()
-            draw(noBatSnap)
-            assertFalse("$name leaked phone battery 99%!", texts.any { it.contains("99%") })
+        val fx = PowerFXState()
+        for (theme in DashboardTheme.entries) {
+            val name = theme.rawValue
 
             texts.clear()
-            draw(voltSnap)
+            dispatchGeneratedTheme(theme, recordingCanvas, fx, ReactiveThemeState(), noBatSnap)
+            if (theme != DashboardTheme.NAV_HUD) {
+                assertFalse("$name leaked phone battery 99%! texts=$texts", texts.any { it.contains("99%") })
+            }
+            assertFalse("$name must hide TPMS widget when hasSamples == false! texts=$texts", texts.any { it.contains("bar") })
+
+            texts.clear()
+            dispatchGeneratedTheme(theme, recordingCanvas, fx, ReactiveThemeState(), voltSnap)
             assertTrue("$name did not render live voltage 73.9V! texts=$texts", texts.any { it.contains("73.9V") })
-            if (name == "kinetik") {
+            if (theme == DashboardTheme.KINETIK_RACE) {
                 assertTrue("kinetik must render full integer watts (1200 W)! texts=$texts", texts.any { it == "1200 W" })
                 assertFalse("kinetik must not render decimal kW! texts=$texts", texts.any { it.contains("kW") })
             }
-            if (name == "cockpit") {
-                assertTrue("cockpit must render full integer watts (1200)! texts=$texts", texts.any { it == "1200" } && texts.any { it == "1200 W" })
+            if (theme == DashboardTheme.VIRTUAL_COCKPIT) {
+                assertTrue("cockpit must render full integer watts (1200 & 1200 W)! texts=$texts", texts.any { it == "1200" } && texts.any { it == "1200 W" })
                 assertFalse("cockpit must not render decimal kW! texts=$texts", texts.any { it.contains("kW") })
             }
+
+            texts.clear()
+            solidCardCount = 0
+            glassCardCount = 0
+            borderedPillCount = 0
+            tpmsSizes.clear()
+            dispatchGeneratedTheme(theme, recordingCanvas, fx, ReactiveThemeState(), tpmsSnap)
+            assertTrue("$name did not prioritize Front 2.4 bar TPMS! texts=$texts", texts.any { it.contains("2.4") })
+            assertTrue("$name did not prioritize Rear 2.6 bar TPMS! texts=$texts", texts.any { it.contains("2.6") })
+            assertTrue("$name did not render tire temperature! texts=$texts", texts.any { it.contains("25°C") } && texts.any { it.contains("30°C") })
+            assertEquals("$name must not draw web-style solidCards in Spec v3.2", 0, solidCardCount)
+            assertEquals("$name must not draw web-style glassCards in Spec v3.2", 0, glassCardCount)
+            assertEquals("$name must not draw bordered pills in Spec v3.2", 0, borderedPillCount)
+            assertTrue("$name TPMS font sizes must stay compact (<= 16pt): $tpmsSizes", tpmsSizes.isNotEmpty() && tpmsSizes.all { it <= 16.0 })
         }
+
+        // Verify multi-screen topology auto-mirroring & idle navigation collapse on JVM
+        recordingCanvas.screen = DashScreenProfile.TOP_LEFT_KEEPOUT
+        val rfx = ReactiveThemeState()
+        val ctxIdle = beginReactiveThemeFrame("blade", recordingCanvas, rfx, fx, noBatSnap)
+        val stageIdle = resolveResponsiveStage(ctxIdle, UpperLayoutPolicy.EXPAND_HERO_WHEN_NO_NAV)
+        assertFalse(stageIdle.navSlot.isVisible)
+        assertFalse(stageIdle.navDockedLeft)
+        assertTrue(stageIdle.navSlot.rect.minX > 680.0)
+        assertEquals(540.0 - 34.0, stageIdle.workRect.maxY, 0.01)
     }
 }
