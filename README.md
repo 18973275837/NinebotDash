@@ -28,7 +28,19 @@
   </p>
 
   <p>
-    <a href="https://github.com/zyfzsi/NinebotDash/releases/latest"><strong>下载安装包 (IPA / APK)</strong></a>
+    <a href="https://pan.quark.cn/s/2739c601a8be">
+      <img src="https://img.shields.io/badge/%E5%9B%BD%E5%86%85%E9%AB%98%E9%80%9F%E4%B8%8B%E8%BD%BD-%E5%A4%B8%E5%85%8B%E7%BD%91%E7%9B%98%20(IPA%20%2F%20APK)-ff6b00?style=for-the-badge" alt="国内高速下载：夸克网盘 (IPA / APK)" />
+    </a>
+    &nbsp;
+    <a href="https://github.com/zyfzsi/NinebotDash/releases/latest">
+      <img src="https://img.shields.io/badge/GitHub%20Releases-%E5%AE%98%E6%96%B9%E4%B8%8B%E8%BD%BD%20(IPA%20%2F%20APK)-0ea5e9?style=for-the-badge&logo=github" alt="GitHub Releases 官方下载 (IPA / APK)" />
+    </a>
+  </p>
+
+  <p>
+    <a href="https://pan.quark.cn/s/2739c601a8be"><strong>夸克网盘直下 (国内高速)</strong></a>
+    ·
+    <a href="https://github.com/zyfzsi/NinebotDash/releases/latest"><strong>GitHub 下载 (IPA / APK)</strong></a>
     ·
     <a href="#fluxcluster-流光座舱引擎">座舱引擎</a>
     ·
@@ -51,6 +63,11 @@
     <a href="https://github.com/zyfzsi/NinebotDash/issues">反馈问题</a>
   </p>
 </div>
+
+> [!TIP]
+> **安装包直达下载（iOS IPA / Android APK，完全免费开源）**
+> - **国内高速下载（夸克网盘，无法下载 GitHub 时推荐）**：👉 **[https://pan.quark.cn/s/2739c601a8be](https://pan.quark.cn/s/2739c601a8be)**
+> - **GitHub 官方发布源**：[GitHub Releases 最新版本](https://github.com/zyfzsi/NinebotDash/releases/latest)
 
 ---
 
@@ -150,7 +167,12 @@ NinebotDash 已在 iOS / Android 双端内置独立的 **「仪表主题画廊�
 
 ### 1. 安装应用
 
-前往 [Releases 页面](https://github.com/zyfzsi/NinebotDash/releases/latest) 下载对应安装包：
+选择任意渠道下载对应安装包（双渠道同步更新）：
+
+- **国内高速下载（夸克网盘，推荐）**：👉 **[https://pan.quark.cn/s/2739c601a8be](https://pan.quark.cn/s/2739c601a8be)**
+- **GitHub 官方源**：前往 [Releases 页面](https://github.com/zyfzsi/NinebotDash/releases/latest) 下载
+
+安装说明：
 
 - **iOS（16.0+）**：下载 `NinebotDash-*-unsigned.ipa`（Bundle ID：`com.zyfzsi.ninebotdash`）。
   - 已安装 **TrollStore**：分享并通过 TrollStore 直接安装。
