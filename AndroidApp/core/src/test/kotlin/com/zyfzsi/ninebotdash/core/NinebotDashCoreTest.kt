@@ -1794,6 +1794,13 @@ class NinebotDashCoreTest {
         assertEquals(NavigationStatus.NAVIGATING, back.hudState.status)
         val arrived = engine.update(p2, 5.0, 270.0, 5.0, 45.0)
         assertEquals(NavigationStatus.ARRIVED, arrived.hudState.status)
+        assertNull(engine.currentRoute)
+        assertEquals(NavigationStatus.IDLE, engine.currentStatus)
+
+        val afterArrival = engine.update(p2, 5.0, 270.0, 0.0, 46.0)
+        assertEquals(NavigationStatus.IDLE, afterArrival.hudState.status)
+        assertEquals("", afterArrival.hudState.destinationName)
+        assertFalse(afterArrival.shouldRequestReroute)
 
         val gate = DashboardFrameGate(0.5)
         val parked1 = TelemetrySnapshot(

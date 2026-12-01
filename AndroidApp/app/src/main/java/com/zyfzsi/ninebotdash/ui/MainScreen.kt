@@ -80,6 +80,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -109,6 +110,7 @@ import com.zyfzsi.ninebotdash.core.ble.NinebotBLEConnectionState
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerConnectionState
 import com.zyfzsi.ninebotdash.core.navigation.NavigationStatus
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
+import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
@@ -144,11 +146,19 @@ fun MainScreen(
     var showP2pScanner by remember { mutableStateOf(false) }
     var showLogs by remember { mutableStateOf(false) }
     var confirmResetTrip by remember { mutableStateOf(false) }
+    val isZeeho = state.dashboardModel.brand == DashboardBrand.ZEEHO
+
+    LaunchedEffect(isZeeho) {
+        if (isZeeho) {
+            showBleSettings = false
+        }
+    }
 
     val onToggleStream: () -> Unit = toggle@{
         if (!state.isStreamingToNinebot && !state.isAutoConnectingP2p) {
             onRequestLocationPermissions()
-            if (state.linkMode == LinkMode.WIFI_DIRECT_P2P &&
+            if (state.dashboardModel.brand == DashboardBrand.NINEBOT &&
+                state.linkMode == LinkMode.WIFI_DIRECT_P2P &&
                 !state.p2pState.isGroupFormed &&
                 state.p2pState.savedDashboard != null &&
                 !NinebotP2pManager.hasPermissions(context)
@@ -283,22 +293,24 @@ fun MainScreen(
                     onSwitchToNavTheme = { runtime.selectTheme(DashboardTheme.NAV_HUD) },
                     onStopNavigation = { runtime.stopNavigation() }
                 )
-                RowDivider()
-                BleRow(
-                    state = state,
-                    onToggleBle = {
-                        if (!AndroidBleTransport.hasPermissions(context)) {
-                            onRequestBlePermissions()
-                            return@BleRow
-                        }
-                        if (state.hasValidBleCredentials || state.isBleActive) {
-                            runtime.toggleBleConnection()
-                        } else {
-                            showBleSettings = true
-                        }
-                    },
-                    onOpenSettings = { showBleSettings = true }
-                )
+                if (!isZeeho) {
+                    RowDivider()
+                    BleRow(
+                        state = state,
+                        onToggleBle = {
+                            if (!AndroidBleTransport.hasPermissions(context)) {
+                                onRequestBlePermissions()
+                                return@BleRow
+                            }
+                            if (state.hasValidBleCredentials || state.isBleActive) {
+                                runtime.toggleBleConnection()
+                            } else {
+                                showBleSettings = true
+                            }
+                        },
+                        onOpenSettings = { showBleSettings = true }
+                    )
+                }
                 if (state.externalControllerConfig.enabled) {
                     RowDivider()
                     ExternalControllerRow(
@@ -523,7 +535,7 @@ fun MainScreen(
         )
     }
 
-    if (showBleSettings) {
+    if (showBleSettings && !isZeeho) {
         BleSettingsSheet(
             state = state,
             onDismiss = {
@@ -1245,7 +1257,11 @@ private fun BatteryRow(state: DashboardUiState, onOpen: () -> Unit) {
         }
         state.bleState.isConnected -> battery.summaryText to DashColors.Green
         battery.sourceKind == BatterySourceKind.NONE ->
-            "未接入（可连车辆蓝牙、蓝牙 BMS 或小哈锂电）" to DashColors.TextSecondary
+            (if (state.dashboardModel.brand == DashboardBrand.ZEEHO) {
+                "未接入（可连蓝牙 BMS 或小哈锂电）"
+            } else {
+                "未接入（可连车辆蓝牙、蓝牙 BMS 或小哈锂电）"
+            }) to DashColors.TextSecondary
         else -> battery.summaryText to DashColors.TextSecondary
     }
     ListRow(

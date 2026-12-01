@@ -55,6 +55,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
+import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.service.DashboardUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -87,6 +88,7 @@ fun SettingsSheet(
     var ipDraft by remember(state.manualTargetIp) { mutableStateOf(state.manualTargetIp) }
     var portDraft by remember(state.httpPort) { mutableStateOf(state.httpPort.toString()) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isZeeho = state.dashboardModel.brand == DashboardBrand.ZEEHO
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -127,19 +129,23 @@ fun SettingsSheet(
                     iconTint = DashColors.Green,
                     onClick = onOpenBatterySettings
                 )
-                RowDivider()
-                ListRow(
-                    title = "九号车辆蓝牙",
-                    subtitle = if (state.hasValidBleCredentials) "已导入凭证，${state.bleState.statusText}" else "车辆 SN、离线凭证与车型",
-                    icon = Icons.Default.Bluetooth,
-                    iconTint = DashColors.Blue,
-                    onClick = onOpenBleSettings
-                )
+                if (!isZeeho) {
+                    RowDivider()
+                    ListRow(
+                        title = "九号车辆蓝牙",
+                        subtitle = if (state.hasValidBleCredentials) "已导入凭证，${state.bleState.statusText}" else "车辆 SN、离线凭证与车型",
+                        icon = Icons.Default.Bluetooth,
+                        iconTint = DashColors.Blue,
+                        onClick = onOpenBleSettings
+                    )
+                }
                 RowDivider()
                 ListRow(
                     title = "外接控制器",
                     subtitle = if (state.externalControllerConfig.enabled) {
                         "${state.externalControllerConfig.kind.displayName}，${state.controllerState.statusText}"
+                    } else if (isZeeho) {
+                        "未启用"
                     } else {
                         "未启用（可与九号蓝牙同时连接）"
                     },
@@ -219,7 +225,7 @@ fun SettingsSheet(
                     checked = state.keepAliveEnabled,
                     onCheckedChange = onKeepAliveChange
                 )
-                if (state.hasEverConnectedBle) {
+                if (!isZeeho && state.hasEverConnectedBle) {
                     RowDivider()
                     SwitchRow(
                         title = "自动连接车辆并投屏",
@@ -260,15 +266,17 @@ fun SettingsSheet(
             // ── Data source & gauge ─────────────────────────────────────────
             SectionHeader("测速与表盘")
             GroupCard {
-                SwitchRow(
-                    title = "优先使用车辆蓝牙数据",
-                    subtitle = "连上车辆蓝牙后，用车辆车速与电量替代手机测速",
-                    icon = Icons.Default.Bluetooth,
-                    iconTint = DashColors.Blue,
-                    checked = state.preferBleTelemetry,
-                    onCheckedChange = onPreferBleChange
-                )
-                RowDivider()
+                if (!isZeeho) {
+                    SwitchRow(
+                        title = "优先使用车辆蓝牙数据",
+                        subtitle = "连上车辆蓝牙后，用车辆车速与电量替代手机测速",
+                        icon = Icons.Default.Bluetooth,
+                        iconTint = DashColors.Blue,
+                        checked = state.preferBleTelemetry,
+                        onCheckedChange = onPreferBleChange
+                    )
+                    RowDivider()
+                }
                 SwitchRow(
                     title = "车速灵敏度优化",
                     subtitle = "融合手机惯导，让起步、刹车时车速更跟手（推荐）",

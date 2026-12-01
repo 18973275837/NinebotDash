@@ -107,8 +107,10 @@ struct ContentView: View {
                         SectionHeader(title: "车辆与导航")
                         GroupCard {
                             navigationRow
-                            RowDivider()
-                            bleRow
+                            if controller.dashboardModel.brand != .zeeho {
+                                RowDivider()
+                                bleRow
+                            }
                             if controller.externalControllerConfig.enabled {
                                 RowDivider()
                                 externalControllerRow
@@ -234,6 +236,11 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.2), value: controller.showWelcomeNotice)
         .onAppear {
             controller.onHomeAppear()
+        }
+        .onChange(of: controller.dashboardModel) { model in
+            if model.brand == .zeeho {
+                showBLESettings = false
+            }
         }
     }
 
@@ -653,7 +660,12 @@ struct ContentView: View {
                 return ("小哈锂电：等待电量广播…", DS.amber)
             }
             if controller.bleState.isConnected { return (b.summaryText, DS.green) }
-            if b.sourceKind == .none { return ("未接入（可连车辆蓝牙、蓝牙 BMS 或小哈锂电）", DS.textSecondary) }
+            if b.sourceKind == .none {
+                let emptyHint = controller.dashboardModel.brand == .zeeho
+                    ? "未接入（可连蓝牙 BMS 或小哈锂电）"
+                    : "未接入（可连车辆蓝牙、蓝牙 BMS 或小哈锂电）"
+                return (emptyHint, DS.textSecondary)
+            }
             return (b.summaryText, DS.textSecondary)
         }()
         return ListRow(
@@ -1594,20 +1606,22 @@ private struct SettingsSheet: View {
                         tint: Color(hex: 0x10B981),
                         action: onOpenBatterySettings
                     )
-                    SettingsNavRow(
-                        title: "九号车辆蓝牙",
-                        subtitle: controller.hasValidBLECredentials
-                            ? "已导入凭证，\(controller.bleState.statusText)"
-                            : "车辆 SN、离线凭证与车型",
-                        icon: "antenna.radiowaves.left.and.right",
-                        tint: Color(hex: 0x3B82F6),
-                        action: onOpenBLESettings
-                    )
+                    if controller.dashboardModel.brand != .zeeho {
+                        SettingsNavRow(
+                            title: "九号车辆蓝牙",
+                            subtitle: controller.hasValidBLECredentials
+                                ? "已导入凭证，\(controller.bleState.statusText)"
+                                : "车辆 SN、离线凭证与车型",
+                            icon: "antenna.radiowaves.left.and.right",
+                            tint: Color(hex: 0x3B82F6),
+                            action: onOpenBLESettings
+                        )
+                    }
                     SettingsNavRow(
                         title: "外接控制器",
                         subtitle: controller.externalControllerConfig.enabled
                             ? "\(controller.externalControllerConfig.kind.displayName)，\(controller.controllerState.statusText)"
-                            : "未启用（可与九号蓝牙同时连接）",
+                            : (controller.dashboardModel.brand == .zeeho ? "未启用" : "未启用（可与九号蓝牙同时连接）"),
                         icon: "cpu",
                         tint: Color(hex: 0x8B5CF6),
                         action: onOpenControllerSettings
@@ -1665,7 +1679,7 @@ private struct SettingsSheet: View {
                     Toggle(isOn: $controller.keepAliveEnabled) {
                         SettingsLabel(title: "锁屏后台保活", subtitle: "息屏装兜骑行时保持仪表画面不断连", icon: "lock.iphone", tint: Color(hex: 0x0EA5E9))
                     }
-                    if controller.hasEverConnectedBLE {
+                    if controller.dashboardModel.brand != .zeeho && controller.hasEverConnectedBLE {
                         Toggle(isOn: $controller.autoConnectAndCastOnDashboardWiFi) {
                             SettingsLabel(
                                 title: "连上仪表 Wi-Fi 自动投屏",
@@ -1687,8 +1701,10 @@ private struct SettingsSheet: View {
                 }
 
                 Section("测速与表盘") {
-                    Toggle(isOn: $controller.preferBLETelemetry) {
-                        SettingsLabel(title: "优先使用车辆蓝牙数据", subtitle: "连上车辆蓝牙后，用车辆车速与电量替代手机测速", icon: "antenna.radiowaves.left.and.right", tint: Color(hex: 0x3B82F6))
+                    if controller.dashboardModel.brand != .zeeho {
+                        Toggle(isOn: $controller.preferBLETelemetry) {
+                            SettingsLabel(title: "优先使用车辆蓝牙数据", subtitle: "连上车辆蓝牙后，用车辆车速与电量替代手机测速", icon: "antenna.radiowaves.left.and.right", tint: Color(hex: 0x3B82F6))
+                        }
                     }
                     Toggle(isOn: $controller.imuFusionEnabled) {
                         SettingsLabel(title: "车速灵敏度优化", subtitle: "融合手机惯导，让起步、刹车时车速更跟手（推荐）", icon: "gyroscope", tint: Color(hex: 0x06B6D4))

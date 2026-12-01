@@ -89,6 +89,7 @@ private final class RenderPipeline {
     var onTelemetrySourceChanged: ((TelemetrySource) -> Void)?
     var onResolvedBatteryChanged: ((ResolvedBatteryState) -> Void)?
     var onNavigationHUDChanged: ((NavigationHUDState) -> Void)?
+    var onNavigationArrived: ((String) -> Void)?
     var onRequestReroute: ((NavigationGeoPoint) -> Void)?
     var onDiagnosticLog: ((String, String) -> Void)?
 
@@ -423,7 +424,6 @@ private final class RenderPipeline {
             let navSessionActive = navStatusNow == .planning
                 || navStatusNow == .navigating
                 || navStatusNow == .rerouting
-                || navStatusNow == .arrived
             if curTheme.capabilities.usesMapBackdrop, navSessionActive, !curSimpleNav, curDarkMap, let tileGcj = tileQueryGcj, !curAmapKey.isEmpty {
                 let tile = tileProcessor.resolveTile(
                     for: tileGcj,
@@ -452,14 +452,28 @@ private final class RenderPipeline {
                 fixUptime: liveCoord?.fixUptime,
                 simpleMode: curSimpleNav
             )
-            snap.navigation = navOut.hudState
-            if navOut.shouldRequestReroute, let gcj = navOut.currentGcj02 {
-                onRequestReroute?(gcj)
-            }
-            if lastReportedNavStatus != navOut.hudState.status || (now - lastReportedNavUptime) >= 0.6 {
-                lastReportedNavStatus = navOut.hudState.status
+            if navOut.hudState.status == .arrived {
+                let arrivedDestination = navOut.hudState.destinationName
+                let travelMode = navOut.hudState.travelMode
+                navEngine.stopNavigation()
+                tileProcessor.clearCache()
+                renderer.setDynamicMapBackdrop(nil)
+                let idleHud = NavigationHUDState(travelMode: travelMode)
+                snap.navigation = idleHud
+                lastReportedNavStatus = .idle
                 lastReportedNavUptime = now
-                onNavigationHUDChanged?(navOut.hudState)
+                frameGate.reset()
+                onNavigationArrived?(arrivedDestination)
+            } else {
+                snap.navigation = navOut.hudState
+                if navOut.shouldRequestReroute, let gcj = navOut.currentGcj02 {
+                    onRequestReroute?(gcj)
+                }
+                if lastReportedNavStatus != navOut.hudState.status || (now - lastReportedNavUptime) >= 0.6 {
+                    lastReportedNavStatus = navOut.hudState.status
+                    lastReportedNavUptime = now
+                    onNavigationHUDChanged?(navOut.hudState)
+                }
             }
         } else {
             renderer.setDynamicMapBackdrop(nil)
@@ -653,6 +667,16 @@ final class DashboardController: ObservableObject {
                 targetFps = fallbackFps
             }
             appendLog("仪表尺寸已切换为：\(dashboardModel.displayName)（\(dashboardModel.specSummary)）", category: "NINEBOT")
+            if dashboardModel.brand == .zeeho {
+                pendingAutoCastWiFiKey = nil
+                lastIdle5013Reachable = nil
+                bleTransport.stopScan()
+                if isBLEActive {
+                    bleClient.disconnect()
+                }
+            } else if !isStreamingToNinebot {
+                evaluateDashboardWiFiAutoTrigger(reason: "切换为九号仪表")
+            }
             if isStreamingToNinebot {
                 let cleanedIP = targetIP.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !cleanedIP.isEmpty || dashboardModel.brand == .zeeho {
@@ -1984,6 +2008,7 @@ final class DashboardController: ObservableObject {
                 self.wasStreamHeartbeatConnected = stats.isConnected
                 self.streamStats = stats
                 if stats.isConnected && !wasConnected,
+                   self.dashboardModel.brand == .ninebot,
                    self.isStreamingToNinebot,
                    self.hasEverConnectedBLE,
                    self.bleProjectionTriggerEnabled,
@@ -2041,7 +2066,8 @@ final class DashboardController: ObservableObject {
                             self.appendLog("车辆蓝牙已认证上线，已自动关闭模拟骑行模式并切换为实车遥测", category: "BLE")
                         }
                     }
-                    if let pendingKey = self.pendingAutoCastWiFiKey,
+                    if self.dashboardModel.brand == .ninebot,
+                       let pendingKey = self.pendingAutoCastWiFiKey,
                        self.hasEverConnectedBLE,
                        self.autoConnectAndCastOnDashboardWiFi,
                        !self.isStreamingToNinebot,
@@ -2052,7 +2078,7 @@ final class DashboardController: ObservableObject {
                         self.pendingAutoCastWiFiKey = nil
                         self.appendLog("车辆蓝牙已确认在线，自动启动九号仪表投屏", category: "NINEBOT")
                         self.startNinebotStreaming()
-                    } else if self.isStreamingToNinebot && self.hasEverConnectedBLE && self.bleProjectionTriggerEnabled {
+                    } else if self.dashboardModel.brand == .ninebot && self.isStreamingToNinebot && self.hasEverConnectedBLE && self.bleProjectionTriggerEnabled {
                         self.bleClient.requestTFTProjectionStart(mode: self.bleProjectionMode, resetDashboardExit: false)
                     }
                 } else if !newState.isConnected {
@@ -2119,7 +2145,7 @@ final class DashboardController: ObservableObject {
                 // 2. Drive lightweight 2s en0 Wi-Fi monitoring even while locked/backgrounded
                 //    (NWPathMonitor often misses no-internet SoftAP drop/rejoin while cellular is default route).
                 let now = ProcessInfo.processInfo.systemUptime
-                if self.hasEverConnectedBLE && self.autoConnectAndCastOnDashboardWiFi {
+                if self.dashboardModel.brand == .ninebot && self.hasEverConnectedBLE && self.autoConnectAndCastOnDashboardWiFi {
                     if now - self.lastPeriodicWiFiCheckUptime >= 2.0 {
                         self.lastPeriodicWiFiCheckUptime = now
                         self.evaluateDashboardWiFiAutoTrigger(reason: "Wi-Fi 状态巡检")
@@ -2145,7 +2171,7 @@ final class DashboardController: ObservableObject {
         bleClient.onTFTDashboardExited = { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if self.isStreamingToNinebot {
+                if self.dashboardModel.brand == .ninebot && self.isStreamingToNinebot {
                     self.confirmedPowerOffSinceDashboardExit = (self.bleTelemetry.effectiveVehiclePoweredOn == false)
                     self.lastIdle5013Reachable = nil
                     self.lastIdle5013ProbeUptime = 0
@@ -2338,6 +2364,11 @@ final class DashboardController: ObservableObject {
                 self?.navHUDState = hud
             }
         }
+        pipeline.onNavigationArrived = { [weak self] destinationName in
+            Task { @MainActor in
+                self?.handleNavigationArrived(destinationName: destinationName)
+            }
+        }
         pipeline.onRequestReroute = { [weak self] gcj in
             Task { @MainActor in
                 self?.triggerAutomaticReroute(fromGcj02: gcj)
@@ -2417,7 +2448,6 @@ final class DashboardController: ObservableObject {
         navHUDState.status == .navigating
             || navHUDState.status == .rerouting
             || navHUDState.status == .planning
-            || navHUDState.status == .arrived
     }
 
     var navigationSummaryLine: String {
@@ -2750,11 +2780,32 @@ final class DashboardController: ObservableObject {
         activeDestinationPOI = nil
         navEngine.stopNavigation()
         tileProcessor.clearCache()
+        pipeline.resetFrameGate()
         navHUDState = NavigationHUDState(travelMode: navTravelMode)
         isPlanningNavRoute = false
         isReroutingInFlight = false
         navInfoMessage = nil
         appendLog("已结束高德骑行导航", category: "NAV")
+    }
+
+    private func handleNavigationArrived(destinationName: String) {
+        let label = destinationName.isEmpty ? "目的地" : "「\(destinationName)」"
+        appendLog("已到达终点\(label)，已自动停止导航", category: "NAV")
+        // Do not clobber a brand-new route planning session started before this MainActor task ran.
+        guard navEngine.currentStatus == .idle && navEngine.currentRoute == nil && !isPlanningNavRoute else {
+            return
+        }
+        navSessionID &+= 1
+        navRouteRequestID &+= 1
+        activeRouteTask?.cancel()
+        activeRouteTask = nil
+        activeDestinationPOI = nil
+        tileProcessor.clearCache()
+        pipeline.resetFrameGate()
+        navHUDState = NavigationHUDState(travelMode: navTravelMode)
+        isPlanningNavRoute = false
+        isReroutingInFlight = false
+        navInfoMessage = "已到达\(label)，导航已自动结束"
     }
 
     func clearRecentNavDestinations() {
@@ -2791,7 +2842,8 @@ final class DashboardController: ObservableObject {
                       self.navSessionID == sessionID,
                       self.navRouteRequestID == reqID,
                       !self.storedAmapKey.isEmpty,
-                      !self.isDemoMode else { return }
+                      !self.isDemoMode,
+                      self.navEngine.currentRoute != nil else { return }
                 navEngine.startRoute(route, at: ProcessInfo.processInfo.systemUptime, isReroute: true)
                 isReroutingInFlight = false
                 appendLog(String(format: "偏航重算成功：新距离=%.0fm", route.totalDistanceMeters), category: "NAV")
@@ -2800,7 +2852,9 @@ final class DashboardController: ObservableObject {
                 self.isReroutingInFlight = false
             } catch {
                 guard self.navSessionID == sessionID, self.navRouteRequestID == reqID else { return }
-                navEngine.markRerouteFailed()
+                if self.navEngine.currentRoute != nil {
+                    navEngine.markRerouteFailed()
+                }
                 isReroutingInFlight = false
                 appendLog("偏航重算失败（保留原路线等待恢复，code=\(diagnosticCategoryForNavError(error))）", category: "NAV")
             }
@@ -2855,7 +2909,7 @@ final class DashboardController: ObservableObject {
             lastIdle5013Reachable = nil
             autoTriggeredForWiFiKey = nil
             lastBlockedAutoTriggerLogKey = nil
-            if hasEverConnectedBLE && autoConnectAndCastOnDashboardWiFi && !isStreamingToNinebot {
+            if dashboardModel.brand == .ninebot && hasEverConnectedBLE && autoConnectAndCastOnDashboardWiFi && !isStreamingToNinebot {
                 evaluateDashboardWiFiAutoTrigger(reason: triggerReason)
             }
         }
@@ -2933,6 +2987,7 @@ final class DashboardController: ObservableObject {
 
             Task { @MainActor [weak self] in
                 guard let self,
+                      self.dashboardModel.brand == .ninebot,
                       !self.isStreamingToNinebot,
                       self.stoppedByDashboardExitForWiFiKey != nil,
                       self.hasEverConnectedBLE,
