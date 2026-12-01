@@ -177,6 +177,7 @@ public final class NinebotStreamer {
 
         let resolvedBitrate = bitrate ?? model.recommendedBitrate(forFps: clampedFps)
         let wasZeeho = lock.withLock { () -> Bool in
+            active = false
             let prev = usingZeeho
             usingZeeho = false
             return prev
@@ -184,8 +185,8 @@ public final class NinebotStreamer {
         if wasZeeho {
             zeehoStreamer.stop()
         }
-        stop()
         queue.async { [weak self] in
+            self?.stopOnQueue(publishFinalStats: false)
             self?.startOnQueue(
                 targetIP: targetIP,
                 localIP: localIP,

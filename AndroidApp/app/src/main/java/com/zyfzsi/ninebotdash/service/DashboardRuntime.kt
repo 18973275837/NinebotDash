@@ -194,8 +194,7 @@ data class DashboardUiState(
     val isNavigationActive: Boolean
         get() = navHudState.status == NavigationStatus.NAVIGATING ||
             navHudState.status == NavigationStatus.REROUTING ||
-            navHudState.status == NavigationStatus.PLANNING ||
-            navHudState.status == NavigationStatus.ARRIVED
+            navHudState.status == NavigationStatus.PLANNING
 
     val navigationSummaryLine: String
         get() = when (navHudState.status) {
@@ -733,18 +732,29 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         _uiState.update { it.copy(linkMode = mode) }
         appendLog("投屏连接方式切换为：${mode.displayName}", "NINEBOT")
         if (_uiState.value.isStreamingToNinebot) {
-            streamer.setP2pGroupFormed(_uiState.value.p2pState.isGroupFormed)
+            val cur = _uiState.value
+            streamer.setP2pGroupFormed(cur.p2pState.isGroupFormed)
             val endpoint = linkManager.resolveEndpoint()
-            val canApply = endpoint.targetIp.isNotBlank() &&
-                (endpoint.mode != LinkMode.WIFI_DIRECT_P2P || _uiState.value.p2pState.isGroupFormed)
-            if (canApply) {
+            val useZeehoWifi = cur.dashboardModel.brand == DashboardBrand.ZEEHO &&
+                (endpoint.mode != LinkMode.WIFI_DIRECT_P2P || !cur.p2pState.isGroupFormed || cur.p2pState.isVerifiedNinebotGo)
+            if (useZeehoWifi) {
                 streamer.updateRoute(
-                    targetIP = endpoint.targetIp,
-                    preferP2pInterface = endpoint.preferP2pInterface,
-                    preferredInterfaceName = endpoint.interfaceName
+                    targetIP = cur.manualTargetIp.trim().ifEmpty { cur.dashboardModel.defaultIp },
+                    preferP2pInterface = false,
+                    preferredInterfaceName = null
                 )
             } else {
-                appendLog("当前尚未建立 Wi-Fi Direct 组网，推流保持现有连接直至 P2P 就绪", "NINEBOT")
+                val canApply = endpoint.targetIp.isNotBlank() &&
+                    (endpoint.mode != LinkMode.WIFI_DIRECT_P2P || cur.p2pState.isGroupFormed)
+                if (canApply) {
+                    streamer.updateRoute(
+                        targetIP = endpoint.targetIp,
+                        preferP2pInterface = endpoint.preferP2pInterface,
+                        preferredInterfaceName = endpoint.interfaceName
+                    )
+                } else {
+                    appendLog("当前尚未建立 Wi-Fi Direct 组网，推流保持现有连接直至 P2P 就绪", "NINEBOT")
+                }
             }
         }
     }
@@ -773,11 +783,23 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             _uiState.update { it.copy(dashboardModel = model, targetFps = adjustedFps) }
         }
         appendLog("仪表尺寸已切换为：${model.displayName}（${model.specSummary}）", "NINEBOT")
+        if (model.brand == DashboardBrand.ZEEHO) {
+            lastIdle5013Reachable = null
+            bleTransport.stopScan()
+            if (current.isBleActive) {
+                autoBleConnectInFlight = false
+                bleClient.disconnect()
+            }
+            cancelPendingP2pReconnect(userInitiated = false)
+            linkManager.p2pManager.stopDiscovery()
+        } else if (!current.isStreamingToNinebot) {
+            maybeAutoConnectBleOnForeground("切换为九号仪表")
+        }
         if (current.isStreamingToNinebot) {
             val endpoint = linkManager.resolveEndpoint()
+            val p2pState = _uiState.value.p2pState
             val useWifiFallback = model.brand == DashboardBrand.ZEEHO &&
-                endpoint.mode == LinkMode.WIFI_DIRECT_P2P &&
-                !_uiState.value.p2pState.isGroupFormed
+                (endpoint.mode != LinkMode.WIFI_DIRECT_P2P || !p2pState.isGroupFormed || p2pState.isVerifiedNinebotGo)
             val targetIp = if (useWifiFallback) _uiState.value.manualTargetIp.trim() else endpoint.targetIp.trim()
             if (targetIp.isNotEmpty() || model.brand == DashboardBrand.ZEEHO) {
                 renderExecutor.execute { frameGate.reset() }
@@ -788,6 +810,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                         "NinebotDash 正在投屏到${model.shortActionTitle}"
                     )
                 }
+                streamer.setP2pGroupFormed(p2pState.isGroupFormed)
                 streamer.start(
                     targetIP = targetIp,
                     preferP2pInterface = if (useWifiFallback) false else endpoint.preferP2pInterface,
@@ -971,11 +994,11 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         refreshLocalIp()
         val model = _uiState.value.dashboardModel
         val endpoint = linkManager.resolveEndpoint()
+        val p2pState = _uiState.value.p2pState
         val useZeehoWifiDirectCast = model.brand == DashboardBrand.ZEEHO &&
-            endpoint.mode == LinkMode.WIFI_DIRECT_P2P &&
-            !_uiState.value.p2pState.isGroupFormed
+            (endpoint.mode != LinkMode.WIFI_DIRECT_P2P || !p2pState.isGroupFormed || p2pState.isVerifiedNinebotGo)
 
-        if (!useZeehoWifiDirectCast && !endpoint.ready && !forceUnverifiedP2p) {
+        if (model.brand == DashboardBrand.NINEBOT && !endpoint.ready && !forceUnverifiedP2p) {
             if (endpoint.mode == LinkMode.WIFI_DIRECT_P2P && !_uiState.value.p2pState.isGroupFormed) {
                 val saved = _uiState.value.p2pState.savedDashboard
                 if (saved != null && NinebotP2pManager.hasPermissions(appContext)) {
@@ -1158,6 +1181,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     private fun maybeAutoConnectBleOnForeground(triggerReason: String) {
         if (!appForeground) return
         val cur = _uiState.value
+        if (cur.dashboardModel.brand != DashboardBrand.NINEBOT) return
         if (!cur.hasEverConnectedBle || !cur.autoConnectAndCastOnP2p) return
         if (cur.isDemoMode) return
         if (userManuallyDisconnectedBle) return
@@ -1398,6 +1422,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     private fun maybeAutoConnectAndCastOnP2p(goIp: String, name: String, ifaceName: String?) {
         val s = _uiState.value
+        if (s.dashboardModel.brand != DashboardBrand.NINEBOT) return
         if (!s.hasEverConnectedBle || !s.autoConnectAndCastOnP2p) return
         val goKey = "$goIp|${ifaceName ?: ""}"
         if (s.isStreamingToNinebot) return
@@ -1806,8 +1831,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             val navStatusNow = navEngine.currentStatus
             val navSessionActive = navStatusNow == NavigationStatus.PLANNING ||
                 navStatusNow == NavigationStatus.NAVIGATING ||
-                navStatusNow == NavigationStatus.REROUTING ||
-                navStatusNow == NavigationStatus.ARRIVED
+                navStatusNow == NavigationStatus.REROUTING
             if (state.selectedTheme.capabilities.usesMapBackdrop && navSessionActive && !state.navSimpleModeEnabled && state.navDarkMapBackdropEnabled && tileQueryGcj != null && curKey.isNotEmpty()) {
                 val tile = darkMapTiles.resolveTile(
                     gcjPoint = tileQueryGcj,
@@ -1826,6 +1850,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             } else {
                 renderer.setDynamicMapBackdrop(null)
             }
+            val navSessionBeforeUpdate = navSessionId.get()
             val navOut = navEngine.update(
                 wgs84Point = wgsPt,
                 gpsAccuracyMeters = liveCoord?.accuracyMeters ?: snap.gpsAccuracyMeters,
@@ -1836,7 +1861,26 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 fixUptime = liveCoord?.fixUptimeSec,
                 simpleMode = state.navSimpleModeEnabled
             )
-            snap = snap.copy(navigation = navOut.hudState)
+            if (navOut.hudState.status == NavigationStatus.ARRIVED) {
+                val arrivedDestination = navOut.hudState.destinationName
+                val travelMode = navOut.hudState.travelMode
+                stopNavigationOnArrival(arrivedDestination, expectedSessionId = navSessionBeforeUpdate)
+                snap = snap.copy(navigation = NavigationHUDState(travelMode = travelMode))
+                lastReportedNavStatus = NavigationStatus.IDLE
+                lastReportedNavUptime = now
+                frameGate.reset()
+            } else {
+                snap = snap.copy(navigation = navOut.hudState)
+                val rerouteGcj = navOut.currentGcj02
+                if (navOut.shouldRequestReroute && rerouteGcj != null) {
+                    triggerAutomaticReroute(rerouteGcj)
+                }
+                if (lastReportedNavStatus != navOut.hudState.status || (now - lastReportedNavUptime) >= 0.6) {
+                    lastReportedNavStatus = navOut.hudState.status
+                    lastReportedNavUptime = now
+                    _uiState.update { it.copy(navHudState = navOut.hudState) }
+                }
+            }
 
             // Amap weather + rain alert (Spec §5.2): background refresh every 15 min, same Key as navigation.
             val weatherGcj = wgsPt?.let { GeoCoordMath.wgs84ToGcj02(it) }
@@ -1848,15 +1892,6 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 snap = snap.copy(weather = weatherService.current)
             }
             demoWeatherSinceSec = 0.0
-            val rerouteGcj = navOut.currentGcj02
-            if (navOut.shouldRequestReroute && rerouteGcj != null) {
-                triggerAutomaticReroute(rerouteGcj)
-            }
-            if (lastReportedNavStatus != navOut.hudState.status || (now - lastReportedNavUptime) >= 0.6) {
-                lastReportedNavStatus = navOut.hudState.status
-                lastReportedNavUptime = now
-                _uiState.update { it.copy(navHudState = navOut.hudState) }
-            }
         } else {
             renderer.setDynamicMapBackdrop(null)
             if (demoWeatherSinceSec <= 0.0) {
@@ -2170,7 +2205,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             _uiState.update { it.copy(streamStats = stats) }
             if (stats.isConnected && !wasConnected) {
                 val cur = _uiState.value
-                if (cur.isStreamingToNinebot &&
+                if (cur.dashboardModel.brand == DashboardBrand.NINEBOT &&
+                    cur.isStreamingToNinebot &&
                     cur.hasEverConnectedBle &&
                     cur.bleProjectionTriggerEnabled &&
                     cur.bleState.isConnected &&
@@ -2180,7 +2216,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     bleClient.requestTFTProjectionStart(cur.bleProjectionMode, resetDashboardExit = false)
                 }
             }
-            if (stats.isConnected) {
+            if (stats.isConnected && _uiState.value.dashboardModel.brand == DashboardBrand.NINEBOT) {
                 val p2p = _uiState.value.p2pState
                 if (p2p.isGroupFormed && !p2p.isGroupOwner && !p2p.isVerifiedNinebotGo &&
                     p2p.groupOwnerAddress == stats.targetIP
@@ -2208,7 +2244,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             val cur = _uiState.value
             val startFromPendingTap = pendingStreamStartAfterP2pReconnect
             setPendingStreamAfterP2p(false)
-            if (cur.isStreamingToNinebot && cur.linkMode == LinkMode.WIFI_DIRECT_P2P) {
+            if (cur.dashboardModel.brand != DashboardBrand.NINEBOT) {
+                streamer.setP2pGroupFormed(true)
+            } else if (cur.isStreamingToNinebot && cur.linkMode == LinkMode.WIFI_DIRECT_P2P) {
                 streamer.updateRoute(
                     targetIP = goIp,
                     preferP2pInterface = true,
@@ -2232,7 +2270,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             autoTriggeredP2pKey = null
             setPendingStreamAfterP2p(false)
             streamer.setP2pGroupFormed(false)
-            if (_uiState.value.isStreamingToNinebot && _uiState.value.linkMode == LinkMode.WIFI_DIRECT_P2P) {
+            val cur = _uiState.value
+            if (cur.dashboardModel.brand == DashboardBrand.NINEBOT && cur.isStreamingToNinebot && cur.linkMode == LinkMode.WIFI_DIRECT_P2P) {
                 appendLog("⚠️ Wi-Fi Direct 组网断开，已暂停编码推流并进入待命，重新连接 P2P 后自动恢复", "P2P")
             }
         }
@@ -2275,9 +2314,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     }
                 }
                 val cur = _uiState.value
-                if (cur.isStreamingToNinebot && cur.hasEverConnectedBle && cur.bleProjectionTriggerEnabled) {
+                if (cur.dashboardModel.brand == DashboardBrand.NINEBOT && cur.isStreamingToNinebot && cur.hasEverConnectedBle && cur.bleProjectionTriggerEnabled) {
                     bleClient.requestTFTProjectionStart(cur.bleProjectionMode, resetDashboardExit = false)
-                } else if (!cur.isStreamingToNinebot) {
+                } else if (cur.dashboardModel.brand == DashboardBrand.NINEBOT && !cur.isStreamingToNinebot) {
                     maybeAutoReconnectP2pAfterBleConnected("车辆蓝牙已连上")
                 }
             } else if (!st.isConnected) {
@@ -2352,7 +2391,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             val p2p = cur.p2pState
             val goIp = p2p.groupOwnerAddress
             val nowSec = uptimeSec()
-            if (cur.hasEverConnectedBle &&
+            if (cur.dashboardModel.brand == DashboardBrand.NINEBOT &&
+                cur.hasEverConnectedBle &&
                 cur.autoConnectAndCastOnP2p &&
                 !cur.isStreamingToNinebot &&
                 stoppedByDashboardExitP2pKey != null &&
@@ -2367,7 +2407,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
         bleClient.onTFTProjectionStateChanged = { tftState -> _uiState.update { it.copy(tftProjectionState = tftState) } }
         bleClient.onTFTDashboardExited = {
-            if (_uiState.value.isStreamingToNinebot) {
+            if (_uiState.value.dashboardModel.brand == DashboardBrand.NINEBOT && _uiState.value.isStreamingToNinebot) {
                 confirmedPowerOffSinceDashboardExit = (_uiState.value.bleTelemetry.effectiveVehiclePoweredOn == false)
                 lastIdle5013Reachable = null
                 lastIdle5013ProbeUptime = 0.0
@@ -2658,6 +2698,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     private fun maybeAutoReconnectP2pAfterBleConnected(triggerReason: String) {
         val cur = _uiState.value
+        if (cur.dashboardModel.brand != DashboardBrand.NINEBOT) return
         if (!cur.hasEverConnectedBle || !cur.autoConnectAndCastOnP2p) return
         if (cur.linkMode != LinkMode.WIFI_DIRECT_P2P) return
         if (cur.isStreamingToNinebot || pendingStreamStartAfterP2pReconnect) return
@@ -2698,7 +2739,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             val cur = _uiState.value
             val p2p = cur.p2pState
             val goIp = p2p.groupOwnerAddress
-            if (cur.hasEverConnectedBle && cur.autoConnectAndCastOnP2p && !cur.isStreamingToNinebot) {
+            if (cur.dashboardModel.brand == DashboardBrand.NINEBOT && cur.hasEverConnectedBle && cur.autoConnectAndCastOnP2p && !cur.isStreamingToNinebot) {
                 if (p2p.isVerifiedNinebotGo && !goIp.isNullOrBlank()) {
                     maybeAutoConnectAndCastOnP2p(goIp, p2p.connectedDeviceName ?: "Ninebot-P2P", p2p.interfaceName)
                 } else if (!p2p.isGroupFormed) {
@@ -2744,7 +2785,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             }
 
             val cur = _uiState.value
-            if (cur.isStreamingToNinebot || stoppedByDashboardExitP2pKey == null ||
+            if (cur.dashboardModel.brand != DashboardBrand.NINEBOT ||
+                cur.isStreamingToNinebot || stoppedByDashboardExitP2pKey == null ||
                 !cur.hasEverConnectedBle || !cur.autoConnectAndCastOnP2p
             ) {
                 return@execute
@@ -3104,6 +3146,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         navEngine.stopNavigation()
         darkMapTiles.clearCache()
         renderer.setDynamicMapBackdrop(null)
+        renderExecutor.execute { frameGate.reset() }
         isReroutingInFlight = false
         _uiState.update {
             it.copy(
@@ -3113,6 +3156,29 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             )
         }
         appendLog("已结束高德骑行导航", "NAV")
+    }
+
+    private fun stopNavigationOnArrival(destinationName: String, expectedSessionId: Long) {
+        val label = if (destinationName.isEmpty()) "目的地" else "「$destinationName」"
+        appendLog("已到达终点$label，已自动停止导航", "NAV")
+        if (!navSessionId.compareAndSet(expectedSessionId, expectedSessionId + 1L)) {
+            return
+        }
+        navRouteRequestId.incrementAndGet()
+        activeRouteFuture?.cancel(true)
+        activeRouteFuture = null
+        activeDestinationPoi = null
+        navEngine.stopNavigation()
+        darkMapTiles.clearCache()
+        renderer.setDynamicMapBackdrop(null)
+        isReroutingInFlight = false
+        _uiState.update {
+            it.copy(
+                isPlanningNavRoute = false,
+                navHudState = NavigationHUDState(travelMode = it.navTravelMode),
+                navInfoMessage = "已到达$label，导航已自动结束"
+            )
+        }
     }
 
     fun clearRecentNavDestinations() {
@@ -3139,7 +3205,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     navSessionId.get() != sessionId ||
                     navRouteRequestId.get() != reqId ||
                     storedAmapKey.isEmpty() ||
-                    _uiState.value.isDemoMode
+                    _uiState.value.isDemoMode ||
+                    navEngine.currentRoute == null
                 ) {
                     return@submit
                 }
@@ -3148,7 +3215,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             } catch (t: Throwable) {
                 if (t is InterruptedException || Thread.currentThread().isInterrupted) return@submit
                 if (navSessionId.get() != sessionId || navRouteRequestId.get() != reqId) return@submit
-                navEngine.markRerouteFailed()
+                if (navEngine.currentRoute != null) {
+                    navEngine.markRerouteFailed()
+                }
                 appendLog("偏航重算失败（保留原路线等待恢复，code=${diagnosticCategoryForNavError(t)}）", "NAV")
             } finally {
                 if (navSessionId.get() == sessionId && navRouteRequestId.get() == reqId) {

@@ -227,6 +227,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
 
         val resolvedBitrate = bitrate ?: model.recommendedBitrate(clampedFps)
         val wasZeeho = synchronized(lock) {
+            active = false
             val prev = usingZeeho
             usingZeeho = false
             prev
@@ -234,8 +235,8 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         if (wasZeeho) {
             zeehoStreamer.stop()
         }
-        stop()
         worker.execute {
+            stopOnWorker(publishFinalStats = false)
             startOnWorker(
                 targetIP = targetIP,
                 localIP = localIP,

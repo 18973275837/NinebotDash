@@ -2617,6 +2617,14 @@ final class NinebotDashCoreTests: XCTestCase {
 
         let arrived = engine.update(wgs84Point: p2, gpsAccuracyMeters: 5.0, headingDegrees: 270.0, speedKmh: 5.0, uptime: 45.0)
         XCTAssertEqual(arrived.hudState.status, .arrived)
+        XCTAssertNil(engine.currentRoute)
+        XCTAssertEqual(engine.currentStatus, .idle)
+
+        // Subsequent updates after arrival stay idle with no active route or reroute
+        let afterArrival = engine.update(wgs84Point: p2, gpsAccuracyMeters: 5.0, headingDegrees: 270.0, speedKmh: 0.0, uptime: 46.0)
+        XCTAssertEqual(afterArrival.hudState.status, .idle)
+        XCTAssertEqual(afterArrival.hudState.destinationName, "")
+        XCTAssertFalse(afterArrival.shouldRequestReroute)
     }
 
     func testNavHudThemeKeepoutZeroOverlapAndFrameGateNavSensitivity() throws {

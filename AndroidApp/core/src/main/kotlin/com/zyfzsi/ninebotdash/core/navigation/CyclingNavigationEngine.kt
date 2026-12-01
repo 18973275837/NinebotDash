@@ -116,6 +116,10 @@ class CyclingNavigationEngine {
     }
 
     fun stopNavigation() = synchronized(lock) {
+        stopNavigationLocked()
+    }
+
+    private fun stopNavigationLocked() {
         activeRoute = null
         pendingDestinationName = ""
         flattened.clear()
@@ -432,6 +436,10 @@ class CyclingNavigationEngine {
             isDemoRoute = false,
             simpleMode = simpleMode
         )
+        // Emit one-shot ARRIVED event for callers, then immediately clear active route & stop navigation.
+        if (status == NavigationStatus.ARRIVED) {
+            stopNavigationLocked()
+        }
         UpdateOutput(hud, shouldReroute, gcjPoint)
     }
 
