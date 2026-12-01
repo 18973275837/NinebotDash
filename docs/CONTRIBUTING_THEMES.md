@@ -14,8 +14,25 @@
 | **收录与发布方式** | 通过 GitHub PR 提交源码与元数据，审核合并后随下一个 NinebotDash 正式版（iOS IPA / Android APK）内置发布 |
 | **源码隔离路径** | 必须放置在 `Sources/NinebotDashCore/Themes/Community/<ThemeName>Theme.swift`（单文件，不得在主题 PR 中顺带修改蓝牙/推流/业务核心代码） |
 | **纯矢量渲染（v1）** | 仅允许使用 `DashCanvas` 矢量绘图原语，**禁止调用 `drawImage(...)`** 或引入位图贴图，保证任意屏幕分辨率锐利缩放且不膨胀安装包体积 |
-| **开源协议** | 遵循项目 **[GPL-3.0](../LICENSE)** 协议；作品须为创作者原创，不含第三方车企商标 Logo、受版权保护的商用素材或商业水印 |
+| **开源协议** | 遵循项目 **[GPL-3.0-only](../LICENSE)** 协议与 **[NOTICE](../NOTICE)** 附加条款；作品须为创作者原创，不含第三方车企商标 Logo、未经授权的动漫/游戏 IP 或商业水印（详见下方「版权归属与开源共享须知」） |
 | **作者署名与链接** | App 主题画廊与 README 均自动展示创作者署名（`author`）；`authorUrl` 仅白名单允许 `https://github.com/<username>`，**严禁微信、QQ 群、二维码或商业/倒卖引流外链** |
+
+### 版权归属与开源共享须知（投稿前请务必阅读）
+
+为了让每一位社区创作者在投稿前都清楚自己的权益与开源边界，特此做如下透明说明：
+
+1. **创作者保留著作权，转译自动保留署名**：
+   - 你提交的社区主题源码仍由创作者本人享有著作权。请在主题文件最顶部写上**你自己的版权头**（例如 `// Copyright (c) 2026 <YourName>` + `SPDX-License-Identifier: GPL-3.0-only` + `NOTICE` 引用）；
+   - `Tools/sync_themes.py` 在将 Swift 转译为 Android Kotlin 时，会**自动原样保留你的文件头版权声明**，不会覆盖为仓库维护者名字。
+2. **坦诚告知 GPL-3.0 开源共享现实（重要）**：
+   - NinebotDash 主仓库遵循 **GNU GPL-3.0-only** 开源协议，合入主仓并发布的代码授权**不可撤销**。
+   - 任何第三方只要严格遵守 GPL-3.0 与本仓库 [NOTICE](../NOTICE)（保留你的文件头版权、`author` / `authorUrl` 署名、修改日期、以 GPL-3.0 或兼容开源协议公开衍生源码，且更换非混淆的应用名/图标/包名），在法律上都有权复制、适配或在其开源衍生项目中使用你的主题。
+   - **如果你希望某款主题保持闭源、独占或禁止他人按 GPL-3.0 合规复用，请勿向本公共开源仓库投稿。**
+3. **本仓库对社区创作者的保护机制（GPL-3.0 §7）**：
+   - [NOTICE](../NOTICE) 依据 **GPL-3.0 第 7(b)(c)(d) 条**明确要求：所有下游 Fork 与衍生分发必须保留社区主题创作者的 `author`、`authorUrl` 与文件头版权声明，禁止冒充官方版本，也禁止未经书面许可借创作者名义宣传或背书。
+   - 在 NinebotDash 官方 iOS / Android「主题画廊 → 社区主题」与 README 展示表中，都会长期展示创作者署名与 GitHub 主页链接（强烈建议填写 `authorUrl` 以便车友直达你的主页）。
+4. **原创性与免责承诺**：
+   - 投稿作品必须 100% 由你原创（或是你本人拥有完整著作权、且有权以 GPL-3.0 对外开源的作品），**严禁包含未经授权的第三方角色/动漫/游戏 IP、车企注册商标图形、商用付费素材、或反编译/逆向自第三方闭源软件的代码与图层**，避免给创作者与社区带来版权纠纷。
 
 ---
 
@@ -35,6 +52,10 @@
 在 `Sources/NinebotDashCore/Themes/Community/` 下新建文件，例如 `NeonPulseTheme.swift`，顶部必须声明完整的 `// @ninebot-theme` 注释块：
 
 ```swift
+// Copyright (c) 2026 <YourName>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 import Foundation
 
 // @ninebot-theme
@@ -297,9 +318,10 @@ cd AndroidApp && ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
    - 仅应包含：`Sources/NinebotDashCore/Themes/Community/<ThemeName>Theme.swift`、`python3 Tools/sync_themes.py` 自动同步的生成文件，以及 `assets/community/<theme-id>/preview.jpg`（可选附 README 社区主题表更新）。
 3. **PR 标题与说明建议**：
    - 标题格式：`feat(theme): add community theme <主题名> (<id>)`
-   - 正文附上：设计灵感、适配品牌与尺寸说明、3×3 评审总览图（或备注待 CI 自动出图），并确认：**本人原创，同意以 GPL-3.0 协议合入 NinebotDash 并随版本分发，不含商标 Logo 与商业水印**。
-4. **自动 CI 校验**：
+   - 正文按 PR 模板如实填写：设计灵感、适配品牌与尺寸说明、3×3 评审总览图（或备注待 CI 自动出图），并勾选确认：**本人原创，不含第三方版权 IP / 商标 Logo / 商业水印，已知悉并同意以 `GPL-3.0-only` 及 `NOTICE` 附加条款合入 NinebotDash 并随版本开源分发**。
+4. **自动 CI 校验与首次贡献审批**：
    - PR 提交后，[.github/workflows/theme-pr-check.yml](../.github/workflows/theme-pr-check.yml) 与 [.github/workflows/build-ios-ipa.yml](../.github/workflows/build-ios-ipa.yml) 会自动完成双端同步检验、图片体积预算检验、Swift/Android 全量单测、双端编译，并自动上传 `Theme-PR-Review-Gallery` 3×3 评审图集 Artifact。
+   - **首次贡献者提示**：GitHub 对首次提交 PR 的外部 Fork 默认不会自动运行 GitHub Actions，需等待维护者在 PR 页面点击 **Approve and run** 后才会触发自动编译与 3×3 评审图集生成；如遇多个主题 PR 并行导致注册表/工程文件冲突，只需保留干净的单文件 `Themes/Community/<Theme>Theme.swift`，同步最新 `main` 后重跑 `python3 Tools/sync_themes.py` 即可一键解决。
 
 ---
 
