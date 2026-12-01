@@ -54,6 +54,10 @@ public final class NinebotStreamer {
     private let frameScaler = NinebotFrameScaler()
     private var kcpSession: NinebotKCP?
     private var kcpAcknowledged = false
+    private var kcpSessionStartedAt: Double = -.infinity
+    private var kcpRapidResyncWindowStart: Double = -.infinity
+    private var kcpRapidResyncCount: Int = 0
+    private var lastKcpConcurrentWarnTime: Double = -.infinity
     private var congestionGovernor = NinebotCongestionGovernor(baseBitrate: 900_000)
     private let heartbeatPacer = NinebotHeartbeatPacer()
 
@@ -624,7 +628,19 @@ public final class NinebotStreamer {
             lastKeyframeTime = -.infinity
             framesSinceLastKeyframe = 0
             pendingLossRecoveryIDR = false
-            emitLog("⚠️ 检测到 7 寸 KCP 对端序号领先（本地 sn=\(resync.fromSn) < 仪表 rcv_nxt=\(resync.toUna)，rmtWnd=\(kcp.lastPeerWnd)），已自动对齐至 \(resync.toUna) 并重发关键帧")
+            if now - kcpRapidResyncWindowStart > 3.0 {
+                kcpRapidResyncWindowStart = now
+                kcpRapidResyncCount = 1
+            } else {
+                kcpRapidResyncCount += 1
+            }
+            if kcpRapidResyncCount <= 3 {
+                emitLog("⚠️ 检测到 7 寸 KCP 对端序号领先（本地 sn=\(resync.fromSn) < 仪表 rcv_nxt=\(resync.toUna)，rmtWnd=\(kcp.lastPeerWnd)），已自动对齐至 \(resync.toUna) 并重发关键帧")
+            }
+            if kcpRapidResyncCount >= 3 && (now - lastKcpConcurrentWarnTime) >= 10.0 {
+                lastKcpConcurrentWarnTime = now
+                emitLog("⚠️ 7 寸 KCP 对端序号持续自行增长（3 秒内对齐 \(kcpRapidResyncCount) 次），疑似另一路推流共用 conv=\(kcp.conversation)（如「九号出行」仍在后台投屏），两路并发会破坏 KCP 视频流；请彻底划掉九号出行后台或改用 BLE 开屏")
+            }
         }
         if acked, !kcpAcknowledged {
             kcpAcknowledged = true
@@ -638,6 +654,10 @@ public final class NinebotStreamer {
         kcpTimer?.cancel()
         kcpTimer = nil
         kcpAcknowledged = false
+        kcpSessionStartedAt = now
+        kcpRapidResyncWindowStart = -.infinity
+        kcpRapidResyncCount = 0
+        lastKcpConcurrentWarnTime = -.infinity
 
         let session = NinebotKCP(conversation: conversation) { [weak self] datagram in
             guard let self, let vSock = self.videoSocket, self.lock.withLock({ self.active }) else { return }
@@ -693,8 +713,9 @@ public final class NinebotStreamer {
         }
     }
 
-    private func acceptHeartbeatReplyOnQueue(echoed: UInt32, byteCount: Int, at now: Double, note: String = "") {
-        guard heartbeatCounter &- echoed < 16 || echoed == 0 else { return }
+    @discardableResult
+    private func acceptHeartbeatReplyOnQueue(echoed: UInt32, byteCount: Int, at now: Double, note: String = "") -> Bool {
+        guard heartbeatCounter &- echoed < 16 || echoed == 0 else { return false }
         consecutiveLinkErrors = 0
         if unsupportedDashboardDetected {
             unsupportedDashboardDetected = false
@@ -744,6 +765,7 @@ public final class NinebotStreamer {
            let adjustment = congestionGovernor.recordRtt(rttMs, at: now) {
             applyCongestionAdjustmentOnQueue(adjustment)
         }
+        return true
     }
 
     private func reportModelMismatchOnQueue(detected: NinebotDashboardModel, byteCount: Int, at now: Double) {
@@ -787,11 +809,13 @@ public final class NinebotStreamer {
                 let hexNote = !wasConnected
                     ? ", mode=\(modeField), hex=\(bytes.prefix(24).map { String(format: "%02x", $0) }.joined(separator: " "))"
                     : ""
-                acceptHeartbeatReplyOnQueue(echoed: echoed, byteCount: byteCount, at: now, note: ", conv=\(conversation)\(hexNote)")
-                if !wasConnected && modeField != 2 {
-                    emitLog("⚠️ 7 寸 24B 心跳 mode=\(modeField)（正常投屏态通常为 2）；若屏幕未切换，请先开本 App 投屏再开「九号出行」投屏导航并保持后台，或启用 BLE 开屏")
+                let accepted = acceptHeartbeatReplyOnQueue(echoed: echoed, byteCount: byteCount, at: now, note: ", conv=\(conversation)\(hexNote)")
+                if accepted {
+                    if !wasConnected && modeField != 2 {
+                        emitLog("⚠️ 7 寸 24B 心跳 mode=\(modeField)（正常投屏态通常为 2）；若屏幕未切换，请先开本 App 投屏再开「九号出行」投屏导航并保持后台，或启用 BLE 开屏")
+                    }
+                    ensureKCPSessionOnQueue(conversation: conversation, at: now)
                 }
-                ensureKCPSessionOnQueue(conversation: conversation, at: now)
             } else {
                 reportModelMismatchOnQueue(detected: .sevenInch, byteCount: byteCount, at: now)
             }
@@ -887,8 +911,12 @@ public final class NinebotStreamer {
         }
         let elapsed = now - lastKeyframeTime
         if activeModel.codec == .h264KCP {
-            // Match CarWithin's verified 7-inch 0.5s IDR cadence so the dashboard recovers display immediately.
-            return elapsed >= 0.5
+            // Fast 0.5s IDR during initial 3s handshake or loss recovery; steady-state 1.0s (>=2 P-frames)
+            // keeps 1024x600 KCP recovery snappy without saturating 2.4 GHz link with back-to-back IDRs.
+            if !kcpAcknowledged || (now - kcpSessionStartedAt) < 3.0 || pendingLossRecoveryIDR {
+                return elapsed >= 0.5
+            }
+            return elapsed >= 1.0 && framesSinceLastKeyframe >= 2
         }
         if pendingLossRecoveryIDR && elapsed >= 0.8 {
             return true
@@ -976,11 +1004,15 @@ public final class NinebotStreamer {
 
         guard let encoded = encodeFrame(encodeBuffer, at: now, forceIDR: forceIDR) else { return }
         let tsMs = UInt32(truncatingIfNeeded: Int64(max(0, now - startedAt) * 1000.0))
+        let maxRtpPayload = activeModel.codec == .h264KCP
+            ? NinebotPacketizer.kcpMaxPayloadSize
+            : NinebotPacketizer.maxPayloadSize
         let packets = packetizer.makeVideoPackets(
             annexB: encoded.annexB,
             timestampMs: tsMs,
             isKeyframe: encoded.isKeyframe,
-            repeatKeyframe: false
+            repeatKeyframe: false,
+            maxPayloadSize: maxRtpPayload
         )
 
         var frameBytes: UInt64 = 0

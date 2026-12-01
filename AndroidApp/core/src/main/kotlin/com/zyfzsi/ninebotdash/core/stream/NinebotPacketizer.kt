@@ -53,11 +53,13 @@ class NinebotPacketizer {
         annexB: ByteArray,
         timestampMs: Long,
         isKeyframe: Boolean,
-        repeatKeyframe: Boolean = false
+        repeatKeyframe: Boolean = false,
+        maxPayloadSize: Int = MAX_PAYLOAD_SIZE
     ): List<ByteArray> {
         if (annexB.isEmpty()) return emptyList()
+        val effectiveMaxPayload = maxPayloadSize.coerceIn(128, MAX_PAYLOAD_SIZE)
         val passes = if (isKeyframe && repeatKeyframe) 2 else 1
-        val estCount = ((annexB.size + MAX_PAYLOAD_SIZE - 1) / MAX_PAYLOAD_SIZE) * passes
+        val estCount = ((annexB.size + effectiveMaxPayload - 1) / effectiveMaxPayload) * passes
         val packets = ArrayList<ByteArray>(estCount)
         val ts32 = (timestampMs and 0xFFFF_FFFFL).toInt()
         val tsExt = ((ts32 and 0x03FF) or 0x0400)
@@ -65,7 +67,7 @@ class NinebotPacketizer {
         for (pass in 0 until passes) {
             var offset = 0
             while (offset < annexB.size) {
-                val sliceLen = min(MAX_PAYLOAD_SIZE, annexB.size - offset)
+                val sliceLen = min(effectiveMaxPayload, annexB.size - offset)
                 val isFirst = (offset == 0)
                 val isLast = (offset + sliceLen == annexB.size)
 
@@ -111,6 +113,11 @@ class NinebotPacketizer {
         const val CONTROL_PORT = 5013
         const val HEADER_SIZE = 20
         const val MAX_PAYLOAD_SIZE = 1380
+        /**
+         * 7-inch KCP (`MTU = 1400`, `OVERHEAD = 24`, `MSS = 1376`): keep RTP datagram `20 + 1356 = 1376B`
+         * so every RTP packet maps to exactly 1 KCP segment (`frg = 0`) with zero 24-byte tail fragmentation.
+         */
+        const val KCP_MAX_PAYLOAD_SIZE = NinebotKCP.MSS - HEADER_SIZE // 1356
 
         val BYE_PACKET = byteArrayOf(0x80.toByte(), 0xCB.toByte(), 0x00, 0x00)
 

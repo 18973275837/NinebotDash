@@ -329,7 +329,7 @@ class NinebotHeartbeatPacer(
     val backlogRttThresholdMs: Double = 850.0,
     val cleanRttThresholdMs: Double = 750.0,
     val drainTriggerCount: Int = 3,
-    val maxDrainSkipTicks: Int = 2,
+    val maxDrainSkipTicks: Int = 3,
     val drainCooldownSec: Double = 12.0
 ) {
     data class ReplyDecision(
@@ -342,7 +342,7 @@ class NinebotHeartbeatPacer(
 
     private val clampedMinSendInterval = max(0.2, minSendIntervalSec)
     private val clampedTriggerCount = max(1, drainTriggerCount)
-    private val clampedMaxSkip = maxDrainSkipTicks.coerceIn(1, 3)
+    private val clampedMaxSkip = maxDrainSkipTicks.coerceIn(1, 4)
     private val clampedCooldown = max(2.0, drainCooldownSec)
 
     private var lastSentAt: Double = Double.NEGATIVE_INFINITY
@@ -351,6 +351,7 @@ class NinebotHeartbeatPacer(
     private var lastDrainStartedAt: Double = Double.NEGATIVE_INFINITY
     private var drainingUntil: Double = Double.NEGATIVE_INFINITY
     private var drainingActive: Boolean = false
+    private var awaitingDeepBacklogContinuation: Boolean = false
 
     val isDraining: Boolean get() = drainingActive || skipTicksRemaining > 0
 
@@ -361,6 +362,7 @@ class NinebotHeartbeatPacer(
         lastDrainStartedAt = Double.NEGATIVE_INFINITY
         drainingUntil = Double.NEGATIVE_INFINITY
         drainingActive = false
+        awaitingDeepBacklogContinuation = false
     }
 
     fun recordSent(now: Double) {
@@ -403,6 +405,7 @@ class NinebotHeartbeatPacer(
         if (drainingActive) {
             if (lagPackets == 0 && rttMs < cleanRttThresholdMs) {
                 drainingActive = false
+                awaitingDeepBacklogContinuation = false
                 skipTicksRemaining = 0
                 consecutiveBacklogReplies = 0
                 return ReplyDecision(
@@ -423,11 +426,18 @@ class NinebotHeartbeatPacer(
                 )
             }
             drainingActive = false
+            // If a single drain window ended with a deep backlog still queued (e.g. 7-inch 11-packet lag),
+            // allow rapid follow-up drain cycles instead of stalling for the full 12s cooldown.
+            if (lagPackets >= 2 && rttMs >= backlogRttThresholdMs) {
+                awaitingDeepBacklogContinuation = true
+            }
         }
 
         if (lagPackets >= 1 && rttMs >= backlogRttThresholdMs) {
             consecutiveBacklogReplies += 1
-            if (consecutiveBacklogReplies >= clampedTriggerCount && (now - lastDrainStartedAt) >= clampedCooldown) {
+            val requiredTrigger = if (awaitingDeepBacklogContinuation) min(2, clampedTriggerCount) else clampedTriggerCount
+            val cooldownSatisfied = awaitingDeepBacklogContinuation || (now - lastDrainStartedAt) >= clampedCooldown
+            if (consecutiveBacklogReplies >= requiredTrigger && cooldownSatisfied) {
                 val skip = min(max(lagPackets, 1), clampedMaxSkip)
                 skipTicksRemaining = skip
                 drainingActive = true
@@ -443,7 +453,7 @@ class NinebotHeartbeatPacer(
                 )
             }
             return ReplyDecision(
-                feedCongestionGovernor = true,
+                feedCongestionGovernor = !awaitingDeepBacklogContinuation,
                 snapSmoothedRtt = false,
                 startedDrainSkipTicks = 0,
                 lagPackets = lagPackets,
@@ -452,7 +462,18 @@ class NinebotHeartbeatPacer(
         }
 
         if (lagPackets == 0 || rttMs < cleanRttThresholdMs) {
+            val wasContinuing = awaitingDeepBacklogContinuation
+            awaitingDeepBacklogContinuation = false
             consecutiveBacklogReplies = 0
+            if (wasContinuing) {
+                return ReplyDecision(
+                    feedCongestionGovernor = true,
+                    snapSmoothedRtt = true,
+                    startedDrainSkipTicks = 0,
+                    lagPackets = lagPackets,
+                    finishedDrain = true
+                )
+            }
         }
         return ReplyDecision(
             feedCongestionGovernor = true,

@@ -84,6 +84,10 @@ class AndroidNinebotStreamer(private val appContext: Context) {
     private var kcpTask: ScheduledFuture<*>? = null
     private var kcpSession: NinebotKCP? = null
     private var kcpAcknowledged = false
+    private var kcpSessionStartedAt: Double = Double.NEGATIVE_INFINITY
+    private var kcpRapidResyncWindowStart: Double = Double.NEGATIVE_INFINITY
+    private var kcpRapidResyncCount: Int = 0
+    private var lastKcpConcurrentWarnTime: Double = Double.NEGATIVE_INFINITY
     private var encoder: AndroidH264Encoder? = null
 
     private var active = false
@@ -962,7 +966,19 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             lastKeyframeTime = Double.NEGATIVE_INFINITY
             framesSinceLastKeyframe = 0
             pendingLossRecoveryIDR = false
-            emitLog("⚠️ 检测到 7 寸 KCP 对端序号领先（本地 sn=$fromSn < 仪表 rcv_nxt=$toUna，rmtWnd=${kcp.lastPeerWnd}），已自动对齐至 $toUna 并重发关键帧")
+            if (now - kcpRapidResyncWindowStart > 3.0) {
+                kcpRapidResyncWindowStart = now
+                kcpRapidResyncCount = 1
+            } else {
+                kcpRapidResyncCount += 1
+            }
+            if (kcpRapidResyncCount <= 3) {
+                emitLog("⚠️ 检测到 7 寸 KCP 对端序号领先（本地 sn=$fromSn < 仪表 rcv_nxt=$toUna，rmtWnd=${kcp.lastPeerWnd}），已自动对齐至 $toUna 并重发关键帧")
+            }
+            if (kcpRapidResyncCount >= 3 && (now - lastKcpConcurrentWarnTime) >= 10.0) {
+                lastKcpConcurrentWarnTime = now
+                emitLog("⚠️ 7 寸 KCP 对端序号持续自行增长（3 秒内对齐 $kcpRapidResyncCount 次），疑似另一路推流共用 conv=${kcp.conversation}（如「九号出行」仍在后台投屏），两路并发会破坏 KCP 视频流；请彻底划掉九号出行后台或改用 BLE 开屏")
+            }
         }
         if (acked && !kcpAcknowledged) {
             kcpAcknowledged = true
@@ -976,6 +992,10 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         kcpTask?.cancel(false)
         kcpTask = null
         kcpAcknowledged = false
+        kcpSessionStartedAt = now
+        kcpRapidResyncWindowStart = Double.NEGATIVE_INFINITY
+        kcpRapidResyncCount = 0
+        lastKcpConcurrentWarnTime = Double.NEGATIVE_INFINITY
 
         val session = NinebotKCP(conversation) { datagram ->
             val vSock = videoSocket ?: return@NinebotKCP
@@ -1070,9 +1090,9 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         }
     }
 
-    private fun acceptHeartbeatReplyOnWorker(echoed: Long, byteCount: Int, now: Double, note: String = "") {
+    private fun acceptHeartbeatReplyOnWorker(echoed: Long, byteCount: Int, now: Double, note: String = ""): Boolean {
         val delta = (heartbeatCounter - echoed) and 0xFFFF_FFFFL
-        if (delta >= 16L && echoed != 0L) return
+        if (delta >= 16L && echoed != 0L) return false
         consecutiveLinkErrors = 0
         consecutiveNoReplyRecoveries = 0
         awaitingP2pLink = false
@@ -1126,6 +1146,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 congestionGovernor.recordRtt(rtt, now)?.let { applyCongestionAdjustmentOnWorker(it) }
             }
         }
+        return true
     }
 
     private fun reportModelMismatchOnWorker(detected: NinebotDashboardModel, byteCount: Int, now: Double) {
@@ -1175,11 +1196,13 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                         val hex = packet.take(24).joinToString(" ") { String.format(Locale.US, "%02x", it.toInt() and 0xFF) }
                         ", mode=$modeField, hex=$hex"
                     } else ""
-                    acceptHeartbeatReplyOnWorker(msg.counter, msg.byteCount, now, note = ", conv=${msg.conversation}$hexNote")
-                    if (!wasConnected && modeField != 2L) {
-                        emitLog("⚠️ 7 寸 24B 心跳 mode=$modeField（正常投屏态通常为 2）；若屏幕未切换，请先开本 App 投屏再开「九号出行」投屏导航并保持后台，或启用 BLE 开屏")
+                    val accepted = acceptHeartbeatReplyOnWorker(msg.counter, msg.byteCount, now, note = ", conv=${msg.conversation}$hexNote")
+                    if (accepted) {
+                        if (!wasConnected && modeField != 2L) {
+                            emitLog("⚠️ 7 寸 24B 心跳 mode=$modeField（正常投屏态通常为 2）；若屏幕未切换，请先开本 App 投屏再开「九号出行」投屏导航并保持后台，或启用 BLE 开屏")
+                        }
+                        ensureKcpSessionOnWorker(msg.conversation, now)
                     }
-                    ensureKcpSessionOnWorker(msg.conversation, now)
                 } else {
                     reportModelMismatchOnWorker(NinebotDashboardModel.SEVEN_INCH, msg.byteCount, now)
                 }
@@ -1315,7 +1338,12 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         if (!lastKeyframeTime.isFinite()) return true
         val elapsed = now - lastKeyframeTime
         if (activeModel.codec == NinebotTransportCodec.H264_KCP) {
-            return elapsed >= 0.5
+            // Fast 0.5s IDR during initial 3s handshake or loss recovery; steady-state 1.0s (>=2 P-frames)
+            // keeps 1024x600 KCP recovery snappy without saturating 2.4 GHz link with back-to-back IDRs.
+            if (!kcpAcknowledged || (now - kcpSessionStartedAt) < 3.0 || pendingLossRecoveryIDR) {
+                return elapsed >= 0.5
+            }
+            return elapsed >= 1.0 && framesSinceLastKeyframe >= 2
         }
         if (pendingLossRecoveryIDR && elapsed >= 0.8) return true
         return elapsed >= 1.5 && framesSinceLastKeyframe >= 3
@@ -1400,11 +1428,17 @@ class AndroidNinebotStreamer(private val appContext: Context) {
 
         val encoded = encodeFrame(bitmap, now, forceIDR) ?: return
         val tsMs = max(0.0, (now - startedAtSec) * 1000.0).toLong()
+        val maxRtpPayload = if (activeModel.codec == NinebotTransportCodec.H264_KCP) {
+            NinebotPacketizer.KCP_MAX_PAYLOAD_SIZE
+        } else {
+            NinebotPacketizer.MAX_PAYLOAD_SIZE
+        }
         val packets = packetizer.makeVideoPackets(
             annexB = encoded.annexB,
             timestampMs = tsMs,
             isKeyframe = encoded.isKeyframe,
-            repeatKeyframe = false
+            repeatKeyframe = false,
+            maxPayloadSize = maxRtpPayload
         )
 
         var frameBytes = 0L

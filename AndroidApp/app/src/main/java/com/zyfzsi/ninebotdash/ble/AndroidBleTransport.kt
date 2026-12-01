@@ -1321,6 +1321,15 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
     private fun uuidMatches(a: String, b: String): Boolean =
         normalizeUuidString(a) == normalizeUuidString(b)
 
+    private fun isStandardGattInfrastructureService(uuid: String): Boolean {
+        val norm = normalizeUuidString(uuid)
+        return norm == normalizeUuidString("1800") || // Generic Access
+            norm == normalizeUuidString("1801") ||    // Generic Attribute (2A05 Service Changed / 2B29)
+            norm == normalizeUuidString("180A") ||    // Device Information
+            norm == normalizeUuidString("180F") ||    // Standard Battery Service
+            norm == normalizeUuidString("1812")       // HID
+    }
+
     private fun matchesControllerNameHint(candidateName: String?, targetName: String): Boolean {
         val norm = candidateName?.trim()?.uppercase().orEmpty()
         val target = targetName.trim().uppercase()
@@ -1972,7 +1981,11 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                     services.firstOrNull { uuidMatches(it.uuid.toString(), want) }?.let { if (it !in orderedServices) orderedServices.add(it) }
                 }
                 if (orderedServices.isEmpty()) {
-                    orderedServices.addAll(services)
+                    // Never fall back to standard Bluetooth SIG infrastructure services
+                    // (e.g. 0x1800 Generic Access, 0x1801 Generic Attribute / 2A05 Service Changed, 0x180A Device Info),
+                    // which otherwise trap unknown modules like FSC-BT1026C-LE in a 40s zero-frame reconnect loop.
+                    val nonInfrastructure = services.filterNot { isStandardGattInfrastructureService(it.uuid.toString()) }
+                    orderedServices.addAll(nonInfrastructure)
                 }
 
                 // Prefer selecting both notify and write from the first matched BMS service
@@ -1993,7 +2006,8 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                     }
                     if (n == null && (profile?.allowAnyNotifyCharacteristicFallback != false)) {
                         n = chars.firstOrNull { ch ->
-                            (ch.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0
+                            !uuidMatches(ch.uuid.toString(), "2A05") &&
+                                ((ch.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0)
                         }
                     }
                     if (n != null) {
@@ -2013,7 +2027,8 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                         }
                         if (foundWrite == null) {
                             foundWrite = chars.firstOrNull { ch ->
-                                (ch.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_WRITE)) != 0
+                                !uuidMatches(ch.uuid.toString(), "2B29") &&
+                                    ((ch.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_WRITE)) != 0)
                             }
                         }
                         break
@@ -2021,7 +2036,8 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                 }
 
                 if (foundNotify == null) {
-                    bmsChannelAdapter.onLog?.invoke("该蓝牙设备不含可用的 BMS 通知通道，已断开")
+                    val foundList = services.joinToString(", ") { it.uuid.toString().uppercase() }.ifEmpty { "无" }
+                    bmsChannelAdapter.onLog?.invoke("该蓝牙设备不含可用的 BMS 数据通道（设备服务列表：$foundList），已断开")
                     cleanupBmsGatt(closeGatt = true)
                     bmsChannelAdapter.onDisconnected?.invoke("未找到 BMS 数据通道")
                     return@execute

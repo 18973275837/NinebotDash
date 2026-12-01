@@ -354,6 +354,7 @@ public final class NinebotHeartbeatPacer {
     private var lastDrainStartedAt: Double = -.infinity
     private var drainingUntil: Double = -.infinity
     private var drainingActive: Bool = false
+    private var awaitingDeepBacklogContinuation: Bool = false
 
     public var isDraining: Bool {
         drainingActive || skipTicksRemaining > 0
@@ -364,14 +365,14 @@ public final class NinebotHeartbeatPacer {
         backlogRttThresholdMs: Double = 850.0,
         cleanRttThresholdMs: Double = 750.0,
         drainTriggerCount: Int = 3,
-        maxDrainSkipTicks: Int = 2,
+        maxDrainSkipTicks: Int = 3,
         drainCooldownSec: Double = 12.0
     ) {
         self.minSendIntervalSec = max(0.2, minSendIntervalSec)
         self.backlogRttThresholdMs = backlogRttThresholdMs
         self.cleanRttThresholdMs = cleanRttThresholdMs
         self.drainTriggerCount = max(1, drainTriggerCount)
-        self.maxDrainSkipTicks = max(1, min(3, maxDrainSkipTicks))
+        self.maxDrainSkipTicks = max(1, min(4, maxDrainSkipTicks))
         self.drainCooldownSec = max(2.0, drainCooldownSec)
     }
 
@@ -382,6 +383,7 @@ public final class NinebotHeartbeatPacer {
         lastDrainStartedAt = -.infinity
         drainingUntil = -.infinity
         drainingActive = false
+        awaitingDeepBacklogContinuation = false
     }
 
     public func recordSent(at now: Double) {
@@ -428,6 +430,7 @@ public final class NinebotHeartbeatPacer {
         if drainingActive {
             if lagPackets == 0 && rttMs < cleanRttThresholdMs {
                 drainingActive = false
+                awaitingDeepBacklogContinuation = false
                 skipTicksRemaining = 0
                 consecutiveBacklogReplies = 0
                 return ReplyDecision(
@@ -448,11 +451,18 @@ public final class NinebotHeartbeatPacer {
                 )
             }
             drainingActive = false
+            // If a single drain window ended with a deep backlog still queued (e.g. 7-inch 11-packet lag),
+            // allow rapid follow-up drain cycles instead of stalling for the full 12s cooldown.
+            if lagPackets >= 2 && rttMs >= backlogRttThresholdMs {
+                awaitingDeepBacklogContinuation = true
+            }
         }
 
         if lagPackets >= 1 && rttMs >= backlogRttThresholdMs {
             consecutiveBacklogReplies += 1
-            if consecutiveBacklogReplies >= drainTriggerCount && (now - lastDrainStartedAt) >= drainCooldownSec {
+            let requiredTrigger = awaitingDeepBacklogContinuation ? min(2, drainTriggerCount) : drainTriggerCount
+            let cooldownSatisfied = awaitingDeepBacklogContinuation || (now - lastDrainStartedAt) >= drainCooldownSec
+            if consecutiveBacklogReplies >= requiredTrigger && cooldownSatisfied {
                 let skip = min(max(lagPackets, 1), maxDrainSkipTicks)
                 skipTicksRemaining = skip
                 drainingActive = true
@@ -468,7 +478,7 @@ public final class NinebotHeartbeatPacer {
                 )
             }
             return ReplyDecision(
-                feedCongestionGovernor: true,
+                feedCongestionGovernor: !awaitingDeepBacklogContinuation,
                 snapSmoothedRtt: false,
                 startedDrainSkipTicks: 0,
                 lagPackets: lagPackets,
@@ -477,7 +487,18 @@ public final class NinebotHeartbeatPacer {
         }
 
         if lagPackets == 0 || rttMs < cleanRttThresholdMs {
+            let wasContinuing = awaitingDeepBacklogContinuation
+            awaitingDeepBacklogContinuation = false
             consecutiveBacklogReplies = 0
+            if wasContinuing {
+                return ReplyDecision(
+                    feedCongestionGovernor: true,
+                    snapSmoothedRtt: true,
+                    startedDrainSkipTicks: 0,
+                    lagPackets: lagPackets,
+                    finishedDrain: true
+                )
+            }
         }
         return ReplyDecision(
             feedCongestionGovernor: true,

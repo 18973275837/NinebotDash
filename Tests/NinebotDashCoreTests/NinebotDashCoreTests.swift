@@ -1804,6 +1804,31 @@ final class NinebotDashCoreTests: XCTestCase {
         let nextHdr = [UInt8](c2sStale[0])
         let nextSn = UInt32(nextHdr[12]) | (UInt32(nextHdr[13]) << 8) | (UInt32(nextHdr[14]) << 16) | (UInt32(nextHdr[15]) << 24)
         XCTAssertEqual(nextSn, 5000)
+
+        // 6. 7-inch KCP single-segment RTP framing: every RTP packet <= MSS (1376B) => frg == 0, 1:1 segment count
+        let kcpPkt = NinebotPacketizer()
+        let bigIdr = Data(repeating: 0x65, count: 21_569)
+        let rtpForKcp = kcpPkt.makeVideoPackets(
+            annexB: bigIdr,
+            timestampMs: 42,
+            isKeyframe: true,
+            maxPayloadSize: NinebotPacketizer.kcpMaxPayloadSize
+        )
+        XCTAssertEqual(rtpForKcp.count, 16)
+        for pkt in rtpForKcp {
+            XCTAssertLessThanOrEqual(pkt.count, NinebotKCP.mss)
+        }
+        var kcpDgrams: [Data] = []
+        let singleSegKcp = NinebotKCP(conversation: 3) { kcpDgrams.append($0) }
+        singleSegKcp.update(at: 1.0)
+        XCTAssertTrue(singleSegKcp.enqueueFrame(rtpForKcp))
+        XCTAssertEqual(singleSegKcp.waitSendCount, rtpForKcp.count, "Each 7-inch RTP packet must occupy exactly 1 KCP segment")
+        singleSegKcp.flush(at: 1.01)
+        XCTAssertEqual(kcpDgrams.count, rtpForKcp.count)
+        for d in kcpDgrams {
+            XCTAssertLessThanOrEqual(d.count, NinebotKCP.mtu)
+            XCTAssertEqual(d[5], 0, "KCP frg byte must be 0 (no 24-byte tail fragmentation)")
+        }
     }
 
     func testTFTProjectionWhitelistCryptoSerialKeepaliveExitAndFallback() throws {
@@ -2185,6 +2210,25 @@ final class NinebotDashCoreTests: XCTestCase {
         _ = pacer.recordReply(echoed: 25, currentCounter: 27, rttMs: 2000.0, at: 27.0)
         let cooled = pacer.recordReply(echoed: 26, currentCounter: 28, rttMs: 2000.0, at: 28.0)
         XCTAssertEqual(cooled.startedDrainSkipTicks, 0)
+
+        // 7. Deep backlog (e.g. 7-inch 11-packet queue) chains rapid continuation drains without 12s stall
+        let deepPacer = NinebotHeartbeatPacer()
+        _ = deepPacer.recordReply(echoed: 10, currentCounter: 21, rttMs: 11_050.0, at: 100.0)
+        _ = deepPacer.recordReply(echoed: 11, currentCounter: 22, rttMs: 11_050.0, at: 101.0)
+        let d1 = deepPacer.recordReply(echoed: 12, currentCounter: 23, rttMs: 11_050.0, at: 102.0)
+        XCTAssertEqual(d1.startedDrainSkipTicks, 3)
+        XCTAssertFalse(d1.feedCongestionGovernor)
+        // Consume all 3 skipped ticks
+        XCTAssertFalse(deepPacer.consumePeriodicTick(at: 103.0))
+        XCTAssertFalse(deepPacer.consumePeriodicTick(at: 104.0))
+        XCTAssertFalse(deepPacer.consumePeriodicTick(at: 105.0))
+        // After drainingUntil (106.5s) expires while lag=8 persists, continuation drain starts in 2 replies (< 12s)
+        let cont1 = deepPacer.recordReply(echoed: 15, currentCounter: 23, rttMs: 8_050.0, at: 106.8)
+        XCTAssertEqual(cont1.startedDrainSkipTicks, 0)
+        XCTAssertFalse(cont1.feedCongestionGovernor)
+        let cont2 = deepPacer.recordReply(echoed: 16, currentCounter: 24, rttMs: 8_050.0, at: 107.8)
+        XCTAssertEqual(cont2.startedDrainSkipTicks, 3)
+        XCTAssertFalse(cont2.feedCongestionGovernor)
     }
 
     func testDISStatus0xB2LockBitDecodingAndPowerCyclePolling() {

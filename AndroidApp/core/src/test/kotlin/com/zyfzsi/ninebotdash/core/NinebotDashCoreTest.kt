@@ -1002,6 +1002,31 @@ class NinebotDashCoreTest {
             ((nextHdr[14].toInt() and 0xFF) shl 16) or
             ((nextHdr[15].toInt() and 0xFF) shl 24)
         assertEquals(5000, nextSn)
+
+        // 5. 7-inch KCP single-segment RTP framing: every RTP packet <= MSS (1376B) => frg == 0, 1:1 segment count
+        val kcpPkt = NinebotPacketizer()
+        val bigIdr = ByteArray(21_569) { 0x65 }
+        val rtpForKcp = kcpPkt.makeVideoPackets(
+            annexB = bigIdr,
+            timestampMs = 42L,
+            isKeyframe = true,
+            maxPayloadSize = NinebotPacketizer.KCP_MAX_PAYLOAD_SIZE
+        )
+        assertEquals(16, rtpForKcp.size)
+        for (pkt in rtpForKcp) {
+            assertTrue(pkt.size <= NinebotKCP.MSS)
+        }
+        val kcpDgrams = ArrayList<ByteArray>()
+        val singleSegKcp = NinebotKCP(3L) { kcpDgrams.add(it) }
+        singleSegKcp.update(1.0)
+        assertTrue(singleSegKcp.enqueueFrame(rtpForKcp))
+        assertEquals(rtpForKcp.size, singleSegKcp.waitSendCount)
+        singleSegKcp.flush(1.01)
+        assertEquals(rtpForKcp.size, kcpDgrams.size)
+        for (d in kcpDgrams) {
+            assertTrue(d.size <= NinebotKCP.MTU)
+            assertEquals(0, d[5].toInt() and 0xFF)
+        }
     }
 
     @Test
@@ -1351,6 +1376,23 @@ class NinebotDashCoreTest {
         pacer.recordReply(echoed = 25L, currentCounter = 27L, rttMs = 2000.0, now = 27.0)
         val cooled = pacer.recordReply(echoed = 26L, currentCounter = 28L, rttMs = 2000.0, now = 28.0)
         assertEquals(0, cooled.startedDrainSkipTicks)
+
+        // 7. Deep backlog (e.g. 7-inch 11-packet queue) chains rapid continuation drains without 12s stall
+        val deepPacer = NinebotHeartbeatPacer()
+        deepPacer.recordReply(echoed = 10L, currentCounter = 21L, rttMs = 11_050.0, now = 100.0)
+        deepPacer.recordReply(echoed = 11L, currentCounter = 22L, rttMs = 11_050.0, now = 101.0)
+        val d1 = deepPacer.recordReply(echoed = 12L, currentCounter = 23L, rttMs = 11_050.0, now = 102.0)
+        assertEquals(3, d1.startedDrainSkipTicks)
+        assertFalse(d1.feedCongestionGovernor)
+        assertFalse(deepPacer.consumePeriodicTick(103.0))
+        assertFalse(deepPacer.consumePeriodicTick(104.0))
+        assertFalse(deepPacer.consumePeriodicTick(105.0))
+        val cont1 = deepPacer.recordReply(echoed = 15L, currentCounter = 23L, rttMs = 8_050.0, now = 106.8)
+        assertEquals(0, cont1.startedDrainSkipTicks)
+        assertFalse(cont1.feedCongestionGovernor)
+        val cont2 = deepPacer.recordReply(echoed = 16L, currentCounter = 24L, rttMs = 8_050.0, now = 107.8)
+        assertEquals(3, cont2.startedDrainSkipTicks)
+        assertFalse(cont2.feedCongestionGovernor)
     }
 
     @Test

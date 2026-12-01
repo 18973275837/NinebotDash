@@ -7,6 +7,9 @@ public final class NinebotPacketizer {
     public static let controlPort: UInt16 = 5013
     public static let headerSize = 20
     public static let maxPayloadSize = 1380
+    /// 7-inch KCP (`MTU = 1400`, `OVERHEAD = 24`, `MSS = 1376`): keep RTP datagram `20 + 1356 = 1376B`
+    /// so every RTP packet maps to exactly 1 KCP segment (`frg = 0`) with zero 24-byte tail fragmentation.
+    public static let kcpMaxPayloadSize = NinebotKCP.mss - headerSize // 1356
 
     private let lock = NSLock()
     private var sequenceNumber: UInt16 = 0
@@ -26,17 +29,19 @@ public final class NinebotPacketizer {
         annexB: Data,
         timestampMs: UInt32,
         isKeyframe: Bool,
-        repeatKeyframe: Bool = false
+        repeatKeyframe: Bool = false,
+        maxPayloadSize: Int = NinebotPacketizer.maxPayloadSize
     ) -> [Data] {
         guard !annexB.isEmpty else { return [] }
+        let effectiveMaxPayload = max(128, min(Self.maxPayloadSize, maxPayloadSize))
         var packets: [Data] = []
         let passes = (isKeyframe && repeatKeyframe) ? 2 : 1
-        packets.reserveCapacity(((annexB.count + Self.maxPayloadSize - 1) / Self.maxPayloadSize) * passes)
+        packets.reserveCapacity(((annexB.count + effectiveMaxPayload - 1) / effectiveMaxPayload) * passes)
 
         for _ in 0..<passes {
             var offset = 0
             while offset < annexB.count {
-                let sliceLen = min(Self.maxPayloadSize, annexB.count - offset)
+                let sliceLen = min(effectiveMaxPayload, annexB.count - offset)
                 let isFirst = (offset == 0)
                 let isLast = (offset + sliceLen == annexB.count)
 
