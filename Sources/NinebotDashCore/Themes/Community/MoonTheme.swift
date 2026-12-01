@@ -1,3 +1,7 @@
+// Copyright (c) 2026 shaun071212-cell <https://github.com/shaun071212-cell>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 import Foundation
 
 // @ninebot-theme
