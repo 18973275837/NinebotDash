@@ -34,6 +34,8 @@
     ·
     <a href="#内置主题">内置主题</a>
     ·
+    <a href="docs/CONTRIBUTING_THEMES.md">社区主题投稿</a>
+    ·
     <a href="#快速上手">快速上手</a>
     ·
     <a href="#高德骑行导航">高德骑行导航</a>
@@ -88,15 +90,25 @@ flowchart LR
 ```
 
 - **Swift 单一真源 · 双端原生硬件直绘（Zero-WebView）**：一套 `DashCanvas` 矢量绘图代码同时驱动 iOS `CoreGraphics` 与经语法树自动转译的 Android 原生 `Canvas`，渲染像素缓冲区直通系统硬件编码器，无浏览器内核开销，锁屏后台推流轻量省电。
-- **单文件 `@ninebot-theme` 零样板扩展**：开发者新建一套双端主题仅需在 `Sources/NinebotDashCore/Themes/` 下放置单个 `.swift` 文件并声明头部注释，`Tools/sync_themes.py` 即可自动生成双端主题枚举、渲染分发器、本地预览台按钮与 Xcode 工程索引，无需手动改动任何业务胶水代码：
+- **单文件 `@ninebot-theme` 零样板扩展**：开发者新建一套双端主题仅需在 `Sources/NinebotDashCore/Themes/`（社区投稿放 `Themes/Community/`）下放置单个 `.swift` 文件并声明头部注释，`Tools/sync_themes.py` 即可自动生成双端主题枚举、渲染分发器、本地预览台按钮与 Xcode 工程索引，无需手动改动任何业务胶水代码：
   ```swift
   // @ninebot-theme
   // id: motosport
-  // enum: motoSport
-  // title: Moto Sport
-  // subtitle: 机车斜切转速带 + 锥形功率弧 + 可折叠电量阶梯
-  // renderer: MotoSportTheme.draw
-  // reactive: true, nav: true, map_backdrop: true, order: 40
+  // tier: official
+  // order: 40
+  // name: Moto Sport
+  // shortTag: 机车 TFT 运动
+  // subtitle: 机车运动 TFT · 172pt 主车速 · 动态能量梯尺
+  // description: 机车全彩 TFT 座舱风格：高挑斜体超大车速搭配三色渐升速度带与 20 段锥形功率/G 值量程弧。
+  // author: @Fancy
+  // authorUrl: https://github.com/zyfzsi
+  // appearance: dark
+  // brands: all
+  // screens: all
+  // entry: drawMotoSportTheme
+  // reactive: true
+  // navigation: true
+  // mapBackdrop: true
   ```
 - **跨车型异形避让响应式拓扑（Keepout-Aware Reactive Layout）**：内置 `ReactiveLayout` 几何求解器，针对 5 寸（`848×480`）、4.3 寸（`480×272`）、7 寸（`1024×600`）以及不同车型原生状态栏与悬浮卡片遮挡区（右上悬浮 vs 左上停靠），自动重算安全视口、自动镜像翻转导航区并按比例缩放字号与表盘。
 - **组件级热插拔与零像素折叠（Hot-Pluggable Widgets）**：全量主题共享高德无框暗角导航视口（`NavViewportWidget`）、紧凑胎压胎温副状态条与 `W ↔ ±G` 自适应双模量程表——发起导航时自动收起次要装饰区腾出视野；未配备原厂胎压传感器的车型自动零像素折叠，绝不留下空框或无效占位符。
@@ -120,6 +132,15 @@ flowchart LR
 | **8. 运动霓虹**<br>`cyber` | <img src="assets/cyber.jpg" alt="运动霓虹" width="220" /> | 赛博霓虹车机风格：青紫双色霓虹速度环与高对比度车速，搭配无框遥测读数、紧凑胎压状态与功率/纵向 G 圆表，适合夜间骑行。 | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
 | **9. 赛道遥测**<br>`track` | <img src="assets/track.jpg" alt="赛道遥测" width="220" /> | 赛道遥测横条风格：顶部全宽分段式速度/红线负荷灯带，搭配大字号车速、双向功率/纵向 G 计量条与无框遥测分区。 | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
 | **10. 极简高亮**<br>`daylight` | <img src="assets/daylight.jpg" alt="极简高亮" width="220" /> | 白底黑字日间高反差风格：纯白底色配粗黑大号车速、高对比度刻度条与深色紧凑胎压/电量读数，适合正午强光阅读。 | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+
+### 社区主题与投稿共创
+
+NinebotDash 已在 iOS / Android 双端内置独立的 **「仪表主题画廊」**（支持按 `官方 / 社区` 分类浏览、在线切换实车功率 / 仅手机测速 / 高德导航及多尺寸屏幕预览、查看完整简介与适配品牌/尺寸标签，并展示创作者署名与 GitHub 主页）。
+
+欢迎开发者与设计爱好者通过 GitHub PR 为 NinebotDash 创作自定义仪表盘！审核合并后将随下一个正式版双端同步发布：
+
+- **开发与投稿全流程**：👉 **[社区主题开发与投稿指南（CONTRIBUTING_THEMES.md）](docs/CONTRIBUTING_THEMES.md)**
+- **车机 UI 人因与避让规范**：👉 **[仪表盘设计规范 v3.2（DASHBOARD_DESIGN_SPEC.md）](docs/DASHBOARD_DESIGN_SPEC.md)**
 
 ---
 
@@ -194,7 +215,7 @@ flowchart LR
 
 ### 1. 双端构建与单文件主题扩展
 
-- **新增或修改主题**：在 `Sources/NinebotDashCore/Themes/` 下新建带 `// @ninebot-theme` 元数据注释的单个 Swift 主题文件（或修改现有主题），运行 `python3 Tools/sync_themes.py` 即可自动完成双端注册表生成、Android Kotlin 转译与 `NinebotDash.xcodeproj` 工程同步（CI 校验：`python3 Tools/sync_themes.py --check`）。
+- **新增或修改主题**：社区投稿请先阅读 **[社区主题开发与投稿指南](docs/CONTRIBUTING_THEMES.md)**。在 `Sources/NinebotDashCore/Themes/`（社区主题置于 `Themes/Community/`）下新建带 `// @ninebot-theme` 元数据注释的单个 Swift 主题文件，运行 `python3 Tools/sync_themes.py` 即可自动完成双端注册表生成、Android Kotlin 转译与 `NinebotDash.xcodeproj` 工程同步（CI 校验：`python3 Tools/sync_themes.py --check`）。
 - **iOS（Xcode 16+）**：用 Xcode 打开 `NinebotDash.xcodeproj`（或运行 `python3 Tools/generate_xcodeproj.py` 重新生成工程）选择签名团队后编译运行。
 - **Android（JDK 21）**：进入 `AndroidApp/` 运行 `./gradlew :core:test :app:testDebugUnitTest :app:assembleRelease`。
 
@@ -209,6 +230,9 @@ swift run NinebotDashPreview --self-test && swift test
 
 # 导出全部主题 848×480 截图（可加 --keepout-overlay 查看避让区）
 swift run NinebotDashPreview --dump-dir ./preview_out --keepout-overlay
+
+# 导出单套主题的 9 格标准评审图集 + 3×3 总览拼图（覆盖多尺寸/跨车型/多遥测态）
+swift run NinebotDashPreview --dump-review ./review_out --theme motosport
 
 # Mac 连接仪表 Wi-Fi 后直接推流测试
 swift run NinebotDashPreview --target 192.168.1.1 --fps 30 --theme motosport

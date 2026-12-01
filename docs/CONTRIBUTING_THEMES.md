@@ -1,0 +1,314 @@
+# NinebotDash 社区仪表主题开发与投稿指南
+
+欢迎为 **NinebotDash** 创作自定义仪表盘主题！  
+基于自研的 **FluxCluster（流光座舱引擎）**，你只需编写 **1 个纯矢量 Swift 主题文件**，经由 `Tools/sync_themes.py` 自动转译与注册后，即可原生运行在 **iOS / Android / macOS** 全平台，并在 App 内的 **「仪表主题画廊 → 社区主题」** 中展示你的署名、简介、适配范围与实时预览效果。
+
+> 阅读本指南前，请务必先通读核心设计规范：[仪表盘设计规范 v3.2](DASHBOARD_DESIGN_SPEC.md)（包含 5 寸实车人因字高底线、车机无框铁律、原生遮挡红线、胎压紧凑优显及功率 ↔ 纵向 G 同组件契约）。
+
+---
+
+## 一、收录机制与基本红线
+
+| 规则项 | 要求说明 |
+| :--- | :--- |
+| **收录与发布方式** | 通过 GitHub PR 提交源码与元数据，审核合并后随下一个 NinebotDash 正式版（iOS IPA / Android APK）内置发布 |
+| **源码隔离路径** | 必须放置在 `Sources/NinebotDashCore/Themes/Community/<ThemeName>Theme.swift`（单文件，不得在主题 PR 中顺带修改蓝牙/推流/业务核心代码） |
+| **纯矢量渲染（v1）** | 仅允许使用 `DashCanvas` 矢量绘图原语，**禁止调用 `drawImage(...)`** 或引入位图贴图，保证任意屏幕分辨率锐利缩放且不膨胀安装包体积 |
+| **开源协议** | 遵循项目 **[GPL-3.0](../LICENSE)** 协议；作品须为创作者原创，不含第三方车企商标 Logo、受版权保护的商用素材或商业水印 |
+| **作者署名与链接** | App 主题画廊与 README 均自动展示创作者署名（`author`）；`authorUrl` 仅白名单允许 `https://github.com/<username>`，**严禁微信、QQ 群、二维码或商业/倒卖引流外链** |
+
+---
+
+## 二、开发环境准备
+
+| 平台 | 本地能力 | 依赖工具 |
+| :--- | :--- | :--- |
+| **macOS（推荐）** | 完整体验：一键同步双端 + 本地浏览器实时预览 + Swift 单元测试 + 一键导出 3×3 标准评审拼图 | Xcode 16+ / Swift 6、Python 3、JDK 21（可选，用于本地跑 Android 测试） |
+| **Windows / Linux** | 可编写 Swift 主题、运行 `sync_themes.py` 转译 Kotlin 并本地编译 Android APK 真机预览；**无需 Mac 也能提 PR**，提交后 GitHub Actions `macos-15` 会自动跑完 Swift 测试并生成 3×3 评审图集 Artifact 供你查看 | Python 3、JDK 21 + Android SDK（可选） |
+
+---
+
+## 三、开发与投稿 5 步全流程
+
+### 第 1 步：创建单文件主题并声明 `@ninebot-theme` 元数据
+
+在 `Sources/NinebotDashCore/Themes/Community/` 下新建文件，例如 `NeonPulseTheme.swift`，顶部必须声明完整的 `// @ninebot-theme` 注释块：
+
+```swift
+import Foundation
+
+// @ninebot-theme
+// id: neonpulse
+// swiftCase: neonPulse
+// kotlinCase: NEON_PULSE
+// tier: community
+// order: 1010
+// name: 霓虹脉冲
+// shortTag: 极简脉冲环
+// subtitle: 居中脉冲车速 · 响应式导航 · 功率G值一体
+// description: 极简赛博脉冲风格：居中高反差数字车速搭配动态速度脉冲条，下方集成整瓦功率/纵向 G 共用推进带，发起导航时自动平移让位，兼顾夜间辨识度与多尺寸屏幕适配。
+// author: @yourname
+// authorUrl: https://github.com/yourname
+// appearance: dark
+// brands: all
+// screens: all
+// entry: drawNeonPulseTheme
+// reactive: true
+// navigation: true
+// mapBackdrop: true
+// continuousDynamic: false
+```
+
+#### 元数据字段说明（由 `Tools/sync_themes.py` 强制校验）
+
+| 字段 | 必填 | 格式与校验规则 |
+| :--- | :---: | :--- |
+| `id` | 是 | 唯一小写标识，正则 `^[a-z][a-z0-9_]{1,23}$`（如 `neonpulse`） |
+| `swiftCase` / `kotlinCase` | 否 | 可省略，自动按文件名推导（如 `neonPulse` / `NEON_PULSE`） |
+| `tier` | 是 | `Themes/Community/` 下强制为 `community` |
+| `order` | 是 | 社区主题必须 `>= 1000`（官方主题占用 `10..999`） |
+| `name` | 是 | App 与画廊显示名称，`<= 20` 字符 |
+| `shortTag` | 是 | 首页主题条紧凑副标签，`<= 14` 字符 |
+| `subtitle` | 是 | 一句话卖点摘要，`<= 64` 字符 |
+| `description` | 是 | **主题画廊完整描述**，`10..220` 字符，说明视觉风格、信息布局与适用场景 |
+| `author` | 是 | 创作者署名（如 `@alice`），`<= 24` 字符 |
+| `authorUrl` | 否 | 仅允许 `https://github.com/<username>` 格式链接，留空则不显示跳转按钮 |
+| `appearance` | 是 | `dark`（深色座舱，遮挡区纯黑 `R+G+B == 0`）或 `light`（浅色强光底，如日间白底主题） |
+| `brands` | 是 | 显式声明适配品牌：`all`（全品牌自适应，随项目扩展自动覆盖九号、极核等），或显式逗号分隔如 `ninebot` / `ninebot, zeeho` |
+| `screens` | 是 | 显式声明适配尺寸：`all`（全尺寸自适应），或显式逗号分隔如 `5inch` / `4.3inch, 5inch, 7inch` |
+| `entry` | 是 | 顶层公开绘制函数名（必须匹配 `public func <entry>(canvas:powerFX:reactiveFX:s:)`） |
+| `reactive` | 是 | 声明 `brands: all`、`screens: all`、多尺寸或跨品牌时**强制为 `true`** |
+| `navigation` / `mapBackdrop` | 是 | 社区主题强制 `true`，支持高德无框导航热插拔 |
+| `continuousDynamic` | 否 | 默认 `false`（停车降频 2 FPS 省电）；仅当有连续待机动画需求时设为 `true` 并在 PR 中说明 |
+
+---
+
+### 第 2 步：实现跨尺寸（X 寸）与跨品牌（九号 / 极核等）响应式绘制
+
+NinebotDash 的主题层与数据源完全解耦：你只需从 `TelemetrySnapshot` 和 `DashThemeContext` 读取标准数据，并通过 `ReactiveThemeCore` + `ReactiveLayout` 求解安全区，即可做到 **写一次，自动适配九号 4.3"/5"/7" 及未来极核等异形遮挡屏幕**。
+
+#### 关键适配要点
+
+1. **严禁写死 `848×480` 绝对坐标**：统一基于 `ctx.screen`、`stage.*Slot`（`workRect` / `upperHeroSlot` / `navSlot` / `midLoadSlot` / `lowerLeftSlot` / `lowerRightSlot`）以及缩放函数 `mPx`、`mWx`、`mHy`、`mSp`、`mLine` 排版。
+2. **原生遮挡 0 像素越界**：先用纯黑（浅色主题用浅底色）铺满 `ctx.screen`，再执行 `canvas.save()` + `canvas.clipOutKeepouts()` 后开始绘制内容，最后 `canvas.restore()`。
+3. **跨车型遮挡自动镜像**：当未来车型（如极核或其他品牌）把原生悬浮框放在左上角时，`resolveResponsiveStage` 会自动将 `stage.navSlot` 镜像到右上角（`stage.navDockedLeft == false`），直接按 `stage` 槽位画即可零改动兼容。
+4. **4 类遥测状态优雅降级**（均会被单元测试自动校验）：
+   - **实车满血态（九号 BLE + TPMS）**：大车速 + 整瓦功率（严禁缩成 `kW`）+ 电量/续航 + 紧凑无框胎压（`<= 16 pt`）。
+   - **仅手机测速态（GPS+IMU，无蓝牙）**：功率组件自动切纵向 `±G`；**严禁泄露手机电量（`99%`）充当车电**；无胎压时 0 像素隐藏（严禁出现 `-- bar` 占位）。
+   - **跨品牌 / 改装车混合态（电压估算 / 蓝牙 BMS / 小哈锂电）**：只要存在有效电压（`ctx.battery.voltageText != nil`），**必须展示实时电压（如 `73.9V`）**；里程统一读取 `s.displayedTripDistanceKm`（或 `MetricKind.tripDistance`）。
+   - **必显与排除项**：必须显示当前时间（`snapshotClockText(s)` / `MetricKind.clock`）；严禁渲染「骑行时长」「海拔」「档位标」与网页式卡片外框（`drawSolidCard` / `drawGlassCard` / 带描边 `drawPill`）。
+
+#### 最小可编译响应式骨架参考
+
+```swift
+public func drawNeonPulseTheme(
+    canvas: DashCanvas,
+    powerFX: PowerFXState,
+    reactiveFX: ReactiveThemeState,
+    s: TelemetrySnapshot
+) {
+    let ctx = beginReactiveThemeFrame(
+        themeKey: "neonpulse",
+        canvas: canvas,
+        state: reactiveFX,
+        powerFX: powerFX,
+        s: s
+    )
+    let pal = DashThemePalette(
+        isDark: true,
+        bgPrimary: rgba(0.0, 0.0, 0.0),
+        surfaceFill: rgba(16.0, 22.0, 32.0),
+        surfaceStroke: rgba(34.0, 211.0, 238.0, 0.35),
+        trackFill: rgba(148.0, 163.0, 184.0, 0.22),
+        textPrimary: rgba(244.0, 248.0, 255.0),
+        textSecondary: rgba(186.0, 200.0, 220.0),
+        textMuted: rgba(128.0, 144.0, 168.0),
+        accentPrimary: rgba(34.0, 211.0, 238.0),
+        accentSecondary: rgba(167.0, 139.0, 250.0),
+        accentWarn: rgba(251.0, 191.0, 36.0),
+        accentDanger: rgba(239.0, 68.0, 68.0),
+        accentRegen: rgba(52.0, 211.0, 153.0)
+    )
+    let stage = resolveResponsiveStage(ctx: ctx, policy: UpperLayoutPolicy.expandHeroWhenNoNav)
+    let m = ctx.metrics
+    let sp = ctx.screen
+
+    // 1. 铺满纯黑底色（保证全遮挡区 R+G+B == 0）
+    canvas.fillRect(rect: DashRect(x: 0.0, y: 0.0, width: sp.width, height: sp.height), color: pal.bgPrimary)
+
+    canvas.save()
+    canvas.clipOutKeepouts()
+
+    // 2. 可插拔无框高德导航视口（无导航时自动 0 像素折叠，左上遮挡自动右置镜像）
+    drawNavViewportWidget(
+        canvas: canvas,
+        slot: stage.navSlot,
+        slideOffsetX: stage.navSlideOffsetX,
+        ctx: ctx,
+        pal: pal,
+        frameStyle: NavFrameStyle.seamlessVignette
+    )
+
+    // 3. 主车速（L1，等宽数字，根据 2/3 位数与可用宽度自适应字号）
+    let hero = stage.upperHeroSlot.rect
+    let speedText = "\(iMax(0, roundInt(s.speedKmh)))"
+    let basePt = strLen(speedText) >= 3 ? 104.0 : 128.0
+    let speedPt = dMin(mSp(m, basePt), hero.width * 0.42)
+    canvas.drawText(
+        text: speedText,
+        x: hero.midX,
+        y: hero.midY - mHy(m, 6.0),
+        size: speedPt,
+        weight: DashFontWeight.heavy,
+        color: pal.textPrimary,
+        align: DashTextAlign.center,
+        monoDigits: true
+    )
+    canvas.drawText(
+        text: "km/h",
+        x: hero.midX,
+        y: hero.midY + speedPt * 0.46,
+        size: mSp(m, 14.0),
+        weight: DashFontWeight.bold,
+        color: pal.accentPrimary,
+        align: DashTextAlign.center
+    )
+
+    // 4. 中部功率 (W) <-> 纵向 G 值共用组件
+    drawSharedLoadReadoutWidget(
+        canvas: canvas,
+        slot: stage.midLoadSlot,
+        ctx: ctx,
+        pal: pal,
+        skew: 0.0,
+        showSubtitle: true
+    )
+
+    // 5. 下部无框遥测 + 必显时间 + 必显实时电压 + 优先紧凑胎压
+    let leftR = stage.lowerLeftSlot.rect
+    let rightR = stage.lowerRightSlot.rect
+    let clockSlot = formatSingleMetric(kind: MetricKind.clock, ctx: ctx, pal: pal)
+    let batSlot = resolveMetricSlot(blePrimary: MetricKind.vehicleBattery, gpsFallback: MetricKind.avgSpeed, ctx: ctx, pal: pal)
+    let tripSlot = formatSingleMetric(kind: MetricKind.tripDistance, ctx: ctx, pal: pal)
+
+    canvas.drawText(
+        text: "\(clockSlot.value)  ·  \(tripSlot.value) \(tripSlot.unit)",
+        x: leftR.minX,
+        y: leftR.minY + mHy(m, 16.0),
+        size: mSp(m, 18.0),
+        weight: DashFontWeight.bold,
+        color: pal.textPrimary,
+        align: DashTextAlign.left,
+        monoDigits: true
+    )
+    let batSummary: String
+    if let vt = ctx.battery.voltageText {
+        batSummary = "\(batSlot.label) \(batSlot.value)\(batSlot.unit) · \(vt)"
+    } else {
+        batSummary = "\(batSlot.label) \(batSlot.value)\(batSlot.unit)"
+    }
+    canvas.drawText(
+        text: batSummary,
+        x: rightR.maxX,
+        y: rightR.minY + mHy(m, 16.0),
+        size: mSp(m, 18.0),
+        weight: DashFontWeight.bold,
+        color: batSlot.color,
+        align: DashTextAlign.right,
+        monoDigits: true
+    )
+
+    if hasPriorityTirePressure(ctx) {
+        let tpRect = DashRect(
+            x: leftR.minX,
+            y: leftR.maxY - mHy(m, 24.0),
+            width: leftR.width,
+            height: mHy(m, 22.0)
+        )
+        drawTirePressureWidget(canvas: canvas, rect: tpRect, ctx: ctx, pal: pal, showFrame: false)
+    }
+
+    canvas.restore()
+}
+```
+
+> 更多高阶画法可直接参考内置主题源码，如 [CyberSportTheme.swift](../Sources/NinebotDashCore/Themes/CyberSportTheme.swift)、[MotoSportTheme.swift](../Sources/NinebotDashCore/Themes/MotoSportTheme.swift) 与 [WarpTunnelTheme.swift](../Sources/NinebotDashCore/Themes/WarpTunnelTheme.swift)。
+
+---
+
+### 第 3 步：Swift → Kotlin 自动转译语法速查（避坑必读）
+
+`Tools/sync_themes.py` 会将你的 Swift 主题确定性转译为 Android Kotlin。为保证双端编译零报错，请严格遵守以下跨平台 Swift 子集：
+
+| 场景 | 正确写法（双端兼容） | 禁止写法（会破坏转译或 Android 编译） |
+| :--- | :--- | :--- |
+| **模块导入** | 仅 `import Foundation` | `import UIKit` / `SwiftUI` / `CoreGraphics` / `Darwin` |
+| **数学函数** | `dMin`、`dMax`、`dClamp`、`dAbs`、`dSin`、`dCos`、`dExp`、`dRem`、`dLerp`、`smoothstep`、`iMin`、`iMax`、`iClamp` | 原生 `min()`、`max()`、`abs()`、`sin()`、`cos()`、`pow()` |
+| **类型转换** | `toDouble(n)`、`toInt(x)`、`roundInt(x)`、`floorInt(x)`、`ceilInt(x)` | `Double(n)`、`Int(x)`、`CGFloat(x)` |
+| **字符串与格式化** | `fmt0(v)`、`fmt1(v)`、`fmt2(v)`、`fmtSigned2(v)`、`strLen(s)`、`truncateLabel(s, max)` | `String(format: ...)`、`s.count`（字符串长度请用 `strLen(s)`） |
+| **枚举引用** | 写全枚举类型名：`DashFontWeight.heavy`、`DashTextAlign.center`、`UpperLayoutPolicy.expandHeroWhenNoNav` | 简写点语法 `.heavy`、`.center` |
+| **数据结构与控制流** | 顶层 `private struct` / `private func`、`for i in 0..<n`、`if / else if / else`、`guard let x = opt else { return }`、三元 `cond ? a : b` | 元组 `(Double, Double)`、高阶闭包 `.map { }` / `.filter { }`、多条件 `guard let a = x, let b = y`、带关联值的 `enum` |
+| **变量命名** | 常规驼峰命名 | Kotlin 保留字：`val`、`var`、`fun`、`object`、`when`、`in`、`is`、`as` |
+| **可选值解包** | `if let v = opt { ... }`、`guard let v = opt else { return }`、`opt ?? fallback` | Swift 强制解包 `opt!`（Kotlin 语法为 `!!`，请改用 `if let`） |
+| **空数组声明** | `var pts: [DashPoint] = []` + `pts.append(...)` | 未标注类型的 `var pts = []` |
+
+---
+
+### 第 4 步：一键同步、本地预览与自动化验收
+
+编写完成后，在仓库根目录依次执行：
+
+```bash
+# 1. 自动生成双端注册表、转译 Android Kotlin 并同步 Xcode 工程，随后校验零漂移
+python3 Tools/sync_themes.py && python3 Tools/sync_themes.py --check
+
+# 2. （macOS）启动实时网页预览台，在浏览器里边改边看（http://127.0.0.1:9888）
+swift run NinebotDashPreview --theme neonpulse --fps 30
+
+# 3. （macOS）导出 9 张标准多尺寸/多态单图 + 3×3 评审总览拼图
+swift run NinebotDashPreview --dump-review ./review_out --theme neonpulse
+
+# 4. （macOS）运行离线自测与 Swift 全量单元测试（含全屏拓扑 0 像素避让 + Spec v3.2 审计）
+swift run NinebotDashPreview --self-test && swift test
+
+# 5. （Android / 全平台）运行 Android 双模块单元测试与 Debug APK 构建
+cd AndroidApp && ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
+```
+
+> **提示**：执行 `swift run NinebotDashPreview --dump-review ./review_out --theme <你的id>` 后，请重点打开 `review_out/<id>_review_sheet.jpg` 逐格核验以下 9 个视角：
+> 1. 九号 5 寸 · 实车功率 + 胎压  
+> 2. 九号 5 寸 · 仅手机测速（`±G` 切换、无车电、胎压折叠）  
+> 3. 跨品牌 / 改装车 · 电压估算 `73.9V`  
+> 4. 边界极值 · `108 km/h`（3 位数车速不裁切）+ 高功率红线  
+> 5. 九号 5 寸 · 高德导航热插拔 + 红框避让  
+> 6. 九号 4.3 寸（`480×272`）· 紧凑小屏可读性  
+> 7. 九号 7 寸（`1024×600`）· 宽屏比例  
+> 8. 极核预适配 · 全宽无悬浮框  
+> 9. 跨车型异形 · 左上遮挡自动右置镜像 + 底部状态栏
+
+---
+
+### 第 5 步：提交预览图与发起 GitHub PR
+
+1. **README 展示主图（仅 1 张）**：
+   - 从 `--dump-review` 产出的 `01_5inch_ble_tpms.jpg` 中取 1 张（压缩后 **`<= 150 KB`**），放到 `assets/community/<theme-id>/preview.jpg`。
+   - 其余 8 张多态图与 3×3 拼图**不要提交进 Git 仓库**（直接拖到 PR 描述正文里贴图展示即可，避免仓库体积膨胀；没有 Mac 的创作者提交 PR 后等待 CI 自动生成并下载 Artifact 即可）。
+2. **检查 PR 改动范围**：
+   - 仅应包含：`Sources/NinebotDashCore/Themes/Community/<ThemeName>Theme.swift`、`python3 Tools/sync_themes.py` 自动同步的生成文件，以及 `assets/community/<theme-id>/preview.jpg`（可选附 README 社区主题表更新）。
+3. **PR 标题与说明建议**：
+   - 标题格式：`feat(theme): add community theme <主题名> (<id>)`
+   - 正文附上：设计灵感、适配品牌与尺寸说明、3×3 评审总览图（或备注待 CI 自动出图），并确认：**本人原创，同意以 GPL-3.0 协议合入 NinebotDash 并随版本分发，不含商标 Logo 与商业水印**。
+4. **自动 CI 校验**：
+   - PR 提交后，[.github/workflows/theme-pr-check.yml](../.github/workflows/theme-pr-check.yml) 与 [.github/workflows/build-ios-ipa.yml](../.github/workflows/build-ios-ipa.yml) 会自动完成双端同步检验、图片体积预算检验、Swift/Android 全量单测、双端编译，并自动上传 `Theme-PR-Review-Gallery` 3×3 评审图集 Artifact。
+
+---
+
+## 四、审稿标准与维护约定
+
+1. **视觉与实车体验**：
+   - 需与现有内置主题具备明显风格差异（暂不收录仅做配色替换的克隆主题）；
+   - 户外 5 寸小屏 `0.5 s` 余光即可辨认核心车速与功率/G 值，画面无明显元素重叠、裁切或高频闪烁；
+   - 单帧绘制逻辑轻量流畅（避免每帧数千次重阴影/冗余路径循环拖慢 15–30 FPS 投屏）。
+2. **长期演进与维护边界**：
+   - 合入 `main` 后，主题将随下一个正式版 iOS IPA 与 Android APK 同步面向车友发布，并在 App 独立「主题画廊 → 社区主题」中署名展示；
+   - 当 FluxCluster 引擎升级 API 或新增车型屏幕画像（如极核实机画像）时，维护者会优先协助做兼容性微调或联系原作者协同更新；若某社区主题因长期无法通过新版自动化门禁且联系不上原作者，维护者保留在后续版本中暂时下架或归档的权利。
