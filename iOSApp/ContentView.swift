@@ -57,13 +57,35 @@ private enum PanelAppearance: String, CaseIterable {
         }
     }
 
-    var colorScheme: ColorScheme? {
+    var interfaceStyle: UIUserInterfaceStyle {
         switch self {
-        case .system: return nil
+        case .system: return .unspecified
         case .light: return .light
         case .dark: return .dark
         }
     }
+}
+
+// Apply the override to the containing window so returning to System also clears it on iOS 18.
+private struct PanelWindowAppearance: UIViewRepresentable {
+    let style: UIUserInterfaceStyle
+
+    final class AppearanceView: UIView {
+        var style: UIUserInterfaceStyle = .unspecified { didSet { applyStyle() } }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            applyStyle()
+        }
+
+        private func applyStyle() {
+            guard let window, window.overrideUserInterfaceStyle != style else { return }
+            window.overrideUserInterfaceStyle = style
+        }
+    }
+
+    func makeUIView(context: Context) -> AppearanceView { AppearanceView() }
+    func updateUIView(_ view: AppearanceView, context: Context) { view.style = style }
 }
 
 // MARK: - Home
@@ -251,7 +273,7 @@ struct ContentView: View {
                 .zIndex(10)
             }
         }
-        .preferredColorScheme(panelAppearance.colorScheme)
+        .background(PanelWindowAppearance(style: panelAppearance.interfaceStyle).frame(width: 0, height: 0))
         .animation(.easeInOut(duration: 0.2), value: controller.showWelcomeNotice)
         .onAppear {
             controller.onHomeAppear()
