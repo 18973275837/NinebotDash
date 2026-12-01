@@ -732,6 +732,7 @@ class SmartBMSTest {
         val transport = MockBMSBLETransport()
         transport.simulatedDeviceName = "MyCustom72V"
         transport.simulatedServiceUUID = "FFE0"
+        val clockLock = Any()
         var nowSec = 50.0
         val client = SmartBMSBLEClient(
             transport = transport,
@@ -742,7 +743,7 @@ class SmartBMSTest {
                 reconnectBaseDelaySec = 0.2,
                 reconnectMaxDelaySec = 1.0
             ),
-            clockSec = { nowSec }
+            clockSec = { synchronized(clockLock) { nowSec } }
         )
         transport.onWriteHook = { frame, _ ->
             if (frame.contentEquals(YanyangBMSDriver.PACK_COMMAND)) {
@@ -755,11 +756,21 @@ class SmartBMSTest {
         client.syncBarrier()
         client.syncBarrier()
 
-        for (delta in listOf(2.1, 2.1, 2.1, 0.6)) {
-            nowSec += delta
-            Thread.sleep(80)
+        fun advanceAndWait(delta: Double, ready: () -> Boolean) {
+            synchronized(clockLock) { nowSec += delta }
+            val deadlineMs = System.currentTimeMillis() + 2500L
+            while (System.currentTimeMillis() < deadlineMs) {
+                client.syncBarrier()
+                if (ready()) break
+                Thread.sleep(20)
+            }
             client.syncBarrier()
         }
+
+        advanceAndWait(2.1) { transport.writtenFrames.any { it.contentEquals(ANTBMSDriver.MODERN_STATUS_COMMAND) } }
+        advanceAndWait(2.1) { transport.writtenFrames.any { it.contentEquals(DalyBMSDriver.MODBUS_D2_COMMAND) } }
+        advanceAndWait(2.1) { client.telemetry.detectedKind == BMSKind.YANYANG && client.telemetry.packVoltageVolts != null }
+        advanceAndWait(0.6) { client.telemetry.socPercent == 80 }
         assertEquals(BMSKind.YANYANG, client.telemetry.detectedKind)
         assertEquals(80, client.telemetry.socPercent)
         assertEquals(75.6, client.telemetry.packVoltageVolts ?: 0.0, 0.01)

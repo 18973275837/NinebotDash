@@ -1010,13 +1010,17 @@ final class SmartBMSTests: XCTestCase {
         transport.simulatedDeviceName = "MyCustom72V"
         transport.simulatedServiceUUID = "FFE0"
 
+        let clockLock = NSLock()
         var nowSec: TimeInterval = 50.0
+        let seenLock = NSLock()
+        var seenFrames: Set<Data> = []
         let client = SmartBMSBLEClient(
             transport: transport,
             timing: .init(watchdogTickSec: 0.05, staleFrameMinTimeoutSec: 20.0, writeModeFlipTimeoutSec: 5.0, reconnectBaseDelaySec: 0.2, reconnectMaxDelaySec: 1.0),
-            uptimeProvider: { nowSec }
+            uptimeProvider: { clockLock.withLock { nowSec } }
         )
         transport.onWriteHook = { frame, _ in
+            seenLock.withLock { _ = seenFrames.insert(frame) }
             if frame == YanyangBMSDriver.packCommand {
                 transport.simulateNotification(Self.makeYanyangPackReply(cellCount: 20, voltageMv: 75_600, rawCurrentCentiADischargePos: 1200))
             } else if frame == YanyangBMSDriver.socTempCapCommand {
@@ -1027,12 +1031,23 @@ final class SmartBMSTests: XCTestCase {
         client.syncBarrier()
         client.syncBarrier()
 
-        // Step virtual clock through JK (0s) -> ANT (2s) -> Daly (4s) -> Yanyang (6s) -> socTempCap (6.5s)
-        for delta in [2.1, 2.1, 2.1, 0.6] {
-            nowSec += delta
-            Thread.sleep(forTimeInterval: 0.08)
+        func advanceAndWait(_ delta: TimeInterval, until ready: () -> Bool) {
+            clockLock.withLock { nowSec += delta }
+            let deadline = Date().addingTimeInterval(2.5)
+            while Date() < deadline {
+                client.syncBarrier()
+                if ready() { break }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
             client.syncBarrier()
         }
+
+        // Step virtual clock deterministically through JK (0s) -> ANT (2.1s) -> Daly (4.2s) ->
+        // write-mode flip + Yanyang pack (6.3s) -> Yanyang socTempCap (6.9s), tolerating CI timer coalescing.
+        advanceAndWait(2.1) { seenLock.withLock { seenFrames.contains(ANTBMSDriver.modernStatusCommand) } }
+        advanceAndWait(2.1) { seenLock.withLock { seenFrames.contains(DalyBMSDriver.modbusD2Command) } }
+        advanceAndWait(2.1) { client.telemetry.detectedKind == .yanyang && client.telemetry.packVoltageVolts != nil }
+        advanceAndWait(0.6) { client.telemetry.socPercent == 80 }
         XCTAssertEqual(client.telemetry.detectedKind, .yanyang)
         XCTAssertEqual(client.telemetry.socPercent, 80)
         XCTAssertEqual(client.telemetry.packVoltageVolts ?? 0, 75.6, accuracy: 0.01)
