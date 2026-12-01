@@ -47,7 +47,7 @@ enum class DashboardTheme(
             VIRTUAL_COCKPIT -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
             NAV_HUD -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
             WARP_TUNNEL -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true)
-            LIGHT_DOTS -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
+            LIGHT_DOTS -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true)
         }
 
     val compatibility: ThemeCompatibility

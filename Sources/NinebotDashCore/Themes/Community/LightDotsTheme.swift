@@ -1,3 +1,7 @@
+// Copyright (c) 2026 shaun071212-cell <https://github.com/shaun071212-cell>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 import Foundation
 
 // @ninebot-theme
@@ -19,7 +23,7 @@ import Foundation
 // reactive: true
 // navigation: true
 // mapBackdrop: true
-// continuousDynamic: false
+// continuousDynamic: true
 
 // MARK: - Community Theme: Light Dots 光点 (pure vector, Spec v3.2 reactive source)
 // Auto-synced to Android Kotlin via `Tools/sync_themes.py`.
@@ -86,14 +90,13 @@ private func drawDotsField(canvas: DashCanvas, ctx: DashThemeContext, stage: Res
     let sp = ctx.screen
     let wr = stage.workRect
     let now = ctx.now
-    let moving = ctx.s.speedKmh >= 1.0
 
     let beat = 0.32
     let age0 = dRem(now, beat)
     let age1 = age0 + beat
-    let flash = moving ? dExp(-age0 / 0.17) : 0.0
-    let ringGain = moving ? 0.62 + 0.38 * flash : 1.0
-    let breathe = 0.92 + 0.08 * dSin(dRem(now, 1000.0) * 2.6)
+    // The 0.32 s pulse keeps beating at a standstill too (continuousDynamic keeps it smooth at red lights).
+    let flash = dExp(-age0 / 0.17)
+    let ringGain = 0.62 + 0.38 * flash
     let gap = mPx(m, 19.0)
     let travel = mPx(m, 300.0)
     let waveW = mPx(m, 24.0)
@@ -130,11 +133,8 @@ private func drawDotsField(canvas: DashCanvas, ctx: DashThemeContext, stage: Res
                 let r = dMax(1.0, dotsDist(dx, dy))
                 let z = r < ringR ? (ringR - r) / (ringR * 0.23) : (r - ringR) / (ringR * 0.41)
                 let ring = dotsGauss(z)
-                var h = ring * breathe
-                if moving {
-                    let wave = dMax(dotsWave(r, age0, ringR, travel, waveW), dotsWave(r, age1, ringR, travel, waveW))
-                    h = dMin(1.0, dMax(ring * ringGain, wave))
-                }
+                let wave = dMax(dotsWave(r, age0, ringR, travel, waveW), dotsWave(r, age1, ringR, travel, waveW))
+                var h = dMin(1.0, dMax(ring * ringGain, wave))
                 h = h * (0.9 + 0.1 * dSin(hashUnit(row * 64 + col, 7) * DASH_PI * 2.0 + dRem(now, 1000.0) * 3.2))
                 if h > 0.06 {
                     xs.append(x)
