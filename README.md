@@ -4,11 +4,17 @@
   <p><strong>九号全彩仪表跨平台开源自定义投屏工具（iOS · Android · macOS）</strong></p>
 
   <p>
+    <a href="https://github.com/zyfzsi/NinebotDash/stargazers">
+      <img src="https://img.shields.io/github/stars/zyfzsi/NinebotDash?style=flat-square&logo=github&label=Stars&color=f59e0b" alt="GitHub Stars" />
+    </a>
     <a href="https://github.com/zyfzsi/NinebotDash/actions/workflows/build-ios-ipa.yml">
       <img src="https://github.com/zyfzsi/NinebotDash/actions/workflows/build-ios-ipa.yml/badge.svg" alt="Build iOS IPA &amp; Android APK" />
     </a>
     <a href="https://github.com/zyfzsi/NinebotDash/releases/latest">
       <img src="https://img.shields.io/github/v/release/zyfzsi/NinebotDash?label=Latest%20Release&color=0ea5e9&style=flat-square" alt="Latest Release" />
+    </a>
+    <a href="#fluxcluster-流光座舱引擎">
+      <img src="https://img.shields.io/badge/Engine-FluxCluster%20HMI-8b5cf6?style=flat-square" alt="FluxCluster HMI Engine" />
     </a>
     <img src="https://img.shields.io/badge/iOS-16.0%2B%20(IPA)-10b981?style=flat-square" alt="iOS 16.0+" />
     <img src="https://img.shields.io/badge/Android-8.0%2B%20(APK)-3ddc84?style=flat-square" alt="Android 8.0+" />
@@ -24,6 +30,8 @@
   <p>
     <a href="https://github.com/zyfzsi/NinebotDash/releases/latest"><strong>下载安装包 (IPA / APK)</strong></a>
     ·
+    <a href="#fluxcluster-流光座舱引擎">座舱引擎</a>
+    ·
     <a href="#内置主题">内置主题</a>
     ·
     <a href="#快速上手">快速上手</a>
@@ -36,7 +44,7 @@
     ·
     <a href="#常见问题">常见问题</a>
     ·
-    <a href="#作者与交流">作者</a>
+    <a href="#支持与请喝咖啡">请喝咖啡 ☕</a>
     ·
     <a href="https://github.com/zyfzsi/NinebotDash/issues">反馈问题</a>
   </p>
@@ -46,7 +54,7 @@
 
 ## 简介
 
-**NinebotDash** 是面向九号智能全彩 TFT 仪表（主力支持 5 寸 `848×480`，实验性支持 4.3 寸与 7 寸）的开源仪表盘投屏工具，包含 **iOS App**、**Android App** 以及 **macOS 本地预览与直推命令行工具**。双端均采用原生系统框架实现，无第三方业务依赖，手机连接仪表热点（Android 支持 Wi-Fi Direct 直连）即可将自定义仪表界面实时投屏至车机屏幕。
+**NinebotDash** 是面向九号智能全彩 TFT 仪表（主力支持 5 寸 `848×480`，实验性支持 4.3 寸与 7 寸）的开源仪表盘投屏工具，包含 **iOS App**、**Android App** 以及 **macOS 本地预览与直推命令行工具**。底层搭载自研的 **FluxCluster（流光座舱引擎）**，双端均采用原生系统图形与硬编框架直绘推流，无 WebView 或第三方业务依赖，手机连接仪表热点（Android 支持 Wi-Fi Direct 直连）即可将低延迟车机级仪表实时投屏至车机屏幕。
 
 ### 两种数据模式
 
@@ -65,9 +73,40 @@
 
 ---
 
+## FluxCluster 流光座舱引擎
+
+NinebotDash 并未采用高内存占用的 WebView / HTML5 套壳方案，而是专为两轮车全彩 TFT 仪表打造了跨平台响应式座舱渲染引擎 —— **FluxCluster（流光座舱引擎）**。它以车规级无框 HMI 为准则，将**跨端编译同步**、**异形避让几何求解**与**硬件编码推流**融为一体：
+
+```mermaid
+flowchart LR
+    A["单文件 Swift 主题 (@ninebot-theme + DashCanvas)"] --> B["sync_themes.py 零样板注册与自动转译"]
+    B --> C["iOS / macOS (CoreGraphics + VideoToolbox)"]
+    B --> D["Android (原生 Canvas + MediaCodec)"]
+    E["多源遥测仲裁 (BLE / BMS / 远驱 / GPS+IMU)"] --> F["ReactiveLayout 异形避让与热插拔求解器"]
+    F --> C
+    F --> D
+```
+
+- **Swift 单一真源 · 双端原生硬件直绘（Zero-WebView）**：一套 `DashCanvas` 矢量绘图代码同时驱动 iOS `CoreGraphics` 与经语法树自动转译的 Android 原生 `Canvas`，渲染像素缓冲区直通系统硬件编码器，无浏览器内核开销，锁屏后台推流轻量省电。
+- **单文件 `@ninebot-theme` 零样板扩展**：开发者新建一套双端主题仅需在 `Sources/NinebotDashCore/Themes/` 下放置单个 `.swift` 文件并声明头部注释，`Tools/sync_themes.py` 即可自动生成双端主题枚举、渲染分发器、本地预览台按钮与 Xcode 工程索引，无需手动改动任何业务胶水代码：
+  ```swift
+  // @ninebot-theme
+  // id: motosport
+  // enum: motoSport
+  // title: Moto Sport
+  // subtitle: 机车斜切转速带 + 锥形功率弧 + 可折叠电量阶梯
+  // renderer: MotoSportTheme.draw
+  // reactive: true, nav: true, map_backdrop: true, order: 40
+  ```
+- **跨车型异形避让响应式拓扑（Keepout-Aware Reactive Layout）**：内置 `ReactiveLayout` 几何求解器，针对 5 寸（`848×480`）、4.3 寸（`480×272`）、7 寸（`1024×600`）以及不同车型原生状态栏与悬浮卡片遮挡区（右上悬浮 vs 左上停靠），自动重算安全视口、自动镜像翻转导航区并按比例缩放字号与表盘。
+- **组件级热插拔与零像素折叠（Hot-Pluggable Widgets）**：全量主题共享高德无框暗角导航视口（`NavViewportWidget`）、紧凑胎压胎温副状态条与 `W ↔ ±G` 自适应双模量程表——发起导航时自动收起次要装饰区腾出视野；未配备原厂胎压传感器的车型自动零像素折叠，绝不留下空框或无效占位符。
+- **纯正无框车机座舱美学（Spec v3.2 Frameless Cluster）**：严格遵循 [仪表盘设计规范 v3.2](docs/DASHBOARD_DESIGN_SPEC.md)，全面摒弃网页式圆角卡片边框与毛玻璃容器，所有数字、发光刻度弧与导航底图直接生长在纯粹座舱底色之上，并由自动化像素级避让检测（0 像素越界）与零卡片边框单元测试全程守卫。
+
+---
+
 ## 内置主题
 
-支持在 App 内实时切换，全部 10 套主题均采用无框车机座舱 UI（Spec v3.2），原生支持 **可插拔高德导航视口**、**紧凑胎压胎温优显**、**功率 `W` ↔ 纵向 `±G` 同组件切换** 以及 `60 / 80 / 100 / 120 km/h` 最高刻度调节，由作者 [@Fancy](https://github.com/zyfzsi) 制作并内置于 NinebotDash：
+基于 **FluxCluster 流光座舱引擎** 构建，支持在 App 内实时切换；全部 10 套主题均采用无框车机座舱 UI（Spec v3.2），原生支持 **可插拔高德导航视口**、**紧凑胎压胎温优显**、**功率 `W` ↔ 纵向 `±G` 同组件切换** 以及 `60 / 80 / 100 / 120 km/h` 最高刻度调节，由作者 [@Fancy](https://github.com/zyfzsi) 制作并内置于 NinebotDash：
 
 | 主题 | 预览 | 简介 | 作者 / 来源 |
 | :--- | :---: | :--- | :--- |
@@ -267,3 +306,31 @@ swift run NinebotDashPreview --target 192.168.1.1 --fps 30 --theme motosport
 - **开源许可**：本项目采用 **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** 协议开源。任何修改或衍生分发均须遵循 GPL-3.0 协议要求保留版权声明与相同许可。
 - **商标与非官方声明**：`Ninebot`、`Segway`、`九号` 及相关标识均为各自权利人的注册商标。本项目为独立第三方开源项目，与九号公司（Ninebot / Segway）及任何车辆制造商无隶属、合作、授权或背书关系。
 - **骑行安全免责声明**：本软件按「原样（AS IS）」提供，仅作辅助骑行显示用途。实际车速、电量与行车安全请以车辆原厂显示及道路状况为准，骑行途中请遵守交通法规，切勿低头操作手机。
+
+---
+
+## 支持与请喝咖啡
+
+如果 **NinebotDash** 让你的爱车仪表更炫酷、日常骑行更顺心，欢迎在页面右上角点亮一颗 ⭐ **Star** 支持项目的持续维护与新主题研发，也欢迎分享给更多车友！
+
+如果你想请作者喝杯冰美式提提神 ☕，可以使用支付宝扫码赞赏（完全自愿，感谢每一份鼓励与支持）：
+
+<div align="center">
+  <img src="assets/buy-me-a-coffee.jpg" alt="请作者 @Fancy 喝杯咖啡（支付宝赞赏码）" width="260" />
+</div>
+
+---
+
+## Star 趋势
+
+感谢每一位点亮 ⭐ **Star** 的车友与开发者！
+
+<div align="center">
+  <a href="https://star-history.com/#zyfzsi/NinebotDash&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=zyfzsi/NinebotDash&type=Date&theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=zyfzsi/NinebotDash&type=Date" />
+      <img alt="NinebotDash Star History Chart" src="https://api.star-history.com/svg?repos=zyfzsi/NinebotDash&type=Date" width="720" />
+    </picture>
+  </a>
+</div>
