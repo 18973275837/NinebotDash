@@ -15,10 +15,17 @@ import com.zyfzsi.ninebotdash.renderer.*
 // id: navhud
 // swiftCase: navHud
 // kotlinCase: NAV_HUD
+// tier: official
 // order: 90
 // name: 战机导航
 // shortTag: 对称地图导航
 // subtitle: 自适应高德地图 · 对称战机HUD · 骑行转向指引
+// description: 战机平视座舱风格：专为高德骑行导航深度打造，采用无框暗角融合导航视口（巡航待机时自动展示电子罗盘与航向），居中大车速配双侧标尺与底部双向功率/G 值推进带，并支持简易大箭头模式。
+// author: @Fancy
+// authorUrl: https://github.com/zyfzsi
+// appearance: dark
+// brands: all
+// screens: all
 // entry: drawNavHudTheme
 // reactive: true
 // navigation: true

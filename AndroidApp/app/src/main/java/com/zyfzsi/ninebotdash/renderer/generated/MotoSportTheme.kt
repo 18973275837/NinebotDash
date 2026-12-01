@@ -15,10 +15,17 @@ import com.zyfzsi.ninebotdash.renderer.*
 // id: motosport
 // swiftCase: motoSport
 // kotlinCase: MOTO_SPORT
+// tier: official
 // order: 40
 // name: Moto Sport
 // shortTag: 机车 TFT 运动
 // subtitle: 机车运动 TFT · 172pt 主车速 · 动态能量梯尺
+// description: 机车全彩 TFT 座舱风格：高挑斜体超大车速搭配经典弧形拐角三色渐升速度带与 20 段锥形功率/纵向 G 量程弧，左侧配备可随导航热插拔动态折叠的 9 阶斜切电量阶梯柱与紧凑胎压栏。
+// author: @Fancy
+// authorUrl: https://github.com/zyfzsi
+// appearance: dark
+// brands: all
+// screens: all
 // entry: drawMotoSportTheme
 // reactive: true
 // navigation: true

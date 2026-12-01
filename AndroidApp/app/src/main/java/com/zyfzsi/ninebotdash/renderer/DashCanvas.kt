@@ -1,7 +1,10 @@
 package com.zyfzsi.ninebotdash.renderer
 
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
+import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
+import com.zyfzsi.ninebotdash.core.telemetry.DashboardScreenSize
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
+import com.zyfzsi.ninebotdash.core.telemetry.ThemeCompatibility
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -72,8 +75,16 @@ data class DashScreenProfile(
     val rightInset: Double = 0.0,
     val floatingAnchor: KeepoutAnchor = KeepoutAnchor.NONE,
     val floatingKeepout: DashRect? = null,
-    val extraKeepouts: List<DashRect> = emptyList()
+    val extraKeepouts: List<DashRect> = emptyList(),
+    val brand: DashboardBrand? = null,
+    val screenSize: DashboardScreenSize? = null
 ) {
+    fun isCoveredBy(compatibility: ThemeCompatibility): Boolean {
+        val brandOk = brand?.let { compatibility.supports(it) } ?: compatibility.supportsAllBrands
+        val sizeOk = screenSize?.let { compatibility.supports(it) } ?: compatibility.supportsAllScreens
+        return brandOk && sizeOk
+    }
+
     companion object {
         val FIVE_INCH = DashScreenProfile(
             id = "5inch",
@@ -83,7 +94,9 @@ data class DashScreenProfile(
             physicalInches = 5.0,
             topInset = 48.0,
             floatingAnchor = KeepoutAnchor.TOP_RIGHT,
-            floatingKeepout = NINEBOT_RIGHT_BOX
+            floatingKeepout = NINEBOT_RIGHT_BOX,
+            brand = DashboardBrand.NINEBOT,
+            screenSize = DashboardScreenSize.FIVE_INCH
         )
 
         val FOUR_THREE_INCH = DashScreenProfile(
@@ -94,7 +107,9 @@ data class DashScreenProfile(
             physicalInches = 4.3,
             topInset = 28.0,
             floatingAnchor = KeepoutAnchor.TOP_RIGHT,
-            floatingKeepout = DashRect(x = 348.0, y = 28.0, width = 130.0, height = 124.0)
+            floatingKeepout = DashRect(x = 348.0, y = 28.0, width = 130.0, height = 124.0),
+            brand = DashboardBrand.NINEBOT,
+            screenSize = DashboardScreenSize.FOUR_THREE_INCH
         )
 
         val SEVEN_INCH = DashScreenProfile(
@@ -105,18 +120,22 @@ data class DashScreenProfile(
             physicalInches = 7.0,
             topInset = 58.0,
             floatingAnchor = KeepoutAnchor.TOP_RIGHT,
-            floatingKeepout = DashRect(x = 744.0, y = 58.0, width = 276.0, height = 274.0)
+            floatingKeepout = DashRect(x = 744.0, y = 58.0, width = 276.0, height = 274.0),
+            brand = DashboardBrand.NINEBOT,
+            screenSize = DashboardScreenSize.SEVEN_INCH
         )
 
         val CLEAN_FULL_SCREEN = DashScreenProfile(
             id = "clean_full",
-            displayName = "全宽无悬浮框 (1024×600)",
+            displayName = "全宽无悬浮框 / 极核预适配 (1024×600)",
             width = 1024.0,
             height = 600.0,
             physicalInches = 7.0,
             topInset = 36.0,
             floatingAnchor = KeepoutAnchor.NONE,
-            floatingKeepout = null
+            floatingKeepout = null,
+            brand = DashboardBrand.ZEEHO,
+            screenSize = DashboardScreenSize.SEVEN_INCH
         )
 
         val TOP_LEFT_KEEPOUT = DashScreenProfile(
@@ -142,13 +161,27 @@ data class DashScreenProfile(
             floatingKeepout = DashRect(x = 704.0, y = 312.0, width = 252.0, height = 224.0)
         )
 
+        val ULTRA_WIDE_SIDE_BAR = DashScreenProfile(
+            id = "wide_sidebar",
+            displayName = "超宽双侧栏 (1024×420)",
+            width = 1024.0,
+            height = 420.0,
+            physicalInches = 6.5,
+            topInset = 36.0,
+            leftInset = 48.0,
+            rightInset = 48.0,
+            floatingAnchor = KeepoutAnchor.NONE,
+            floatingKeepout = null
+        )
+
         val ALL_PREVIEW_PROFILES: List<DashScreenProfile> = listOf(
             FIVE_INCH,
             FOUR_THREE_INCH,
             SEVEN_INCH,
             CLEAN_FULL_SCREEN,
             TOP_LEFT_KEEPOUT,
-            BOTTOM_RIGHT_KEEPOUT
+            BOTTOM_RIGHT_KEEPOUT,
+            ULTRA_WIDE_SIDE_BAR
         )
 
         fun fromKey(raw: String?): DashScreenProfile? {
@@ -157,9 +190,10 @@ data class DashScreenProfile(
                 "5inch", "5", "848x480" -> FIVE_INCH
                 "4.3inch", "4.3", "480x272" -> FOUR_THREE_INCH
                 "7inch", "7", "1024x600" -> SEVEN_INCH
-                "clean", "clean_full", "fullscreen" -> CLEAN_FULL_SCREEN
+                "clean", "clean_full", "fullscreen", "zeeho" -> CLEAN_FULL_SCREEN
                 "topleft", "top_left", "top_left_dock" -> TOP_LEFT_KEEPOUT
                 "bottomright", "bottom_right", "bottom_right_card" -> BOTTOM_RIGHT_KEEPOUT
+                "wide", "wide_sidebar", "ultrawide" -> ULTRA_WIDE_SIDE_BAR
                 else -> ALL_PREVIEW_PROFILES.firstOrNull { it.id == k }
             }
         }

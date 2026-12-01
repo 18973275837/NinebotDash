@@ -26,6 +26,66 @@ enum class TelemetrySource(val rawValue: String, val shortLabel: String) {
     }
 }
 
+/** Distribution source tier of a registered [DashboardTheme]. */
+enum class ThemeTier(val rawValue: String, val displayName: String, val shortBadge: String) {
+    OFFICIAL("official", "官方内置", "官方"),
+    COMMUNITY("community", "社区主题", "社区")
+}
+
+/** Extensible vehicle dashboard brand identifiers for explicit theme compatibility declarations. */
+enum class DashboardBrand(
+    val rawValue: String,
+    val displayName: String,
+    val isCastingSupported: Boolean
+) {
+    NINEBOT("ninebot", "九号", true),
+    ZEEHO("zeeho", "极核", false);
+
+    val badgeLabel: String
+        get() = if (isCastingSupported) displayName else "${displayName}（预适配）"
+}
+
+/** Extensible physical screen size classes for explicit theme compatibility declarations. */
+enum class DashboardScreenSize(
+    val rawValue: String,
+    val displayName: String,
+    val shortLabel: String
+) {
+    FOUR_THREE_INCH("4.3inch", "4.3 寸", "4.3\""),
+    FIVE_INCH("5inch", "5 寸", "5\""),
+    SEVEN_INCH("7inch", "7 寸", "7\"")
+}
+
+/** Explicit brand & screen-size compatibility matrix advertised by each [DashboardTheme]. */
+data class ThemeCompatibility(
+    val brands: List<DashboardBrand> = DashboardBrand.entries,
+    val screens: List<DashboardScreenSize> = DashboardScreenSize.entries,
+    val supportsAllBrands: Boolean = true,
+    val supportsAllScreens: Boolean = true
+) {
+    fun supports(brand: DashboardBrand): Boolean =
+        supportsAllBrands || brands.contains(brand)
+
+    fun supports(screen: DashboardScreenSize): Boolean =
+        supportsAllScreens || screens.contains(screen)
+
+    fun supports(model: com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel): Boolean =
+        supports(model.brand) && supports(model.screenSize)
+
+    val compactBrandsSummary: String
+        get() = if (supportsAllBrands) {
+            "全品牌（${DashboardBrand.entries.joinToString("/") { it.displayName }}等）"
+        } else {
+            brands.joinToString(" · ") { it.badgeLabel }
+        }
+
+    val compactScreensSummary: String
+        get() {
+            val list = screens.joinToString(" / ") { it.shortLabel }
+            return if (supportsAllScreens) "$list 全尺寸" else list
+        }
+}
+
 /** Declarative runtime capabilities advertised by each [DashboardTheme]. */
 data class ThemeCapabilities(
     val isReactiveLayout: Boolean = false,

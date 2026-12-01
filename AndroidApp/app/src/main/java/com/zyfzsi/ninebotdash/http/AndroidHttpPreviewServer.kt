@@ -395,9 +395,24 @@ class AndroidHttpPreviewServer {
     }
 
     companion object {
+        private fun escapeHtml(text: String): String = text
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+
         private val VIEWER_HTML: String by lazy {
-            val themeButtonsHtml = DashboardTheme.entries.joinToString("\n      ") { t ->
-                "<button id=\"btn-${t.rawValue}\" onclick=\"setTheme('${t.rawValue}')\">${t.displayName}</button>"
+            fun buttonHtml(t: DashboardTheme): String {
+                val tip = escapeHtml("${t.tier.displayName} · 作者：${t.author} · ${t.compatibility.compactScreensSummary}")
+                val badge = if (t.isCommunity) " [社区]" else ""
+                return "<button id=\"btn-${t.rawValue}\" title=\"$tip\" onclick=\"setTheme('${t.rawValue}')\">${escapeHtml(t.displayName)}$badge</button>"
+            }
+            val officialHtml = DashboardTheme.officialThemes.joinToString("\n      ", transform = ::buttonHtml)
+            val communityHtml = DashboardTheme.communityThemes.joinToString("\n      ", transform = ::buttonHtml)
+            val themeButtonsHtml = if (communityHtml.isEmpty()) {
+                officialHtml
+            } else {
+                "$officialHtml\n      <span style=\"color:var(--muted);font-size:12px;margin:0 4px;\">| 社区：</span>\n      $communityHtml"
             }
             val themeIdsJs = DashboardTheme.entries.joinToString(",") { "'${it.rawValue}'" }
             """

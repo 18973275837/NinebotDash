@@ -4,10 +4,17 @@ import Foundation
 // id: blade
 // swiftCase: bladeSport
 // kotlinCase: BLADE_SPORT
+// tier: official
 // order: 60
 // name: 锋线竞速
 // shortTag: 折线功率条
 // subtitle: 折线功率条 · 超大斜体车速 · 橙黑运动风
+// description: 橙黑锋锐折线运动风格：超大斜体主车速搭配折线形功率/纵向 G 推进带与动能回收槽，右侧无框直显实时功率、峰值功率与骑行统计，支持导航视口动态让位。
+// author: @Fancy
+// authorUrl: https://github.com/zyfzsi
+// appearance: dark
+// brands: all
+// screens: all
 // entry: drawBladeSportTheme
 // reactive: true
 // navigation: true

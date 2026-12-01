@@ -4,10 +4,17 @@ import Foundation
 // id: warp
 // swiftCase: warpTunnel
 // kotlinCase: WARP_TUNNEL
+// tier: official
 // order: 100
 // name: 曲速穿梭
 // shortTag: 动态科幻穿梭
 // subtitle: 动态3D曲速隧道 · 随速星流穿梭 · 等离子能量翼
+// description: 动态科幻穿梭风格：内置 3D 透视八角曲速隧道、56 道随速拉长星流光束、跑道脉冲与转向视差，居中大车速配双侧瞄准弧与宽幅等离子功率/G 值推进带，静止待机时亦保持柔顺动态漂移。
+// author: @Fancy
+// authorUrl: https://github.com/zyfzsi
+// appearance: dark
+// brands: all
+// screens: all
 // entry: drawWarpTunnelTheme
 // reactive: true
 // navigation: true

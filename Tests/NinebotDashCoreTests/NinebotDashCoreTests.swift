@@ -998,7 +998,11 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertFalse(DashboardTheme.hyperdrive.isContinuousDynamic)
         XCTAssertNil(DashboardTheme.fromSaved("firefly"))
         XCTAssertNil(DashboardTheme.fromSaved(""))
-        XCTAssertEqual(DashboardTheme.allCases.count, 10)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 10)
+        XCTAssertEqual(
+            DashboardTheme.allCases.count,
+            DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
+        )
 
         let renderer = DashboardRenderer()
         let gpsSnap = TelemetrySnapshot(
@@ -3599,22 +3603,60 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertGreaterThan(stageMirrored.navSlot.rect.minX, 680.0)
         XCTAssertEqual(stageMirrored.workRect.maxY, 540.0 - 34.0, accuracy: 0.01, "Bottom dock inset must lift lower slots automatically")
 
-        // 3. Auto-Registry & Full Matrix Pixel Audit: All 10 Themes x 6 Screen Topologies x (Cruise + Nav+TPMS)
-        XCTAssertEqual(DashboardTheme.allCases.count, 10)
+        // 3. Auto-Registry & Full Matrix Pixel Audit: All Registered Themes x Declared Screen Topologies x (Cruise + GPS-Only + Nav+TPMS)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 10)
+        XCTAssertEqual(
+            DashboardTheme.allCases.count,
+            DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
+        )
         for theme in DashboardTheme.allCases {
-            XCTAssertTrue(theme.capabilities.isReactiveLayout, "\(theme.rawValue) must be reactive in Spec v3.1")
+            XCTAssertFalse(theme.author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(theme.rawValue) must declare author")
+            XCTAssertGreaterThanOrEqual(theme.themeDescription.count, 10, "\(theme.rawValue) must declare gallery themeDescription")
+            XCTAssertFalse(theme.compatibility.brands.isEmpty, "\(theme.rawValue) must declare compatible brands")
+            XCTAssertFalse(theme.compatibility.screens.isEmpty, "\(theme.rawValue) must declare compatible screens")
+            if let url = theme.authorURL {
+                XCTAssertTrue(url.hasPrefix("https://github.com/"), "\(theme.rawValue) authorURL must be a GitHub URL")
+            }
+            if theme.compatibility.supportsAllBrands || theme.compatibility.supportsAllScreens || theme.compatibility.screens.count > 1 {
+                XCTAssertTrue(theme.capabilities.isReactiveLayout, "\(theme.rawValue) must be reactive to claim multi-screen/cross-brand support")
+            }
             XCTAssertTrue(theme.capabilities.supportsNavigation, "\(theme.rawValue) must support pluggable navigation")
             XCTAssertTrue(theme.capabilities.usesMapBackdrop, "\(theme.rawValue) must advertise map backdrop support")
-            XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel)
+            if theme.tier == .official {
+                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel)
+            }
         }
 
+        // Verify explicit brand & screen compatibility matching matrix (future-proofing Ninebot / ZEEHO / X-inch)
+        let ninebot5Only = ThemeCompatibility(brands: [.ninebot], screens: [.fiveInch], supportsAllBrands: false, supportsAllScreens: false)
+        XCTAssertTrue(DashScreenProfile.fiveInch.isCoveredBy(ninebot5Only))
+        XCTAssertFalse(DashScreenProfile.fourThreeInch.isCoveredBy(ninebot5Only))
+        XCTAssertFalse(DashScreenProfile.sevenInch.isCoveredBy(ninebot5Only))
+        XCTAssertFalse(DashScreenProfile.cleanFullScreen.isCoveredBy(ninebot5Only))
+        XCTAssertFalse(DashScreenProfile.topLeftKeepout.isCoveredBy(ninebot5Only))
+        XCTAssertTrue(ninebot5Only.supports(model: .fiveInch))
+        XCTAssertFalse(ninebot5Only.supports(model: .fourThreeInch))
+
+        let zeeho7 = ThemeCompatibility(brands: [.zeeho], screens: [.sevenInch], supportsAllBrands: false, supportsAllScreens: false)
+        XCTAssertTrue(DashScreenProfile.cleanFullScreen.isCoveredBy(zeeho7))
+        XCTAssertFalse(DashScreenProfile.sevenInch.isCoveredBy(zeeho7))
+        XCTAssertFalse(zeeho7.supports(model: .sevenInch))
+
+        let gpsOnlySnap = TelemetrySnapshot(
+            speedKmh: 44.0, maxSpeedKmh: 58.0, avgSpeedKmh: 31.0, tripDistanceKm: 6.2,
+            longitudinalG: 0.28, telemetrySource: .gpsIMU, vehiclePowerWatts: nil,
+            vehicleBatteryPercent: nil, vehicleBatteryVoltage: nil, batterySourceKind: .none,
+            bleConnected: false, batteryLevel: 0.99, timestamp: t0, navigation: nil
+        )
         navSnap.tirePressure = .samplePreview
         let renderer = DashboardRenderer()
-        for sp in DashScreenProfile.allPreviewProfiles {
-            let expectedW = Int(sp.width.rounded())
-            let expectedH = Int(sp.height.rounded())
-            for theme in DashboardTheme.allCases {
-                for sample in [cruiseSnap, navSnap] {
+        for theme in DashboardTheme.allCases {
+            let coveredProfiles = DashScreenProfile.allPreviewProfiles.filter { $0.isCoveredBy(theme.compatibility) }
+            XCTAssertFalse(coveredProfiles.isEmpty, "\(theme.rawValue) must cover at least one preview screen profile")
+            for sp in coveredProfiles {
+                let expectedW = Int(sp.width.rounded())
+                let expectedH = Int(sp.height.rounded())
+                for sample in [cruiseSnap, gpsOnlySnap, navSnap] {
                     let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: sample, theme: theme, screenProfile: sp, drawKeepoutGuides: false))
                     XCTAssertEqual(CVPixelBufferGetWidth(pb), expectedW)
                     XCTAssertEqual(CVPixelBufferGetHeight(pb), expectedH)
@@ -3624,26 +3666,37 @@ final class NinebotDashCoreTests: XCTestCase {
                     let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
                     let bpr = CVPixelBufferGetBytesPerRow(pb)
 
-                    // Reference backdrop pixel inside keepout (0,0,0 for dark themes; flat #F2F5FA for daylightClean)
+                    // Reference backdrop pixel inside keepout (0,0,0 for dark themes; flat light canvas for light themes)
                     let refB = Int(base[0])
                     let refG = Int(base[1])
                     let refR = Int(base[2])
-                    if theme != .daylightClean {
+                    if !theme.isLightAppearance {
                         XCTAssertEqual(refR + refG + refB, 0, "\(theme.rawValue) must paint pure black in keepouts")
                     }
 
                     var keepoutLeaks = 0
                     let topLim = Int(sp.topInset.rounded())
                     let botStart = expectedH - Int(sp.bottomInset.rounded())
+                    let leftLim = Int(sp.leftInset.rounded())
+                    let rightStart = expectedW - Int(sp.rightInset.rounded())
                     for y in stride(from: 0, to: expectedH, by: 2) {
                         for x in stride(from: 0, to: expectedW, by: 2) {
                             let inTop = y < topLim
                             let inBot = y >= botStart && sp.bottomInset > 0
+                            let inLeft = x < leftLim && sp.leftInset > 0
+                            let inRight = x >= rightStart && sp.rightInset > 0
                             var inFloat = false
                             if let fk = sp.floatingKeepout {
                                 inFloat = Double(x) >= fk.minX && Double(x) < fk.maxX && Double(y) >= fk.minY && Double(y) < fk.maxY
                             }
-                            guard inTop || inBot || inFloat else { continue }
+                            var inExtra = false
+                            for ex in sp.extraKeepouts {
+                                if Double(x) >= ex.minX && Double(x) < ex.maxX && Double(y) >= ex.minY && Double(y) < ex.maxY {
+                                    inExtra = true
+                                    break
+                                }
+                            }
+                            guard inTop || inBot || inLeft || inRight || inFloat || inExtra else { continue }
                             let off = y * bpr + x * 4
                             let diff = abs(Int(base[off]) - refB) + abs(Int(base[off + 1]) - refG) + abs(Int(base[off + 2]) - refR)
                             if diff > 6 {

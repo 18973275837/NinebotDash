@@ -1,9 +1,13 @@
 package com.zyfzsi.ninebotdash
 
 import com.zyfzsi.ninebotdash.core.battery.BatterySourceKind
+import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
+import com.zyfzsi.ninebotdash.core.telemetry.DashboardScreenSize
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
+import com.zyfzsi.ninebotdash.core.telemetry.ThemeCompatibility
+import com.zyfzsi.ninebotdash.core.telemetry.ThemeTier
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
 import com.zyfzsi.ninebotdash.renderer.*
 import com.zyfzsi.ninebotdash.renderer.generated.*
@@ -68,14 +72,40 @@ class DashCanvasMathTest {
     }
 
     @Test
-    fun allTenAutoRegisteredThemesDrawAcrossAllScreenProfilesWithoutThrowing() {
-        assertEquals(10, DashboardTheme.entries.size)
+    fun allAutoRegisteredThemesDrawAcrossDeclaredScreenProfilesWithoutThrowing() {
+        assertEquals(10, DashboardTheme.officialThemes.size)
+        assertEquals(
+            DashboardTheme.entries.size,
+            DashboardTheme.officialThemes.size + DashboardTheme.communityThemes.size
+        )
         for (theme in DashboardTheme.entries) {
-            assertTrue("${theme.rawValue} must be reactive in Spec v3.1", theme.capabilities.isReactiveLayout)
+            assertTrue("${theme.rawValue} must declare author", theme.author.isNotBlank())
+            assertTrue("${theme.rawValue} must declare gallery themeDescription", theme.themeDescription.length >= 10)
+            assertTrue("${theme.rawValue} must declare compatible brands", theme.compatibility.brands.isNotEmpty())
+            assertTrue("${theme.rawValue} must declare compatible screens", theme.compatibility.screens.isNotEmpty())
+            theme.authorUrl?.let { url ->
+                assertTrue("${theme.rawValue} authorUrl must be GitHub URL", url.startsWith("https://github.com/"))
+            }
+            if (theme.compatibility.supportsAllBrands || theme.compatibility.supportsAllScreens || theme.compatibility.screens.size > 1) {
+                assertTrue("${theme.rawValue} must be reactive for multi-screen/cross-brand", theme.capabilities.isReactiveLayout)
+            }
             assertTrue("${theme.rawValue} must support pluggable navigation", theme.capabilities.supportsNavigation)
             assertTrue("${theme.rawValue} must advertise map backdrop", theme.capabilities.usesMapBackdrop)
-            assertEquals(theme == DashboardTheme.WARP_TUNNEL, theme.isContinuousDynamic)
+            if (theme.tier == ThemeTier.OFFICIAL) {
+                assertEquals(theme == DashboardTheme.WARP_TUNNEL, theme.isContinuousDynamic)
+            }
         }
+
+        val ninebot5Only = ThemeCompatibility(
+            brands = listOf(DashboardBrand.NINEBOT),
+            screens = listOf(DashboardScreenSize.FIVE_INCH),
+            supportsAllBrands = false,
+            supportsAllScreens = false
+        )
+        assertTrue(DashScreenProfile.FIVE_INCH.isCoveredBy(ninebot5Only))
+        assertFalse(DashScreenProfile.FOUR_THREE_INCH.isCoveredBy(ninebot5Only))
+        assertFalse(DashScreenProfile.CLEAN_FULL_SCREEN.isCoveredBy(ninebot5Only))
+        assertFalse(DashScreenProfile.ULTRA_WIDE_SIDE_BAR.isCoveredBy(ninebot5Only))
 
         val recordingCanvas = object : DashCanvas {
             override var screen: DashScreenProfile = DashScreenProfile.FIVE_INCH
@@ -124,9 +154,11 @@ class DashCanvasMathTest {
             timestampMs = 50_000L
         )
         val fx = PowerFXState()
-        for (profile in DashScreenProfile.ALL_PREVIEW_PROFILES) {
-            recordingCanvas.screen = profile
-            for (theme in DashboardTheme.entries) {
+        for (theme in DashboardTheme.entries) {
+            val coveredProfiles = DashScreenProfile.ALL_PREVIEW_PROFILES.filter { it.isCoveredBy(theme.compatibility) }
+            assertTrue("Theme ${theme.rawValue} must cover at least one screen profile", coveredProfiles.isNotEmpty())
+            for (profile in coveredProfiles) {
+                recordingCanvas.screen = profile
                 recordingCanvas.ops = 0
                 dispatchGeneratedTheme(theme, recordingCanvas, fx, ReactiveThemeState(), snap)
                 assertTrue("Theme ${theme.rawValue} on ${profile.id} drew too few ops: ${recordingCanvas.ops}", recordingCanvas.ops > 30)

@@ -19,6 +19,18 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
 
     public var id: String { rawValue }
 
+    public var brand: DashboardBrand {
+        .ninebot
+    }
+
+    public var screenSize: DashboardScreenSize {
+        switch self {
+        case .fiveInch: return .fiveInch
+        case .fourThreeInch: return .fourThreeInch
+        case .sevenInch: return .sevenInch
+        }
+    }
+
     public var displayName: String {
         switch self {
         case .fiveInch: return "九号 5 寸"

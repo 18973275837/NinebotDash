@@ -4,10 +4,17 @@ import Foundation
 // id: cyber
 // swiftCase: cyberSport
 // kotlinCase: CYBER_SPORT
+// tier: official
 // order: 10
 // name: 运动霓虹
 // shortTag: 霓虹圆弧
 // subtitle: 双弧速度表 · 响应式导航 · 功率G值一体
+// description: 赛博霓虹车机风格：青紫双色霓虹速度环搭配高对比度大号车速，辅以无框遥测读数、紧凑胎压状态与功率/纵向 G 共用圆表，层次分明且不刺眼，非常适合夜间城市骑行。
+// author: @Fancy
+// authorUrl: https://github.com/zyfzsi
+// appearance: dark
+// brands: all
+// screens: all
 // entry: drawCyberSportTheme
 // reactive: true
 // navigation: true

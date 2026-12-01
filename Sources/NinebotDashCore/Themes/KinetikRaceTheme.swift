@@ -4,10 +4,17 @@ import Foundation
 // id: kinetik
 // swiftCase: kinetikRace
 // kotlinCase: KINETIK_RACE
+// tier: official
 // order: 70
 // name: 动能竞速
 // shortTag: 中置功率环
 // subtitle: 中置功率弧环 · 红白竞速美学 · 峰值动态光晕
+// description: 红白中置功率圆环风格：居中的开放式能量环直显实时整瓦功率输出与左下动能回收（无功率时同环切换为纵向 G 值），搭配底部无框能量条、右侧遥测读数与可插拔导航视口。
+// author: @Fancy
+// authorUrl: https://github.com/zyfzsi
+// appearance: dark
+// brands: all
+// screens: all
 // entry: drawKinetikRaceTheme
 // reactive: true
 // navigation: true

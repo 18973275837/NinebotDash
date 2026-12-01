@@ -451,10 +451,28 @@ public final class HTTPPreviewServer {
         }
     }
 
+    private static func escapeHTML(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
     private static var viewerHTML: String {
-        let themeButtonsHTML = DashboardTheme.allCases.map { t in
-            "<button id=\"btn-\(t.rawValue)\" onclick=\"setTheme('\(t.rawValue)')\">\(t.displayName)</button>"
-        }.joined(separator: "\n          ")
+        func buttonHTML(_ t: DashboardTheme) -> String {
+            let tip = escapeHTML("\(t.tier.displayName) · 作者：\(t.author) · \(t.compatibility.compactScreensSummary)")
+            let badge = t.isCommunity ? " [社区]" : ""
+            return "<button id=\"btn-\(t.rawValue)\" title=\"\(tip)\" onclick=\"setTheme('\(t.rawValue)')\">\(escapeHTML(t.displayName))\(badge)</button>"
+        }
+        let officialButtons = DashboardTheme.officialThemes.map(buttonHTML).joined(separator: "\n          ")
+        let communityButtons = DashboardTheme.communityThemes.map(buttonHTML).joined(separator: "\n          ")
+        let themeButtonsHTML: String
+        if communityButtons.isEmpty {
+            themeButtonsHTML = officialButtons
+        } else {
+            themeButtonsHTML = officialButtons + "\n          <span style=\"color:var(--muted);font-size:12px;margin:0 4px;\">| 社区：</span>\n          " + communityButtons
+        }
         let themeIdsJS = DashboardTheme.allCases.map { "'\($0.rawValue)'" }.joined(separator: ", ")
         return """
     <!DOCTYPE html>

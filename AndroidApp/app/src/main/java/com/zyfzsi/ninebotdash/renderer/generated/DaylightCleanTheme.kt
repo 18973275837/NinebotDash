@@ -15,10 +15,17 @@ import com.zyfzsi.ninebotdash.renderer.*
 // id: daylight
 // swiftCase: daylightClean
 // kotlinCase: DAYLIGHT_CLEAN
+// tier: official
 // order: 30
 // name: 极简高亮
 // shortTag: 强光白底
 // subtitle: 超大高对比字号 · 强光直视 · 响应式导航
+// description: 白底黑字日间高反差风格：纯白底色配粗黑超大号车速、高对比度进度刻度条与深色紧凑胎压/电量读数，大幅抑制正午户外强光反射，烈日直视依然一眼可读。
+// author: @Fancy
+// authorUrl: https://github.com/zyfzsi
+// appearance: light
+// brands: all
+// screens: all
 // entry: drawDaylightCleanTheme
 // reactive: true
 // navigation: true

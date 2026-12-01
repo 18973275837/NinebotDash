@@ -88,6 +88,8 @@ public struct DashScreenProfile: Equatable, Sendable {
     public let floatingAnchor: KeepoutAnchor
     public let floatingKeepout: DashRect?
     public let extraKeepouts: [DashRect]
+    public let brand: DashboardBrand?
+    public let screenSize: DashboardScreenSize?
 
     public init(
         id: String,
@@ -101,7 +103,9 @@ public struct DashScreenProfile: Equatable, Sendable {
         rightInset: Double = 0.0,
         floatingAnchor: KeepoutAnchor = .none,
         floatingKeepout: DashRect? = nil,
-        extraKeepouts: [DashRect] = []
+        extraKeepouts: [DashRect] = [],
+        brand: DashboardBrand? = nil,
+        screenSize: DashboardScreenSize? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -115,6 +119,25 @@ public struct DashScreenProfile: Equatable, Sendable {
         self.floatingAnchor = floatingAnchor
         self.floatingKeepout = floatingKeepout
         self.extraKeepouts = extraKeepouts
+        self.brand = brand
+        self.screenSize = screenSize
+    }
+
+    /// Returns whether this screen topology is covered by a theme's declared `ThemeCompatibility`.
+    public func isCoveredBy(_ compatibility: ThemeCompatibility) -> Bool {
+        let brandOK: Bool
+        if let b = brand {
+            brandOK = compatibility.supports(brand: b)
+        } else {
+            brandOK = compatibility.supportsAllBrands
+        }
+        let sizeOK: Bool
+        if let sz = screenSize {
+            sizeOK = compatibility.supports(screen: sz)
+        } else {
+            sizeOK = compatibility.supportsAllScreens
+        }
+        return brandOK && sizeOK
     }
 
     /// Reference Ninebot 5-inch TFT (`848x480`, top status bar `0..48` + upper-right floating box `616..844 x 48..268`).
@@ -126,7 +149,9 @@ public struct DashScreenProfile: Equatable, Sendable {
         physicalInches: 5.0,
         topInset: 48.0,
         floatingAnchor: .topRight,
-        floatingKeepout: NINEBOT_RIGHT_BOX
+        floatingKeepout: NINEBOT_RIGHT_BOX,
+        brand: .ninebot,
+        screenSize: .fiveInch
     )
 
     /// Compact Ninebot 4.3-inch TFT (`480x272`, proportional top bar & upper-right keepout).
@@ -138,7 +163,9 @@ public struct DashScreenProfile: Equatable, Sendable {
         physicalInches: 4.3,
         topInset: 28.0,
         floatingAnchor: .topRight,
-        floatingKeepout: DashRect(x: 348.0, y: 28.0, width: 130.0, height: 124.0)
+        floatingKeepout: DashRect(x: 348.0, y: 28.0, width: 130.0, height: 124.0),
+        brand: .ninebot,
+        screenSize: .fourThreeInch
     )
 
     /// Widescreen Ninebot 7-inch TFT (`1024x600`, proportional top bar & upper-right keepout).
@@ -150,19 +177,23 @@ public struct DashScreenProfile: Equatable, Sendable {
         physicalInches: 7.0,
         topInset: 58.0,
         floatingAnchor: .topRight,
-        floatingKeepout: DashRect(x: 744.0, y: 58.0, width: 276.0, height: 274.0)
+        floatingKeepout: DashRect(x: 744.0, y: 58.0, width: 276.0, height: 274.0),
+        brand: .ninebot,
+        screenSize: .sevenInch
     )
 
-    /// Future-model topology preset: Widescreen full-canvas with top status bar only (zero floating card).
+    /// Future-model topology preset: Widescreen full-canvas with top status bar only (zero floating card, e.g. ZEEHO pre-adaptation).
     public static let cleanFullScreen = DashScreenProfile(
         id: "clean_full",
-        displayName: "全宽无悬浮框 (1024×600)",
+        displayName: "全宽无悬浮框 / 极核预适配 (1024×600)",
         width: 1024.0,
         height: 600.0,
         physicalInches: 7.0,
         topInset: 36.0,
         floatingAnchor: .none,
-        floatingKeepout: nil
+        floatingKeepout: nil,
+        brand: .zeeho,
+        screenSize: .sevenInch
     )
 
     /// Future-model topology preset: Upper-left native card + bottom status dock (`960x540`),
@@ -191,13 +222,28 @@ public struct DashScreenProfile: Equatable, Sendable {
         floatingKeepout: DashRect(x: 704.0, y: 312.0, width: 252.0, height: 224.0)
     )
 
+    /// Future-model topology preset: Ultra-wide bar with left/right native edge bars (`1024x420`).
+    public static let ultraWideSideBar = DashScreenProfile(
+        id: "wide_sidebar",
+        displayName: "超宽双侧栏 (1024×420)",
+        width: 1024.0,
+        height: 420.0,
+        physicalInches: 6.5,
+        topInset: 36.0,
+        leftInset: 48.0,
+        rightInset: 48.0,
+        floatingAnchor: .none,
+        floatingKeepout: nil
+    )
+
     public static let allPreviewProfiles: [DashScreenProfile] = [
         .fiveInch,
         .fourThreeInch,
         .sevenInch,
         .cleanFullScreen,
         .topLeftKeepout,
-        .bottomRightKeepout
+        .bottomRightKeepout,
+        .ultraWideSideBar
     ]
 
     public static func fromKey(_ raw: String?) -> DashScreenProfile? {
@@ -208,9 +254,10 @@ public struct DashScreenProfile: Equatable, Sendable {
         case "5inch", "5", "848x480": return .fiveInch
         case "4.3inch", "4.3", "480x272": return .fourThreeInch
         case "7inch", "7", "1024x600": return .sevenInch
-        case "clean", "clean_full", "fullscreen": return .cleanFullScreen
+        case "clean", "clean_full", "fullscreen", "zeeho": return .cleanFullScreen
         case "topleft", "top_left", "top_left_dock": return .topLeftKeepout
         case "bottomright", "bottom_right", "bottom_right_card": return .bottomRightKeepout
+        case "wide", "wide_sidebar", "ultrawide": return .ultraWideSideBar
         default: return allPreviewProfiles.first { $0.id == k }
         }
     }

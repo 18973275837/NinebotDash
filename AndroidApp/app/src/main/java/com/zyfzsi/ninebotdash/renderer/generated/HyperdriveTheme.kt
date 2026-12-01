@@ -15,10 +15,17 @@ import com.zyfzsi.ninebotdash.renderer.*
 // id: hyper
 // swiftCase: hyperdrive
 // kotlinCase: HYPERDRIVE
+// tier: official
 // order: 50
 // name: 超维引擎
 // shortTag: 曲速反应堆
 // subtitle: 曲速星流 · 反应堆速度环 · 随速旋转涡轮
+// description: 超维环形反应堆风格：分段式圆形速度主环配合随里程旋转的装饰外环与功率/纵向 G 能量弧，发起高德导航时主环平滑平移让位，科技感与信息清晰度兼得。
+// author: @Fancy
+// authorUrl: https://github.com/zyfzsi
+// appearance: dark
+// brands: all
+// screens: all
 // entry: drawHyperdriveTheme
 // reactive: true
 // navigation: true

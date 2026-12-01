@@ -13,6 +13,8 @@ import VideoToolbox
 ///   NinebotDashPreview --self-test
 ///   NinebotDashPreview --dump-dir /path/to/dir [--keepout-overlay]
 ///   NinebotDashPreview --dump-states /path/to/dir [--theme motosport] [--keepout-overlay]
+///   NinebotDashPreview --dump-screens /path/to/dir [--theme navhud] [--keepout-overlay]
+///   NinebotDashPreview --dump-review /path/to/dir [--theme motosport|all|id1,id2]
 ///   NinebotDashPreview --make-icon /path/to/AppIcon.png
 
 private func parseArg(_ flag: String, default fallback: String? = nil) -> String? {
@@ -1121,6 +1123,252 @@ if let animDir = parseArg("--dump-anim") {
         try jpg.write(to: outURL)
     }
     print("Wrote \(count) animation frames to \(animDir) (\(theme.rawValue) @ \(fpsVal)fps)")
+    exit(0)
+}
+
+private func composeReviewContactSheet(
+    theme: DashboardTheme,
+    tiles: [(title: String, image: CGImage, covered: Bool)]
+) -> CGImage? {
+    let cols = 3
+    let rows = max(1, (tiles.count + cols - 1) / cols)
+    let tileW = 540
+    let tileH = 306
+    let labelH = 34
+    let pad = 20
+    let headerH = 84
+    let totalW = pad + cols * (tileW + pad)
+    let totalH = headerH + pad + rows * (tileH + labelH + pad)
+
+    let cs = CGColorSpaceCreateDeviceRGB()
+    guard let ctx = CGContext(
+        data: nil,
+        width: totalW,
+        height: totalH,
+        bitsPerComponent: 8,
+        bytesPerRow: totalW * 4,
+        space: cs,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else { return nil }
+
+    func col(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1.0) -> CGColor {
+        CGColor(colorSpace: cs, components: [r / 255.0, g / 255.0, b / 255.0, a])!
+    }
+
+    func drawText(_ str: String, x: CGFloat, yTop: CGFloat, size: CGFloat, weight: CGFloat, color: CGColor) {
+        let base = CTFontCreateUIFontForLanguage(.system, size, nil)!
+        let desc = CTFontDescriptorCreateCopyWithAttributes(
+            CTFontCopyFontDescriptor(base),
+            [kCTFontTraitsAttribute: [kCTFontWeightTrait: weight]] as CFDictionary
+        )
+        let font = CTFontCreateWithFontDescriptor(desc, size, nil)
+        let attr = NSAttributedString(string: str, attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color
+        ])
+        let line = CTLineCreateWithAttributedString(attr)
+        let ascent = CTFontGetAscent(font)
+        ctx.saveGState()
+        ctx.textMatrix = .identity
+        ctx.textPosition = CGPoint(x: x, y: CGFloat(totalH) - yTop - ascent)
+        CTLineDraw(line, ctx)
+        ctx.restoreGState()
+    }
+
+    // Background (CoreGraphics bottom-left origin)
+    ctx.setFillColor(col(10, 14, 22))
+    ctx.fill(CGRect(x: 0, y: 0, width: totalW, height: totalH))
+
+    // Top Header Banner
+    ctx.setFillColor(col(18, 24, 36))
+    ctx.fill(CGRect(x: 0, y: totalH - headerH, width: totalW, height: headerH))
+    ctx.setFillColor(col(34, 211, 238, 0.5))
+    ctx.fill(CGRect(x: 0, y: totalH - headerH, width: totalW, height: 2))
+
+    let titleLine = "\(theme.displayName)  [\(theme.rawValue)]  ·  \(theme.tier.displayName)  ·  作者：\(theme.author)"
+    let metaLine = "适配品牌：\(theme.compatibility.compactBrandsSummary)    |    适配尺寸：\(theme.compatibility.compactScreensSummary)    |    外观：\(theme.isLightAppearance ? "浅色强光" : "深色座舱")"
+    drawText(titleLine, x: CGFloat(pad), yTop: 18, size: 22, weight: 0.45, color: col(241, 245, 249))
+    drawText(metaLine, x: CGFloat(pad), yTop: 50, size: 14, weight: 0.15, color: col(148, 163, 184))
+
+    for (idx, tile) in tiles.enumerated() {
+        let r = idx / cols
+        let c = idx % cols
+        let cellX = pad + c * (tileW + pad)
+        let cellTopY = headerH + pad + r * (tileH + labelH + pad)
+        let cardY = totalH - cellTopY - (tileH + labelH)
+
+        ctx.setFillColor(col(21, 26, 35))
+        ctx.fill(CGRect(x: cellX, y: cardY, width: tileW, height: tileH + labelH))
+        ctx.setStrokeColor(tile.covered ? col(148, 163, 184, 0.25) : col(251, 191, 36, 0.65))
+        ctx.setLineWidth(1.5)
+        ctx.stroke(CGRect(x: cellX, y: cardY, width: tileW, height: tileH + labelH))
+
+        let caption = tile.covered ? tile.title : "\(tile.title) [未声明适配]"
+        drawText(
+            caption,
+            x: CGFloat(cellX + 10),
+            yTop: CGFloat(cellTopY + 9),
+            size: 13.5,
+            weight: 0.30,
+            color: tile.covered ? col(226, 232, 240) : col(251, 191, 36)
+        )
+
+        // AspectFit image inside tile area
+        let imgW = CGFloat(tile.image.width)
+        let imgH = CGFloat(tile.image.height)
+        let boxX = CGFloat(cellX)
+        let boxY = CGFloat(cardY)
+        let boxW = CGFloat(tileW)
+        let boxH = CGFloat(tileH)
+        ctx.setFillColor(col(0, 0, 0))
+        ctx.fill(CGRect(x: boxX, y: boxY, width: boxW, height: boxH))
+
+        let scale = min(boxW / max(1, imgW), boxH / max(1, imgH))
+        let drawW = imgW * scale
+        let drawH = imgH * scale
+        let drawX = boxX + (boxW - drawW) * 0.5
+        let drawY = boxY + (boxH - drawH) * 0.5
+        ctx.interpolationQuality = .high
+        ctx.draw(tile.image, in: CGRect(x: drawX, y: drawY, width: drawW, height: drawH))
+    }
+
+    return ctx.makeImage()
+}
+
+if let reviewDir = parseArg("--dump-review") {
+    let themeArg = (parseArg("--theme") ?? "all").trimmingCharacters(in: .whitespacesAndNewlines)
+    let targetThemes: [DashboardTheme]
+    if themeArg.lowercased() == "all" {
+        targetThemes = DashboardTheme.allCases
+    } else {
+        let tokens = themeArg.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        var resolved: [DashboardTheme] = []
+        for tok in tokens {
+            guard let t = DashboardTheme.fromSaved(tok) else {
+                fputs("Unknown theme id for --dump-review: \(tok)\n", stderr)
+                exit(1)
+            }
+            resolved.append(t)
+        }
+        targetThemes = resolved
+    }
+
+    try FileManager.default.createDirectory(atPath: reviewDir, withIntermediateDirectories: true)
+    let now = Date()
+    let demoNav = NavigationHUDState(
+        status: .navigating,
+        travelMode: .electrobike,
+        destinationName: "王府井步行街",
+        maneuver: .left,
+        nextTurnDistanceMeters: 120.0,
+        nextRoadName: "阜荣街辅路",
+        remainingDistanceMeters: 6400.0,
+        remainingDurationSeconds: 1180.0,
+        mapHeadingDeg: 311.0,
+        upcomingPoints: [
+            NavigationMapPoint(x: 0.0, y: 0.0),
+            NavigationMapPoint(x: 0.0, y: -56.0),
+            NavigationMapPoint(x: -58.0, y: -56.0)
+        ],
+        passedPoints: [
+            NavigationMapPoint(x: 0.0, y: 52.0),
+            NavigationMapPoint(x: 0.0, y: 0.0)
+        ],
+        hasNextTurnPoint: true,
+        nextTurnX: 0.0,
+        nextTurnY: -56.0,
+        simpleMode: false
+    )
+
+    let bleTpmsSnap = TelemetrySnapshot(
+        speedKmh: 48.2, maxSpeedKmh: 64.5, avgSpeedKmh: 36.8, tripDistanceKm: 12.64,
+        tripDurationSec: 1245, altitudeMeters: 42, headingDegrees: 128, gpsAccuracyMeters: 3.2,
+        hasGPSFix: true, longitudinalG: 0.34,
+        telemetrySource: .vehicleBLE, vehiclePowerWatts: 1480, peakPowerWatts: 2850,
+        peakRegenWatts: -720, vehicleBatteryPercent: 84, vehicleRangeKm: 61.2,
+        vehicleMainPowerOn: true, bleConnected: true, batteryLevel: 0.84,
+        speedHistory: [12, 22, 31, 38, 44, 48, 52, 49, 46, 48.2],
+        timestamp: now, isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
+        tirePressure: .samplePreview
+    )
+    let gpsOnlySnap = TelemetrySnapshot(
+        speedKmh: 52.4, maxSpeedKmh: 61.8, avgSpeedKmh: 35.4, tripDistanceKm: 8.42,
+        tripDurationSec: 856, altitudeMeters: 118, headingDegrees: 215, gpsAccuracyMeters: 4.2,
+        hasGPSFix: true, longitudinalG: 0.36,
+        telemetrySource: .gpsIMU, vehiclePowerWatts: nil, peakPowerWatts: 0,
+        peakRegenWatts: 0, vehicleBatteryPercent: nil, vehicleRangeKm: nil,
+        vehicleMainPowerOn: nil, bleConnected: false, batteryLevel: 0.99,
+        speedHistory: [18, 26, 35, 42, 49, 55, 51, 52.4],
+        timestamp: now, isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+    )
+    let voltageBmsSnap = TelemetrySnapshot(
+        speedKmh: 41.8, maxSpeedKmh: 62.0, avgSpeedKmh: 33.2, tripDistanceKm: 11.40,
+        tripDurationSec: 1140, altitudeMeters: 36, headingDegrees: 95, gpsAccuracyMeters: 3.1,
+        hasGPSFix: true, longitudinalG: 0.26,
+        telemetrySource: .vehicleBLE, vehiclePowerWatts: 1320, peakPowerWatts: 2800,
+        peakRegenWatts: -580, vehicleBatteryPercent: 45, vehicleBatteryVoltage: 73.9,
+        batterySourceKind: .voltageEstimated, batteryNominalVoltage: 72, batteryIsEstimated: true,
+        vehicleRangeKm: nil, vehicleMainPowerOn: true, bleConnected: true, batteryLevel: 0.92,
+        speedHistory: [15, 24, 33, 39, 43, 41.8],
+        timestamp: now, isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+    )
+    let extremeSnap = TelemetrySnapshot(
+        speedKmh: 108.4, maxSpeedKmh: 112.0, avgSpeedKmh: 68.5, tripDistanceKm: 28.90,
+        tripDurationSec: 1840, altitudeMeters: 68, headingDegrees: 285, gpsAccuracyMeters: 2.8,
+        hasGPSFix: true, longitudinalG: 0.62,
+        telemetrySource: .vehicleBLE, vehiclePowerWatts: 3250, peakPowerWatts: 3680,
+        peakRegenWatts: -720, vehicleBatteryPercent: 72, vehicleRangeKm: 48.5,
+        vehicleMainPowerOn: true, bleConnected: true, batteryLevel: 0.72,
+        speedHistory: [54, 68, 82, 94, 102, 106, 108.4],
+        timestamp: now, isSimulated: false, dashboardConnected: true, maxScaleKmh: 120,
+        tirePressure: .samplePreview
+    )
+    var navTpmsSnap = bleTpmsSnap
+    navTpmsSnap.navigation = demoNav
+
+    let matrix: [(slug: String, title: String, screen: DashScreenProfile, snap: TelemetrySnapshot, keepout: Bool)] = [
+        ("01_5inch_ble_tpms", "1. 九号 5 寸 · 实车功率 + 胎压", .fiveInch, bleTpmsSnap, false),
+        ("02_5inch_gps_only", "2. 九号 5 寸 · 仅手机测速 (±G)", .fiveInch, gpsOnlySnap, false),
+        ("03_5inch_voltage_bms", "3. 跨品牌/改装 · 电压估算 73.9V", .fiveInch, voltageBmsSnap, false),
+        ("04_5inch_extreme_108", "4. 边界极值 · 108 km/h 高功率红线", .fiveInch, extremeSnap, false),
+        ("05_5inch_nav_keepout", "5. 九号 5 寸 · 导航热插拔 + 红框避让", .fiveInch, navTpmsSnap, true),
+        ("06_4.3inch_compact", "6. 九号 4.3 寸 (480×272) · 紧凑小屏", .fourThreeInch, bleTpmsSnap, true),
+        ("07_7inch_widescreen", "7. 九号 7 寸 (1024×600) · 宽屏适配", .sevenInch, bleTpmsSnap, true),
+        ("08_cross_brand_clean", "8. 极核预适配 · 全宽无悬浮框", .cleanFullScreen, navTpmsSnap, true),
+        ("09_cross_brand_mirror", "9. 跨车型异形 · 左上遮挡自动镜像", .topLeftKeepout, navTpmsSnap, true)
+    ]
+
+    for theme in targetThemes {
+        let renderer = DashboardRenderer()
+        let themeDir = targetThemes.count > 1
+            ? URL(fileURLWithPath: reviewDir).appendingPathComponent(theme.rawValue)
+            : URL(fileURLWithPath: reviewDir)
+        try FileManager.default.createDirectory(at: themeDir, withIntermediateDirectories: true)
+
+        var sheetTiles: [(title: String, image: CGImage, covered: Bool)] = []
+        for item in matrix {
+            guard let pb = renderer.renderPixelBuffer(
+                snapshot: item.snap,
+                theme: theme,
+                screenProfile: item.screen,
+                drawKeepoutGuides: item.keepout
+            ),
+                  let cg = renderer.makeCGImage(from: pb),
+                  let jpg = renderer.encodeJPEG(from: cg, quality: 0.92) else {
+                fputs("Failed to render review tile \(item.slug) for theme \(theme.rawValue)\n", stderr)
+                exit(1)
+            }
+            let outURL = themeDir.appendingPathComponent("\(theme.rawValue)_\(item.slug).jpg")
+            try jpg.write(to: outURL)
+            sheetTiles.append((item.title, cg, item.screen.isCoveredBy(theme.compatibility)))
+        }
+        if let sheetCG = composeReviewContactSheet(theme: theme, tiles: sheetTiles),
+           let sheetJPG = renderer.encodeJPEG(from: sheetCG, quality: 0.90) {
+            let sheetURL = themeDir.appendingPathComponent("\(theme.rawValue)_review_sheet.jpg")
+            try sheetJPG.write(to: sheetURL)
+            print("Wrote review sheet \(sheetURL.path) (\(sheetJPG.count) bytes, 9 tiles)")
+        }
+    }
     exit(0)
 }
 

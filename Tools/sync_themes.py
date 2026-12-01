@@ -25,6 +25,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC_DIR = os.path.join(ROOT, "Sources", "NinebotDashCore", "Themes")
+COMMUNITY_DIR = os.path.join(SRC_DIR, "Community")
 SRC_RES_DIR = os.path.join(ROOT, "Sources", "NinebotDashCore", "Resources")
 SWIFT_REGISTRY_PATH = os.path.join(ROOT, "Sources", "NinebotDashCore", "GeneratedThemeRegistry.swift")
 KT_CORE_REGISTRY_PATH = os.path.join(
@@ -41,6 +42,20 @@ DST_ASSETS_DIR = os.path.join(
     ROOT, "AndroidApp", "app", "src", "main", "assets", "themes"
 )
 PACKAGE_NAME = "com.zyfzsi.ninebotdash.renderer.generated"
+
+ALLOWED_BRANDS = {
+    "ninebot": ("ninebot", "NINEBOT"),
+    "zeeho": ("zeeho", "ZEEHO"),
+}
+ALLOWED_SCREENS = {
+    "4.3inch": ("fourThreeInch", "FOUR_THREE_INCH"),
+    "5inch": ("fiveInch", "FIVE_INCH"),
+    "7inch": ("sevenInch", "SEVEN_INCH"),
+}
+BRAND_ORDER = ["ninebot", "zeeho"]
+SCREEN_ORDER = ["4.3inch", "5inch", "7inch"]
+GITHUB_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9-]+(?:/[A-Za-z0-9._-]+)?$")
+THEME_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,23}$")
 
 ENUM_CASE_MAP = {
     "DashFontWeight": {"medium": "MEDIUM", "semibold": "SEMIBOLD", "bold": "BOLD", "heavy": "HEAVY"},
@@ -150,7 +165,81 @@ def esc_str(s: str) -> str:
     return s.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def parse_theme_metadata(source: str, filename: str) -> dict | None:
+def parse_brands(raw: str | None, is_community: bool, label: str) -> tuple[list[str], bool]:
+    if raw is None or not raw.strip():
+        if is_community:
+            raise ValueError(
+                f"{label}: community theme requires explicit `brands:` header "
+                f"(e.g. `brands: all` or `brands: ninebot` or `brands: ninebot, zeeho`)"
+            )
+        return list(BRAND_ORDER), True
+    tokens = [x.strip().lower() for x in raw.split(",") if x.strip()]
+    if not tokens:
+        raise ValueError(f"{label}: `brands:` must not be empty")
+    if "all" in tokens:
+        if len(tokens) > 1:
+            raise ValueError(f"{label}: `brands: all` cannot be combined with explicit brand names ({raw!r})")
+        return list(BRAND_ORDER), True
+    invalid = [x for x in tokens if x not in ALLOWED_BRANDS]
+    if invalid:
+        raise ValueError(
+            f"{label}: unsupported brand(s) {invalid!r}; allowed values: all, {', '.join(BRAND_ORDER)}"
+        )
+    ordered = [b for b in BRAND_ORDER if b in tokens]
+    return ordered, False
+
+
+def parse_screens(raw: str | None, is_community: bool, label: str) -> tuple[list[str], bool]:
+    if raw is None or not raw.strip():
+        if is_community:
+            raise ValueError(
+                f"{label}: community theme requires explicit `screens:` header "
+                f"(e.g. `screens: all` or `screens: 5inch` or `screens: 4.3inch, 5inch, 7inch`)"
+            )
+        return list(SCREEN_ORDER), True
+    tokens = [x.strip().lower() for x in raw.split(",") if x.strip()]
+    if not tokens:
+        raise ValueError(f"{label}: `screens:` must not be empty")
+    if "all" in tokens:
+        if len(tokens) > 1:
+            raise ValueError(f"{label}: `screens: all` cannot be combined with explicit screen names ({raw!r})")
+        return list(SCREEN_ORDER), True
+    invalid = [x for x in tokens if x not in ALLOWED_SCREENS]
+    if invalid:
+        raise ValueError(
+            f"{label}: unsupported screen(s) {invalid!r}; allowed values: all, {', '.join(SCREEN_ORDER)}"
+        )
+    ordered = [s for s in SCREEN_ORDER if s in tokens]
+    return ordered, False
+
+
+def validate_community_source(source: str, rel_path: str, meta: dict) -> None:
+    code_lines = [ln.strip() for ln in source.splitlines() if ln.strip() and not ln.strip().startswith("//")]
+    code_body = "\n".join(code_lines)
+
+    for ln in code_lines:
+        if ln.startswith("import ") and ln != "import Foundation":
+            raise ValueError(
+                f"{rel_path}: community theme may only `import Foundation` (found `{ln}`)"
+            )
+
+    for forbidden, reason in (
+        ("drawImage(", "community v1 themes must be pure vector DashCanvas (no bitmap drawImage)"),
+        ("drawSolidCard(", "Spec v3.2 frameless rule forbids web-style drawSolidCard"),
+        ("drawGlassCard(", "Spec v3.2 frameless rule forbids web-style drawGlassCard"),
+    ):
+        if forbidden in code_body:
+            raise ValueError(f"{rel_path}: forbidden call `{forbidden}` — {reason}")
+
+    if "clipOutKeepouts(" not in code_body and "clipOutNinebotKeepouts(" not in code_body:
+        raise ValueError(f"{rel_path}: community theme must call `canvas.clipOutKeepouts()` to protect native overlays")
+
+    if meta["reactive"] and "beginReactiveThemeFrame(" not in code_body:
+        raise ValueError(f"{rel_path}: reactive community theme must call `beginReactiveThemeFrame(...)`")
+
+
+def parse_theme_metadata(source: str, filename: str, is_community_dir: bool = False) -> dict | None:
+    rel_label = f"Community/{filename}" if is_community_dir else filename
     lines = source.splitlines()
     start_idx = -1
     for idx, line in enumerate(lines):
@@ -158,6 +247,8 @@ def parse_theme_metadata(source: str, filename: str) -> dict | None:
             start_idx = idx
             break
     if start_idx == -1:
+        if is_community_dir:
+            raise ValueError(f"{rel_label}: every Swift file under Themes/Community/ must declare `// @ninebot-theme`")
         return None
 
     kv: dict[str, str] = {}
@@ -180,44 +271,123 @@ def parse_theme_metadata(source: str, filename: str) -> dict | None:
     display_name = kv.get("name", "").strip()
     short_tag = kv.get("shortTag", "").strip()
     subtitle = kv.get("subtitle", "").strip()
+    description = kv.get("description", "").strip()
     entry_fn = kv.get("entry") or f"draw{stem}"
-    order = int(kv.get("order", "500"))
+    order = int(kv.get("order", "1000" if is_community_dir else "500"))
     aliases_raw = kv.get("legacyAliases", "")
     aliases = [a.strip().lower() for a in aliases_raw.split(",") if a.strip()]
 
+    tier = kv.get("tier", "community" if is_community_dir else "official").strip().lower()
+    if tier not in ("official", "community"):
+        raise ValueError(f"{rel_label}: `tier:` must be `official` or `community` (got {tier!r})")
+    if is_community_dir and tier != "community":
+        raise ValueError(f"{rel_label}: files under Themes/Community/ must declare `tier: community`")
+    if (not is_community_dir) and tier == "community":
+        raise ValueError(f"{rel_label}: community themes must be placed under Sources/NinebotDashCore/Themes/Community/")
+
+    if is_community_dir and order < 1000:
+        raise ValueError(f"{rel_label}: community theme `order:` must be >= 1000 (got {order})")
+    if (not is_community_dir) and order >= 1000:
+        raise ValueError(f"{rel_label}: official theme `order:` must be < 1000 (got {order})")
+
+    appearance = kv.get("appearance", "dark").strip().lower()
+    if appearance not in ("dark", "light"):
+        raise ValueError(f"{rel_label}: `appearance:` must be `dark` or `light` (got {appearance!r})")
+
+    author = kv.get("author", "" if is_community_dir else "@Fancy").strip()
+    author_url = kv.get("authorUrl", "" if is_community_dir else "https://github.com/zyfzsi").strip()
+    if not author:
+        raise ValueError(f"{rel_label}: `@ninebot-theme` requires non-empty `author:`")
+    if len(author) > 24:
+        raise ValueError(f"{rel_label}: `author:` must be <= 24 characters (got {len(author)})")
+    if author_url and not GITHUB_URL_RE.match(author_url):
+        raise ValueError(
+            f"{rel_label}: `authorUrl:` must be a valid GitHub URL matching https://github.com/<user> (got {author_url!r})"
+        )
+
     if not theme_id or not display_name or not short_tag or not subtitle:
         raise ValueError(
-            f"{filename}: @ninebot-theme requires non-empty id, name, shortTag, and subtitle (got {kv})"
+            f"{rel_label}: @ninebot-theme requires non-empty id, name, shortTag, and subtitle (got {kv})"
         )
-    if f"func {entry_fn}(" not in source:
-        raise ValueError(f"{filename}: Declared entry function `{entry_fn}` not found in {filename}")
+    if not THEME_ID_RE.match(theme_id):
+        raise ValueError(
+            f"{rel_label}: `id:` must match ^[a-z][a-z0-9_]{{1,23}}$ (got {theme_id!r})"
+        )
+    if len(display_name) > 20:
+        raise ValueError(f"{rel_label}: `name:` must be <= 20 characters (got {len(display_name)})")
+    if len(short_tag) > 14:
+        raise ValueError(f"{rel_label}: `shortTag:` must be <= 14 characters (got {len(short_tag)})")
+    if len(subtitle) > 64:
+        raise ValueError(f"{rel_label}: `subtitle:` must be <= 64 characters (got {len(subtitle)})")
 
-    return {
+    if not description:
+        if is_community_dir:
+            raise ValueError(f"{rel_label}: community theme requires non-empty `description:` for Theme Gallery")
+        description = subtitle
+    if is_community_dir and len(description) < 10:
+        raise ValueError(f"{rel_label}: community theme `description:` should be at least 10 characters")
+    if len(description) > 220:
+        raise ValueError(f"{rel_label}: `description:` must be <= 220 characters (got {len(description)})")
+
+    brands, supports_all_brands = parse_brands(kv.get("brands"), is_community_dir, rel_label)
+    screens, supports_all_screens = parse_screens(kv.get("screens"), is_community_dir, rel_label)
+
+    reactive = parse_bool(kv.get("reactive", "true"), True)
+    navigation = parse_bool(kv.get("navigation", "true"), True)
+    map_backdrop = parse_bool(kv.get("mapBackdrop", "true"), True)
+    continuous_dynamic = parse_bool(kv.get("continuousDynamic", "false"), False)
+
+    if (supports_all_brands or supports_all_screens or len(screens) > 1 or "zeeho" in brands) and not reactive:
+        raise ValueError(
+            f"{rel_label}: declaring multi-screen or cross-brand compatibility (`brands`/`screens`) requires `reactive: true`"
+        )
+    if is_community_dir and (not navigation or not map_backdrop):
+        raise ValueError(
+            f"{rel_label}: community theme must support pluggable navigation (`navigation: true` and `mapBackdrop: true`)"
+        )
+
+    if f"func {entry_fn}(" not in source:
+        raise ValueError(f"{rel_label}: Declared entry function `{entry_fn}` not found in {rel_label}")
+
+    meta = {
         "filename": filename,
+        "relPath": rel_label,
         "id": theme_id,
         "swiftCase": swift_case,
         "kotlinCase": kotlin_case,
+        "tier": tier,
         "order": order,
         "name": display_name,
         "shortTag": short_tag,
         "subtitle": subtitle,
+        "description": description,
+        "author": author,
+        "authorUrl": author_url,
+        "appearance": appearance,
+        "brands": brands,
+        "supportsAllBrands": supports_all_brands,
+        "screens": screens,
+        "supportsAllScreens": supports_all_screens,
         "entry": entry_fn,
-        "reactive": parse_bool(kv.get("reactive", "true"), True),
-        "navigation": parse_bool(kv.get("navigation", "true"), True),
-        "mapBackdrop": parse_bool(kv.get("mapBackdrop", "true"), True),
-        "continuousDynamic": parse_bool(kv.get("continuousDynamic", "false"), False),
+        "reactive": reactive,
+        "navigation": navigation,
+        "mapBackdrop": map_backdrop,
+        "continuousDynamic": continuous_dynamic,
         "legacyAliases": aliases,
     }
+    if is_community_dir:
+        validate_community_source(source, rel_label, meta)
+    return meta
 
 
 def render_swift_theme_registry(themes: list[dict]) -> str:
     lines: list[str] = [
-        "// AUTO-GENERATED by Tools/sync_themes.py from `// @ninebot-theme` headers in Sources/NinebotDashCore/Themes/*.swift",
+        "// AUTO-GENERATED by Tools/sync_themes.py from `// @ninebot-theme` headers in Sources/NinebotDashCore/Themes/**/*.swift",
         "// DO NOT EDIT DIRECTLY — add or edit a single `*Theme.swift` file and run `python3 Tools/sync_themes.py`.",
         "",
         "import Foundation",
         "",
-        "/// Available visual styles rendered to Ninebot TFT screens (auto-registered from single-file themes).",
+        "/// Available visual styles rendered to TFT dashboard screens (auto-registered from single-file themes).",
         "public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiable {",
     ]
     for t in themes:
@@ -226,6 +396,39 @@ def render_swift_theme_registry(themes: list[dict]) -> str:
     lines.extend([
         "",
         "    public var id: String { rawValue }",
+        "",
+        "    public static var officialThemes: [DashboardTheme] {",
+        "        allCases.filter { $0.tier == .official }",
+        "    }",
+        "",
+        "    public static var communityThemes: [DashboardTheme] {",
+        "        allCases.filter { $0.tier == .community }",
+        "    }",
+        "",
+        "    /// Distribution source tier (official built-in vs community contribution).",
+        "    public var tier: ThemeTier {",
+        "        switch self {",
+    ])
+    for t in themes:
+        lines.append(f'        case .{t["swiftCase"]}: return .{t["tier"]}')
+    lines.extend([
+        "        }",
+        "    }",
+        "",
+        "    public var isCommunity: Bool {",
+        "        tier == .community",
+        "    }",
+        "",
+        "    /// Whether this theme renders a bright daytime canvas instead of a pure-black keepout backdrop.",
+        "    public var isLightAppearance: Bool {",
+        "        switch self {",
+    ])
+    for t in themes:
+        l_str = "true" if t["appearance"] == "light" else "false"
+        lines.append(f'        case .{t["swiftCase"]}: return {l_str}')
+    lines.extend([
+        "        }",
+        "    }",
         "",
         "    /// Unified capability contract for host scheduling, native multi-screen layout, and dynamic widget mounting.",
         "    public var capabilities: ThemeCapabilities {",
@@ -238,6 +441,22 @@ def render_swift_theme_registry(themes: list[dict]) -> str:
         c_str = "true" if t["continuousDynamic"] else "false"
         lines.append(
             f'        case .{t["swiftCase"]}: return ThemeCapabilities(isReactiveLayout: {r_str}, supportsNavigation: {n_str}, usesMapBackdrop: {m_str}, isContinuousDynamic: {c_str})'
+        )
+    lines.extend([
+        "        }",
+        "    }",
+        "",
+        "    /// Explicit vehicle brand and screen-size compatibility declaration.",
+        "    public var compatibility: ThemeCompatibility {",
+        "        switch self {",
+    ])
+    for t in themes:
+        sw_brands = ", ".join(f".{ALLOWED_BRANDS[b][0]}" for b in t["brands"])
+        sw_screens = ", ".join(f".{ALLOWED_SCREENS[s][0]}" for s in t["screens"])
+        ab = "true" if t["supportsAllBrands"] else "false"
+        asc = "true" if t["supportsAllScreens"] else "false"
+        lines.append(
+            f'        case .{t["swiftCase"]}: return ThemeCompatibility(brands: [{sw_brands}], screens: [{sw_screens}], supportsAllBrands: {ab}, supportsAllScreens: {asc})'
         )
     lines.extend([
         "        }",
@@ -285,6 +504,39 @@ def render_swift_theme_registry(themes: list[dict]) -> str:
     lines.extend([
         "        }",
         "    }",
+        "",
+        "    /// Rich multi-sentence description presented in the Theme Gallery.",
+        "    public var themeDescription: String {",
+        "        switch self {",
+    ])
+    for t in themes:
+        lines.append(f'        case .{t["swiftCase"]}: return "{esc_str(t["description"])}"')
+    lines.extend([
+        "        }",
+        "    }",
+        "",
+        "    /// Author display attribution.",
+        "    public var author: String {",
+        "        switch self {",
+    ])
+    for t in themes:
+        lines.append(f'        case .{t["swiftCase"]}: return "{esc_str(t["author"])}"')
+    lines.extend([
+        "        }",
+        "    }",
+        "",
+        "    /// Optional allowlisted GitHub profile URL for the author.",
+        "    public var authorURL: String? {",
+        "        switch self {",
+    ])
+    for t in themes:
+        if t["authorUrl"]:
+            lines.append(f'        case .{t["swiftCase"]}: return "{esc_str(t["authorUrl"])}"')
+        else:
+            lines.append(f'        case .{t["swiftCase"]}: return nil')
+    lines.extend([
+        "        }",
+        "    }",
         "}",
         "",
         "/// Auto-generated theme draw dispatcher invoked by `DashboardRenderer`.",
@@ -311,28 +563,39 @@ def render_swift_theme_registry(themes: list[dict]) -> str:
 
 def render_kotlin_core_registry(themes: list[dict]) -> str:
     lines: list[str] = [
-        "// AUTO-GENERATED by Tools/sync_themes.py from `// @ninebot-theme` headers in Sources/NinebotDashCore/Themes/*.swift",
+        "// AUTO-GENERATED by Tools/sync_themes.py from `// @ninebot-theme` headers in Sources/NinebotDashCore/Themes/**/*.swift",
         "// DO NOT EDIT DIRECTLY — add or edit a single `*Theme.swift` file and run `python3 Tools/sync_themes.py`.",
         "",
         "package com.zyfzsi.ninebotdash.core.telemetry",
         "",
         "import java.util.Locale",
         "",
-        "/** Available visual styles rendered to Ninebot TFT screens (auto-registered from single-file themes). */",
+        "/** Available visual styles rendered to TFT dashboard screens (auto-registered from single-file themes). */",
         "enum class DashboardTheme(",
         "    val rawValue: String,",
         "    val displayName: String,",
         "    val subtitle: String,",
-        "    val shortTag: String",
+        "    val shortTag: String,",
+        "    val themeDescription: String,",
+        "    val tier: ThemeTier,",
+        "    val author: String,",
+        "    val authorUrl: String?,",
+        "    val isLightAppearance: Boolean",
         ") {",
     ]
     for idx, t in enumerate(themes):
         sep = ";" if idx == len(themes) - 1 else ","
+        tier_kt = "ThemeTier.COMMUNITY" if t["tier"] == "community" else "ThemeTier.OFFICIAL"
+        url_kt = f'"{esc_str(t["authorUrl"])}"' if t["authorUrl"] else "null"
+        light_kt = "true" if t["appearance"] == "light" else "false"
         lines.append(
-            f'    {t["kotlinCase"]}("{esc_str(t["id"])}", "{esc_str(t["name"])}", "{esc_str(t["subtitle"])}", "{esc_str(t["shortTag"])}"){sep}'
+            f'    {t["kotlinCase"]}("{esc_str(t["id"])}", "{esc_str(t["name"])}", "{esc_str(t["subtitle"])}", "{esc_str(t["shortTag"])}", "{esc_str(t["description"])}", {tier_kt}, "{esc_str(t["author"])}", {url_kt}, {light_kt}){sep}'
         )
 
     lines.extend([
+        "",
+        "    val isCommunity: Boolean",
+        "        get() = tier == ThemeTier.COMMUNITY",
         "",
         "    val capabilities: ThemeCapabilities",
         "        get() = when (this) {",
@@ -348,10 +611,30 @@ def render_kotlin_core_registry(themes: list[dict]) -> str:
     lines.extend([
         "        }",
         "",
+        "    val compatibility: ThemeCompatibility",
+        "        get() = when (this) {",
+    ])
+    for t in themes:
+        kt_brands = ", ".join(f"DashboardBrand.{ALLOWED_BRANDS[b][1]}" for b in t["brands"])
+        kt_screens = ", ".join(f"DashboardScreenSize.{ALLOWED_SCREENS[s][1]}" for s in t["screens"])
+        ab = "true" if t["supportsAllBrands"] else "false"
+        asc = "true" if t["supportsAllScreens"] else "false"
+        lines.append(
+            f'            {t["kotlinCase"]} -> ThemeCompatibility(brands = listOf({kt_brands}), screens = listOf({kt_screens}), supportsAllBrands = {ab}, supportsAllScreens = {asc})'
+        )
+    lines.extend([
+        "        }",
+        "",
         "    val isContinuousDynamic: Boolean",
         "        get() = capabilities.isContinuousDynamic",
         "",
         "    companion object {",
+        "        val officialThemes: List<DashboardTheme>",
+        "            get() = entries.filter { it.tier == ThemeTier.OFFICIAL }",
+        "",
+        "        val communityThemes: List<DashboardTheme>",
+        "            get() = entries.filter { it.tier == ThemeTier.COMMUNITY }",
+        "",
         "        fun fromRaw(raw: String?): DashboardTheme? {",
         "            val key = raw?.trim()?.lowercase(Locale.US) ?: return null",
     ])
@@ -1223,46 +1506,73 @@ def sync_or_check_file(path: str, content: str, check: bool, drifted: list[str])
 def main() -> int:
     parser = argparse.ArgumentParser(description="Sync NinebotDash Swift themes -> Registry & Android Kotlin")
     parser.add_argument("--check", action="store_true", help="Verify generated Swift/Kotlin files match Swift sources")
+    parser.add_argument("--list-themes", action="store_true", help="Print discovered theme metadata as TSV (id, tier, relPath, author, brands, screens)")
     args = parser.parse_args()
 
-    swift_files = sorted(
-        f for f in os.listdir(SRC_DIR)
-        if f.endswith(".swift") and f != "DashCanvas.swift"
-    )
-    if not swift_files:
+    # Collect Swift sources from root Themes/ (official + shared helpers) and Themes/Community/
+    # Each entry: (basename, full_path, rel_path_under_themes, is_community_dir)
+    source_entries: list[tuple[str, str, str, bool]] = []
+    seen_basenames: dict[str, str] = {}
+
+    for f in sorted(os.listdir(SRC_DIR)):
+        full = os.path.join(SRC_DIR, f)
+        if os.path.isfile(full) and f.endswith(".swift") and f != "DashCanvas.swift":
+            source_entries.append((f, full, f, False))
+            seen_basenames[f] = f
+
+    if os.path.isdir(COMMUNITY_DIR):
+        for f in sorted(os.listdir(COMMUNITY_DIR)):
+            full = os.path.join(COMMUNITY_DIR, f)
+            if os.path.isfile(full) and f.endswith(".swift"):
+                if f in seen_basenames:
+                    raise ValueError(
+                        f"Filename collision between Themes/{seen_basenames[f]} and Themes/Community/{f}"
+                    )
+                rel = f"Community/{f}"
+                source_entries.append((f, full, rel, True))
+                seen_basenames[f] = rel
+
+    if not source_entries:
         print(f"No theme Swift files found in {SRC_DIR}", file=sys.stderr)
         return 1
 
     # 1. Discover & validate `@ninebot-theme` metadata headers
     themes: list[dict] = []
-    sources_by_file: dict[str, str] = {}
+    sources_by_rel: dict[str, str] = {}
     seen_ids: set[str] = set()
     seen_swift: set[str] = set()
     seen_kt: set[str] = set()
 
-    for sf in swift_files:
-        src_path = os.path.join(SRC_DIR, sf)
-        with open(src_path, "r", encoding="utf-8") as f:
+    for basename, full_path, rel_path, is_comm in source_entries:
+        with open(full_path, "r", encoding="utf-8") as f:
             src_text = f.read()
-        sources_by_file[sf] = src_text
-        meta = parse_theme_metadata(src_text, sf)
+        sources_by_rel[rel_path] = src_text
+        meta = parse_theme_metadata(src_text, basename, is_community_dir=is_comm)
         if meta is not None:
             if meta["id"] in seen_ids:
-                raise ValueError(f"Duplicate @ninebot-theme id {meta['id']!r} in {sf}")
+                raise ValueError(f"Duplicate @ninebot-theme id {meta['id']!r} in {rel_path}")
             if meta["swiftCase"] in seen_swift:
-                raise ValueError(f"Duplicate @ninebot-theme swiftCase {meta['swiftCase']!r} in {sf}")
+                raise ValueError(f"Duplicate @ninebot-theme swiftCase {meta['swiftCase']!r} in {rel_path}")
             if meta["kotlinCase"] in seen_kt:
-                raise ValueError(f"Duplicate @ninebot-theme kotlinCase {meta['kotlinCase']!r} in {sf}")
+                raise ValueError(f"Duplicate @ninebot-theme kotlinCase {meta['kotlinCase']!r} in {rel_path}")
             seen_ids.add(meta["id"])
             seen_swift.add(meta["swiftCase"])
             seen_kt.add(meta["kotlinCase"])
             themes.append(meta)
 
     if not themes:
-        print("No `// @ninebot-theme` declarations found in Sources/NinebotDashCore/Themes/*.swift", file=sys.stderr)
+        print("No `// @ninebot-theme` declarations found in Sources/NinebotDashCore/Themes/**/*.swift", file=sys.stderr)
         return 1
 
-    themes.sort(key=lambda t: (t["order"], t["id"]))
+    themes.sort(key=lambda t: (0 if t["tier"] == "official" else 1, t["order"], t["id"]))
+
+    if args.list_themes:
+        for t in themes:
+            brands_str = "all" if t["supportsAllBrands"] else ",".join(t["brands"])
+            screens_str = "all" if t["supportsAllScreens"] else ",".join(t["screens"])
+            print(f"{t['id']}\t{t['tier']}\t{t['relPath']}\t{t['author']}\t{brands_str}\t{screens_str}")
+        return 0
+
     ENUM_CASE_MAP["DashboardTheme"] = {t["swiftCase"]: t["kotlinCase"] for t in themes}
 
     os.makedirs(DST_DIR, exist_ok=True)
@@ -1274,13 +1584,13 @@ def main() -> int:
     sync_or_check_file(KT_DISPATCH_PATH, render_kotlin_theme_dispatch(themes), args.check, drifted)
 
     # 3. Transpile all Swift theme & widget files -> Android Kotlin
-    expected_kts = {sf[:-6] + ".kt" for sf in swift_files}
+    expected_kts = {basename[:-6] + ".kt" for basename, _, _, _ in source_entries}
     expected_kts.add(KT_DISPATCH_NAME)
 
-    for sf in swift_files:
-        kt_name = sf[:-6] + ".kt"
+    for basename, _, rel_path, _ in source_entries:
+        kt_name = basename[:-6] + ".kt"
         dst_path = os.path.join(DST_DIR, kt_name)
-        kt_text = transpile_swift_theme(sources_by_file[sf], sf)
+        kt_text = transpile_swift_theme(sources_by_rel[rel_path], rel_path)
         sync_or_check_file(dst_path, kt_text, args.check, drifted)
 
     for existing_kt in sorted(os.listdir(DST_DIR)):
@@ -1331,16 +1641,21 @@ def main() -> int:
         if old_pbx != new_pbx:
             print("[sync_themes] updated NinebotDash.xcodeproj/project.pbxproj")
 
+    official_count = sum(1 for t in themes if t["tier"] == "official")
+    community_count = sum(1 for t in themes if t["tier"] == "community")
     if args.check:
         if drifted:
             print(f"Theme drift detected in: {', '.join(drifted)}. Run `python3 Tools/sync_themes.py`.", file=sys.stderr)
             return 1
         print(
-            f"[sync_themes] OK: {len(themes)} registered themes, {len(swift_files)} Android theme files, "
-            f"and {synced_assets} theme assets are in sync."
+            f"[sync_themes] OK: {len(themes)} registered themes ({official_count} official, {community_count} community), "
+            f"{len(source_entries)} Android theme files, and {synced_assets} theme assets are in sync."
         )
     else:
-        print(f"[sync_themes] Synced {len(themes)} registered themes: {', '.join(t['id'] for t in themes)}")
+        print(
+            f"[sync_themes] Synced {len(themes)} registered themes "
+            f"({official_count} official, {community_count} community): {', '.join(t['id'] for t in themes)}"
+        )
     return 0
 
 

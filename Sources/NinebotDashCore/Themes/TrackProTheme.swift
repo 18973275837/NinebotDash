@@ -4,10 +4,17 @@ import Foundation
 // id: track
 // swiftCase: trackPro
 // kotlinCase: TRACK_PRO
+// tier: official
 // order: 20
 // name: 赛道遥测
 // shortTag: 赛道转速条
 // subtitle: 顶部转速条 · 响应式导航 · 功率G值一体
+// description: 赛道遥测横条风格：顶部配备全宽分段式速度与红线负荷灯带，搭配大字号车速、双向功率/纵向 G 计量条与无框遥测分区，信息密度均衡，兼顾日常通勤与激烈驾驶读数。
+// author: @Fancy
+// authorUrl: https://github.com/zyfzsi
+// appearance: dark
+// brands: all
+// screens: all
 // entry: drawTrackProTheme
 // reactive: true
 // navigation: true

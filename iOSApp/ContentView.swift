@@ -54,6 +54,7 @@ struct ContentView: View {
     @State private var showControllerSettings = false
     @State private var showBatterySettings = false
     @State private var showNavigationSheet = false
+    @State private var showThemeGallery = false
     @State private var showLogs = false
     @State private var confirmResetTrip = false
     @State private var copiedURLHint = false
@@ -73,9 +74,27 @@ struct ContentView: View {
                         streamAlerts
 
                         SectionHeader(title: "仪表主题") {
-                            Text(controller.selectedTheme.displayName)
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(DS.cyan)
+                            Button {
+                                showThemeGallery = true
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(controller.selectedTheme.displayName)
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(DS.cyan)
+                                    Text("· 画廊")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(DS.textSecondary)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(DS.textTertiary)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(DS.surface)
+                                .clipShape(Capsule())
+                                .overlay(Capsule().stroke(DS.border, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
                         }
                         ThemeStrip(selected: controller.selectedTheme) { controller.selectedTheme = $0 }
 
@@ -187,6 +206,9 @@ struct ContentView: View {
                 }
                 .sheet(isPresented: $showNavigationSheet) {
                     NavigationSheetView(controller: controller)
+                }
+                .sheet(isPresented: $showThemeGallery) {
+                    ThemeGalleryView(controller: controller)
                 }
                 .sheet(item: $exportedShareItem) { item in
                     ActivityShareSheet(items: [item.url]) {
@@ -1276,9 +1298,19 @@ private struct ThemeCard: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
-                    Text(String(format: "%02d", index))
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(isSelected ? DS.cyan : DS.textTertiary)
+                    if theme.isCommunity {
+                        Text("社区")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(DS.purple)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(DS.purple.opacity(0.16))
+                            .clipShape(Capsule())
+                    } else {
+                        Text(String(format: "%02d", index))
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(isSelected ? DS.cyan : DS.textTertiary)
+                    }
                     Spacer()
                     Image(systemName: "checkmark.circle.fill")
                         .font(.footnote)

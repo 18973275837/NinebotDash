@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -135,6 +136,7 @@ fun MainScreen(
     var showControllerSettings by remember { mutableStateOf(false) }
     var showBatterySettings by remember { mutableStateOf(false) }
     var showNavigationSheet by remember { mutableStateOf(false) }
+    var showThemeGallery by remember { mutableStateOf(false) }
     var showP2pScanner by remember { mutableStateOf(false) }
     var showLogs by remember { mutableStateOf(false) }
     var confirmResetTrip by remember { mutableStateOf(false) }
@@ -235,12 +237,35 @@ fun MainScreen(
             )
 
             SectionHeader("仪表主题") {
-                Text(
-                    state.selectedTheme.displayName,
-                    color = DashColors.Cyan,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Row(
+                    modifier = Modifier
+                        .clip(DashShapes.Pill)
+                        .background(DashColors.CardSurface)
+                        .border(1.dp, DashColors.CardBorder, DashShapes.Pill)
+                        .clickable { showThemeGallery = true }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        state.selectedTheme.displayName,
+                        color = DashColors.Cyan,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "· 画廊",
+                        color = DashColors.TextSecondary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "打开主题画廊",
+                        tint = DashColors.TextTertiary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
             }
             ThemeStrip(selected = state.selectedTheme, onSelect = { runtime.selectTheme(it) })
 
@@ -457,6 +482,16 @@ fun MainScreen(
     if (state.showWelcomeNotice) {
         WelcomeNoticeDialog(
             onConfirm = { runtime.dismissWelcomeNotice() }
+        )
+    }
+
+    if (showThemeGallery) {
+        ThemeGallerySheet(
+            selectedTheme = state.selectedTheme,
+            currentDashboardModel = state.dashboardModel,
+            onApplyTheme = { runtime.selectTheme(it) },
+            onOpenUrl = onOpenUrl,
+            onDismiss = { showThemeGallery = false }
         )
     }
 
@@ -896,13 +931,28 @@ private fun ThemeStrip(selected: DashboardTheme, onSelect: (DashboardTheme) -> U
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        String.format(Locale.US, "%02d", idx + 1),
-                        color = if (isSel) DashColors.Cyan else DashColors.TextTertiary,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.weight(1f)
-                    )
+                    if (theme.isCommunity) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "社区",
+                                color = DashColors.Purple,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(DashShapes.Pill)
+                                    .background(DashColors.Purple.copy(alpha = 0.16f))
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    } else {
+                        Text(
+                            String.format(Locale.US, "%02d", idx + 1),
+                            color = if (isSel) DashColors.Cyan else DashColors.TextTertiary,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     if (isSel) {
                         Icon(Icons.Default.CheckCircle, contentDescription = "已选", tint = DashColors.Cyan, modifier = Modifier.size(16.dp))
                     } else {

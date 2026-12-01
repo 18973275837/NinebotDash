@@ -69,6 +69,16 @@ enum class NinebotDashboardModel(
         specSummary = "实验支持 · 大屏自适应缩放显示"
     );
 
+    val brand: com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
+        get() = com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand.NINEBOT
+
+    val screenSize: com.zyfzsi.ninebotdash.core.telemetry.DashboardScreenSize
+        get() = when (this) {
+            FIVE_INCH -> com.zyfzsi.ninebotdash.core.telemetry.DashboardScreenSize.FIVE_INCH
+            FOUR_THREE_INCH -> com.zyfzsi.ninebotdash.core.telemetry.DashboardScreenSize.FOUR_THREE_INCH
+            SEVEN_INCH -> com.zyfzsi.ninebotdash.core.telemetry.DashboardScreenSize.SEVEN_INCH
+        }
+
     fun recommendedBitrate(fps: Int): Int = when (this) {
         FIVE_INCH -> when {
             fps <= 13 -> 750_000

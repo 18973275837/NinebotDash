@@ -15,10 +15,17 @@ import com.zyfzsi.ninebotdash.renderer.*
 // id: cockpit
 // swiftCase: virtualCockpit
 // kotlinCase: VIRTUAL_COCKPIT
+// tier: official
 // order: 80
 // name: 超跑座舱
 // shortTag: 金属红针表盘
 // subtitle: 金属红针表盘 · 响应式圆表 · 双侧对称数据区
+// description: 双表盘金属座舱风格：居中机械指针车速大表盘配红区警告刻度，左上配置功率/纵向 G 共用副圆表，搭配无框对称遥测读数、紧凑胎压条与可插拔导航视口，兼顾经典机械质感与现代清晰度。
+// author: @Fancy
+// authorUrl: https://github.com/zyfzsi
+// appearance: dark
+// brands: all
+// screens: all
 // entry: drawVirtualCockpitTheme
 // reactive: true
 // navigation: true

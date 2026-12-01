@@ -21,6 +21,123 @@ public enum TelemetrySource: String, Codable, Sendable {
     }
 }
 
+/// Distribution source tier of a registered `DashboardTheme`.
+public enum ThemeTier: String, CaseIterable, Codable, Sendable {
+    case official = "official"
+    case community = "community"
+
+    public var displayName: String {
+        switch self {
+        case .official: return "官方内置"
+        case .community: return "社区主题"
+        }
+    }
+
+    public var shortBadge: String {
+        switch self {
+        case .official: return "官方"
+        case .community: return "社区"
+        }
+    }
+}
+
+/// Extensible vehicle dashboard brand identifiers for explicit theme compatibility declarations.
+public enum DashboardBrand: String, CaseIterable, Codable, Sendable, Identifiable, Hashable {
+    case ninebot = "ninebot"
+    case zeeho = "zeeho"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .ninebot: return "九号"
+        case .zeeho: return "极核"
+        }
+    }
+
+    /// Whether the current app release ships direct hardware casting transport for this brand.
+    public var isCastingSupported: Bool {
+        switch self {
+        case .ninebot: return true
+        case .zeeho: return false
+        }
+    }
+
+    /// User-facing badge label that distinguishes live-supported brands from pre-adapted responsive targets.
+    public var badgeLabel: String {
+        isCastingSupported ? displayName : "\(displayName)（预适配）"
+    }
+}
+
+/// Extensible physical screen size classes for explicit theme compatibility declarations.
+public enum DashboardScreenSize: String, CaseIterable, Codable, Sendable, Identifiable, Hashable {
+    case fourThreeInch = "4.3inch"
+    case fiveInch = "5inch"
+    case sevenInch = "7inch"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .fourThreeInch: return "4.3 寸"
+        case .fiveInch: return "5 寸"
+        case .sevenInch: return "7 寸"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .fourThreeInch: return "4.3\""
+        case .fiveInch: return "5\""
+        case .sevenInch: return "7\""
+        }
+    }
+}
+
+/// Explicit brand & screen-size compatibility matrix advertised by each `DashboardTheme`.
+public struct ThemeCompatibility: Equatable, Sendable {
+    public let brands: [DashboardBrand]
+    public let screens: [DashboardScreenSize]
+    public let supportsAllBrands: Bool
+    public let supportsAllScreens: Bool
+
+    public init(
+        brands: [DashboardBrand] = DashboardBrand.allCases,
+        screens: [DashboardScreenSize] = DashboardScreenSize.allCases,
+        supportsAllBrands: Bool = true,
+        supportsAllScreens: Bool = true
+    ) {
+        self.brands = brands
+        self.screens = screens
+        self.supportsAllBrands = supportsAllBrands
+        self.supportsAllScreens = supportsAllScreens
+    }
+
+    public func supports(brand: DashboardBrand) -> Bool {
+        supportsAllBrands || brands.contains(brand)
+    }
+
+    public func supports(screen: DashboardScreenSize) -> Bool {
+        supportsAllScreens || screens.contains(screen)
+    }
+
+    public func supports(model: NinebotDashboardModel) -> Bool {
+        supports(brand: model.brand) && supports(screen: model.screenSize)
+    }
+
+    public var compactBrandsSummary: String {
+        if supportsAllBrands {
+            return "全品牌（\(DashboardBrand.allCases.map(\.displayName).joined(separator: "/"))等）"
+        }
+        return brands.map(\.badgeLabel).joined(separator: " · ")
+    }
+
+    public var compactScreensSummary: String {
+        let list = screens.map(\.shortLabel).joined(separator: " / ")
+        return supportsAllScreens ? "\(list) 全尺寸" : list
+    }
+}
+
 /// Declarative runtime capabilities advertised by each `DashboardTheme`.
 /// Host controllers, tile fetchers, and frame gates inspect this contract instead of hardcoding theme IDs.
 public struct ThemeCapabilities: Equatable, Sendable {
