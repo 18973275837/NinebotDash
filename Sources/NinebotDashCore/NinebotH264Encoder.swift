@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import CoreMedia
 import CoreVideo
@@ -125,11 +126,16 @@ private let vtCompressionCallback: VTCompressionOutputCallback = { refcon, _, st
     }
 }
 
-/// Hardware H.264 Baseline encoder configured specifically for the Ninebot 5-inch TFT decoder.
+/// Hardware H.264 Baseline encoder configured for Ninebot and ZEEHO TFT decoders.
 public final class NinebotH264Encoder {
     private var session: VTCompressionSession?
     private let callbackBox = EncoderCallbackBox()
+    private let width: Int
+    private let height: Int
     private let fps: Int
+    private let fullRangeYUV: Bool
+    private var nv12Pool: CVPixelBufferPool?
+    private var vImageConversionInfo: vImage_ARGBToYpCbCr?
 
     public init(
         width: Int = 848,
@@ -137,13 +143,61 @@ public final class NinebotH264Encoder {
         fps: Int = 30,
         bitrate: Int = 1_500_000,
         profileLevel: CFString = kVTProfileLevel_H264_Baseline_AutoLevel,
+        fullRangeYUV: Bool = false,
+        prioritizeSpeed: Bool = false,
+        keyframeIntervalSec: Double? = nil,
         onOutput: @escaping (Result<EncodedH264Frame, Error>) -> Void
     ) throws {
+        self.width = width
+        self.height = height
         self.fps = fps
+        self.fullRangeYUV = fullRangeYUV
         self.callbackBox.onOutput = onOutput
 
+        // For ZEEHO PXC decoders that treat untagged YUV420 as Full Range (0..255), feed pre-converted
+        // full-range NV12 inside a `420v` pixel buffer so VideoToolbox emits Baseline refs=1 with zero VUI
+        // while preserving true black RGB(0,0,0) -> Y=0 instead of TV-range Y=16 gray.
+        let sessionPixelFormat: OSType = fullRangeYUV
+            ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            : kCVPixelFormatType_32BGRA
+        if fullRangeYUV {
+            var pixelRange = vImage_YpCbCrPixelRange(
+                Yp_bias: 0,
+                CbCr_bias: 128,
+                YpRangeMax: 255,
+                CbCrRangeMax: 255,
+                YpMax: 255,
+                YpMin: 0,
+                CbCrMax: 255,
+                CbCrMin: 0
+            )
+            var info = vImage_ARGBToYpCbCr()
+            if let matrix = kvImage_ARGBToYpCbCrMatrix_ITU_R_601_4,
+               vImageConvert_ARGBToYpCbCr_GenerateConversion(
+                   matrix,
+                   &pixelRange,
+                   &info,
+                   kvImageARGB8888,
+                   kvImage420Yp8_CbCr8,
+                   vImage_Flags(kvImageNoFlags)
+               ) == kvImageNoError {
+                self.vImageConversionInfo = info
+                let poolAttrs: [CFString: Any] = [kCVPixelBufferPoolMinimumBufferCountKey: 3]
+                let bufAttrs: [CFString: Any] = [
+                    kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                    kCVPixelBufferWidthKey: width,
+                    kCVPixelBufferHeightKey: height,
+                    kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary
+                ]
+                var pool: CVPixelBufferPool?
+                if CVPixelBufferPoolCreate(kCFAllocatorDefault, poolAttrs as CFDictionary, bufAttrs as CFDictionary, &pool) == kCVReturnSuccess {
+                    self.nv12Pool = pool
+                }
+            }
+        }
+
         let imageAttrs: [CFString: Any] = [
-            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferPixelFormatTypeKey: sessionPixelFormat,
             kCVPixelBufferWidthKey: width,
             kCVPixelBufferHeightKey: height,
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary
@@ -174,21 +228,25 @@ public final class NinebotH264Encoder {
             try setProp(kVTCompressionPropertyKey_AverageBitRate, value: bitrate as CFNumber)
             try setProp(kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)
             let isSevenInchProfile = (profileLevel == kVTProfileLevel_H264_Baseline_3_1)
+            let resolvedKeySec = keyframeIntervalSec ?? (isSevenInchProfile ? 1.0 : 2.0)
+            let resolvedKeyFrames = max(10, Int((Double(fps) * resolvedKeySec).rounded()))
             try setProp(
                 kVTCompressionPropertyKey_MaxKeyFrameInterval,
-                value: (isSevenInchProfile ? max(10, fps) : max(15, fps * 2)) as CFNumber
+                value: resolvedKeyFrames as CFNumber
             )
             try setProp(
                 kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
-                value: (isSevenInchProfile ? 1.0 : 2.0) as CFNumber
+                value: resolvedKeySec as CFNumber
             )
             // Keep 1.5x peak headroom so even heavy Live2D IDRs stay comfortably inside our 48 KB UDP
-            // send buffer and Ninebot's embedded Wi-Fi RX FIFO without building up 1-3s decode lag.
+            // send buffer and embedded Wi-Fi RX FIFOs without building up 1-3s decode lag.
             let peakBytesPerSec = max(1, (bitrate * 3) / 2 / 8)
             try setProp(kVTCompressionPropertyKey_DataRateLimits, value: [peakBytesPerSec, 1] as CFArray)
             try? setProp(kVTCompressionPropertyKey_MaxFrameDelayCount, value: 0 as CFNumber)
-            // 848x480 hardware encoding takes <1.5ms on Apple Silicon; prioritize crisp HUD typography.
-            try? setProp(kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanFalse)
+            try? setProp(
+                kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality,
+                value: (prioritizeSpeed ? kCFBooleanTrue : kCFBooleanFalse)!
+            )
 
             let prep = VTCompressionSessionPrepareToEncodeFrames(created)
             guard prep == noErr else { throw NinebotEncoderError.prepareFailed(prep) }
@@ -206,7 +264,7 @@ public final class NinebotH264Encoder {
     @discardableResult
     public func updateBitrate(_ newBitrate: Int) -> Bool {
         guard let session else { return false }
-        let clamped = max(450_000, min(4_000_000, newBitrate))
+        let clamped = max(450_000, min(24_000_000, newBitrate))
         let avgSt = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: clamped as CFNumber)
         let peakBytesPerSec = max(1, (clamped * 3) / 2 / 8)
         _ = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: [peakBytesPerSec, 1] as CFArray)
@@ -220,6 +278,14 @@ public final class NinebotH264Encoder {
         frameDurationSec: Double? = nil
     ) throws {
         guard let session else { throw NinebotEncoderError.invalidated }
+        let encodeBuffer: CVPixelBuffer
+        if fullRangeYUV,
+           CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA,
+           let converted = convertBGRAToFullRangeNV12(pixelBuffer) {
+            encodeBuffer = converted
+        } else {
+            encodeBuffer = pixelBuffer
+        }
         var flags = VTEncodeInfoFlags()
         let props: CFDictionary? = forceKeyframe
             ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary
@@ -229,7 +295,7 @@ public final class NinebotH264Encoder {
         let frameDuration = CMTime(seconds: resolvedDurationSec, preferredTimescale: 1_000_000)
         let st = VTCompressionSessionEncodeFrame(
             session,
-            imageBuffer: pixelBuffer,
+            imageBuffer: encodeBuffer,
             presentationTimeStamp: pts,
             duration: frameDuration,
             frameProperties: props,
@@ -237,6 +303,73 @@ public final class NinebotH264Encoder {
             infoFlagsOut: &flags
         )
         guard st == noErr else { throw NinebotEncoderError.encodeFailed(st) }
+    }
+
+    private func convertBGRAToFullRangeNV12(_ src: CVPixelBuffer) -> CVPixelBuffer? {
+        guard var info = vImageConversionInfo else { return nil }
+        let srcW = CVPixelBufferGetWidth(src)
+        let srcH = CVPixelBufferGetHeight(src)
+        guard srcW == width, srcH == height, srcW > 0, srcH > 0, srcW.isMultiple(of: 2), srcH.isMultiple(of: 2) else {
+            return nil
+        }
+
+        var dstOpt: CVPixelBuffer?
+        if let pool = nv12Pool {
+            CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &dstOpt)
+        }
+        if dstOpt == nil {
+            let attrs: [CFString: Any] = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary]
+            CVPixelBufferCreate(
+                kCFAllocatorDefault,
+                srcW,
+                srcH,
+                kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                attrs as CFDictionary,
+                &dstOpt
+            )
+        }
+        guard let dst = dstOpt else { return nil }
+
+        CVPixelBufferLockBaseAddress(src, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(src, .readOnly) }
+        CVPixelBufferLockBaseAddress(dst, [])
+        defer { CVPixelBufferUnlockBaseAddress(dst, []) }
+
+        guard let srcBase = CVPixelBufferGetBaseAddress(src),
+              let yBase = CVPixelBufferGetBaseAddressOfPlane(dst, 0),
+              let cbcrBase = CVPixelBufferGetBaseAddressOfPlane(dst, 1) else {
+            return nil
+        }
+
+        var srcBuf = vImage_Buffer(
+            data: srcBase,
+            height: vImagePixelCount(srcH),
+            width: vImagePixelCount(srcW),
+            rowBytes: CVPixelBufferGetBytesPerRow(src)
+        )
+        var yBuf = vImage_Buffer(
+            data: yBase,
+            height: vImagePixelCount(srcH),
+            width: vImagePixelCount(srcW),
+            rowBytes: CVPixelBufferGetBytesPerRowOfPlane(dst, 0)
+        )
+        var cbcrBuf = vImage_Buffer(
+            data: cbcrBase,
+            height: vImagePixelCount(srcH / 2),
+            width: vImagePixelCount(srcW / 2),
+            rowBytes: CVPixelBufferGetBytesPerRowOfPlane(dst, 1)
+        )
+        // 32BGRA memory layout [B, G, R, A] -> ARGB permute map [3, 2, 1, 0]
+        var permute: [UInt8] = [3, 2, 1, 0]
+        let err = vImageConvert_ARGB8888To420Yp8_CbCr8(
+            &srcBuf,
+            &yBuf,
+            &cbcrBuf,
+            &info,
+            &permute,
+            vImage_Flags(kvImageNoFlags)
+        )
+        return err == kvImageNoError ? dst : nil
     }
 
     public func flush() {

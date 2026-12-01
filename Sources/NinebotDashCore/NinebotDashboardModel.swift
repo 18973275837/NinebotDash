@@ -1,6 +1,6 @@
 import Foundation
 
-/// Transport and codec mode used by each Ninebot TFT dashboard hardware family.
+/// Transport and codec mode used by each supported TFT dashboard hardware family.
 public enum NinebotTransportCodec: String, Codable, Sendable {
     /// 5-inch TFT: Annex-B H.264 Baseline over RTP/UDP 5012 (1380B payload) + 20B RTCP APP heartbeat on 5013.
     case h264UDP
@@ -8,19 +8,25 @@ public enum NinebotTransportCodec: String, Codable, Sendable {
     case jpegUDP
     /// 7-inch TFT: Annex-B H.264 Baseline 3.1 RTP packets wrapped in KCP over UDP 5012 + 24B conv heartbeat on 5013.
     case h264KCP
+    /// ZEEHO 6.2-inch TFT: Annex-B H.264 Baseline over PXC/MotoPlay reverse TCP (10930 announce -> 10922/10711/10710 pull).
+    case h264ZeehoTCP
 }
 
-/// Supported Ninebot dashboard screen profiles (aligned with `xmz28/CarWithin`).
+/// Supported dashboard screen profiles (aligned with `xmz28/CarWithin`).
 /// Defaults to `.fiveInch` (848x480) to keep zero overhead and full backward compatibility.
 public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, Sendable {
     case fiveInch = "5inch"
     case fourThreeInch = "4.3inch"
     case sevenInch = "7inch"
+    case zeehoSixTwoInch = "zeeho6.2inch"
 
     public var id: String { rawValue }
 
     public var brand: DashboardBrand {
-        .ninebot
+        switch self {
+        case .zeehoSixTwoInch: return .zeeho
+        case .fiveInch, .fourThreeInch, .sevenInch: return .ninebot
+        }
     }
 
     public var screenSize: DashboardScreenSize {
@@ -28,6 +34,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fiveInch: return .fiveInch
         case .fourThreeInch: return .fourThreeInch
         case .sevenInch: return .sevenInch
+        case .zeehoSixTwoInch: return .sixTwoInch
         }
     }
 
@@ -36,6 +43,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fiveInch: return "九号 5 寸"
         case .fourThreeInch: return "九号 4.3 寸（实验）"
         case .sevenInch: return "九号 7 寸（实验）"
+        case .zeehoSixTwoInch: return "极核 6.2 寸（实验）"
         }
     }
 
@@ -44,6 +52,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fiveInch: return "5 寸"
         case .fourThreeInch: return "4.3 寸"
         case .sevenInch: return "7 寸"
+        case .zeehoSixTwoInch: return "极核 6.2\""
         }
     }
 
@@ -52,6 +61,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fiveInch: return "九号 5 寸仪表"
         case .fourThreeInch: return "九号 4.3 寸仪表"
         case .sevenInch: return "九号 7 寸仪表"
+        case .zeehoSixTwoInch: return "极核 6.2 寸仪表"
         }
     }
 
@@ -60,6 +70,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fiveInch: return 848
         case .fourThreeInch: return 480
         case .sevenInch: return 1024
+        case .zeehoSixTwoInch: return 1024
         }
     }
 
@@ -68,6 +79,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fiveInch: return 480
         case .fourThreeInch: return 272
         case .sevenInch: return 600
+        case .zeehoSixTwoInch: return 480
         }
     }
 
@@ -76,6 +88,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fiveInch: return .h264UDP
         case .fourThreeInch: return .jpegUDP
         case .sevenInch: return .h264KCP
+        case .zeehoSixTwoInch: return .h264ZeehoTCP
         }
     }
 
@@ -85,6 +98,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fiveInch: return "192.168.1.1"
         case .fourThreeInch: return "192.168.169.1"
         case .sevenInch: return "192.168.1.1"
+        case .zeehoSixTwoInch: return "192.168.0.1"
         }
     }
 
@@ -93,6 +107,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fiveInch: return 30
         case .fourThreeInch: return 10
         case .sevenInch: return 25
+        case .zeehoSixTwoInch: return 60
         }
     }
 
@@ -101,6 +116,15 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fiveInch: return 15
         case .fourThreeInch: return 10
         case .sevenInch: return 20
+        case .zeehoSixTwoInch: return 25
+        }
+    }
+
+    /// Selectable FPS options exposed in Settings UI. ZEEHO 6.2" adds 60 FPS on top of the standard 12-30 choices.
+    public var availableFpsOptions: [Int] {
+        switch self {
+        case .zeehoSixTwoInch: return [12, 15, 20, 25, 30, 60]
+        case .fiveInch, .fourThreeInch, .sevenInch: return [12, 15, 20, 25, 30]
         }
     }
 
@@ -112,6 +136,8 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
             return "实验支持 · 原生紧凑自适应显示"
         case .sevenInch:
             return "实验支持 · 原生大屏宽幅显示"
+        case .zeehoSixTwoInch:
+            return "实验测试 · 极核 6.2 寸 (1024×480) · PXC/TCP 直连，支持 60 FPS"
         }
     }
 
@@ -121,19 +147,18 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fiveInch: return .fiveInch
         case .fourThreeInch: return .fourThreeInch
         case .sevenInch: return .sevenInch
+        case .zeehoSixTwoInch: return .zeehoSixTwoInch
         }
     }
 
     /// Returns true if `ip` matches any dashboard model's built-in AP or P2P Direct default IP, so switching models
-    /// can safely switch default IP (`192.168.1.1` <-> `192.168.169.1` <-> `192.168.49.1`) without clobbering custom user IPs.
+    /// can safely switch default IP (`192.168.1.1` <-> `192.168.169.1` <-> `192.168.0.1` <-> `192.168.49.1`) without clobbering custom user IPs.
     public static func isKnownDefaultIP(_ ip: String) -> Bool {
         let trimmed = ip.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty || trimmed == "192.168.49.1" || allCases.contains { $0.defaultIP == trimmed }
     }
 
     /// Recommended H.264 target bitrate for the given model and FPS (0 for JPEG-only 4.3-inch).
-    /// Sized for H.264 Baseline (CAVLC) crisp HUD typography & live themes while staying well inside
-    /// Ninebot's 2.4 GHz Wi-Fi budget with paced 1.5s IDR intervals.
     public func recommendedBitrate(forFps fps: Int) -> Int {
         switch self {
         case .fiveInch:
@@ -151,6 +176,16 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
             case ...15: return 1_350_000
             case 16...20: return 1_700_000
             default: return 2_100_000
+            }
+        case .zeehoSixTwoInch:
+            // Aligned with CarWithin's verified 2.5 Mbps @ 25 FPS baseline, scaling smoothly to 6 Mbps @ 60 FPS.
+            switch fps {
+            case ...13: return 1_500_000
+            case 14...17: return 1_800_000
+            case 18...22: return 2_200_000
+            case 23...27: return 2_500_000
+            case 28...35: return 3_000_000
+            default: return 6_000_000
             }
         }
     }

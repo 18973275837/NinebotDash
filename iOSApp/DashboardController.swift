@@ -187,7 +187,7 @@ private final class RenderPipeline {
     func startTimer(fps: Int) {
         queue.async { [weak self] in
             guard let self else { return }
-            self.configuredFps = max(12, min(30, fps))
+            self.configuredFps = max(12, min(60, fps))
             self.rebuildTimerOnQueue()
         }
     }
@@ -209,8 +209,9 @@ private final class RenderPipeline {
         // Exact nanosecond cadence avoids integer-ms truncation drift (e.g. 33 ms -> 30.3+ FPS)
         // that can gradually build up a decode queue on the Ninebot 5-inch TFT receiver.
         let intervalNs = Int((1_000_000_000.0 / Double(configuredFps)).rounded())
+        let timerLeeway: DispatchTimeInterval = configuredFps >= 60 ? .microseconds(500) : .milliseconds(2)
         let t = DispatchSource.makeTimerSource(queue: queue)
-        t.schedule(deadline: .now(), repeating: .nanoseconds(intervalNs), leeway: .milliseconds(2))
+        t.schedule(deadline: .now(), repeating: .nanoseconds(intervalNs), leeway: timerLeeway)
         t.setEventHandler(handler: { [weak self] in
             self?.tickOnQueue()
         })
@@ -643,10 +644,14 @@ final class DashboardController: ObservableObject {
             if NinebotDashboardModel.isKnownDefaultIP(targetIP) && targetIP != dashboardModel.defaultIP {
                 targetIP = dashboardModel.defaultIP
             }
+            if !dashboardModel.availableFpsOptions.contains(targetFps) {
+                let fallbackFps = dashboardModel.availableFpsOptions.last ?? 30
+                targetFps = fallbackFps
+            }
             appendLog("仪表尺寸已切换为：\(dashboardModel.displayName)（\(dashboardModel.specSummary)）", category: "NINEBOT")
             if isStreamingToNinebot {
                 let cleanedIP = targetIP.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !cleanedIP.isEmpty {
+                if !cleanedIP.isEmpty || dashboardModel.brand == .zeeho {
                     pipeline.resetFrameGate()
                     streamer.start(targetIP: cleanedIP, model: dashboardModel, fps: targetFps)
                 }
@@ -930,7 +935,8 @@ final class DashboardController: ObservableObject {
             httpPort = max(1024, min(65535, d.integer(forKey: "nd_http_port")))
         }
         if d.object(forKey: "nd_fps") != nil {
-            let saved = max(12, min(30, d.integer(forKey: "nd_fps")))
+            let maxSelectableFps = dashboardModel.availableFpsOptions.last ?? 30
+            let saved = max(12, min(maxSelectableFps, d.integer(forKey: "nd_fps")))
             if !d.bool(forKey: "nd_fps_v8_migrated") && saved >= 25 {
                 targetFps = 15
                 d.set(15, forKey: "nd_fps")
@@ -1122,8 +1128,8 @@ final class DashboardController: ObservableObject {
     func startNinebotStreaming() {
         refreshLocalIP()
         let cleanedIP = targetIP.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanedIP.isEmpty else {
-            appendLog("请先填写有效的九号仪表 IP 地址（默认 192.168.1.1）", category: "NINEBOT")
+        guard !cleanedIP.isEmpty || dashboardModel.brand == .zeeho else {
+            appendLog("请先填写有效的仪表 IP 地址（默认 \(dashboardModel.defaultIP)）", category: "NINEBOT")
             return
         }
         userManuallyStoppedForWiFiKey = nil
@@ -1151,7 +1157,7 @@ final class DashboardController: ObservableObject {
         streamer.start(targetIP: cleanedIP, model: dashboardModel, fps: targetFps)
 
         // Permanent feature #2: When valid BLE credentials exist, auto-connect BLE alongside starting cast
-        // (and fire whitelisted 0x23:0x71 start if already connected & experimental switch is ON).
+        // (and fire whitelisted 0x23:0x71 start for Ninebot models when experimental switch is ON).
         autoLinkBLEForStreaming()
     }
 
@@ -1189,10 +1195,10 @@ final class DashboardController: ObservableObject {
         }
         UIApplication.shared.isIdleTimerDisabled = false
         // Decision #1: Send graceful 0x23:0x71 [0x00] exit if active, while keeping BLE telemetry connected.
-        if sendBLEStop && hasEverConnectedBLE && bleProjectionTriggerEnabled && bleState.isConnected && tftProjectionState.isActiveOrStarting {
+        if sendBLEStop && dashboardModel.brand == .ninebot && hasEverConnectedBLE && bleProjectionTriggerEnabled && bleState.isConnected && tftProjectionState.isActiveOrStarting {
             bleClient.requestTFTProjectionStop()
         }
-        appendLog("已停止九号仪表推流（蓝牙遥测保持当前连接状态）", category: "NINEBOT")
+        appendLog("已停止\(dashboardModel.shortActionTitle)推流（蓝牙遥测保持当前连接状态）", category: "NINEBOT")
     }
 
     func retryExclusivePortRebind() {
@@ -1290,6 +1296,7 @@ final class DashboardController: ObservableObject {
             }
         }
 
+        guard dashboardModel.brand == .ninebot else { return }
         guard let creds = bleCredentials, creds.isConfigured else { return }
         if case .keyInvalid = bleState {
             appendLog("离线蓝牙凭证此前被车机拒绝，本次仅启动仪表投屏（请在蓝牙设置页核对凭证）", category: "BLE")
@@ -1829,6 +1836,7 @@ final class DashboardController: ObservableObject {
             return
         }
         guard autoTriggeredForWiFiKey != key else { return }
+        guard dashboardModel.brand == .ninebot else { return }
         guard let creds = bleCredentials, creds.isConfigured else { return }
         if case .keyInvalid = bleState { return }
 
@@ -1905,15 +1913,22 @@ final class DashboardController: ObservableObject {
         } else {
             bmsMeta = "未启用"
         }
+        let isZeeho = dashboardModel.brand == .zeeho
+        let targetPortLabel = isZeeho
+            ? "TCP 10930 → 10922/10711/10710"
+            : (dashboardModel == .sevenInch ? "UDP 5013/5014 KCP" : "UDP 5012/5013")
+        let portCheckLabel = stats.portConflictDetected
+            ? (stats.portConflictMessage ?? "端口被占用")
+            : (isZeeho ? "正常独占 TCP 10922/10711/10710" : "正常独占 5012/5013")
         return [
             ("应用版本", "NinebotDash \(appVersionLabel)"),
             ("设备与系统", "\(device.model) · \(device.systemName) \(device.systemVersion)"),
             ("本机 Wi-Fi (en0)", wifi),
             ("全部活跃 IPv4", allIPs.isEmpty ? "无" : allIPs),
-            ("九号目标 IP", "\(targetIP) (UDP 5012/5013)"),
+            (isZeeho ? "极核目标 IP" : "九号目标 IP", "\(targetIP) (\(targetPortLabel))"),
             ("仪表型号", "\(dashboardModel.displayName) (\(dashboardModel.width)×\(dashboardModel.height) · \(dashboardModel.codec.rawValue))"),
             ("推流状态", "\(stats.statusText) | 运行=\(stats.isRunning) | 心跳=\(stats.isConnected)"),
-            ("端口占用检查", stats.portConflictDetected ? (stats.portConflictMessage ?? "端口被占用") : "正常独占 5012/5013"),
+            ("端口占用检查", portCheckLabel),
             ("链路自愈与防抢屏", "自愈重建=\(stats.socketRecoveryCount) 次 | 防抢屏5FPS=\(antiPreemptKeepalive ? "开" : "关")\(stats.unsupportedDashboardDetected ? " | 协议拦截=\(stats.unsupportedDashboardMessage ?? "不支持")" : "")"),
             ("自适应流控", String(format: "档位=L%d | 码率上限=%d kbps | RTT=%.1fms | 拥塞跳过=%llu 帧 | 丢旧帧=%llu 帧 | 仪表丢包=%llu 次",
                                 stats.congestionLevel, stats.activeBitrateKbps, stats.currentRttMs,

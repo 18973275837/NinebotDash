@@ -197,6 +197,7 @@ private enum class GalleryPreviewScreen(val label: String, val profile: DashScre
     FIVE_INCH("九号 5\"", DashScreenProfile.FIVE_INCH),
     FOUR_THREE_INCH("九号 4.3\"", DashScreenProfile.FOUR_THREE_INCH),
     SEVEN_INCH("九号 7\"", DashScreenProfile.SEVEN_INCH),
+    ZEEHO_SIX_TWO_INCH("极核 6.2\"", DashScreenProfile.ZEEHO_SIX_TWO_INCH),
     ZEEHO_CLEAN("极核预适配", DashScreenProfile.CLEAN_FULL_SCREEN);
 
     companion object {
@@ -204,6 +205,7 @@ private enum class GalleryPreviewScreen(val label: String, val profile: DashScre
             NinebotDashboardModel.FIVE_INCH -> FIVE_INCH
             NinebotDashboardModel.FOUR_THREE_INCH -> FOUR_THREE_INCH
             NinebotDashboardModel.SEVEN_INCH -> SEVEN_INCH
+            NinebotDashboardModel.ZEEHO_SIX_TWO_INCH -> ZEEHO_SIX_TWO_INCH
         }
     }
 }

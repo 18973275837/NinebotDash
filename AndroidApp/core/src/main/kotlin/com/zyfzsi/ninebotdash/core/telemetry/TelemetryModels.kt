@@ -39,7 +39,7 @@ enum class DashboardBrand(
     val isCastingSupported: Boolean
 ) {
     NINEBOT("ninebot", "九号", true),
-    ZEEHO("zeeho", "极核", false);
+    ZEEHO("zeeho", "极核", true);
 
     val badgeLabel: String
         get() = if (isCastingSupported) displayName else "${displayName}（预适配）"
@@ -53,6 +53,7 @@ enum class DashboardScreenSize(
 ) {
     FOUR_THREE_INCH("4.3inch", "4.3 寸", "4.3\""),
     FIVE_INCH("5inch", "5 寸", "5\""),
+    SIX_TWO_INCH("6.2inch", "6.2 寸", "6.2\""),
     SEVEN_INCH("7inch", "7 寸", "7\"")
 }
 

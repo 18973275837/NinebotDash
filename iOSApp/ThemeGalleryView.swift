@@ -107,6 +107,7 @@ private enum GalleryPreviewScreen: String, CaseIterable, Identifiable {
     case fiveInch = "5inch"
     case fourThreeInch = "4.3inch"
     case sevenInch = "7inch"
+    case zeehoSixTwoInch = "zeeho_6.2inch"
     case zeehoClean = "clean_full"
 
     var id: String { rawValue }
@@ -116,6 +117,7 @@ private enum GalleryPreviewScreen: String, CaseIterable, Identifiable {
         case .fiveInch: return "九号 5\""
         case .fourThreeInch: return "九号 4.3\""
         case .sevenInch: return "九号 7\""
+        case .zeehoSixTwoInch: return "极核 6.2\""
         case .zeehoClean: return "极核预适配"
         }
     }
@@ -125,6 +127,7 @@ private enum GalleryPreviewScreen: String, CaseIterable, Identifiable {
         case .fiveInch: return .fiveInch
         case .fourThreeInch: return .fourThreeInch
         case .sevenInch: return .sevenInch
+        case .zeehoSixTwoInch: return .zeehoSixTwoInch
         case .zeehoClean: return .cleanFullScreen
         }
     }
@@ -134,6 +137,7 @@ private enum GalleryPreviewScreen: String, CaseIterable, Identifiable {
         case .fiveInch: return .fiveInch
         case .fourThreeInch: return .fourThreeInch
         case .sevenInch: return .sevenInch
+        case .zeehoSixTwoInch: return .zeehoSixTwoInch
         }
     }
 }

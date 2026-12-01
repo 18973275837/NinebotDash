@@ -182,6 +182,20 @@ public struct DashScreenProfile: Equatable, Sendable {
         screenSize: .sevenInch
     )
 
+    /// ZEEHO 6.2-inch TFT (`1024x480`, full-canvas profile for temporary casting tests without Ninebot keepouts).
+    public static let zeehoSixTwoInch = DashScreenProfile(
+        id: "zeeho_6.2inch",
+        displayName: "极核 6.2 寸 (1024×480)",
+        width: 1024.0,
+        height: 480.0,
+        physicalInches: 6.2,
+        topInset: 0.0,
+        floatingAnchor: .none,
+        floatingKeepout: nil,
+        brand: .zeeho,
+        screenSize: .sixTwoInch
+    )
+
     /// Future-model topology preset: Widescreen full-canvas with top status bar only (zero floating card, e.g. ZEEHO pre-adaptation).
     public static let cleanFullScreen = DashScreenProfile(
         id: "clean_full",
@@ -240,6 +254,7 @@ public struct DashScreenProfile: Equatable, Sendable {
         .fiveInch,
         .fourThreeInch,
         .sevenInch,
+        .zeehoSixTwoInch,
         .cleanFullScreen,
         .topLeftKeepout,
         .bottomRightKeepout,
@@ -254,6 +269,7 @@ public struct DashScreenProfile: Equatable, Sendable {
         case "5inch", "5", "848x480": return .fiveInch
         case "4.3inch", "4.3", "480x272": return .fourThreeInch
         case "7inch", "7", "1024x600": return .sevenInch
+        case "zeeho6.2inch", "zeeho_6.2inch", "zeeho62", "6.2inch", "6.2", "1024x480": return .zeehoSixTwoInch
         case "clean", "clean_full", "fullscreen", "zeeho": return .cleanFullScreen
         case "topleft", "top_left", "top_left_dock": return .topLeftKeepout
         case "bottomright", "bottom_right", "bottom_right_card": return .bottomRightKeepout

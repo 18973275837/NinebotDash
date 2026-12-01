@@ -163,12 +163,33 @@ class AndroidNinebotStreamer(private val appContext: Context) {
     private var loggedNoReplyHint = false
 
     private var currentStats = NinebotStreamStats()
+    private val zeehoStreamer = AndroidZeehoStreamer(appContext)
+    @Volatile private var usingZeeho = false
 
     var onStats: ((NinebotStreamStats) -> Unit)? = null
     var onLog: ((String) -> Unit)? = null
 
+    init {
+        zeehoStreamer.onStats = { stats ->
+            val forward = synchronized(lock) {
+                if (!usingZeeho) {
+                    false
+                } else {
+                    currentStats = stats
+                    true
+                }
+            }
+            if (forward) {
+                onStats?.invoke(stats)
+            }
+        }
+        zeehoStreamer.onLog = { msg ->
+            onLog?.invoke(msg)
+        }
+    }
+
     val stats: NinebotStreamStats
-        get() = synchronized(lock) { currentStats }
+        get() = if (usingZeeho) zeehoStreamer.stats else synchronized(lock) { currentStats }
 
     fun start(
         targetIP: String = "192.168.1.1",
@@ -182,7 +203,33 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         controlPort: Int = NinebotPacketizer.CONTROL_PORT
     ) {
         val clampedFps = fps.coerceIn(8, model.maxFps)
+        if (model.codec == NinebotTransportCodec.H264_ZEEHO_TCP) {
+            synchronized(lock) {
+                active = false
+                usingZeeho = true
+            }
+            worker.execute { stopOnWorker(publishFinalStats = false) }
+            zeehoStreamer.start(
+                targetIP = targetIP,
+                localIP = localIP,
+                preferP2pInterface = preferP2pInterface,
+                preferredInterfaceName = preferredInterfaceName,
+                model = model,
+                fps = clampedFps,
+                bitrate = bitrate
+            )
+            return
+        }
+
         val resolvedBitrate = bitrate ?: model.recommendedBitrate(clampedFps)
+        val wasZeeho = synchronized(lock) {
+            val prev = usingZeeho
+            usingZeeho = false
+            prev
+        }
+        if (wasZeeho) {
+            zeehoStreamer.stop()
+        }
         stop()
         worker.execute {
             startOnWorker(
@@ -200,10 +247,14 @@ class AndroidNinebotStreamer(private val appContext: Context) {
     }
 
     /**
-     * Rebuilds UDP 5012/5013 sockets without sending BYE, attempting to reclaim exclusive ports
-     * after the official Ninebot app releases them or when local routing changes.
+     * Rebuilds sockets without sending BYE, attempting to reclaim exclusive ports
+     * after the official app releases them or when local routing changes.
      */
     fun retryExclusivePortRebind() {
+        if (usingZeeho) {
+            zeehoStreamer.retryNow()
+            return
+        }
         worker.execute {
             if (!synchronized(lock) { active }) return@execute
             attemptSocketRecoveryOnWorker(
@@ -267,6 +318,10 @@ class AndroidNinebotStreamer(private val appContext: Context) {
     ) {
         val cleaned = targetIP.trim()
         if (cleaned.isEmpty()) return
+        if (usingZeeho) {
+            zeehoStreamer.updateRoute(cleaned, preferP2pInterface, preferredInterfaceName)
+            return
+        }
         worker.execute {
             if (!synchronized(lock) { active }) return@execute
             val now = uptimeSec()
@@ -309,6 +364,10 @@ class AndroidNinebotStreamer(private val appContext: Context) {
     }
 
     fun updateFps(fps: Int, bitrate: Int? = null) {
+        if (usingZeeho) {
+            zeehoStreamer.updateFps(fps, bitrate)
+            return
+        }
         worker.execute {
             val clampedFps = fps.coerceIn(8, activeModel.maxFps)
             val resolvedBitrate = bitrate ?: activeModel.recommendedBitrate(clampedFps)
@@ -344,12 +403,24 @@ class AndroidNinebotStreamer(private val appContext: Context) {
     }
 
     fun stop() {
-        synchronized(lock) { active = false }
-        worker.execute { stopOnWorker() }
+        val wasZeeho = synchronized(lock) {
+            active = false
+            val prev = usingZeeho
+            usingZeeho = false
+            prev
+        }
+        if (wasZeeho) {
+            zeehoStreamer.stop()
+            synchronized(lock) { currentStats = zeehoStreamer.stats }
+            publishStats()
+            return
+        }
+        worker.execute { stopOnWorker(publishFinalStats = true) }
     }
 
     fun shutdown() {
         stop()
+        zeehoStreamer.stop()
         scheduler.shutdownNow()
         worker.shutdown()
     }
@@ -359,6 +430,10 @@ class AndroidNinebotStreamer(private val appContext: Context) {
      * synchronously so the caller can keep reusing its render bitmap without races.
      */
     fun submitFrame(bitmap: Bitmap) {
+        if (usingZeeho) {
+            zeehoStreamer.submitFrame(bitmap)
+            return
+        }
         val srcW = bitmap.width
         val srcH = bitmap.height
         if (srcW <= 0 || srcH <= 0) return
@@ -637,6 +712,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 NinebotTransportCodec.H264_UDP -> "H.264 Baseline · ${activeBitrate / 1000} kbps"
                 NinebotTransportCodec.JPEG_UDP -> "JPEG q80 · 最高 $targetFps FPS"
                 NinebotTransportCodec.H264_KCP -> "H.264 Baseline 3.1 / KCP · ${activeBitrate / 1000} kbps"
+                NinebotTransportCodec.H264_ZEEHO_TCP -> "H.264 Baseline / PXC TCP · ${activeBitrate / 1000} kbps"
             }
             emitLog(
                 "${model.displayName}推流已启动 [$linkTag/${preferredInterfaceName ?: "auto"}·$pinTag]：本地 ${opened.resolvedLocalIp ?: "auto"}:${opened.videoSocket.boundPort}/${opened.controlSocket.boundPort}" +
@@ -655,7 +731,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 )
             }
             publishStats()
-            stopOnWorker()
+            stopOnWorker(publishFinalStats = true)
         }
     }
 
@@ -819,7 +895,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         }
     }
 
-    private fun stopOnWorker() {
+    private fun stopOnWorker(publishFinalStats: Boolean = true) {
         heartbeatTask?.cancel(false)
         heartbeatTask = null
         heartbeatPacer.reset()
@@ -859,23 +935,27 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             active = false
             hasPendingFrame = false
             isProcessingFrame = false
-            currentStats = currentStats.copy(
-                isRunning = false,
-                isConnected = false,
-                currentFps = 0.0,
-                currentKbps = 0.0,
-                currentRttMs = 0.0,
-                congestionLevel = 0,
-                portConflictDetected = false,
-                portConflictMessage = null,
-                unsupportedDashboardDetected = false,
-                unsupportedDashboardMessage = null,
-                suggestedDashboardModel = null,
-                socketRecoveryCount = 0,
-                statusText = if (currentStats.statusText.startsWith("推流失败")) currentStats.statusText else "已停止"
-            )
+            if (!usingZeeho) {
+                currentStats = currentStats.copy(
+                    isRunning = false,
+                    isConnected = false,
+                    currentFps = 0.0,
+                    currentKbps = 0.0,
+                    currentRttMs = 0.0,
+                    congestionLevel = 0,
+                    portConflictDetected = false,
+                    portConflictMessage = null,
+                    unsupportedDashboardDetected = false,
+                    unsupportedDashboardMessage = null,
+                    suggestedDashboardModel = null,
+                    socketRecoveryCount = 0,
+                    statusText = if (currentStats.statusText.startsWith("推流失败")) currentStats.statusText else "已停止"
+                )
+            }
         }
-        publishStats()
+        if (publishFinalStats && !usingZeeho) {
+            publishStats()
+        }
     }
 
     private fun sendHeartbeatAndRefreshOnWorker(now: Double) {

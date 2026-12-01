@@ -111,18 +111,36 @@ public final class NinebotStreamer {
     private var lastSocketRecoveryTime: Double = -.infinity
     private var consecutiveLinkErrors: Int = 0
     private var currentStats = NinebotStreamStats()
+    private let zeehoStreamer = ZeehoPXCStreamer()
+    private var usingZeeho: Bool = false
 
     public var onStats: ((NinebotStreamStats) -> Void)?
     public var onLog: ((String) -> Void)?
 
-    public init() {}
+    public init() {
+        zeehoStreamer.onStats = { [weak self] stats in
+            guard let self else { return }
+            let isZeeho = self.lock.withLock { () -> Bool in
+                guard self.usingZeeho else { return false }
+                self.currentStats = stats
+                return true
+            }
+            if isZeeho {
+                self.onStats?(stats)
+            }
+        }
+        zeehoStreamer.onLog = { [weak self] msg in
+            self?.onLog?(msg)
+        }
+    }
 
     deinit {
         stop()
     }
 
     public var stats: NinebotStreamStats {
-        lock.withLock { currentStats }
+        let isZeeho = lock.withLock { usingZeeho }
+        return isZeeho ? zeehoStreamer.stats : lock.withLock { currentStats }
     }
 
     public func start(
@@ -135,7 +153,33 @@ public final class NinebotStreamer {
         controlPort: UInt16 = NinebotPacketizer.controlPort
     ) {
         let clampedFps = max(8, min(model.maxFps, fps))
+        if model.codec == .h264ZeehoTCP {
+            lock.withLock {
+                active = false
+                usingZeeho = true
+            }
+            queue.async { [weak self] in
+                self?.stopOnQueue(publishFinalStats: false)
+            }
+            zeehoStreamer.start(
+                targetIP: targetIP,
+                localIP: localIP,
+                model: model,
+                fps: clampedFps,
+                bitrate: bitrate
+            )
+            return
+        }
+
         let resolvedBitrate = bitrate ?? model.recommendedBitrate(forFps: clampedFps)
+        let wasZeeho = lock.withLock { () -> Bool in
+            let prev = usingZeeho
+            usingZeeho = false
+            return prev
+        }
+        if wasZeeho {
+            zeehoStreamer.stop()
+        }
         stop()
         queue.async { [weak self] in
             self?.startOnQueue(
@@ -150,8 +194,12 @@ public final class NinebotStreamer {
         }
     }
 
-    /// Updates encoder FPS & matched bitrate live while streaming without dropping the UDP session.
+    /// Updates encoder FPS & matched bitrate live while streaming without dropping the session.
     public func updateFps(_ fps: Int, bitrate: Int? = nil) {
+        if lock.withLock({ usingZeeho }) {
+            zeehoStreamer.updateFps(fps, bitrate: bitrate)
+            return
+        }
         queue.async { [weak self] in
             guard let self else { return }
             let clampedFps = max(8, min(self.activeModel.maxFps, fps))
@@ -186,16 +234,32 @@ public final class NinebotStreamer {
     }
 
     public func stop() {
-        lock.withLock { active = false }
+        let wasZeeho = lock.withLock { () -> Bool in
+            active = false
+            let prev = usingZeeho
+            usingZeeho = false
+            return prev
+        }
+        if wasZeeho {
+            zeehoStreamer.stop()
+            let stoppedStats = zeehoStreamer.stats
+            lock.withLock { currentStats = stoppedStats }
+            publishStats()
+            return
+        }
         queue.async { [weak self] in
-            self?.stopOnQueue()
+            self?.stopOnQueue(publishFinalStats: true)
         }
     }
 
-    /// Submits a rendered 848x480 BGRA pixel buffer using a latest-frame-wins policy.
-    /// If the encoder/UDP sender is still busy, older unencoded frames are replaced immediately
+    /// Submits a rendered BGRA pixel buffer using a latest-frame-wins policy.
+    /// If the encoder/sender is still busy, older unencoded frames are replaced immediately
     /// so latency never accumulates in a FIFO backlog.
     public func submitFrame(_ pixelBuffer: CVPixelBuffer) {
+        if lock.withLock({ usingZeeho }) {
+            zeehoStreamer.submitFrame(pixelBuffer)
+            return
+        }
         let shouldDispatch: Bool = lock.withLock {
             guard active else { return false }
             if isProcessingFrame {
@@ -231,15 +295,19 @@ public final class NinebotStreamer {
 
     /// Manual heartbeat tick (optional; the streamer already runs an independent 1s heartbeat timer).
     public func pollHeartbeat() {
-        guard lock.withLock({ active }) else { return }
+        guard lock.withLock({ active && !usingZeeho }) else { return }
         queue.async { [weak self] in
             self?.sendHeartbeatAndRefreshOnQueue(now: ProcessInfo.processInfo.systemUptime)
         }
     }
 
-    /// Manually triggers an immediate UDP socket rebuild to reclaim exclusive 5012/5013 ports
-    /// (for example right after the user swipes away the official Ninebot app).
+    /// Manually triggers an immediate socket rebuild to reclaim exclusive ports
+    /// (for example right after the user swipes away the official app).
     public func retryExclusivePortRebind() {
+        if lock.withLock({ usingZeeho }) {
+            zeehoStreamer.retryNow()
+            return
+        }
         guard lock.withLock({ active }) else { return }
         queue.async { [weak self] in
             guard let self else { return }
@@ -411,6 +479,7 @@ public final class NinebotStreamer {
             case .h264UDP: codecLabel = "H.264 Baseline · \(self.activeBitrate / 1000) kbps"
             case .jpegUDP: codecLabel = "JPEG q80 · 最高 \(self.targetFps) FPS"
             case .h264KCP: codecLabel = "H.264 Baseline 3.1 / KCP · \(self.activeBitrate / 1000) kbps"
+            case .h264ZeehoTCP: codecLabel = "H.264 Baseline / PXC TCP · \(self.activeBitrate / 1000) kbps"
             }
             emitLog("\(model.displayName)推流已启动：本地 \(opened.resolvedLocal ?? "auto"):\(opened.vSock.boundPort)/\(opened.cSock.boundPort) -> 仪表 \(targetIP) (UDP \(videoPort)/\(controlPort), \(model.width)×\(model.height) @ \(self.targetFps) FPS, \(codecLabel); 全部网卡 IP: \(allIPs.isEmpty ? "无" : allIPs))")
             if let conflictMsg = opened.conflictMsg {
@@ -426,7 +495,7 @@ public final class NinebotStreamer {
                 currentStats.statusText = "推流失败：\(error.localizedDescription)"
             }
             publishStats()
-            stopOnQueue()
+            stopOnQueue(publishFinalStats: true)
         }
     }
 
@@ -517,7 +586,7 @@ public final class NinebotStreamer {
         }
     }
 
-    private func stopOnQueue() {
+    private func stopOnQueue(publishFinalStats: Bool = true) {
         heartbeatTimer?.cancel()
         heartbeatTimer = nil
         heartbeatPacer.reset()
@@ -549,6 +618,7 @@ public final class NinebotStreamer {
             active = false
             pendingFrame = nil
             isProcessingFrame = false
+            guard !usingZeeho else { return }
             currentStats.isRunning = false
             currentStats.isConnected = false
             currentStats.currentFps = 0
@@ -564,7 +634,9 @@ public final class NinebotStreamer {
                 currentStats.statusText = "已停止"
             }
         }
-        publishStats()
+        if publishFinalStats {
+            publishStats()
+        }
     }
 
     private func sendHeartbeatAndRefreshOnQueue(now: Double) {

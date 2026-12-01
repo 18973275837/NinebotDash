@@ -295,7 +295,11 @@ struct ContentView: View {
 
     private var streamStatusDetail: String {
         if controller.isStreamingToNinebot {
-            return "目标仪表：\(controller.targetIP)"
+            let liveTarget = controller.streamStats.targetIP.isEmpty ? controller.targetIP : controller.streamStats.targetIP
+            return "目标仪表：\(liveTarget)"
+        }
+        if controller.dashboardModel.brand == .zeeho {
+            return "连上极核仪表 Wi-Fi 并开启仪表投屏后，直接点击下方按钮即可（支持自动查找 IP）"
         }
         if controller.hasEverConnectedBLE, let detected = controller.detectedDashboardWiFi {
             return "已检测到仪表 Wi-Fi（\(detected.gatewayIP)）"
@@ -307,11 +311,15 @@ struct ContentView: View {
         return "开启仪表投屏后，先上划关闭「九号出行」再点下方按钮"
     }
 
+    private var previewAspectRatio: CGFloat {
+        CGFloat(controller.dashboardModel.width) / CGFloat(max(1, controller.dashboardModel.height))
+    }
+
     private var heroCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .top) {
-                LiveDashboardPreviewCanvas(store: controller.previewStore)
-                    .aspectRatio(848.0 / 480.0, contentMode: .fit)
+                LiveDashboardPreviewCanvas(store: controller.previewStore, aspectRatio: previewAspectRatio)
+                    .aspectRatio(previewAspectRatio, contentMode: .fit)
                 HStack(spacing: 6) {
                     if controller.isStreamingToNinebot {
                         OverlayBadge(text: "投屏中", dotColor: streamStatusColor)
@@ -394,12 +402,15 @@ struct ContentView: View {
             )
         }
         if controller.isStreamingToNinebot && controller.streamStats.portConflictDetected {
+            let isZeeho = controller.dashboardModel.brand == .zeeho
             AlertCard(
                 icon: "exclamationmark.triangle.fill",
                 color: DS.amber,
-                title: "「九号出行」仍在占用投屏通道",
-                message: "仪表可能黑屏、卡顿或断联。\n推荐：后台上划关闭「九号出行」，再点下方按钮重新接管。\n若关闭后车机会退出投屏：先停止投屏，启动本 App 占位后再开官方投屏切回，并在设置中开启「防官方投屏抢屏」。",
-                actionTitle: "重新接管投屏",
+                title: isZeeho ? "官方极核 App 仍在占用投屏端口" : "「九号出行」仍在占用投屏通道",
+                message: isZeeho
+                    ? (controller.streamStats.portConflictMessage ?? "请在后台彻底划掉官方极核 App 后点击下方按钮重新连接。")
+                    : "仪表可能黑屏、卡顿或断联。\n推荐：后台上划关闭「九号出行」，再点下方按钮重新接管。\n若关闭后车机会退出投屏：先停止投屏，启动本 App 占位后再开官方投屏切回，并在设置中开启「防官方投屏抢屏」。",
+                actionTitle: isZeeho ? "立即重试连接" : "重新接管投屏",
                 actionIcon: "arrow.triangle.2.circlepath",
                 actionForeground: .black,
                 action: { controller.retryExclusivePortRebind() }
@@ -1345,6 +1356,7 @@ private struct ThemeCard: View {
 
 private struct LiveDashboardPreviewCanvas: View {
     @ObservedObject var store: DashboardPreviewStore
+    var aspectRatio: CGFloat = 848.0 / 480.0
 
     var body: some View {
         ZStack {
@@ -1353,7 +1365,7 @@ private struct LiveDashboardPreviewCanvas: View {
             if let img = store.image {
                 Image(decorative: img, scale: 1.0)
                     .resizable()
-                    .aspectRatio(848.0 / 480.0, contentMode: .fit)
+                    .aspectRatio(aspectRatio, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
             } else {
                 ProgressView()
@@ -1618,7 +1630,12 @@ private struct SettingsSheet: View {
                     HStack {
                         Text("仪表地址")
                         Spacer()
-                        TextField(controller.dashboardModel.defaultIP, text: $controller.targetIP)
+                        TextField(
+                            controller.dashboardModel.brand == .zeeho
+                                ? "自动查找（默认 \(controller.dashboardModel.defaultIP)）"
+                                : controller.dashboardModel.defaultIP,
+                            text: $controller.targetIP
+                        )
                             .multilineTextAlignment(.trailing)
                             .keyboardType(.decimalPad)
                             .font(.body.monospacedDigit())
@@ -1628,17 +1645,15 @@ private struct SettingsSheet: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("画面帧率")
                         Picker("画面帧率", selection: $controller.targetFps) {
-                            Text("12").tag(12)
-                            Text("15").tag(15)
-                            Text("20").tag(20)
-                            Text("25").tag(25)
-                            Text("30").tag(30)
+                            ForEach(controller.dashboardModel.availableFpsOptions, id: \.self) { fps in
+                                Text("\(fps)").tag(fps)
+                            }
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
                         Text(fpsHint)
                             .font(.caption)
-                            .foregroundStyle(controller.targetFps > 15 ? Color.orange : Color.secondary)
+                            .foregroundStyle(fpsHintIsWarning ? Color.orange : Color.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.vertical, 4)
@@ -1762,14 +1777,35 @@ private struct SettingsSheet: View {
         .tint(DS.cyan)
     }
 
-    private var fpsHint: String {
-        if controller.targetFps > 15 {
-            return "高于 15 FPS 会明显增加仪表画面与车速显示延迟，建议切回 15。"
+    private var fpsHintIsWarning: Bool {
+        if controller.dashboardModel == .zeehoSixTwoInch {
+            return controller.targetFps >= 60
         }
+        return controller.targetFps > 15
+    }
+
+    private var fpsHint: String {
         switch controller.dashboardModel {
-        case .fourThreeInch: return "4.3 寸仪表最高自动限制为 10 FPS。"
-        case .sevenInch: return "7 寸仪表最高自动限制为 25 FPS，画面自动等比适配。"
-        default: return "推荐 15 FPS，延迟最低。"
+        case .zeehoSixTwoInch:
+            if controller.targetFps >= 60 {
+                return "60 FPS 为极核实验高帧率，实际帧率取决于仪表拉帧上限与 Wi-Fi 稳定性。"
+            }
+            return "极核 6.2 寸支持最高 60 FPS（常用 25 / 30 FPS，可切换 60 FPS 测试）。"
+        case .fourThreeInch:
+            if controller.targetFps > 15 {
+                return "高于 15 FPS 会明显增加仪表画面与车速显示延迟；4.3 寸仪表最高自动限制为 10 FPS。"
+            }
+            return "4.3 寸仪表最高自动限制为 10 FPS。"
+        case .sevenInch:
+            if controller.targetFps > 15 {
+                return "高于 15 FPS 会明显增加仪表画面与车速显示延迟；7 寸仪表最高自动限制为 25 FPS。"
+            }
+            return "7 寸仪表最高自动限制为 25 FPS，画面自动等比适配。"
+        case .fiveInch:
+            if controller.targetFps > 15 {
+                return "高于 15 FPS 会明显增加仪表画面与车速显示延迟，建议切回 15。"
+            }
+            return "推荐 15 FPS，延迟最低。"
         }
     }
 }

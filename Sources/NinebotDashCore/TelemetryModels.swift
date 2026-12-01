@@ -59,7 +59,7 @@ public enum DashboardBrand: String, CaseIterable, Codable, Sendable, Identifiabl
     public var isCastingSupported: Bool {
         switch self {
         case .ninebot: return true
-        case .zeeho: return false
+        case .zeeho: return true
         }
     }
 
@@ -73,6 +73,7 @@ public enum DashboardBrand: String, CaseIterable, Codable, Sendable, Identifiabl
 public enum DashboardScreenSize: String, CaseIterable, Codable, Sendable, Identifiable, Hashable {
     case fourThreeInch = "4.3inch"
     case fiveInch = "5inch"
+    case sixTwoInch = "6.2inch"
     case sevenInch = "7inch"
 
     public var id: String { rawValue }
@@ -81,6 +82,7 @@ public enum DashboardScreenSize: String, CaseIterable, Codable, Sendable, Identi
         switch self {
         case .fourThreeInch: return "4.3 寸"
         case .fiveInch: return "5 寸"
+        case .sixTwoInch: return "6.2 寸"
         case .sevenInch: return "7 寸"
         }
     }
@@ -89,6 +91,7 @@ public enum DashboardScreenSize: String, CaseIterable, Codable, Sendable, Identi
         switch self {
         case .fourThreeInch: return "4.3\""
         case .fiveInch: return "5\""
+        case .sixTwoInch: return "6.2\""
         case .sevenInch: return "7\""
         }
     }

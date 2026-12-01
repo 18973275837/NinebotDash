@@ -41,6 +41,8 @@ class AndroidH264Encoder(
     val height: Int = 480,
     fps: Int = 15,
     bitrate: Int = 700_000,
+    private val fullRangeColor: Boolean = false,
+    private val iFrameIntervalSec: Int = 2,
     excludedCandidateKeys: Set<String> = emptySet(),
     onDiagnostic: ((String) -> Unit)? = null
 ) {
@@ -204,10 +206,24 @@ class AndroidH264Encoder(
             setInteger(MediaFormat.KEY_COLOR_FORMAT, plan.colorFormat)
             setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, iFrameIntervalSec.coerceIn(1, 5))
+            if (fullRangeColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                (plan.enableProfileBaselineL31 || plan.enableVbr || plan.enableCbr)
+            ) {
+                setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_FULL)
+            }
             if (plan.enableProfileBaselineL31) {
                 setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
-                setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
+                val mbW = (w + 15) / 16
+                val mbH = (h + 15) / 16
+                val mbPerFrame = mbW * mbH
+                val mbPerSec = mbPerFrame.toLong() * fps.toLong()
+                val avcLevel = if (mbPerFrame <= 3600 && mbPerSec <= 108_000L) {
+                    MediaCodecInfo.CodecProfileLevel.AVCLevel31
+                } else {
+                    MediaCodecInfo.CodecProfileLevel.AVCLevel4
+                }
+                setInteger(MediaFormat.KEY_LEVEL, avcLevel)
             }
             if (plan.enableCbr) {
                 setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)

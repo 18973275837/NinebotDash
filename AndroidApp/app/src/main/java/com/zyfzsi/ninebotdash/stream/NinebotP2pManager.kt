@@ -186,6 +186,7 @@ class NinebotP2pManager(private val appContext: Context) {
             val u = name.uppercase()
             return u.contains("NINEBOT") ||
                 u.contains("SEGWAY") ||
+                u.contains("ZEEHO") ||
                 u.startsWith("NB") ||
                 u.contains("TFT") ||
                 u.contains("DASH") ||

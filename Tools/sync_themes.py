@@ -50,10 +50,11 @@ ALLOWED_BRANDS = {
 ALLOWED_SCREENS = {
     "4.3inch": ("fourThreeInch", "FOUR_THREE_INCH"),
     "5inch": ("fiveInch", "FIVE_INCH"),
+    "6.2inch": ("sixTwoInch", "SIX_TWO_INCH"),
     "7inch": ("sevenInch", "SEVEN_INCH"),
 }
 BRAND_ORDER = ["ninebot", "zeeho"]
-SCREEN_ORDER = ["4.3inch", "5inch", "7inch"]
+SCREEN_ORDER = ["4.3inch", "5inch", "6.2inch", "7inch"]
 GITHUB_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9-]+(?:/[A-Za-z0-9._-]+)?$")
 THEME_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,23}$")
 

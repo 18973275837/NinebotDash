@@ -100,8 +100,40 @@ public final class DashboardRenderer {
             fontProvider: self
         )
 
-        let needsLegacyViewport = !theme.capabilities.isReactiveLayout && (renderW != Self.width || renderH != Self.height)
-        if needsLegacyViewport {
+        let needsZeehoViewport = (screenProfile.id == DashScreenProfile.zeehoSixTwoInch.id)
+        let needsLegacyViewport = !needsZeehoViewport && !theme.capabilities.isReactiveLayout && (renderW != Self.width || renderH != Self.height)
+        if needsZeehoViewport {
+            // Render themes in their native 16:9 reference coordinate space (848x480 with 48px top bar
+            // cropped away since ZEEHO 6.2" draws its own native top/bottom bars outside the 1024x480
+            // video window), then isotropically vector-scale the 848x432 active workspace to 942x480
+            // centered inside 1024x480. Preserves exact 1:1 proportions without editing theme layouts.
+            let srcW = Double(Self.width)
+            let srcH = Double(Self.height)
+            let cropTop = 48.0
+            let activeH = srcH - cropTop
+            let s = min(Double(renderW) / srcW, Double(renderH) / activeH)
+            let fitW = srcW * s
+            let fitH = activeH * s
+            let dx = (Double(renderW) - fitW) * 0.5
+            let dy = (Double(renderH) - fitH) * 0.5
+            let virtualProfile = DashScreenProfile(
+                id: screenProfile.id,
+                displayName: screenProfile.displayName,
+                width: srcW,
+                height: srcH,
+                physicalInches: screenProfile.physicalInches,
+                topInset: cropTop,
+                floatingAnchor: .none,
+                floatingKeepout: nil,
+                brand: screenProfile.brand,
+                screenSize: screenProfile.screenSize
+            )
+            canvas.save()
+            canvas.clipRect(rect: DashRect(x: dx, y: dy, width: fitW, height: fitH))
+            canvas.translate(dx: dx, dy: dy - cropTop * s)
+            canvas.scale(sx: s, sy: s)
+            canvas.screen = virtualProfile
+        } else if needsLegacyViewport {
             let fit = NinebotDashboardModel.aspectFitRect(
                 sourceWidth: Self.width,
                 sourceHeight: Self.height,
@@ -124,7 +156,7 @@ public final class DashboardRenderer {
             snapshot: snapshot
         )
 
-        if needsLegacyViewport {
+        if needsZeehoViewport || needsLegacyViewport {
             canvas.restore()
             canvas.screen = screenProfile
         }

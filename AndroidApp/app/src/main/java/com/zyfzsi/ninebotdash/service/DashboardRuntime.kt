@@ -56,6 +56,7 @@ import com.zyfzsi.ninebotdash.core.stream.DashboardFrameGate
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.stream.NinebotPacketizer
 import com.zyfzsi.ninebotdash.core.stream.NinebotStreamStats
+import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.DemoRideSimulator
 import com.zyfzsi.ninebotdash.core.telemetry.DiagnosticLogStore
@@ -407,7 +408,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val dashboardModel = NinebotDashboardModel.fromRaw(prefs.getString("nd_dashboard_model", NinebotDashboardModel.FIVE_INCH.rawValue))
         val targetIp = prefs.getString("nd_target_ip", null)?.takeIf { it.isNotBlank() } ?: dashboardModel.defaultIp
         val httpPort = prefs.getInt("nd_http_port", 9888).coerceIn(1024, 65535)
-        val fps = prefs.getInt("nd_fps", 15).coerceIn(12, 30)
+        val maxSelectableFps = dashboardModel.availableFpsOptions.last()
+        val fps = prefs.getInt("nd_fps", 15).coerceIn(12, maxSelectableFps)
         val imuFusion = prefs.getBoolean("nd_imu_fusion", true)
         val gpsLag = prefs.getFloat("nd_gps_lag_comp", 1.4f).toDouble().coerceIn(0.4, 2.4)
         val maxScale = prefs.getFloat("nd_max_scale", 80f).toDouble().coerceIn(40.0, 160.0)
@@ -739,17 +741,28 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val current = _uiState.value
         if (current.dashboardModel == model) return
         prefs.edit().putString("nd_dashboard_model", model.rawValue).apply()
+        val adjustedFps = if (current.targetFps in model.availableFpsOptions) {
+            current.targetFps
+        } else {
+            val clamped = model.availableFpsOptions.last()
+            prefs.edit().putInt("nd_fps", clamped).apply()
+            startRenderTimer(clamped)
+            clamped
+        }
         if (NinebotDashboardModel.isKnownDefaultIp(current.manualTargetIp) && current.manualTargetIp != model.defaultIp) {
             linkManager.setManualTargetIp(model.defaultIp)
-            _uiState.update { it.copy(dashboardModel = model, manualTargetIp = model.defaultIp) }
+            _uiState.update { it.copy(dashboardModel = model, manualTargetIp = model.defaultIp, targetFps = adjustedFps) }
         } else {
-            _uiState.update { it.copy(dashboardModel = model) }
+            _uiState.update { it.copy(dashboardModel = model, targetFps = adjustedFps) }
         }
         appendLog("仪表尺寸已切换为：${model.displayName}（${model.specSummary}）", "NINEBOT")
         if (current.isStreamingToNinebot) {
             val endpoint = linkManager.resolveEndpoint()
-            val targetIp = endpoint.targetIp.trim()
-            if (targetIp.isNotEmpty()) {
+            val useWifiFallback = model.brand == DashboardBrand.ZEEHO &&
+                endpoint.mode == LinkMode.WIFI_DIRECT_P2P &&
+                !_uiState.value.p2pState.isGroupFormed
+            val targetIp = if (useWifiFallback) _uiState.value.manualTargetIp.trim() else endpoint.targetIp.trim()
+            if (targetIp.isNotEmpty() || model.brand == DashboardBrand.ZEEHO) {
                 renderExecutor.execute { frameGate.reset() }
                 if (current.keepAliveEnabled) {
                     DashboardForegroundService.updateNotification(
@@ -760,8 +773,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 }
                 streamer.start(
                     targetIP = targetIp,
-                    preferP2pInterface = endpoint.preferP2pInterface,
-                    preferredInterfaceName = endpoint.interfaceName,
+                    preferP2pInterface = if (useWifiFallback) false else endpoint.preferP2pInterface,
+                    preferredInterfaceName = if (useWifiFallback) null else endpoint.interfaceName,
                     model = model,
                     fps = _uiState.value.targetFps
                 )
@@ -776,7 +789,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     }
 
     fun setTargetFps(fps: Int) {
-        val clamped = fps.coerceIn(12, 30)
+        val maxSelectableFps = _uiState.value.dashboardModel.availableFpsOptions.last()
+        val clamped = fps.coerceIn(12, maxSelectableFps)
         prefs.edit().putInt("nd_fps", clamped).apply()
         _uiState.update { it.copy(targetFps = clamped) }
         startRenderTimer(clamped)
@@ -938,8 +952,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     fun startNinebotStreaming(forceUnverifiedP2p: Boolean = false) {
         refreshLocalIp()
+        val model = _uiState.value.dashboardModel
         val endpoint = linkManager.resolveEndpoint()
-        if (!endpoint.ready && !forceUnverifiedP2p) {
+        val useZeehoWifiDirectCast = model.brand == DashboardBrand.ZEEHO &&
+            endpoint.mode == LinkMode.WIFI_DIRECT_P2P &&
+            !_uiState.value.p2pState.isGroupFormed
+
+        if (!useZeehoWifiDirectCast && !endpoint.ready && !forceUnverifiedP2p) {
             if (endpoint.mode == LinkMode.WIFI_DIRECT_P2P && !_uiState.value.p2pState.isGroupFormed) {
                 val saved = _uiState.value.p2pState.savedDashboard
                 if (saved != null && NinebotP2pManager.hasPermissions(appContext)) {
@@ -955,9 +974,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             appendLog(endpoint.warningMessage ?: "仪表连接未就绪", "NINEBOT")
         }
         setPendingStreamAfterP2p(false)
-        val targetIp = endpoint.targetIp.trim()
-        if (targetIp.isEmpty()) {
-            appendLog("请先填写有效的九号仪表 IP 地址（默认 192.168.1.1）", "NINEBOT")
+        val targetIp = if (useZeehoWifiDirectCast) {
+            _uiState.value.manualTargetIp.trim()
+        } else {
+            endpoint.targetIp.trim()
+        }
+        if (targetIp.isEmpty() && model.brand != DashboardBrand.ZEEHO) {
+            appendLog("请先填写有效的仪表 IP 地址（默认 ${model.defaultIp}）", "NINEBOT")
             return
         }
         userManuallyStoppedP2pKey = null
@@ -965,8 +988,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         confirmedPowerOffSinceDashboardExit = false
         lastIdle5013Reachable = null
         wasStreamHeartbeatConnected = false
-        val model = _uiState.value.dashboardModel
-        logEnvironmentSnapshot("启动仪表投屏 (${model.displayName} · ${endpoint.mode.displayName} -> $targetIp)")
+        val linkDesc = if (useZeehoWifiDirectCast) "极核 Wi-Fi 直投（自动查找）" else endpoint.mode.displayName
+        logEnvironmentSnapshot("启动仪表投屏 (${model.displayName} · $linkDesc -> ${targetIp.ifEmpty { "自动查找" }})")
         renderExecutor.execute { frameGate.reset() }
         _uiState.update { it.copy(isStreamingToNinebot = true) }
         bleTransport.setAppBackgroundState(inBackground = !appForeground, pauseXiaoha = false)
@@ -976,8 +999,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         streamer.setP2pGroupFormed(_uiState.value.p2pState.isGroupFormed)
         streamer.start(
             targetIP = targetIp,
-            preferP2pInterface = endpoint.preferP2pInterface,
-            preferredInterfaceName = endpoint.interfaceName,
+            preferP2pInterface = if (useZeehoWifiDirectCast) false else endpoint.preferP2pInterface,
+            preferredInterfaceName = if (useZeehoWifiDirectCast) null else endpoint.interfaceName,
             model = model,
             fps = _uiState.value.targetFps
         )
@@ -1017,10 +1040,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         streamer.stop()
         DashboardForegroundService.stop(appContext)
         // Decision #1: Send graceful 0x23:0x71 [0x00] exit if active, while keeping BLE telemetry connected.
-        if (sendBleStop && current.hasEverConnectedBle && current.bleProjectionTriggerEnabled && current.bleState.isConnected && current.tftProjectionState.isActiveOrStarting) {
+        if (sendBleStop && current.dashboardModel.brand == DashboardBrand.NINEBOT && current.hasEverConnectedBle && current.bleProjectionTriggerEnabled && current.bleState.isConnected && current.tftProjectionState.isActiveOrStarting) {
             bleClient.requestTFTProjectionStop()
         }
-        appendLog("已停止九号仪表推流（蓝牙遥测保持当前连接状态）", "NINEBOT")
+        appendLog("已停止${current.dashboardModel.shortActionTitle}推流（蓝牙遥测保持当前连接状态）", "NINEBOT")
     }
 
     fun startP2pDiscovery() {
@@ -1141,6 +1164,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     private fun autoLinkNinebotBleForStreaming() {
         val s = _uiState.value
+        if (s.dashboardModel.brand != DashboardBrand.NINEBOT) return
         val creds = s.bleCredentials ?: return
         if (!creds.isConfigured) return
         if (s.bleState is NinebotBLEConnectionState.KeyInvalid) {
@@ -1573,7 +1597,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     private fun startRenderTimer(fps: Int) {
         renderTimer?.cancel(false)
-        val clamped = fps.coerceIn(12, 30)
+        val clamped = fps.coerceIn(12, 60)
         val intervalNs = (1_000_000_000.0 / clamped.toDouble()).roundToLong()
         renderTimer = renderExecutor.scheduleAtFixedRate({
             runCatching { tickRender() }
@@ -2546,11 +2570,16 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             "未启用"
         }
         val endpoint = linkManager.resolveEndpoint()
+        val transportDesc = if (s.dashboardModel.brand == DashboardBrand.ZEEHO) {
+            "TCP 10930/10922/10921/10920"
+        } else {
+            "UDP 5012/5013"
+        }
         return listOf(
             "应用版本" to "NinebotDash Android ${s.appVersionLabel}",
             "设备与系统" to "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
             "本机活跃网卡" to allIps.ifEmpty { "无" },
-            "连接模式与目标" to "${s.linkMode.displayName} -> ${endpoint.targetIp} (UDP 5012/5013)",
+            "连接模式与目标" to "${s.linkMode.displayName} -> ${stats.targetIP.ifBlank { endpoint.targetIp }} ($transportDesc)",
             "仪表型号" to "${s.dashboardModel.displayName} (${s.dashboardModel.width}×${s.dashboardModel.height} · ${s.dashboardModel.codec.name})",
             "Wi-Fi Direct 状态" to s.p2pState.statusText,
             "推流状态" to "${stats.statusText} | 运行=${stats.isRunning} | 心跳=${stats.isConnected}",

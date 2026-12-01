@@ -151,16 +151,24 @@ fun SettingsSheet(
                 LabeledBlock(label = "仪表尺寸", hint = state.dashboardModel.specSummary) {
                     ChipRow(
                         options = listOf(
-                            NinebotDashboardModel.FIVE_INCH to "5 寸（推荐）",
+                            NinebotDashboardModel.FIVE_INCH to "5 寸",
                             NinebotDashboardModel.FOUR_THREE_INCH to "4.3 寸",
-                            NinebotDashboardModel.SEVEN_INCH to "7 寸"
+                            NinebotDashboardModel.SEVEN_INCH to "7 寸",
+                            NinebotDashboardModel.ZEEHO_SIX_TWO_INCH to "极核 6.2\""
                         ),
                         selected = state.dashboardModel,
                         onSelect = onDashboardModelChange
                     )
                 }
                 RowDivider(startInset = 16.dp)
-                LabeledBlock(label = "热点模式仪表地址", hint = "默认 ${state.dashboardModel.defaultIp}，一般无需修改") {
+                LabeledBlock(
+                    label = if (state.dashboardModel == NinebotDashboardModel.ZEEHO_SIX_TWO_INCH) "极核仪表地址" else "热点模式仪表地址",
+                    hint = if (state.dashboardModel == NinebotDashboardModel.ZEEHO_SIX_TWO_INCH) {
+                        "默认 ${state.dashboardModel.defaultIp}，连上极核 Wi-Fi 后支持自动查找，一般无需修改"
+                    } else {
+                        "默认 ${state.dashboardModel.defaultIp}，一般无需修改"
+                    }
+                ) {
                     OutlinedTextField(
                         value = ipDraft,
                         onValueChange = {
@@ -182,14 +190,19 @@ fun SettingsSheet(
                         NinebotDashboardModel.FOUR_THREE_INCH -> "4.3 寸仪表最高自动限制为 10 FPS"
                         NinebotDashboardModel.SEVEN_INCH -> "7 寸仪表最高自动限制为 25 FPS"
                         NinebotDashboardModel.FIVE_INCH -> "推荐 15 FPS，延迟最低"
+                        NinebotDashboardModel.ZEEHO_SIX_TWO_INCH -> "极核 6.2 寸支持最高 60 FPS（常用 25 / 30 FPS，可切换 60 FPS 测试）"
                     }
                 ) {
                     ChipRow(
-                        options = listOf(12 to "12", 15 to "15", 20 to "20", 25 to "25", 30 to "30"),
+                        options = state.dashboardModel.availableFpsOptions.map { it to "$it" },
                         selected = state.targetFps,
                         onSelect = onTargetFpsChange
                     )
-                    if (state.targetFps > 15) {
+                    if (state.dashboardModel == NinebotDashboardModel.ZEEHO_SIX_TWO_INCH) {
+                        if (state.targetFps >= 60) {
+                            InlineWarning("60 FPS 为极核实验高帧率，实际帧率取决于仪表拉帧上限与 Wi-Fi 稳定性。")
+                        }
+                    } else if (state.targetFps > 15) {
                         InlineWarning("高于 15 FPS 会明显增加仪表画面与车速显示延迟，建议切回 15。")
                     }
                 }

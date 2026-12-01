@@ -3714,7 +3714,7 @@ final class NinebotDashCoreTests: XCTestCase {
                     let refB = Int(base[0])
                     let refG = Int(base[1])
                     let refR = Int(base[2])
-                    if !theme.isLightAppearance {
+                    if !theme.isLightAppearance && (sp.topInset > 0 || sp.leftInset > 0) {
                         XCTAssertEqual(refR + refG + refB, 0, "\(theme.rawValue) must paint pure black in keepouts")
                     }
 

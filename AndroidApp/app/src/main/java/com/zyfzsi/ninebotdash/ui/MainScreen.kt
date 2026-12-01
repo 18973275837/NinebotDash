@@ -642,7 +642,14 @@ fun MainScreen(
 private data class StreamStatusUi(val color: Color, val title: String, val detail: String)
 
 private fun streamStatusOf(state: DashboardUiState): StreamStatusUi {
-    val targetLabel = if (state.linkMode == LinkMode.WIFI_DIRECT_P2P) {
+    val isZeeho = state.dashboardModel.brand == com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand.ZEEHO
+    val targetLabel = if (state.isStreamingToNinebot && state.streamStats.targetIP.isNotBlank()) {
+        state.streamStats.targetIP
+    } else if (state.linkMode == LinkMode.WIFI_DIRECT_P2P && state.p2pState.isGroupFormed) {
+        state.p2pState.connectedDeviceName ?: "未连接仪表"
+    } else if (isZeeho) {
+        state.manualTargetIp.ifBlank { "自动查找" }
+    } else if (state.linkMode == LinkMode.WIFI_DIRECT_P2P) {
         state.p2pState.connectedDeviceName ?: "未连接仪表"
     } else {
         state.manualTargetIp
@@ -662,10 +669,11 @@ private fun streamStatusOf(state: DashboardUiState): StreamStatusUi {
         else -> StreamStatusUi(
             DashColors.TextTertiary,
             "未投屏",
-            if (state.hasValidBleCredentials && state.bleState !is NinebotBLEConnectionState.KeyInvalid) {
-                "已配置蓝牙凭证，开始投屏时会自动连接车辆"
-            } else {
-                "开启仪表投屏后，先彻底关闭「九号出行」再点下方按钮"
+            when {
+                isZeeho -> "连上极核仪表 Wi-Fi 并开启仪表投屏后，直接点击下方按钮即可（支持自动查找 IP）"
+                state.hasValidBleCredentials && state.bleState !is NinebotBLEConnectionState.KeyInvalid ->
+                    "已配置蓝牙凭证，开始投屏时会自动连接车辆"
+                else -> "开启仪表投屏后，先彻底关闭「九号出行」再点下方按钮"
             }
         )
     }
@@ -674,8 +682,9 @@ private fun streamStatusOf(state: DashboardUiState): StreamStatusUi {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HeroCard(runtime: DashboardRuntime, state: DashboardUiState) {
-    // Only this composable subscribes to the 15–30 FPS previewBitmap flow!
+    // Only this composable subscribes to the live previewBitmap flow!
     val bmp by runtime.previewBitmap.collectAsState()
+    val previewRatio = state.dashboardModel.width.toFloat() / state.dashboardModel.height.toFloat().coerceAtLeast(1f)
     val (sourceLabel, sourceColor) = when {
         state.isDemoMode -> "模拟骑行" to DashColors.Purple
         state.activeTelemetrySource == TelemetrySource.EXTERNAL_CONTROLLER && state.controllerState.isConnected ->
@@ -694,7 +703,7 @@ private fun HeroCard(runtime: DashboardRuntime, state: DashboardUiState) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(848f / 480f)
+                    .aspectRatio(previewRatio)
                     .clip(DashShapes.Inner)
                     .background(Color.Black),
                 contentAlignment = Alignment.Center
@@ -803,14 +812,19 @@ private fun StreamAlerts(
         )
     }
     if (state.streamStats.portConflictDetected) {
+        val isZeeho = state.dashboardModel.brand == com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand.ZEEHO
         AlertCard(
             icon = Icons.Default.Warning,
             color = DashColors.Amber,
-            title = "「九号出行」仍在占用投屏通道",
-            message = "仪表可能黑屏、卡顿或断联。\n" +
-                "推荐：在后台划掉「九号出行」，再点下方按钮重新接管。\n" +
-                "若划掉后车机会退出投屏：先停止投屏，启动本 App 占位后再开官方投屏切回，并在设置中开启「防官方投屏抢屏」。",
-            actionLabel = "重新接管投屏",
+            title = if (isZeeho) "官方极核 App 仍在占用投屏端口" else "「九号出行」仍在占用投屏通道",
+            message = if (isZeeho) {
+                state.streamStats.portConflictMessage ?: "请在后台彻底划掉官方极核 App 后点击下方按钮重新连接。"
+            } else {
+                "仪表可能黑屏、卡顿或断联。\n" +
+                    "推荐：在后台划掉「九号出行」，再点下方按钮重新接管。\n" +
+                    "若划掉后车机会退出投屏：先停止投屏，启动本 App 占位后再开官方投屏切回，并在设置中开启「防官方投屏抢屏」。"
+            },
+            actionLabel = if (isZeeho) "立即重试连接" else "重新接管投屏",
             actionIcon = Icons.Default.Refresh,
             onAction = onRetryPortRebind
         )

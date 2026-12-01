@@ -2,18 +2,20 @@ package com.zyfzsi.ninebotdash.core.stream
 
 import kotlin.math.min
 
-/** Transport and codec mode used by each Ninebot TFT dashboard hardware family. */
+/** Transport and codec mode used by each supported TFT dashboard hardware family. */
 enum class NinebotTransportCodec {
     /** 5-inch TFT: Annex-B H.264 Baseline over RTP/UDP 5012 (1380B payload) + 20B RTCP APP heartbeat on 5013. */
     H264_UDP,
     /** 4.3-inch TFT: Frame-by-frame JPEG q80 over RTP/UDP 5012 (1400B payload, SSRC) + 16B "mpv" heartbeat on 5013. */
     JPEG_UDP,
     /** 7-inch TFT: Annex-B H.264 Baseline 3.1 RTP packets wrapped in KCP over UDP 5012 + 24B conv heartbeat on 5013. */
-    H264_KCP
+    H264_KCP,
+    /** ZEEHO 6.2-inch TFT: Annex-B H.264 Baseline over PXC/MotoPlay reverse TCP (10930 announce -> 10922/10921/10920 pull). */
+    H264_ZEEHO_TCP
 }
 
 /**
- * Supported Ninebot dashboard screen profiles (aligned 1:1 with iOS `NinebotDashboardModel.swift` and `xmz28/CarWithin`).
+ * Supported dashboard screen profiles (aligned 1:1 with iOS `NinebotDashboardModel.swift` and `xmz28/CarWithin`).
  * Defaults to [FIVE_INCH] (`848x480`) to keep zero overhead and full backward compatibility.
  */
 enum class NinebotDashboardModel(
@@ -67,16 +69,40 @@ enum class NinebotDashboardModel(
         maxFps = 25,
         recommendedFps = 20,
         specSummary = "实验支持 · 大屏自适应缩放显示"
+    ),
+    ZEEHO_SIX_TWO_INCH(
+        rawValue = "zeeho6.2inch",
+        displayName = "极核 6.2 寸（实验）",
+        shortBadge = "极核 6.2\"",
+        shortActionTitle = "极核 6.2 寸仪表",
+        width = 1024,
+        height = 480,
+        codec = NinebotTransportCodec.H264_ZEEHO_TCP,
+        defaultIp = "192.168.0.1",
+        maxFps = 60,
+        recommendedFps = 25,
+        specSummary = "实验测试 · 极核 6.2 寸 (1024×480) · PXC/TCP 直连，支持 60 FPS"
     );
 
     val brand: com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
-        get() = com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand.NINEBOT
+        get() = when (this) {
+            ZEEHO_SIX_TWO_INCH -> com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand.ZEEHO
+            FIVE_INCH, FOUR_THREE_INCH, SEVEN_INCH -> com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand.NINEBOT
+        }
 
     val screenSize: com.zyfzsi.ninebotdash.core.telemetry.DashboardScreenSize
         get() = when (this) {
             FIVE_INCH -> com.zyfzsi.ninebotdash.core.telemetry.DashboardScreenSize.FIVE_INCH
             FOUR_THREE_INCH -> com.zyfzsi.ninebotdash.core.telemetry.DashboardScreenSize.FOUR_THREE_INCH
             SEVEN_INCH -> com.zyfzsi.ninebotdash.core.telemetry.DashboardScreenSize.SEVEN_INCH
+            ZEEHO_SIX_TWO_INCH -> com.zyfzsi.ninebotdash.core.telemetry.DashboardScreenSize.SIX_TWO_INCH
+        }
+
+    /** Selectable FPS options exposed in Settings UI. ZEEHO 6.2" adds 60 FPS on top of the standard 12-30 choices. */
+    val availableFpsOptions: List<Int>
+        get() = when (this) {
+            ZEEHO_SIX_TWO_INCH -> listOf(12, 15, 20, 25, 30, 60)
+            FIVE_INCH, FOUR_THREE_INCH, SEVEN_INCH -> listOf(12, 15, 20, 25, 30)
         }
 
     fun recommendedBitrate(fps: Int): Int = when (this) {
@@ -92,6 +118,14 @@ enum class NinebotDashboardModel(
             fps <= 15 -> 1_350_000
             fps <= 20 -> 1_700_000
             else -> 2_100_000
+        }
+        ZEEHO_SIX_TWO_INCH -> when {
+            fps <= 13 -> 1_500_000
+            fps <= 17 -> 1_800_000
+            fps <= 22 -> 2_200_000
+            fps <= 27 -> 2_500_000
+            fps <= 35 -> 3_000_000
+            else -> 6_000_000
         }
     }
 
