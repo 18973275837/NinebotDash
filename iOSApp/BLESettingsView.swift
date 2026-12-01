@@ -90,7 +90,8 @@ struct BLESettingsView: View {
                     controller.toggleBLEConnection()
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(controller.isBLEActive ? .red : .cyan)
+                .tint(controller.isBLEActive ? DS.red : DS.accent)
+                .foregroundStyle(DS.onAccent)
                 .disabled(!controller.hasValidBLECredentials && !controller.isBLEActive)
             }
 
@@ -103,7 +104,7 @@ struct BLESettingsView: View {
                 }()
                 HStack {
                     Image(systemName: keyInvalidMessage != nil ? "exclamationmark.triangle.fill" : "checkmark.shield.fill")
-                        .foregroundStyle(keyInvalidMessage != nil ? .red : .green)
+                        .foregroundStyle(keyInvalidMessage != nil ? DS.red : DS.green)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(keyInvalidMessage ?? "离线蓝牙凭证\(creds.authorizationStatusSummary())")
                             .font(.caption.weight(.semibold))
@@ -142,10 +143,10 @@ struct BLESettingsView: View {
 
                 HStack(spacing: 8) {
                     Image(systemName: controller.tftProjectionState.isActiveOrStarting ? "display.and.arrow.down" : "display")
-                        .foregroundStyle(controller.tftProjectionState.isActiveOrStarting ? .cyan : .secondary)
+                        .foregroundStyle(controller.tftProjectionState.isActiveOrStarting ? DS.accentText : .secondary)
                     Text(controller.tftProjectionState.statusText)
                         .font(.caption)
-                        .foregroundStyle(controller.tftProjectionState.isActiveOrStarting ? .cyan : .secondary)
+                        .foregroundStyle(controller.tftProjectionState.isActiveOrStarting ? DS.accentText : .secondary)
                 }
 
                 if controller.bleState.isConnected {
@@ -154,7 +155,8 @@ struct BLESettingsView: View {
                             controller.triggerTFTProjectionStartNow()
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.cyan)
+                        .tint(DS.accent)
+                        .foregroundStyle(DS.onAccent)
                         .font(.caption.weight(.bold))
 
                         Spacer()
@@ -163,7 +165,7 @@ struct BLESettingsView: View {
                             controller.triggerTFTProjectionStopNow()
                         }
                         .buttonStyle(.bordered)
-                        .tint(.orange)
+                        .tint(DS.amber)
                         .font(.caption.weight(.semibold))
                     }
                 }
@@ -198,7 +200,7 @@ struct BLESettingsView: View {
                 showCredentialGuideSheet = true
             } label: {
                 Label("如何获取蓝牙凭证？（免费开源指路）", systemImage: "questionmark.circle")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(DS.amber)
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -215,7 +217,7 @@ struct BLESettingsView: View {
             if let feedback = parseFeedback {
                 Text(feedback)
                     .font(.caption)
-                    .foregroundStyle(parseIsError ? .red : .green)
+                    .foregroundStyle(parseIsError ? DS.red : DS.green)
             }
 
             HStack {
@@ -223,7 +225,8 @@ struct BLESettingsView: View {
                     saveCredentialsDraft()
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.cyan)
+                .tint(DS.accent)
+                .foregroundStyle(DS.onAccent)
 
                 Spacer()
 
@@ -285,7 +288,7 @@ struct BLESettingsView: View {
                 if controller.bleTelemetry.activeVoltageSourceDesc != nil {
                     Text("已自动匹配车辆实时电压来源")
                         .font(.caption2)
-                        .foregroundStyle(.cyan)
+                        .foregroundStyle(DS.accentText)
                 }
 
                 HStack {
@@ -293,7 +296,7 @@ struct BLESettingsView: View {
                         applyCustomBoardHex()
                     }
                     .buttonStyle(.bordered)
-                    .tint(.cyan)
+                    .tint(DS.accentText)
 
                     Spacer()
 
@@ -350,7 +353,7 @@ struct BLESettingsView: View {
                             .font(.subheadline)
                         Text(Self.credentialGuideURLString)
                             .font(.caption.monospaced())
-                            .foregroundStyle(.cyan)
+                            .foregroundStyle(DS.accentText)
                             .textSelection(.enabled)
                     }
                     .padding(.vertical, 4)
@@ -371,7 +374,7 @@ struct BLESettingsView: View {
                             copiedGuideURL ? "已复制项目链接" : "复制 GitHub 项目链接",
                             systemImage: copiedGuideURL ? "checkmark.circle.fill" : "doc.on.doc"
                         )
-                        .foregroundStyle(copiedGuideURL ? .green : .cyan)
+                        .foregroundStyle(copiedGuideURL ? DS.green : DS.accentText)
                     }
                 }
 
@@ -379,14 +382,14 @@ struct BLESettingsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Label("获取方式完全免费", systemImage: "checkmark.seal.fill")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.green)
+                            .foregroundStyle(DS.green)
                         Text("蓝牙凭证的开源获取方式完全免费，请勿向任何个人或机构付费购买，也不要向陌生人提供账号、密码或验证码。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
 
                         Label("获取与使用风险自负", systemImage: "exclamationmark.triangle.fill")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(DS.amber)
                             .padding(.top, 4)
                         Text("本应用与上述第三方开源项目无任何隶属或合作关系，仅作信息指路。自行获取及使用蓝牙凭证所产生的全部风险（包括但不限于账号安全、协议变动或隐私泄露等）均由您自行承担，请妥善保管凭证切勿外泄。")
                             .font(.caption)
@@ -424,9 +427,9 @@ struct BLESettingsView: View {
 
     private var bleStatusColor: Color {
         switch controller.bleState {
-        case .connected: return .green
-        case .connecting, .authenticating, .reconnecting: return .orange
-        case .keyInvalid, .error: return .red
+        case .connected: return DS.green
+        case .connecting, .authenticating, .reconnecting: return DS.amber
+        case .keyInvalid, .error: return DS.red
         case .disconnected: return .gray
         }
     }
@@ -555,8 +558,8 @@ private struct BLEScannerSheet: View {
                                                 .font(.caption2.weight(.bold))
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
-                                                .background(Color.cyan.opacity(0.22))
-                                                .foregroundStyle(.cyan)
+                                                .background(DS.accent.opacity(0.12))
+                                                .foregroundStyle(DS.accentText)
                                                 .clipShape(Capsule())
                                         }
                                     }
@@ -565,7 +568,7 @@ private struct BLEScannerSheet: View {
                                 if device.rssi == 0 {
                                     Text("系统已连")
                                         .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.cyan)
+                                        .foregroundStyle(DS.accentText)
                                 } else {
                                     Text(device.rssi >= -65 ? "信号强" : (device.rssi >= -80 ? "信号中" : "信号弱"))
                                         .font(.caption)

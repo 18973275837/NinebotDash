@@ -116,7 +116,8 @@ struct ExternalControllerSettingsView: View {
                     controller.toggleExternalControllerConnection()
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(controller.isControllerActive ? .red : .cyan)
+                .tint(controller.isControllerActive ? DS.red : DS.accent)
+                .foregroundStyle(DS.onAccent)
                 .disabled(!cfg.isDeviceConfigured && !controller.isControllerActive)
             }
 
@@ -127,7 +128,7 @@ struct ExternalControllerSettingsView: View {
                 let volt = t.packVoltageVolts.map { String(format: "%.1fV", $0) } ?? "--"
                 Text("实时车速 \(spd) | 功率 \(pwr) | 电压 \(volt)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.cyan)
+                    .foregroundStyle(DS.accentText)
             }
 
             Toggle(isOn: Binding(
@@ -213,7 +214,8 @@ struct ExternalControllerSettingsView: View {
                     feedbackIsError = false
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.cyan)
+                .tint(DS.accent)
+                .foregroundStyle(DS.onAccent)
 
                 Spacer()
 
@@ -260,10 +262,10 @@ struct ExternalControllerSettingsView: View {
                 if let summary = cfg.lastAutoSyncedSummary, !summary.isEmpty {
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                            .foregroundStyle(DS.green)
                         Text("已自动读取：\(summary)")
                             .font(.caption)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(DS.green)
                     }
                 }
 
@@ -296,7 +298,7 @@ struct ExternalControllerSettingsView: View {
                         }
                         .font(.caption.weight(.semibold))
                         .buttonStyle(.bordered)
-                        .tint(selected ? .cyan : .secondary)
+                        .tint(selected ? DS.accentText : .secondary)
                     }
                 }
             }
@@ -342,7 +344,7 @@ struct ExternalControllerSettingsView: View {
                     Spacer()
                     Text("\(Int(calibrationPercent.rounded()))%")
                         .font(.subheadline.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(.cyan)
+                        .foregroundStyle(DS.accentText)
                 }
                 Slider(value: $calibrationPercent, in: 70...130, step: 1) { editing in
                     if !editing {
@@ -356,14 +358,15 @@ struct ExternalControllerSettingsView: View {
             if let fb = feedbackText {
                 Text(fb)
                     .font(.caption)
-                    .foregroundStyle(feedbackIsError ? .red : .green)
+                    .foregroundStyle(feedbackIsError ? DS.red : DS.green)
             }
 
             Button("保存车速换算参数") {
                 applyManualSpeedParams()
             }
             .buttonStyle(.borderedProminent)
-            .tint(.cyan)
+            .tint(DS.accent)
+            .foregroundStyle(DS.onAccent)
         } header: {
             Text("参数自动同步与车速校准")
         } footer: {
@@ -394,9 +397,9 @@ struct ExternalControllerSettingsView: View {
 
     private var statusColor: Color {
         switch controller.controllerState {
-        case .connected: return .green
-        case .scanning, .connecting, .reconnecting: return .orange
-        case .error: return .red
+        case .connected: return DS.green
+        case .scanning, .connecting, .reconnecting: return DS.amber
+        case .error: return DS.red
         case .disconnected: return .gray
         }
     }
@@ -481,8 +484,8 @@ private struct ExternalControllerScannerSheet: View {
                                                 .font(.caption2.weight(.bold))
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
-                                                .background(Color.cyan.opacity(0.22))
-                                                .foregroundStyle(.cyan)
+                                                .background(DS.accent.opacity(0.12))
+                                                .foregroundStyle(DS.accentText)
                                                 .clipShape(Capsule())
                                         }
                                     }
@@ -491,7 +494,7 @@ private struct ExternalControllerScannerSheet: View {
                                 if device.rssi == 0 {
                                     Text("系统已连")
                                         .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.cyan)
+                                        .foregroundStyle(DS.accentText)
                                 } else {
                                     Text(device.rssi >= -65 ? "信号强" : (device.rssi >= -80 ? "信号中" : "信号弱"))
                                         .font(.caption)

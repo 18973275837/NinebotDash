@@ -13,7 +13,6 @@ struct NinebotDashApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
-                .preferredColorScheme(.dark)
         }
     }
 }
