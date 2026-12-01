@@ -248,6 +248,18 @@ struct BatterySettingsView: View {
                     )
                 )
 
+                Toggle(
+                    "反转电流 / 功率方向",
+                    isOn: Binding(
+                        get: { bmsCfg.invertCurrentDirection },
+                        set: { v in
+                            var next = bmsCfg
+                            next.invertCurrentDirection = v
+                            controller.updateBMSConfig(next)
+                        }
+                    )
+                )
+
                 if controller.bmsState.isConnected && controller.bmsTelemetry.hasValidBatteryData {
                     bmsLiveDetailRows
                 }

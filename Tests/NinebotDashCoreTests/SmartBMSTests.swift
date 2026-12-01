@@ -313,7 +313,7 @@ final class SmartBMSTests: XCTestCase {
         Self.putInt16LE(&f, at: tBase + 4, 33) // MOSFET
         Self.putInt16LE(&f, at: tBase + 6, 31) // Balancer
         Self.putUInt16LE(&f, at: dyn + 38, 7640) // 76.40V
-        Self.putInt16LE(&f, at: dyn + 40, -152)  // -15.2A
+        Self.putInt16LE(&f, at: dyn + 40, 152)   // +15.2A raw (ANT discharge-positive -> -15.2A normalized)
         Self.putUInt16LE(&f, at: dyn + 42, 68)   // 68% SOC
         f[dyn + 46] = 0x01 // dis MOS on
         f[dyn + 47] = 0x01 // chg MOS on
@@ -332,6 +332,15 @@ final class SmartBMSTests: XCTestCase {
         XCTAssertEqual(modernTel.dischargePowerWatts ?? 0, 76.40 * 15.2, accuracy: 1.0)
         XCTAssertEqual(modernTel.mosfetTempC ?? 0, 33.0, accuracy: 0.1)
         XCTAssertEqual(modernTel.deltaCellMillivolts, 15)
+
+        // Modern ANT regen / charging frame: raw negative current (-45 -> +4.5A charging, negative discharge power)
+        Self.putInt16LE(&f, at: dyn + 40, -45)
+        let regenCrc = BMSChecksum.crc16Modbus(f[1..<(totalLen - 4)])
+        Self.putUInt16LE(&f, at: totalLen - 4, regenCrc)
+        let rmRegen = modernDriver.ingestNotification(Data(f), into: &modernTel, now: Date(), uptime: 11.0)
+        XCTAssertEqual(rmRegen.validFrames, 1)
+        XCTAssertEqual(modernTel.currentAmps ?? 0, 4.5, accuracy: 0.05)
+        XCTAssertEqual(modernTel.dischargePowerWatts ?? 0, -(76.40 * 4.5), accuracy: 1.0)
 
         // 2. Legacy ANT 140B AA 55 AA FF
         let legacyDriver = ANTBMSDriver()
@@ -639,6 +648,143 @@ final class SmartBMSTests: XCTestCase {
             lastHistoryUptime: &lastHist
         )
         XCTAssertEqual(arbWithCtrl.snapshot.vehiclePowerWatts ?? 0, 2400.0, accuracy: 0.1)
+    }
+
+    func testCurrentPolarityInversionLiveToggleWithoutDoubleFlip() {
+        let transport = MockBMSBLETransport()
+        transport.simulatedDeviceName = "JBD-Pack"
+        transport.simulatedServiceUUID = "FF00"
+        let client = SmartBMSBLEClient(
+            transport: transport,
+            timing: .init(watchdogTickSec: 0.1, staleFrameMinTimeoutSec: 5.0, writeModeFlipTimeoutSec: 1.0, reconnectBaseDelaySec: 0.2, reconnectMaxDelaySec: 1.0),
+            uptimeProvider: { 100.0 }
+        )
+
+        var cfg = BMSConfig(
+            enabled: true,
+            kind: .jbd,
+            deviceNameHint: "JBD-Pack",
+            preferredDeviceID: "JBD-1",
+            invertCurrentDirection: true
+        )
+        client.connect(config: cfg)
+        client.syncBarrier()
+        client.syncBarrier()
+
+        // JBD basic frame with -10.0A raw -> inverted to +10.0A (negative discharge power)
+        let basic = Self.makeJBDBasicFrame(
+            voltageCentiV: 7200,
+            currentRaw: -1000,
+            remainingRaw: 2500,
+            designRaw: 3000,
+            cycles: 10,
+            soc: 83,
+            cellCount: 4,
+            tempsC: [25.0]
+        )
+        transport.simulateNotification(basic)
+        client.syncBarrier()
+        XCTAssertEqual(client.telemetry.currentAmps ?? 0, 10.0, accuracy: 0.05)
+        XCTAssertEqual(client.telemetry.dischargePowerWatts ?? 0, -720.0, accuracy: 1.0)
+
+        // Follow-up JBD 0x04 cell frame (no current field) must NOT double-invert current!
+        let cells = Self.makeJBDCellsFrame(cellsMv: [3600, 3605, 3598, 3602])
+        transport.simulateNotification(cells)
+        client.syncBarrier()
+        XCTAssertEqual(client.telemetry.currentAmps ?? 0, 10.0, accuracy: 0.05)
+        XCTAssertEqual(client.telemetry.dischargePowerWatts ?? 0, -720.0, accuracy: 1.0)
+
+        // Live toggle off via updateConfig immediately flips back without reconnecting
+        cfg.invertCurrentDirection = false
+        client.updateConfig(cfg)
+        client.syncBarrier()
+        XCTAssertEqual(client.telemetry.currentAmps ?? 0, -10.0, accuracy: 0.05)
+        XCTAssertEqual(client.telemetry.dischargePowerWatts ?? 0, 720.0, accuracy: 1.0)
+        XCTAssertEqual(client.telemetry.peakPowerWatts, 720.0, accuracy: 1.0)
+
+        // Session peak power & regen persist across lower follow-up frames, propagate via arbiter, and reset on resetTripPeaks()
+        let lowDraw = Self.makeJBDBasicFrame(
+            voltageCentiV: 7200,
+            currentRaw: -200, // -2.0A -> 144W
+            remainingRaw: 2490,
+            designRaw: 3000,
+            cycles: 10,
+            soc: 82,
+            cellCount: 4,
+            tempsC: [25.0]
+        )
+        transport.simulateNotification(lowDraw)
+        client.syncBarrier()
+        XCTAssertEqual(client.telemetry.dischargePowerWatts ?? 0, 144.0, accuracy: 1.0)
+        XCTAssertEqual(client.telemetry.peakPowerWatts, 720.0, accuracy: 1.0)
+
+        let regenFrame = Self.makeJBDBasicFrame(
+            voltageCentiV: 7200,
+            currentRaw: 400, // +4.0A charging/regen -> -288W
+            remainingRaw: 2490,
+            designRaw: 3000,
+            cycles: 10,
+            soc: 82,
+            cellCount: 4,
+            tempsC: [25.0]
+        )
+        transport.simulateNotification(regenFrame)
+        client.syncBarrier()
+        XCTAssertEqual(client.telemetry.peakPowerWatts, 720.0, accuracy: 1.0)
+        XCTAssertEqual(client.telemetry.peakRegenWatts, -288.0, accuracy: 1.0)
+
+        var hist: [Double] = []
+        var lastHist: TimeInterval = 0
+        let arb = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: TelemetrySnapshot(),
+            nowUptime: 105.0,
+            preferNinebotBLE: true,
+            ninebotConnected: false,
+            ninebotTelemetry: VehicleBLETelemetry(),
+            ninebotSpeedHz: 0,
+            controllerEnabled: false,
+            useControllerSpeed: true,
+            controllerConnected: false,
+            controllerTelemetry: ExternalControllerTelemetry(),
+            controllerSpeedHz: 0,
+            bmsPowerFallbackWatts: client.telemetry.dischargePowerWatts,
+            bmsPeakPowerWatts: client.telemetry.peakPowerWatts,
+            bmsPeakRegenWatts: client.telemetry.peakRegenWatts,
+            speedHistory: &hist,
+            lastHistoryUptime: &lastHist
+        )
+        XCTAssertEqual(arb.snapshot.peakPowerWatts, 720.0, accuracy: 1.0)
+        XCTAssertEqual(arb.snapshot.peakRegenWatts, -288.0, accuracy: 1.0)
+
+        let pfx = PowerFXState()
+        let rPeak = computePowerReading(state: pfx, s: arb.snapshot)
+        XCTAssertEqual(rPeak.outputScale, 800.0, accuracy: 0.1)
+        XCTAssertEqual(rPeak.regenScale, 300.0, accuracy: 0.1)
+
+        client.resetTripPeaks()
+        client.syncBarrier()
+        XCTAssertEqual(client.telemetry.peakPowerWatts, 0.0, accuracy: 0.01)
+        XCTAssertEqual(client.telemetry.peakRegenWatts, 0.0, accuracy: 0.01)
+
+        client.disconnect()
+        client.syncBarrier()
+    }
+
+    func testAdaptivePowerCeilingFloatsMonotonicallyAcrossPowerClasses() {
+        XCTAssertEqual(adaptivePowerOutputScale(0.0), 500.0, accuracy: 0.01)
+        XCTAssertEqual(adaptivePowerOutputScale(420.0), 500.0, accuracy: 0.01)
+        XCTAssertEqual(adaptivePowerOutputScale(780.0), 800.0, accuracy: 0.01)
+        XCTAssertEqual(adaptivePowerOutputScale(1150.0), 1250.0, accuracy: 0.01)
+        XCTAssertEqual(adaptivePowerOutputScale(2400.0), 2500.0, accuracy: 0.01)
+        XCTAssertEqual(adaptivePowerOutputScale(2800.0), 3000.0, accuracy: 0.01)
+        XCTAssertEqual(adaptivePowerOutputScale(3420.0), 3500.0, accuracy: 0.01)
+        XCTAssertEqual(adaptivePowerOutputScale(12400.0), 13000.0, accuracy: 0.01)
+
+        XCTAssertEqual(adaptivePowerRegenScale(0.0), 200.0, accuracy: 0.01)
+        XCTAssertEqual(adaptivePowerRegenScale(160.0), 200.0, accuracy: 0.01)
+        XCTAssertEqual(adaptivePowerRegenScale(350.0), 400.0, accuracy: 0.01)
+        XCTAssertEqual(adaptivePowerRegenScale(1400.0), 1500.0, accuracy: 0.01)
+        XCTAssertEqual(adaptivePowerRegenScale(3200.0), 3500.0, accuracy: 0.01)
     }
 }
 #endif

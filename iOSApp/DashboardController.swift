@@ -300,6 +300,8 @@ private final class RenderPipeline {
                 controllerSpeedHz: externalControllerClient.speedPollHz,
                 controllerImuDeltaKmh: ctrlImuDeltaKmh,
                 bmsPowerFallbackWatts: bmsPowerFallback,
+                bmsPeakPowerWatts: bmsPowerFallback != nil ? bmsTel.peakPowerWatts : 0,
+                bmsPeakRegenWatts: bmsPowerFallback != nil ? bmsTel.peakRegenWatts : 0,
                 speedHistory: &bleSpeedHistory,
                 lastHistoryUptime: &lastBLEHistoryAt
             )
@@ -1172,6 +1174,7 @@ final class DashboardController: ObservableObject {
         sensorProvider.resetTrip()
         bleClient.resetTripPeaks()
         externalControllerClient.resetTripAndPeaks()
+        smartBMSClient.resetTripPeaks()
         pipeline.resetSimulator()
         appendLog("已重置行程里程、极速与功率峰值统计", category: "SYS")
     }

@@ -28,7 +28,7 @@ class KinetikFXState {
     var outputFill: Double = 0.0
     var regenFill: Double = 0.0
     var holdFill: Double = 0.0
-    var scaleKW: Double = 2.0
+    var scaleKW: Double = 0.5
     var redlineGlow: Double = 0.0
     var batFill: Double = 0.0
     var secFill: Double = 0.0
@@ -46,7 +46,7 @@ fun updateKinetikFX(fx: KinetikFXState, s: TelemetrySnapshot, reading: PowerRead
     val hasPower = (s.vehiclePowerWatts != null)
     val targetPowerMix = if (hasPower) 1.0 else 0.0
 
-    val targetScaleKW = dMax(2.0, reading.outputScale / 1000.0)
+    val targetScaleKW = dMax(0.5, reading.outputScale / 1000.0)
     val gDeadzone = 0.03
     val gMax = 0.65
     val gSpan = gMax - gDeadzone

@@ -41,7 +41,12 @@ enum class DashboardTheme(
     BLADE_SPORT("blade", "锋线竞速", "折线功率条 · 超大斜体车速 · 橙黑运动风", "折线功率条"),
     KINETIK_RACE("kinetik", "动能竞速", "中置功率弧环 · 红白竞速美学 · 峰值动态光晕", "中置功率环"),
     VIRTUAL_COCKPIT("cockpit", "超跑座舱", "金属红针表盘 · 左上大功率圆表 · 双侧对称数据区", "金属红针表盘"),
-    NAV_HUD("navhud", "战机导航", "左对称高德地图 · 对称T型战机HUD · 骑行转向指引", "对称地图导航");
+    NAV_HUD("navhud", "战机导航", "左对称高德地图 · 对称T型战机HUD · 骑行转向指引", "对称地图导航"),
+    WARP_TUNNEL("warp", "曲速穿梭", "动态3D曲速隧道 · 随速星流穿梭 · 等离子能量翼", "动态科幻穿梭");
+
+    /** Themes with continuous ambient motion keep a smooth ~12 FPS idle cadence when parked. */
+    val isContinuousDynamic: Boolean
+        get() = this == WARP_TUNNEL
 
     companion object {
         fun fromRaw(raw: String?): DashboardTheme? {

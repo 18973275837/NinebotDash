@@ -63,6 +63,7 @@
 		DC74378D1108E42EFB304B2F /* SharedThemeComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77E55DD980C207C432086278 /* SharedThemeComponents.swift */; };
 		FDF8A9C6E6B1FC880D3A3D00 /* TrackProTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48BF2D943C7CD07461ACD662 /* TrackProTheme.swift */; };
 		8B9D06BBA369DF883EFDBB99 /* VirtualCockpitTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2A5592F553A0C3D420FA073 /* VirtualCockpitTheme.swift */; };
+		91104F8BE7446188D4B199F3 /* WarpTunnelTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01718AF3E068ECF740D781EC /* WarpTunnelTheme.swift */; };
 		AB983DA949AEFDB71E10EDA4 /* BLESettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 767E2B707D2AAEE97C8C2E53 /* BLESettingsView.swift */; };
 		121BB59A3B8FE0E87202D3FD /* BackgroundKeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5D25D7CC78D03919015C035 /* BackgroundKeepAlive.swift */; };
 		F7512BCCE0158778A0EDB5BF /* BatterySettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC8D4A1C4E4E31D97DE5B197 /* BatterySettingsView.swift */; };
@@ -136,6 +137,7 @@
 		77E55DD980C207C432086278 /* SharedThemeComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SharedThemeComponents.swift"; path = "Sources/NinebotDashCore/Themes/SharedThemeComponents.swift"; sourceTree = "<group>"; };
 		48BF2D943C7CD07461ACD662 /* TrackProTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TrackProTheme.swift"; path = "Sources/NinebotDashCore/Themes/TrackProTheme.swift"; sourceTree = "<group>"; };
 		F2A5592F553A0C3D420FA073 /* VirtualCockpitTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VirtualCockpitTheme.swift"; path = "Sources/NinebotDashCore/Themes/VirtualCockpitTheme.swift"; sourceTree = "<group>"; };
+		01718AF3E068ECF740D781EC /* WarpTunnelTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WarpTunnelTheme.swift"; path = "Sources/NinebotDashCore/Themes/WarpTunnelTheme.swift"; sourceTree = "<group>"; };
 		767E2B707D2AAEE97C8C2E53 /* BLESettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BLESettingsView.swift"; path = "iOSApp/BLESettingsView.swift"; sourceTree = "<group>"; };
 		D5D25D7CC78D03919015C035 /* BackgroundKeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BackgroundKeepAlive.swift"; path = "iOSApp/BackgroundKeepAlive.swift"; sourceTree = "<group>"; };
 		CC8D4A1C4E4E31D97DE5B197 /* BatterySettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BatterySettingsView.swift"; path = "iOSApp/BatterySettingsView.swift"; sourceTree = "<group>"; };
@@ -228,6 +230,7 @@
 				77E55DD980C207C432086278 /* SharedThemeComponents.swift */,
 				48BF2D943C7CD07461ACD662 /* TrackProTheme.swift */,
 				F2A5592F553A0C3D420FA073 /* VirtualCockpitTheme.swift */,
+				01718AF3E068ECF740D781EC /* WarpTunnelTheme.swift */,
 			);
 			name = NinebotDashCore;
 			sourceTree = "<group>";
@@ -386,6 +389,7 @@
 				DC74378D1108E42EFB304B2F /* SharedThemeComponents.swift in Sources */,
 				FDF8A9C6E6B1FC880D3A3D00 /* TrackProTheme.swift in Sources */,
 				8B9D06BBA369DF883EFDBB99 /* VirtualCockpitTheme.swift in Sources */,
+				91104F8BE7446188D4B199F3 /* WarpTunnelTheme.swift in Sources */,
 				AB983DA949AEFDB71E10EDA4 /* BLESettingsView.swift in Sources */,
 				121BB59A3B8FE0E87202D3FD /* BackgroundKeepAlive.swift in Sources */,
 				F7512BCCE0158778A0EDB5BF /* BatterySettingsView.swift in Sources */,

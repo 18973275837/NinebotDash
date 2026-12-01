@@ -280,6 +280,18 @@ fun BatterySettingsSheet(
                         )
                     }
 
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("反转电流 / 功率方向", color = Color.White, fontSize = 13.sp)
+                            Text("若加速显示回收或回收显示输出可开启", color = DashColors.TextSecondary, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = bmsCfg.invertCurrentDirection,
+                            onCheckedChange = { onUpdateBmsConfig(bmsCfg.copy(invertCurrentDirection = it)) }
+                        )
+                    }
+
                     if (state.bmsState.isConnected && state.bmsTelemetry.hasValidBatteryData) {
                         val t = state.bmsTelemetry
                         Spacer(Modifier.height(8.dp))

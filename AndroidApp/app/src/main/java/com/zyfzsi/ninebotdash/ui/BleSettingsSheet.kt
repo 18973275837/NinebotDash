@@ -1,5 +1,10 @@
 package com.zyfzsi.ninebotdash.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -35,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -49,6 +55,8 @@ import com.zyfzsi.ninebotdash.core.ble.NinebotTFTProjectionMode
 import com.zyfzsi.ninebotdash.core.ble.NinebotVehicleProfile
 import com.zyfzsi.ninebotdash.service.DashboardUiState
 import java.util.Locale
+
+private const val CREDENTIAL_GUIDE_URL = "https://github.com/liberty322/NinebotKey"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,6 +75,7 @@ fun BleSettingsSheet(
     onStartScan: () -> Unit,
     onStopScan: () -> Unit
 ) {
+    val context = LocalContext.current
     var snInput by remember(state.bleCredentials) { mutableStateOf(state.bleCredentials?.sn ?: "") }
     var credInput by remember { mutableStateOf("") }
     var selectedMac by remember(state.bleCredentials) { mutableStateOf(state.bleCredentials?.preferredDeviceAddress) }
@@ -75,6 +84,8 @@ fun BleSettingsSheet(
     var feedbackError by remember { mutableStateOf(false) }
 
     var showScannerDialog by remember { mutableStateOf(false) }
+    var showCredentialGuideDialog by remember { mutableStateOf(false) }
+    var copiedGuideUrl by remember { mutableStateOf(false) }
     var showAdvancedBoards by remember { mutableStateOf(false) }
     var showUsageGuide by remember { mutableStateOf(false) }
 
@@ -240,6 +251,17 @@ fun BleSettingsSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("扫描附近九号车辆自动填入 SN", color = DashColors.Cyan)
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        copiedGuideUrl = false
+                        showCredentialGuideDialog = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(1.dp, DashColors.Amber.copy(alpha = 0.65f))
+                ) {
+                    Text("如何获取蓝牙凭证？（免费开源指路）", color = DashColors.Amber, fontWeight = FontWeight.SemiBold)
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -435,7 +457,7 @@ fun BleSettingsSheet(
                 AnimatedVisibility(visible = showUsageGuide) {
                     Text(
                         "\n1. 不配置蓝牙凭证也可直接使用：App 会自动通过手机定位显示车速。\n" +
-                            "2. 离线凭证由用户自行准备，仅加密存于本机安全存储中，绝不上传或写入日志。\n" +
+                            "2. 离线凭证由用户自行准备（可点击上方「如何获取蓝牙凭证？」查看免费开源项目指路，风险自负），仅加密存于本机安全存储中，绝不上传或写入日志。\n" +
                             "3. 蓝牙连接仅读取数据，不会修改任何车辆参数；使用前请关闭官方「九号出行」后台避免抢连。",
                         color = DashColors.TextSecondary,
                         fontSize = 12.sp,
@@ -506,6 +528,93 @@ fun BleSettingsSheet(
                     onStopScan()
                     showScannerDialog = false
                 }) { Text("关闭") }
+            }
+        )
+    }
+
+    if (showCredentialGuideDialog) {
+        AlertDialog(
+            onDismissRequest = { showCredentialGuideDialog = false },
+            title = { Text("蓝牙凭证获取提示", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "本应用仅支持离线导入蓝牙凭证，不内置提取功能。如需自行获取本车蓝牙凭证，安卓端暂可参考以下第三方开源项目：",
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp
+                    )
+                    Surface(
+                        color = Color(0x1600E5FF),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, DashColors.Cyan.copy(alpha = 0.4f))
+                    ) {
+                        Text(
+                            CREDENTIAL_GUIDE_URL,
+                            color = DashColors.Cyan,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.fillMaxWidth().padding(10.dp)
+                        )
+                    }
+                    Surface(
+                        color = Color(0x14FFB74D),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, DashColors.Amber.copy(alpha = 0.45f))
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                "免费与风险自负声明",
+                                color = DashColors.Amber,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.5.sp
+                            )
+                            Text(
+                                "• 完全免费：该开源获取方式完全免费，切勿向任何个人或机构付费购买，也不要向陌生人提供账号、密码或验证码。\n" +
+                                    "• 风险自负：本应用与该第三方开源项目无任何隶属或合作关系，仅作指路参考。获取及使用蓝牙凭证所产生的全部风险均由您自行承担，请妥善保管凭证切勿外泄。",
+                                fontSize = 11.5.sp,
+                                lineHeight = 17.sp
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("NinebotKey", CREDENTIAL_GUIDE_URL))
+                                copiedGuideUrl = true
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                if (copiedGuideUrl) "已复制链接" else "复制链接",
+                                color = if (copiedGuideUrl) DashColors.Green else DashColors.Cyan,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                runCatching {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(CREDENTIAL_GUIDE_URL)).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    context.startActivity(intent)
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = DashColors.Cyan, contentColor = Color.Black)
+                        ) {
+                            Text("打开 GitHub", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCredentialGuideDialog = false }) {
+                    Text("关闭")
+                }
             }
         )
     }

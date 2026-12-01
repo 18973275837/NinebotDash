@@ -242,7 +242,7 @@ public final class DashboardFrameGate {
         let watts = s.vehiclePowerWatts ?? 0.0
         let absWatts = abs(watts)
         let maxScale = max(40.0, s.maxScaleKmh)
-        let powerScale = max(2000.0, s.peakPowerWatts)
+        let powerScale = adaptivePowerOutputScale(max(s.peakPowerWatts, max(0.0, watts)))
 
         if absWatts > 25.0 {
             lastPowerActiveUptime = now
@@ -292,6 +292,9 @@ public final class DashboardFrameGate {
             || significantG
 
         var effectiveIdleInterval = idleKeepaliveInterval
+        if theme.isContinuousDynamic {
+            effectiveIdleInterval = min(effectiveIdleInterval, 0.08)
+        }
         if antiPreempt {
             effectiveIdleInterval = min(effectiveIdleInterval, 0.2)
         }

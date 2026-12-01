@@ -879,6 +879,7 @@ private struct ThemeOptionButton: View {
         case .kinetikRace: return "中置功率环"
         case .virtualCockpit: return "金属红针表盘"
         case .navHud: return "对称地图导航"
+        case .warpTunnel: return "动态科幻穿梭"
         }
     }
 

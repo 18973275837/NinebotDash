@@ -35,6 +35,8 @@ public enum TelemetrySourceArbiter {
         controllerSpeedHz: Double,
         controllerImuDeltaKmh: Double = 0,
         bmsPowerFallbackWatts: Double? = nil,
+        bmsPeakPowerWatts: Double = 0,
+        bmsPeakRegenWatts: Double = 0,
         speedHistory: inout [Double],
         lastHistoryUptime: inout TimeInterval
     ) -> Result {
@@ -60,8 +62,8 @@ public enum TelemetrySourceArbiter {
             snap.peakRegenWatts = ninebotTelemetry.peakRegenWatts
         } else if let bmsWatts = bmsPowerFallbackWatts {
             snap.vehiclePowerWatts = bmsWatts
-            snap.peakPowerWatts = max(snap.peakPowerWatts, max(0.0, bmsWatts))
-            snap.peakRegenWatts = min(snap.peakRegenWatts, min(0.0, bmsWatts))
+            snap.peakPowerWatts = max(snap.peakPowerWatts, max(bmsPeakPowerWatts, max(0.0, bmsWatts)))
+            snap.peakRegenWatts = min(snap.peakRegenWatts, min(bmsPeakRegenWatts, min(0.0, bmsWatts)))
         } else if ninebotConnected {
             snap.vehiclePowerWatts = ninebotTelemetry.powerWatts
             snap.peakPowerWatts = ninebotTelemetry.peakPowerWatts

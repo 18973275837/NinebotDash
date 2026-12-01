@@ -70,7 +70,8 @@ data class BMSConfig(
     val preferredDeviceID: String? = null,
     val pollIntervalSec: Double = 3.0,
     val autoConnectOnStream: Boolean = true,
-    val usePowerFallbackWhenNoVehicleOrController: Boolean = true
+    val usePowerFallbackWhenNoVehicleOrController: Boolean = true,
+    val invertCurrentDirection: Boolean = false
 ) {
     val isDeviceConfigured: Boolean
         get() = deviceNameHint.trim().isNotEmpty() || !preferredDeviceID.isNullOrBlank()
@@ -124,6 +125,8 @@ data class BMSTelemetry(
     val packVoltageVolts: Double? = null,
     val currentAmps: Double? = null,
     val dischargePowerWatts: Double? = null,
+    val peakPowerWatts: Double = 0.0,
+    val peakRegenWatts: Double = 0.0,
     val remainingCapacityAh: Double? = null,
     val designCapacityAh: Double? = null,
     val cycleCount: Int? = null,
@@ -183,11 +186,23 @@ data class BMSTelemetry(
         )
     }
 
+    /**
+     * Returns a copy with [currentAmps] and [dischargePowerWatts] flipped when [invert] is true,
+     * without mutating raw driver telemetry (prevents double-inversion across multi-frame protocols).
+     */
+    fun withCurrentPolarity(invert: Boolean): BMSTelemetry {
+        val cur = currentAmps
+        if (!invert || cur == null) return this
+        return copy(currentAmps = if (cur == 0.0) 0.0 else -cur).withRefreshedDerivedMetrics()
+    }
+
     fun clearLiveReadings(): BMSTelemetry = copy(
         socPercent = null,
         packVoltageVolts = null,
         currentAmps = null,
         dischargePowerWatts = null,
+        peakPowerWatts = 0.0,
+        peakRegenWatts = 0.0,
         remainingCapacityAh = null,
         designCapacityAh = null,
         cycleCount = null,

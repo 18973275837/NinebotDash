@@ -294,7 +294,10 @@ class ANTBMSDriver : BMSDriver {
         }
 
         val voltage = BMSChecksum.readUInt16LE(frame, dynStart + 38) / 100.0
-        val current = BMSChecksum.readInt16LE(frame, dynStart + 40) / 10.0
+        // Modern ANT (`7E A1`) raw Int16 LE current is discharge-positive, charge/regen-negative
+        // (same hardware convention as Legacy ANT 140B; negate into BMSTelemetry charge-positive convention).
+        val rawCurrent = BMSChecksum.readInt16LE(frame, dynStart + 40) / 10.0
+        val current = if (rawCurrent == 0.0) 0.0 else -rawCurrent
         val soc = min(100, BMSChecksum.readUInt16LE(frame, dynStart + 42))
         val disMosState = frame[dynStart + 46].toInt() and 0xFF
         val chgMosState = frame[dynStart + 47].toInt() and 0xFF
@@ -346,7 +349,8 @@ class ANTBMSDriver : BMSDriver {
             if (mv > 0) cells.add(mv / 1000.0)
         }
 
-        val current = BMSChecksum.readInt32BE(frame, 70) / -10.0
+        val rawCurrent = BMSChecksum.readInt32BE(frame, 70) / 10.0
+        val current = if (rawCurrent == 0.0) 0.0 else -rawCurrent
         val soc = min(100, frame[74].toInt() and 0xFF)
         val designAh = BMSChecksum.readUInt32BE(frame, 75) / 1_000_000.0
         val remainingAh = BMSChecksum.readUInt32BE(frame, 79) / 1_000_000.0

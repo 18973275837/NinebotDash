@@ -242,7 +242,7 @@ class SmartBMSTest {
         val tBase = 34 + cells * 2
         putUInt16LE(f, tBase, 26); putUInt16LE(f, tBase + 2, 27); putUInt16LE(f, tBase + 4, 33)
         putUInt16LE(f, dyn + 38, 7640)
-        putUInt16LE(f, dyn + 40, (-152) and 0xFFFF)
+        putUInt16LE(f, dyn + 40, 152) // +15.2A raw (ANT discharge-positive -> -15.2A normalized)
         putUInt16LE(f, dyn + 42, 68)
         f[dyn + 46] = 1; f[dyn + 47] = 1
         putUInt32LE(f, dyn + 50, 60_000_000L)
@@ -256,6 +256,15 @@ class SmartBMSTest {
         assertEquals(68, pm.first.socPercent)
         assertEquals(76.40, pm.first.packVoltageVolts ?: 0.0, 0.01)
         assertEquals(-15.2, pm.first.currentAmps ?: 0.0, 0.05)
+        assertEquals(76.40 * 15.2, pm.first.dischargePowerWatts ?: 0.0, 1.0)
+
+        // Modern ANT regen / charging frame: raw negative current (-45 -> +4.5A charging, negative discharge power)
+        putUInt16LE(f, dyn + 40, (-45) and 0xFFFF)
+        putUInt16LE(f, totalLen - 4, BMSChecksum.crc16Modbus(f, 1, totalLen - 4))
+        val pmRegen = modern.ingestNotification(f, pm.first, 1500L, 11.0)
+        assertEquals(1, pmRegen.second.validFrames)
+        assertEquals(4.5, pmRegen.first.currentAmps ?: 0.0, 0.05)
+        assertEquals(-(76.40 * 4.5), pmRegen.first.dischargePowerWatts ?: 0.0, 1.0)
 
         // Legacy 140B AA 55 AA FF
         val legacy = ANTBMSDriver()
@@ -423,6 +432,78 @@ class SmartBMSTest {
             lastHistoryUptimeSec = 0.0
         )
         assertEquals(76.2 * 10.0, arbNoVeh.snapshot.vehiclePowerWatts ?: 0.0, 1.0)
+
+        // Live toggle invertCurrentDirection on connected client must flip cleanly without double-inversion
+        client.updateConfig(
+            BMSConfig(
+                enabled = true,
+                kind = BMSKind.AUTO,
+                deviceNameHint = "MyRenamedPack",
+                preferredDeviceID = "AA:BB:CC:DD:EE:FF",
+                invertCurrentDirection = true
+            )
+        )
+        client.syncBarrier()
+        assertEquals(10.0, client.telemetry.currentAmps ?: 0.0, 0.05)
+        assertEquals(-(76.2 * 10.0), client.telemetry.dischargePowerWatts ?: 0.0, 1.0)
+
+        // Follow-up JBD 0x04 cell frame (no current field) must preserve polarity without double-flipping
+        val cellPayload = ByteArray(8)
+        for (i in 0 until 4) putUInt16BE(cellPayload, i * 2, 3810 + i * 2)
+        val cellFrame = ByteArray(4 + cellPayload.size + 3)
+        cellFrame[0] = 0xDD.toByte(); cellFrame[1] = 0x04; cellFrame[2] = 0x00; cellFrame[3] = cellPayload.size.toByte()
+        System.arraycopy(cellPayload, 0, cellFrame, 4, cellPayload.size)
+        putUInt16BE(cellFrame, 4 + cellPayload.size, BMSChecksum.jbdChecksum(cellFrame, 2, 4 + cellPayload.size))
+        cellFrame[cellFrame.size - 1] = 0x77
+        transport.simulateNotification(cellFrame)
+        client.syncBarrier()
+        assertEquals(10.0, client.telemetry.currentAmps ?: 0.0, 0.05)
+        assertEquals(-(76.2 * 10.0), client.telemetry.dischargePowerWatts ?: 0.0, 1.0)
+        assertEquals(-(76.2 * 10.0), client.telemetry.peakRegenWatts, 1.0)
+
+        // Flip back to normal polarity, verify peak power persists across lower draw and clears on resetTripPeaks()
+        client.updateConfig(
+            BMSConfig(
+                enabled = true,
+                kind = BMSKind.AUTO,
+                deviceNameHint = "MyRenamedPack",
+                preferredDeviceID = "AA:BB:CC:DD:EE:FF",
+                invertCurrentDirection = false
+            )
+        )
+        client.syncBarrier()
+        assertEquals(76.2 * 10.0, client.telemetry.peakPowerWatts, 1.0)
+
+        val lowerDraw = makeJBDBasicFrame(7620, -200, 2550, 3000, 15, 83, 20, listOf(25.0))
+        transport.simulateNotification(lowerDraw)
+        client.syncBarrier()
+        assertEquals(76.2 * 2.0, client.telemetry.dischargePowerWatts ?: 0.0, 1.0)
+        assertEquals(76.2 * 10.0, client.telemetry.peakPowerWatts, 1.0)
+
+        val arbPeak = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot = TelemetrySnapshot(),
+            nowUptimeSec = nowSec + 4.0,
+            preferNinebotBLE = true,
+            ninebotConnected = false,
+            ninebotTelemetry = VehicleBLETelemetry(),
+            ninebotSpeedHz = 0.0,
+            controllerEnabled = false,
+            useControllerSpeed = true,
+            controllerConnected = false,
+            controllerTelemetry = ExternalControllerTelemetry(),
+            controllerSpeedHz = 0.0,
+            bmsPowerFallbackWatts = client.telemetry.dischargePowerWatts,
+            bmsPeakPowerWatts = client.telemetry.peakPowerWatts,
+            bmsPeakRegenWatts = client.telemetry.peakRegenWatts,
+            speedHistory = hist,
+            lastHistoryUptimeSec = 0.0
+        )
+        assertEquals(76.2 * 10.0, arbPeak.snapshot.peakPowerWatts, 1.0)
+
+        client.resetTripPeaks()
+        client.syncBarrier()
+        assertEquals(0.0, client.telemetry.peakPowerWatts, 0.01)
+        assertEquals(0.0, client.telemetry.peakRegenWatts, 0.01)
 
         client.shutdown()
     }

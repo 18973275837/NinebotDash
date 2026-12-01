@@ -8,6 +8,8 @@ public final class PowerFXState {
     public var holdStamp: Double = 0.0
     public var lastStamp: Double = -1.0
     public var lastWatts: Double? = nil
+    public var lastPeakWatts: Double = -1.0
+    public var lastPeakRegenWatts: Double = 1.0
     public var cached: PowerReading? = nil
 
     public init() {}
@@ -73,10 +75,45 @@ public struct ColorStop: Equatable, Sendable {
     public let b: Double
 }
 
+/// Adaptive output power ceiling that floats monotonically with the highest observed power
+/// across all vehicle power classes (500 W commuter up to 20 kW+ modified builds).
+public func adaptivePowerOutputScale(_ peakWatts: Double) -> Double {
+    if peakWatts <= 500.0 {
+        return 500.0
+    }
+    if peakWatts <= 1000.0 {
+        return ceilDouble(peakWatts / 100.0) * 100.0
+    }
+    if peakWatts <= 2500.0 {
+        return ceilDouble(peakWatts / 250.0) * 250.0
+    }
+    if peakWatts <= 10000.0 {
+        return ceilDouble(peakWatts / 500.0) * 500.0
+    }
+    return ceilDouble(peakWatts / 1000.0) * 1000.0
+}
+
+/// Adaptive regen power ceiling that floats monotonically with the highest observed regeneration.
+public func adaptivePowerRegenScale(_ peakRegenAbsWatts: Double) -> Double {
+    if peakRegenAbsWatts <= 200.0 {
+        return 200.0
+    }
+    if peakRegenAbsWatts <= 1000.0 {
+        return ceilDouble(peakRegenAbsWatts / 100.0) * 100.0
+    }
+    if peakRegenAbsWatts <= 3000.0 {
+        return ceilDouble(peakRegenAbsWatts / 250.0) * 250.0
+    }
+    return ceilDouble(peakRegenAbsWatts / 500.0) * 500.0
+}
+
 public func computePowerReading(state: PowerFXState, s: TelemetrySnapshot) -> PowerReading {
     let now = snapshotClockSec(s)
     if let cached = state.cached {
-        if state.lastStamp == now && state.lastWatts == s.vehiclePowerWatts {
+        if state.lastStamp == now
+            && state.lastWatts == s.vehiclePowerWatts
+            && state.lastPeakWatts == s.peakPowerWatts
+            && state.lastPeakRegenWatts == s.peakRegenWatts {
             return cached
         }
     }
@@ -98,9 +135,9 @@ public func computePowerReading(state: PowerFXState, s: TelemetrySnapshot) -> Po
     }
 
     let peakCandidate = dMax(dMax(s.peakPowerWatts, outW), state.holdWatts)
-    let outputScale = dMax(2000.0, ceilDouble(peakCandidate / 500.0) * 500.0)
+    let outputScale = adaptivePowerOutputScale(peakCandidate)
     let regenCandidate = dAbs(dMin(s.peakRegenWatts, w ?? 0.0))
-    let regenScale = dMax(600.0, ceilDouble(regenCandidate / 200.0) * 200.0)
+    let regenScale = adaptivePowerRegenScale(regenCandidate)
 
     var outputFrac = 0.0
     var regenFrac = 0.0
@@ -142,6 +179,8 @@ public func computePowerReading(state: PowerFXState, s: TelemetrySnapshot) -> Po
     )
     state.lastStamp = now
     state.lastWatts = w
+    state.lastPeakWatts = s.peakPowerWatts
+    state.lastPeakRegenWatts = s.peakRegenWatts
     state.cached = reading
     return reading
 }

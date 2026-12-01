@@ -82,7 +82,7 @@ public struct PreviewStatusPayload: Codable, Sendable {
 /// - `GET /stream`   Live MJPEG stream of the exact 848x480 rendered frames
 /// - `GET /frame.jpg` Latest 848x480 JPEG snapshot
 /// - `GET /api/status` JSON telemetry & streaming metrics
-/// - `POST/GET /api/theme?name=cyber|track|daylight|motosport|hyper|blade|kinetik|cockpit|navhud`
+/// - `POST/GET /api/theme?name=cyber|track|daylight|motosport|hyper|blade|kinetik|cockpit|navhud|warp`
 /// - `POST/GET /api/demo?enabled=0|1`
 /// - `POST/GET /api/action?name=zero_lean|reset_trip`
 public final class HTTPPreviewServer {
@@ -642,6 +642,7 @@ public final class HTTPPreviewServer {
           <button id="btn-kinetik" onclick="setTheme('kinetik')">动能竞速</button>
           <button id="btn-cockpit" onclick="setTheme('cockpit')">超跑座舱</button>
           <button id="btn-navhud" onclick="setTheme('navhud')">战机导航</button>
+          <button id="btn-warp" onclick="setTheme('warp')">曲速穿梭</button>
         </div>
         <div class="group">
           <button id="btn-demo" onclick="toggleDemo()">模拟骑行：关</button>
@@ -712,7 +713,7 @@ public final class HTTPPreviewServer {
             document.getElementById('statusText').textContent = d.ninebotStatus || '运行中';
             const dot = document.getElementById('statusDot');
             dot.classList.toggle('ok', !!d.ninebotConnected);
-            ['cyber', 'track', 'daylight', 'motosport', 'hyper', 'blade', 'kinetik', 'cockpit', 'navhud'].forEach(t => {
+            ['cyber', 'track', 'daylight', 'motosport', 'hyper', 'blade', 'kinetik', 'cockpit', 'navhud', 'warp'].forEach(t => {
               document.getElementById('btn-' + t).classList.toggle('active', d.theme === t);
             });
             const demoBtn = document.getElementById('btn-demo');

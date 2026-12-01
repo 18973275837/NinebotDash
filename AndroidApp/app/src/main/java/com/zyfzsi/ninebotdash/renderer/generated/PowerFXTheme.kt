@@ -17,6 +17,8 @@ class PowerFXState {
     var holdStamp: Double = 0.0
     var lastStamp: Double = -1.0
     var lastWatts: Double? = null
+    var lastPeakWatts: Double = -1.0
+    var lastPeakRegenWatts: Double = 1.0
     var cached: PowerReading? = null
 
 }
@@ -71,12 +73,44 @@ data class ColorStop(
     val b: Double
 )
 
+/// Adaptive output power ceiling that floats monotonically with the highest observed power
+/// across all vehicle power classes (500 W commuter up to 20 kW+ modified builds).
+fun adaptivePowerOutputScale(peakWatts: Double): Double {
+    if (peakWatts <= 500.0) {
+        return 500.0
+    }
+    if (peakWatts <= 1000.0) {
+        return ceilDouble(peakWatts / 100.0) * 100.0
+    }
+    if (peakWatts <= 2500.0) {
+        return ceilDouble(peakWatts / 250.0) * 250.0
+    }
+    if (peakWatts <= 10000.0) {
+        return ceilDouble(peakWatts / 500.0) * 500.0
+    }
+    return ceilDouble(peakWatts / 1000.0) * 1000.0
+}
+
+/// Adaptive regen power ceiling that floats monotonically with the highest observed regeneration.
+fun adaptivePowerRegenScale(peakRegenAbsWatts: Double): Double {
+    if (peakRegenAbsWatts <= 200.0) {
+        return 200.0
+    }
+    if (peakRegenAbsWatts <= 1000.0) {
+        return ceilDouble(peakRegenAbsWatts / 100.0) * 100.0
+    }
+    if (peakRegenAbsWatts <= 3000.0) {
+        return ceilDouble(peakRegenAbsWatts / 250.0) * 250.0
+    }
+    return ceilDouble(peakRegenAbsWatts / 500.0) * 500.0
+}
+
 fun computePowerReading(state: PowerFXState, s: TelemetrySnapshot): PowerReading {
     val now = snapshotClockSec(s)
     val _opt1 = state.cached
     if (_opt1 != null) {
         val cached = _opt1
-        if (state.lastStamp == now && state.lastWatts == s.vehiclePowerWatts) {
+        if (state.lastStamp == now && state.lastWatts == s.vehiclePowerWatts && state.lastPeakWatts == s.peakPowerWatts && state.lastPeakRegenWatts == s.peakRegenWatts) {
             return cached
         }
     }
@@ -98,9 +132,9 @@ fun computePowerReading(state: PowerFXState, s: TelemetrySnapshot): PowerReading
     }
 
     val peakCandidate = dMax(dMax(s.peakPowerWatts, outW), state.holdWatts)
-    val outputScale = dMax(2000.0, ceilDouble(peakCandidate / 500.0) * 500.0)
+    val outputScale = adaptivePowerOutputScale(peakCandidate)
     val regenCandidate = dAbs(dMin(s.peakRegenWatts, w ?: 0.0))
-    val regenScale = dMax(600.0, ceilDouble(regenCandidate / 200.0) * 200.0)
+    val regenScale = adaptivePowerRegenScale(regenCandidate)
 
     var outputFrac = 0.0
     var regenFrac = 0.0
@@ -135,6 +169,8 @@ fun computePowerReading(state: PowerFXState, s: TelemetrySnapshot): PowerReading
     val reading = PowerReading( watts = w, outputScale = outputScale, regenScale = regenScale, outputFrac = outputFrac, regenFrac = regenFrac, holdFrac = holdFrac, level = level, flash = flash )
     state.lastStamp = now
     state.lastWatts = w
+    state.lastPeakWatts = s.peakPowerWatts
+    state.lastPeakRegenWatts = s.peakRegenWatts
     state.cached = reading
     return reading
 }

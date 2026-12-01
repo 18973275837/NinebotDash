@@ -232,6 +232,9 @@ class NinebotDashCoreTest {
         assertFalse(gate.shouldSend(snap, DashboardTheme.MOTO_SPORT, 102.67))
         assertEquals(DashboardTheme.MOTO_SPORT, DashboardTheme.fromRaw("bmw"))
         assertEquals(DashboardTheme.MOTO_SPORT, DashboardTheme.fromRaw("motosport"))
+        assertEquals(DashboardTheme.WARP_TUNNEL, DashboardTheme.fromRaw("warp"))
+        assertTrue(DashboardTheme.WARP_TUNNEL.isContinuousDynamic)
+        assertFalse(DashboardTheme.HYPERDRIVE.isContinuousDynamic)
         assertNull(DashboardTheme.fromRaw("firefly"))
 
         snap = snap.copy(speedKmh = 18.5)
@@ -244,6 +247,12 @@ class NinebotDashCoreTest {
         assertTrue(antiGate.shouldSend(parked, DashboardTheme.CYBER_SPORT, 200.0, antiPreempt = true))
         assertFalse(antiGate.shouldSend(parked, DashboardTheme.CYBER_SPORT, 200.10, antiPreempt = true))
         assertTrue(antiGate.shouldSend(parked, DashboardTheme.CYBER_SPORT, 200.21, antiPreempt = true))
+
+        // Continuous dynamic theme keeps smooth ~12.5 FPS idle cadence when parked
+        val dynamicGate = DashboardFrameGate(0.5)
+        assertTrue(dynamicGate.shouldSend(parked, DashboardTheme.WARP_TUNNEL, 300.0))
+        assertFalse(dynamicGate.shouldSend(parked, DashboardTheme.WARP_TUNNEL, 300.04))
+        assertTrue(dynamicGate.shouldSend(parked, DashboardTheme.WARP_TUNNEL, 300.09))
     }
 
     @Test

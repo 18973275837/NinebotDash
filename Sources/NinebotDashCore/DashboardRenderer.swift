@@ -36,6 +36,7 @@ public final class DashboardRenderer {
     private let kinetikFX = KinetikFXState()
     private let cockpitFX = VirtualCockpitFXState()
     private let navHudFX = NavHudFXState()
+    private let warpFX = WarpTunnelFXState()
 
     public init() {
         self.pixelBufferPool = Self.createPool()
@@ -100,6 +101,8 @@ public final class DashboardRenderer {
             drawVirtualCockpitTheme(canvas: canvas, powerFX: powerFX, cockpitFX: cockpitFX, s: snapshot)
         case .navHud:
             drawNavHudTheme(canvas: canvas, powerFX: powerFX, navHudFX: navHudFX, s: snapshot)
+        case .warpTunnel:
+            drawWarpTunnelTheme(canvas: canvas, powerFX: powerFX, warpFX: warpFX, s: snapshot)
         }
 
         if drawKeepoutGuides {

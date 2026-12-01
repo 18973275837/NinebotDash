@@ -60,6 +60,7 @@ public struct BMSConfig: Codable, Sendable, Equatable {
     public var pollIntervalSec: Double
     public var autoConnectOnStream: Bool
     public var usePowerFallbackWhenNoVehicleOrController: Bool
+    public var invertCurrentDirection: Bool
 
     public static let `default` = BMSConfig()
 
@@ -70,7 +71,8 @@ public struct BMSConfig: Codable, Sendable, Equatable {
         preferredDeviceID: String? = nil,
         pollIntervalSec: Double = 3.0,
         autoConnectOnStream: Bool = true,
-        usePowerFallbackWhenNoVehicleOrController: Bool = true
+        usePowerFallbackWhenNoVehicleOrController: Bool = true,
+        invertCurrentDirection: Bool = false
     ) {
         self.enabled = enabled
         self.kind = kind
@@ -80,11 +82,13 @@ public struct BMSConfig: Codable, Sendable, Equatable {
         self.pollIntervalSec = min(max(pollIntervalSec, 1.5), 30.0)
         self.autoConnectOnStream = autoConnectOnStream
         self.usePowerFallbackWhenNoVehicleOrController = usePowerFallbackWhenNoVehicleOrController
+        self.invertCurrentDirection = invertCurrentDirection
     }
 
     private enum CodingKeys: String, CodingKey {
         case enabled, kind, deviceNameHint, preferredDeviceID,
-             pollIntervalSec, autoConnectOnStream, usePowerFallbackWhenNoVehicleOrController
+             pollIntervalSec, autoConnectOnStream, usePowerFallbackWhenNoVehicleOrController,
+             invertCurrentDirection
     }
 
     public init(from decoder: Decoder) throws {
@@ -96,7 +100,8 @@ public struct BMSConfig: Codable, Sendable, Equatable {
             preferredDeviceID: try c.decodeIfPresent(String.self, forKey: .preferredDeviceID),
             pollIntervalSec: try c.decodeIfPresent(Double.self, forKey: .pollIntervalSec) ?? 3.0,
             autoConnectOnStream: try c.decodeIfPresent(Bool.self, forKey: .autoConnectOnStream) ?? true,
-            usePowerFallbackWhenNoVehicleOrController: try c.decodeIfPresent(Bool.self, forKey: .usePowerFallbackWhenNoVehicleOrController) ?? true
+            usePowerFallbackWhenNoVehicleOrController: try c.decodeIfPresent(Bool.self, forKey: .usePowerFallbackWhenNoVehicleOrController) ?? true,
+            invertCurrentDirection: try c.decodeIfPresent(Bool.self, forKey: .invertCurrentDirection) ?? false
         )
     }
 
@@ -112,7 +117,8 @@ public struct BMSConfig: Codable, Sendable, Equatable {
             preferredDeviceID: preferredDeviceID,
             pollIntervalSec: pollIntervalSec,
             autoConnectOnStream: autoConnectOnStream,
-            usePowerFallbackWhenNoVehicleOrController: usePowerFallbackWhenNoVehicleOrController
+            usePowerFallbackWhenNoVehicleOrController: usePowerFallbackWhenNoVehicleOrController,
+            invertCurrentDirection: invertCurrentDirection
         )
     }
 }
@@ -161,6 +167,8 @@ public struct BMSTelemetry: Sendable, Equatable {
     public var packVoltageVolts: Double?
     public var currentAmps: Double?
     public var dischargePowerWatts: Double?
+    public var peakPowerWatts: Double = 0.0
+    public var peakRegenWatts: Double = 0.0
     public var remainingCapacityAh: Double?
     public var designCapacityAh: Double?
     public var cycleCount: Int?
@@ -213,11 +221,23 @@ public struct BMSTelemetry: Sendable, Equatable {
         }
     }
 
+    /// Returns a copy with `currentAmps` and `dischargePowerWatts` flipped when `invert == true`,
+    /// without mutating raw driver telemetry (prevents double-inversion across multi-frame protocols).
+    public func applyingCurrentPolarity(invert: Bool) -> BMSTelemetry {
+        guard invert, let cur = currentAmps else { return self }
+        var copy = self
+        copy.currentAmps = (cur == 0.0) ? 0.0 : -cur
+        copy.refreshDerivedMetrics()
+        return copy
+    }
+
     public mutating func clearLiveReadings() {
         socPercent = nil
         packVoltageVolts = nil
         currentAmps = nil
         dischargePowerWatts = nil
+        peakPowerWatts = 0.0
+        peakRegenWatts = 0.0
         remainingCapacityAh = nil
         designCapacityAh = nil
         cycleCount = nil

@@ -49,7 +49,10 @@ public final class SmartBMSBLEClient {
     private var reconnectWorkItem: DispatchWorkItem?
 
     private var _state: BMSConnectionState = .disconnected
+    private var _rawTelemetry = BMSTelemetry()
     private var _telemetry = BMSTelemetry()
+    private var _peakPowerWatts: Double = 0.0
+    private var _peakRegenWatts: Double = 0.0
     private var _validFrames: UInt64 = 0
     private var _droppedBytes: UInt64 = 0
 
@@ -90,9 +93,35 @@ public final class SmartBMSBLEClient {
             guard let self else { return }
             let normalized = config.normalized()
             let kindChanged = self.activeConfig.kind != normalized.kind
+            let polarityChanged = self.activeConfig.invertCurrentDirection != normalized.invertCurrentDirection
             self.activeConfig = normalized
             if kindChanged && !self.userWantsConnection {
                 self.driver = BMSDriverRegistry.makeDriver(for: normalized.kind)
+            }
+            if polarityChanged {
+                let updated: BMSTelemetry? = self.stateLock.withLock {
+                    self._peakPowerWatts = 0.0
+                    self._peakRegenWatts = 0.0
+                    guard self._rawTelemetry.hasValidBatteryData else {
+                        self._telemetry.peakPowerWatts = 0.0
+                        self._telemetry.peakRegenWatts = 0.0
+                        return nil
+                    }
+                    var next = self._rawTelemetry.applyingCurrentPolarity(
+                        invert: normalized.invertCurrentDirection
+                    )
+                    if let p = next.dischargePowerWatts {
+                        if p > self._peakPowerWatts { self._peakPowerWatts = p }
+                        if p < self._peakRegenWatts { self._peakRegenWatts = p }
+                    }
+                    next.peakPowerWatts = self._peakPowerWatts
+                    next.peakRegenWatts = self._peakRegenWatts
+                    self._telemetry = next
+                    return self._telemetry
+                }
+                if let updated {
+                    self.onTelemetryUpdated?(updated)
+                }
             }
         }
     }
@@ -120,11 +149,14 @@ public final class SmartBMSBLEClient {
             self.hasFlippedWriteModeInSession = false
 
             let cleared = self.stateLock.withLock { () -> BMSTelemetry in
-                self._telemetry.clearLiveReadings()
-                self._telemetry.detectedKind = nil
-                self._telemetry.detectedProtocolLabel = nil
-                self._telemetry.deviceModel = nil
-                self._telemetry.firmwareVersion = nil
+                self._peakPowerWatts = 0.0
+                self._peakRegenWatts = 0.0
+                self._rawTelemetry.clearLiveReadings()
+                self._rawTelemetry.detectedKind = nil
+                self._rawTelemetry.detectedProtocolLabel = nil
+                self._rawTelemetry.deviceModel = nil
+                self._rawTelemetry.firmwareVersion = nil
+                self._telemetry = self._rawTelemetry
                 return self._telemetry
             }
             self.onTelemetryUpdated?(cleared)
@@ -152,13 +184,30 @@ public final class SmartBMSBLEClient {
             self.lastValidFrameUptime = nil
             self.lastPollUptime = nil
             let cleared = self.stateLock.withLock { () -> BMSTelemetry in
-                self._telemetry.clearLiveReadings()
+                self._peakPowerWatts = 0.0
+                self._peakRegenWatts = 0.0
+                self._rawTelemetry.clearLiveReadings()
+                self._telemetry = self._rawTelemetry
                 return self._telemetry
             }
             self.onTelemetryUpdated?(cleared)
             self.transport.disconnect()
             self.setState(.disconnected)
             self.emitLog("已主动断开蓝牙 BMS 连接")
+        }
+    }
+
+    public func resetTripPeaks() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let updated: BMSTelemetry = self.stateLock.withLock {
+                self._peakPowerWatts = 0.0
+                self._peakRegenWatts = 0.0
+                self._telemetry.peakPowerWatts = 0.0
+                self._telemetry.peakRegenWatts = 0.0
+                return self._telemetry
+            }
+            self.onTelemetryUpdated?(updated)
         }
     }
 
@@ -221,7 +270,10 @@ public final class SmartBMSBLEClient {
         lastPollUptime = nil
 
         let cleared = stateLock.withLock { () -> BMSTelemetry in
-            _telemetry.clearLiveReadings()
+            _peakPowerWatts = 0.0
+            _peakRegenWatts = 0.0
+            _rawTelemetry.clearLiveReadings()
+            _telemetry = _rawTelemetry
             return _telemetry
         }
         onTelemetryUpdated?(cleared)
@@ -242,8 +294,9 @@ public final class SmartBMSBLEClient {
         var decodeResult = BMSDecodeResult()
         var snapshot: BMSTelemetry?
 
+        let invertPolarity = activeConfig.invertCurrentDirection
         stateLock.withLock {
-            decodeResult = driver.ingestNotification(chunk, into: &_telemetry, now: nowDate, uptime: nowUptime)
+            decodeResult = driver.ingestNotification(chunk, into: &_rawTelemetry, now: nowDate, uptime: nowUptime)
             if decodeResult.validFrames > 0 {
                 _validFrames &+= UInt64(decodeResult.validFrames)
             }
@@ -251,6 +304,14 @@ public final class SmartBMSBLEClient {
                 _droppedBytes &+= UInt64(decodeResult.droppedBytes)
             }
             if decodeResult.telemetryUpdated {
+                var next = _rawTelemetry.applyingCurrentPolarity(invert: invertPolarity)
+                if let p = next.dischargePowerWatts {
+                    if p > _peakPowerWatts { _peakPowerWatts = p }
+                    if p < _peakRegenWatts { _peakRegenWatts = p }
+                }
+                next.peakPowerWatts = _peakPowerWatts
+                next.peakRegenWatts = _peakRegenWatts
+                _telemetry = next
                 snapshot = _telemetry
             }
         }
@@ -348,7 +409,10 @@ public final class SmartBMSBLEClient {
         isReconnectingDisconnect = true
         transport.disconnect()
         let cleared = stateLock.withLock { () -> BMSTelemetry in
-            _telemetry.clearLiveReadings()
+            _peakPowerWatts = 0.0
+            _peakRegenWatts = 0.0
+            _rawTelemetry.clearLiveReadings()
+            _telemetry = _rawTelemetry
             return _telemetry
         }
         onTelemetryUpdated?(cleared)

@@ -521,7 +521,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 preferredDeviceID = j.optString("preferredDeviceID", "").takeIf { it.isNotBlank() },
                 pollIntervalSec = j.optDouble("pollIntervalSec", 3.0),
                 autoConnectOnStream = j.optBoolean("autoConnectOnStream", true),
-                usePowerFallbackWhenNoVehicleOrController = j.optBoolean("usePowerFallbackWhenNoVehicleOrController", true)
+                usePowerFallbackWhenNoVehicleOrController = j.optBoolean("usePowerFallbackWhenNoVehicleOrController", true),
+                invertCurrentDirection = j.optBoolean("invertCurrentDirection", false)
             ).normalized()
         }.getOrElse { BMSConfig.DEFAULT }
     }
@@ -535,6 +536,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             put("pollIntervalSec", cfg.pollIntervalSec)
             put("autoConnectOnStream", cfg.autoConnectOnStream)
             put("usePowerFallbackWhenNoVehicleOrController", cfg.usePowerFallbackWhenNoVehicleOrController)
+            put("invertCurrentDirection", cfg.invertCurrentDirection)
         }
         prefs.edit().putString("nd_smart_bms_config", j.toString()).apply()
     }
@@ -1047,6 +1049,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         sensorProvider.resetTrip()
         bleClient.resetTripPeaks()
         externalControllerClient.resetTripAndPeaks()
+        smartBMSClient.resetTripPeaks()
         renderExecutor.execute {
             simulator.reset()
             displayAnimator.reset()
@@ -1654,6 +1657,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 controllerSpeedHz = externalControllerClient.speedPollHz,
                 controllerImuDeltaKmh = ctrlImuDeltaKmh,
                 bmsPowerFallbackWatts = bmsPowerFallback,
+                bmsPeakPowerWatts = if (bmsPowerFallback != null) bmsTel.peakPowerWatts else 0.0,
+                bmsPeakRegenWatts = if (bmsPowerFallback != null) bmsTel.peakRegenWatts else 0.0,
                 speedHistory = bleSpeedHistory,
                 lastHistoryUptimeSec = lastBleHistoryUptime
             )

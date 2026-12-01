@@ -227,7 +227,14 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         val watts = snapshot.vehiclePowerWatts ?: 0.0
         val absWatts = abs(watts)
         val maxScale = max(40.0, snapshot.maxScaleKmh)
-        val powerScale = max(2000.0, snapshot.peakPowerWatts)
+        val peakPowerCandidate = max(snapshot.peakPowerWatts, max(0.0, watts))
+        val powerScale = when {
+            peakPowerCandidate <= 500.0 -> 500.0
+            peakPowerCandidate <= 1000.0 -> kotlin.math.ceil(peakPowerCandidate / 100.0) * 100.0
+            peakPowerCandidate <= 2500.0 -> kotlin.math.ceil(peakPowerCandidate / 250.0) * 250.0
+            peakPowerCandidate <= 10000.0 -> kotlin.math.ceil(peakPowerCandidate / 500.0) * 500.0
+            else -> kotlin.math.ceil(peakPowerCandidate / 1000.0) * 1000.0
+        }
 
         if (absWatts > 25.0) {
             lastPowerActiveUptime = uptime
@@ -275,6 +282,9 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
             significantG
 
         var effectiveIdleInterval = idleKeepaliveInterval
+        if (theme.isContinuousDynamic) {
+            effectiveIdleInterval = min(effectiveIdleInterval, 0.08)
+        }
         if (antiPreempt) {
             effectiveIdleInterval = min(effectiveIdleInterval, 0.2)
         }

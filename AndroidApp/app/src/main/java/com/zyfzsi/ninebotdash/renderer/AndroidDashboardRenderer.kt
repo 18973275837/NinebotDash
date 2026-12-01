@@ -12,6 +12,7 @@ import com.zyfzsi.ninebotdash.renderer.generated.KinetikFXState
 import com.zyfzsi.ninebotdash.renderer.generated.NavHudFXState
 import com.zyfzsi.ninebotdash.renderer.generated.PowerFXState
 import com.zyfzsi.ninebotdash.renderer.generated.VirtualCockpitFXState
+import com.zyfzsi.ninebotdash.renderer.generated.WarpTunnelFXState
 import com.zyfzsi.ninebotdash.renderer.generated.drawBladeSportTheme
 import com.zyfzsi.ninebotdash.renderer.generated.drawCyberSportTheme
 import com.zyfzsi.ninebotdash.renderer.generated.drawDaylightCleanTheme
@@ -22,10 +23,11 @@ import com.zyfzsi.ninebotdash.renderer.generated.drawMotoSportTheme
 import com.zyfzsi.ninebotdash.renderer.generated.drawNavHudTheme
 import com.zyfzsi.ninebotdash.renderer.generated.drawTrackProTheme
 import com.zyfzsi.ninebotdash.renderer.generated.drawVirtualCockpitTheme
+import com.zyfzsi.ninebotdash.renderer.generated.drawWarpTunnelTheme
 import java.io.ByteArrayOutputStream
 
 /**
- * Offscreen 848x480 ARGB_8888 renderer dispatching all 9 cross-platform themes synced
+ * Offscreen 848x480 ARGB_8888 renderer dispatching all 10 cross-platform themes synced
  * from `Sources/NinebotDashCore/Themes/`.
  *
  * Designed for single-thread reuse (double-buffered or copied when handed off to Compose UI).
@@ -42,6 +44,7 @@ class AndroidDashboardRenderer(private val appContext: Context? = null) {
     private val kinetikFX = KinetikFXState()
     private val cockpitFX = VirtualCockpitFXState()
     private val navHudFX = NavHudFXState()
+    private val warpFX = WarpTunnelFXState()
     @Volatile
     private var dynamicMapBackdrop: Bitmap? = null
     private val spriteCache = HashMap<String, Bitmap>()
@@ -94,6 +97,7 @@ class AndroidDashboardRenderer(private val appContext: Context? = null) {
             DashboardTheme.KINETIK_RACE -> drawKinetikRaceTheme(dashCanvas, powerFX, kinetikFX, snapshot)
             DashboardTheme.VIRTUAL_COCKPIT -> drawVirtualCockpitTheme(dashCanvas, powerFX, cockpitFX, snapshot)
             DashboardTheme.NAV_HUD -> drawNavHudTheme(dashCanvas, powerFX, navHudFX, snapshot)
+            DashboardTheme.WARP_TUNNEL -> drawWarpTunnelTheme(dashCanvas, powerFX, warpFX, snapshot)
         }
         if (drawKeepoutGuides) {
             drawKeepoutDebugOverlay(dashCanvas)

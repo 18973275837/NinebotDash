@@ -52,7 +52,10 @@ class SmartBMSBLEClient(
     private var reconnectFuture: ScheduledFuture<*>? = null
 
     private var _state: BMSConnectionState = BMSConnectionState.Disconnected
+    private var _rawTelemetry = BMSTelemetry()
     private var _telemetry = BMSTelemetry()
+    private var _peakPowerWatts: Double = 0.0
+    private var _peakRegenWatts: Double = 0.0
     private var _validFrames: Long = 0L
     private var _droppedBytes: Long = 0L
 
@@ -73,9 +76,31 @@ class SmartBMSBLEClient(
         worker.execute {
             val normalized = config.normalized()
             val kindChanged = activeConfig.kind != normalized.kind
+            val polarityChanged = activeConfig.invertCurrentDirection != normalized.invertCurrentDirection
             activeConfig = normalized
             if (kindChanged && !userWantsConnection) {
                 driver = BMSDriverRegistry.makeDriver(normalized.kind)
+            }
+            if (polarityChanged) {
+                val updated = synchronized(stateLock) {
+                    _peakPowerWatts = 0.0
+                    _peakRegenWatts = 0.0
+                    if (!_rawTelemetry.hasValidBatteryData) {
+                        _telemetry = _telemetry.copy(peakPowerWatts = 0.0, peakRegenWatts = 0.0)
+                        return@synchronized null
+                    }
+                    val polarized = _rawTelemetry.withCurrentPolarity(normalized.invertCurrentDirection)
+                    polarized.dischargePowerWatts?.let { p ->
+                        if (p > _peakPowerWatts) _peakPowerWatts = p
+                        if (p < _peakRegenWatts) _peakRegenWatts = p
+                    }
+                    _telemetry = polarized.copy(
+                        peakPowerWatts = _peakPowerWatts,
+                        peakRegenWatts = _peakRegenWatts
+                    )
+                    _telemetry
+                }
+                updated?.let { onTelemetryUpdated?.invoke(it) }
             }
         }
     }
@@ -102,12 +127,15 @@ class SmartBMSBLEClient(
             hasFlippedWriteModeInSession = false
 
             val cleared = synchronized(stateLock) {
-                _telemetry = _telemetry.clearLiveReadings().copy(
+                _peakPowerWatts = 0.0
+                _peakRegenWatts = 0.0
+                _rawTelemetry = _rawTelemetry.clearLiveReadings().copy(
                     detectedKind = null,
                     detectedProtocolLabel = null,
                     deviceModel = null,
                     firmwareVersion = null
                 )
+                _telemetry = _rawTelemetry
                 _telemetry
             }
             onTelemetryUpdated?.invoke(cleared)
@@ -134,13 +162,28 @@ class SmartBMSBLEClient(
             lastValidFrameUptimeSec = null
             lastPollUptimeSec = null
             val cleared = synchronized(stateLock) {
-                _telemetry = _telemetry.clearLiveReadings()
+                _peakPowerWatts = 0.0
+                _peakRegenWatts = 0.0
+                _rawTelemetry = _rawTelemetry.clearLiveReadings()
+                _telemetry = _rawTelemetry
                 _telemetry
             }
             onTelemetryUpdated?.invoke(cleared)
             transport.disconnect()
             setState(BMSConnectionState.Disconnected)
             emitLog("已主动断开蓝牙 BMS 连接")
+        }
+    }
+
+    fun resetTripPeaks() {
+        worker.execute {
+            val updated = synchronized(stateLock) {
+                _peakPowerWatts = 0.0
+                _peakRegenWatts = 0.0
+                _telemetry = _telemetry.copy(peakPowerWatts = 0.0, peakRegenWatts = 0.0)
+                _telemetry
+            }
+            onTelemetryUpdated?.invoke(updated)
         }
     }
 
@@ -202,7 +245,10 @@ class SmartBMSBLEClient(
         lastPollUptimeSec = null
 
         val cleared = synchronized(stateLock) {
-            _telemetry = _telemetry.clearLiveReadings()
+            _peakPowerWatts = 0.0
+            _peakRegenWatts = 0.0
+            _rawTelemetry = _rawTelemetry.clearLiveReadings()
+            _telemetry = _rawTelemetry
             _telemetry
         }
         onTelemetryUpdated?.invoke(cleared)
@@ -223,13 +269,25 @@ class SmartBMSBLEClient(
         var decodeResult = BMSDecodeResult()
         var snapshot: BMSTelemetry? = null
 
+        val invertPolarity = activeConfig.invertCurrentDirection
         synchronized(stateLock) {
-            val pair = driver.ingestNotification(chunk, _telemetry, nowWall, nowUptime)
-            _telemetry = pair.first
+            val pair = driver.ingestNotification(chunk, _rawTelemetry, nowWall, nowUptime)
+            _rawTelemetry = pair.first
             decodeResult = pair.second
             if (decodeResult.validFrames > 0) _validFrames += decodeResult.validFrames
             if (decodeResult.droppedBytes > 0) _droppedBytes += decodeResult.droppedBytes
-            if (decodeResult.telemetryUpdated) snapshot = _telemetry
+            if (decodeResult.telemetryUpdated) {
+                val polarized = _rawTelemetry.withCurrentPolarity(invertPolarity)
+                polarized.dischargePowerWatts?.let { p ->
+                    if (p > _peakPowerWatts) _peakPowerWatts = p
+                    if (p < _peakRegenWatts) _peakRegenWatts = p
+                }
+                _telemetry = polarized.copy(
+                    peakPowerWatts = _peakPowerWatts,
+                    peakRegenWatts = _peakRegenWatts
+                )
+                snapshot = _telemetry
+            }
         }
 
         decodeResult.diagnosticMessage?.let { emitLog(it) }
@@ -319,7 +377,10 @@ class SmartBMSBLEClient(
         isReconnectingDisconnect = true
         transport.disconnect()
         val cleared = synchronized(stateLock) {
-            _telemetry = _telemetry.clearLiveReadings()
+            _peakPowerWatts = 0.0
+            _peakRegenWatts = 0.0
+            _rawTelemetry = _rawTelemetry.clearLiveReadings()
+            _telemetry = _rawTelemetry
             _telemetry
         }
         onTelemetryUpdated?.invoke(cleared)

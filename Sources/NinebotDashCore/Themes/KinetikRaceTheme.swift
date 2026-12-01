@@ -19,7 +19,7 @@ public final class KinetikFXState {
     public var outputFill: Double = 0.0
     public var regenFill: Double = 0.0
     public var holdFill: Double = 0.0
-    public var scaleKW: Double = 2.0
+    public var scaleKW: Double = 0.5
     public var redlineGlow: Double = 0.0
     public var batFill: Double = 0.0
     public var secFill: Double = 0.0
@@ -43,7 +43,7 @@ public func updateKinetikFX(
     let hasPower = (s.vehiclePowerWatts != nil)
     let targetPowerMix = hasPower ? 1.0 : 0.0
 
-    let targetScaleKW = dMax(2.0, reading.outputScale / 1000.0)
+    let targetScaleKW = dMax(0.5, reading.outputScale / 1000.0)
     let gDeadzone = 0.03
     let gMax = 0.65
     let gSpan = gMax - gDeadzone

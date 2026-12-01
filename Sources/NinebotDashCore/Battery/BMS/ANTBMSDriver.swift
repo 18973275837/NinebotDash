@@ -265,7 +265,10 @@ public final class ANTBMSDriver: BMSDriver {
         }
 
         let voltage = Double(BMSChecksum.readUInt16LE(frame, at: dynStart + 38)) / 100.0
-        let current = Double(BMSChecksum.readInt16LE(frame, at: dynStart + 40)) / 10.0
+        // Modern ANT (`7E A1`) raw Int16 LE current is discharge-positive, charge/regen-negative
+        // (same hardware convention as Legacy ANT 140B; negate into BMSTelemetry charge-positive convention).
+        let rawCurrent = Double(BMSChecksum.readInt16LE(frame, at: dynStart + 40)) / 10.0
+        let current = rawCurrent == 0 ? 0.0 : -rawCurrent
         let soc = min(100, Int(BMSChecksum.readUInt16LE(frame, at: dynStart + 42)))
         let disMosState = frame[dynStart + 46]
         let chgMosState = frame[dynStart + 47]
@@ -326,8 +329,9 @@ public final class ANTBMSDriver: BMSDriver {
             if mv > 0 { cells.append(Double(mv) / 1000.0) }
         }
 
-        // Legacy ANT current is Int32 BE inverted (discharge positive raw -> negate for charge-positive convention)
-        let current = Double(BMSChecksum.readInt32BE(frame, at: 70)) / -10.0
+        // Legacy ANT current is Int32 BE discharge-positive -> negate for charge-positive convention
+        let rawCurrent = Double(BMSChecksum.readInt32BE(frame, at: 70)) / 10.0
+        let current = rawCurrent == 0 ? 0.0 : -rawCurrent
         let soc = min(100, Int(frame[74]))
         let designAh = Double(BMSChecksum.readUInt32BE(frame, at: 75)) / 1_000_000.0
         let remainingAh = Double(BMSChecksum.readUInt32BE(frame, at: 79)) / 1_000_000.0

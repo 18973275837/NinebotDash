@@ -22,7 +22,7 @@ class BladeFXState {
     var back: Double = 0.0
     var powerMix: Double = 0.0
     var batteryMix: Double = 0.0
-    var scaleKW: Double = 2.0
+    var scaleKW: Double = 0.5
     var gPeak: Double = 0.0
     var gPeakStamp: Double = 0.0
 
@@ -132,7 +132,7 @@ fun updateBladeFX(fx: BladeFXState, s: TelemetrySnapshot, reading: PowerReading,
 
     val pmTarget = if (s.vehiclePowerWatts != null) 1.0 else 0.0
     val batTarget = if (hasBatteryPercent) 1.0 else 0.0
-    val scaleTarget = dMax(2.0, ceilDouble(reading.outputScale / 1000.0))
+    val scaleTarget = dMax(0.5, reading.outputScale / 1000.0)
     if (snap) {
         fx.powerMix = pmTarget
         fx.batteryMix = batTarget
@@ -251,9 +251,22 @@ private fun drawBladePowerBand(canvas: DashCanvas, fx: BladeFXState, reading: Po
         }
     }
 
-    // Cell dividers: power uses kW sub-steps, acceleration uses 0.1 g steps (cross-faded)
+    // Cell dividers: power uses adaptive kW sub-steps, acceleration uses 0.1 g steps (cross-faded)
     if (pm > 0.01) {
-        val minorStep = if (fx.scaleKW <= 4.5) 0.5 else (if (fx.scaleKW <= 8.5) 1.0 else 2.0)
+        val minorStep: Double
+        if (fx.scaleKW <= 0.85) {
+            minorStep = 0.1
+        } else if (fx.scaleKW <= 1.75) {
+            minorStep = 0.25
+        } else if (fx.scaleKW <= 4.5) {
+            minorStep = 0.5
+        } else if (fx.scaleKW <= 10.5) {
+            minorStep = 1.0
+        } else if (fx.scaleKW <= 20.5) {
+            minorStep = 2.0
+        } else {
+            minorStep = 5.0
+        }
         for (k in 1 until 40) {
             val u = toDouble(k) * minorStep / fx.scaleKW
             if (u < 0.995) {
@@ -315,13 +328,43 @@ private fun drawBladePowerBand(canvas: DashCanvas, fx: BladeFXState, reading: Po
 
     // Scale labels (power kW <-> acceleration g cross-fade; kW labels glide when the scale grows)
     if (pm > 0.01) {
-        val major = if (fx.scaleKW > 8.5) 2 else 1
+        val majorStep: Double
+        val decimalTick: Boolean
+        if (fx.scaleKW <= 0.85) {
+            majorStep = 0.2
+            decimalTick = true
+        } else if (fx.scaleKW <= 1.75) {
+            majorStep = 0.5
+            decimalTick = true
+        } else if (fx.scaleKW <= 8.5) {
+            majorStep = 1.0
+            decimalTick = false
+        } else if (fx.scaleKW <= 18.5) {
+            majorStep = 2.0
+            decimalTick = false
+        } else {
+            majorStep = 5.0
+            decimalTick = false
+        }
         for (k in 0 until 13) {
-            val value = k * major
-            val u = toDouble(value) / fx.scaleKW
+            val value = toDouble(k) * majorStep
+            val u = value / fx.scaleKW
             if (u <= 1.04) {
                 val fade = if (u <= 1.0) 1.0 else dClamp(1.0 - (u - 1.0) / 0.04, 0.0, 1.0)
-                drawBladeTickLabel(canvas = canvas, st = st, u = dMin(u, 1.0), text = "${value}", alpha = pm * fade)
+                val label: String
+                if (k == 0) {
+                    label = "0"
+                } else if (decimalTick) {
+                    val whole = roundInt(value)
+                    if (dAbs(value - toDouble(whole)) < 0.02) {
+                        label = "${whole}"
+                    } else {
+                        label = fmt1(value)
+                    }
+                } else {
+                    label = "${roundInt(value)}"
+                }
+                drawBladeTickLabel(canvas = canvas, st = st, u = dMin(u, 1.0), text = label, alpha = pm * fade)
             }
         }
         bladeText(canvas, "回收", 55.0, 421.0, 13.0, DashFontWeight.BOLD, withAlpha(BLADE_GREY, pm), DashTextAlign.CENTER, 0.0)

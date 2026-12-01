@@ -57,6 +57,15 @@ class DashCanvasMathTest {
         assertTrue(r2.isRegen)
         // Peak hold should remain frozen within 0.9s window
         assertTrue(r2.holdFrac > 0.9)
+
+        // Adaptive ceiling scales smoothly from low-power 500W to high-power 13kW+
+        assertEquals(500.0, adaptivePowerOutputScale(0.0), 0.01)
+        assertEquals(800.0, adaptivePowerOutputScale(780.0), 0.01)
+        assertEquals(1500.0, adaptivePowerOutputScale(1450.0), 0.01)
+        assertEquals(3000.0, adaptivePowerOutputScale(2800.0), 0.01)
+        assertEquals(13000.0, adaptivePowerOutputScale(12400.0), 0.01)
+        assertEquals(200.0, adaptivePowerRegenScale(160.0), 0.01)
+        assertEquals(400.0, adaptivePowerRegenScale(350.0), 0.01)
     }
 
     @Test

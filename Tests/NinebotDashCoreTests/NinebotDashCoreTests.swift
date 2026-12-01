@@ -993,9 +993,12 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(DashboardTheme.fromSaved("motosport"), .motoSport)
         XCTAssertEqual(DashboardTheme.fromSaved("bmw"), .motoSport)
         XCTAssertEqual(DashboardTheme.fromSaved(" BMW "), .motoSport)
+        XCTAssertEqual(DashboardTheme.fromSaved("warp"), .warpTunnel)
+        XCTAssertTrue(DashboardTheme.warpTunnel.isContinuousDynamic)
+        XCTAssertFalse(DashboardTheme.hyperdrive.isContinuousDynamic)
         XCTAssertNil(DashboardTheme.fromSaved("firefly"))
         XCTAssertNil(DashboardTheme.fromSaved(""))
-        XCTAssertEqual(DashboardTheme.allCases.count, 9)
+        XCTAssertEqual(DashboardTheme.allCases.count, 10)
 
         let renderer = DashboardRenderer()
         let gpsSnap = TelemetrySnapshot(
@@ -1470,6 +1473,106 @@ final class NinebotDashCoreTests: XCTestCase {
                 }
             }
             XCTAssertEqual(lit, 0, "cockpit theme drew into a native keep-out zone")
+        }
+    }
+
+    func testWarpTunnelThemeDynamicMotionDualModeKeepoutsAndFrameGate() throws {
+        let fx = WarpTunnelFXState()
+        let power = PowerFXState()
+        let t0 = Date(timeIntervalSinceReferenceDate: 4_000)
+
+        // 1. First frame snaps cleanly, then continuous ambient tunnel motion advances even at 0 km/h
+        var idle = TelemetrySnapshot(
+            speedKmh: 0, maxSpeedKmh: 0, avgSpeedKmh: 0, tripDistanceKm: 0,
+            headingDegrees: 90, longitudinalG: 0, telemetrySource: .vehicleBLE,
+            vehiclePowerWatts: 0, peakPowerWatts: 0, peakRegenWatts: 0,
+            vehicleBatteryPercent: 86, vehicleRangeKm: 64.0,
+            bleConnected: true, timestamp: t0, maxScaleKmh: 80
+        )
+        updateWarpTunnelFX(fx: fx, s: idle, reading: computePowerReading(state: power, s: idle), bat: resolveBatteryPresentation(s: idle))
+        XCTAssertEqual(fx.powerMix, 1.0, accuracy: 1e-9)
+        XCTAssertEqual(fx.speedFrac, 0.0, accuracy: 1e-9)
+        let idlePhase0 = fx.warpPhase
+        let idleStar0 = fx.starPhase
+
+        idle.timestamp = t0.addingTimeInterval(0.10)
+        updateWarpTunnelFX(fx: fx, s: idle, reading: computePowerReading(state: power, s: idle), bat: resolveBatteryPresentation(s: idle))
+        let idleDelta = (fx.warpPhase - idlePhase0 + 1.0).truncatingRemainder(dividingBy: 1.0)
+        XCTAssertGreaterThan(idleDelta, 0.005, "dynamic warp tunnel must drift smoothly even when parked")
+        XCTAssertNotEqual(fx.starPhase, idleStar0)
+
+        // 2. High-speed cruise + right turn accelerates tunnel velocity & banks vanishing point subtly
+        let fast = TelemetrySnapshot(
+            speedKmh: 64, maxSpeedKmh: 68, avgSpeedKmh: 45, tripDistanceKm: 18.2,
+            headingDegrees: 112, longitudinalG: 0.45, telemetrySource: .vehicleBLE,
+            vehiclePowerWatts: 2400, peakPowerWatts: 3000, peakRegenWatts: -600,
+            vehicleBatteryPercent: 78, vehicleBatteryVoltage: 77.6,
+            batterySourceKind: .vehicleBLE, vehicleRangeKm: 52.0,
+            bleConnected: true, timestamp: t0.addingTimeInterval(0.20), maxScaleKmh: 80
+        )
+        let phaseBeforeFast = fx.warpPhase
+        updateWarpTunnelFX(fx: fx, s: fast, reading: computePowerReading(state: power, s: fast), bat: resolveBatteryPresentation(s: fast))
+        let fastDelta = (fx.warpPhase - phaseBeforeFast + 1.0).truncatingRemainder(dividingBy: 1.0)
+        XCTAssertGreaterThan(fastDelta, idleDelta * 2.0, "warp tunnel must accelerate noticeably with speed & power")
+        XCTAssertLessThan(abs(fx.rollOffset), 14.01)
+        XCTAssertNotEqual(fx.rollOffset, 0.0, "turning at speed introduces damped vanishing-point parallax")
+
+        // 3. Smooth cross-fade from BLE power -> GPS-only G-force (no single-frame hard cut)
+        var gps = TelemetrySnapshot(
+            speedKmh: 52, maxSpeedKmh: 62, avgSpeedKmh: 36, tripDistanceKm: 9.1,
+            headingDegrees: 112, longitudinalG: 0.36, telemetrySource: .gpsIMU,
+            bleConnected: false, batteryLevel: 0.80,
+            timestamp: t0.addingTimeInterval(0.25), maxScaleKmh: 80
+        )
+        updateWarpTunnelFX(fx: fx, s: gps, reading: computePowerReading(state: power, s: gps), bat: resolveBatteryPresentation(s: gps))
+        XCTAssertGreaterThan(fx.powerMix, 0.5)
+        XCTAssertLessThan(fx.powerMix, 1.0)
+        for i in 2...30 {
+            gps.timestamp = t0.addingTimeInterval(0.20 + 0.05 * Double(i))
+            updateWarpTunnelFX(fx: fx, s: gps, reading: computePowerReading(state: power, s: gps), bat: resolveBatteryPresentation(s: gps))
+        }
+        XCTAssertLessThan(fx.powerMix, 0.01)
+
+        // 4. DashboardFrameGate keeps smooth ~12.5 FPS idle cadence for continuous dynamic warp theme
+        let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        let parked = TelemetrySnapshot(speedKmh: 0.0, longitudinalG: 0.0, vehiclePowerWatts: 0.0, isSimulated: false)
+        XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .warpTunnel, uptime: 300.0))
+        XCTAssertFalse(gate.shouldSend(snapshot: parked, theme: .warpTunnel, uptime: 300.04))
+        XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .warpTunnel, uptime: 300.09))
+
+        // 5. Strict 0-pixel keepout enforcement across all key visual states
+        let renderer = DashboardRenderer()
+        let redline = TelemetrySnapshot(
+            speedKmh: 76, maxSpeedKmh: 78, avgSpeedKmh: 50, tripDistanceKm: 28.9,
+            headingDegrees: 285, longitudinalG: 0.62, telemetrySource: .vehicleBLE,
+            vehiclePowerWatts: 3350, peakPowerWatts: 3500,
+            vehicleBatteryPercent: 72, vehicleRangeKm: 48.5,
+            bleConnected: true, timestamp: t0.addingTimeInterval(20.0), maxScaleKmh: 80
+        )
+        let regen = TelemetrySnapshot(
+            speedKmh: 32, maxSpeedKmh: 78, avgSpeedKmh: 44, tripDistanceKm: 29.4,
+            headingDegrees: 305, longitudinalG: -0.58, telemetrySource: .vehicleBLE,
+            vehiclePowerWatts: -720, peakPowerWatts: 3500, peakRegenWatts: -840,
+            vehicleBatteryPercent: 73, vehicleRangeKm: 49.0,
+            bleConnected: true, timestamp: t0.addingTimeInterval(30.0), maxScaleKmh: 80
+        )
+        for snap in [idle, fast, redline, regen, gps] {
+            let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: snap, theme: .warpTunnel))
+            CVPixelBufferLockBaseAddress(pb, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+            let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
+            let bpr = CVPixelBufferGetBytesPerRow(pb)
+            var lit = 0
+            for y in stride(from: 0, to: 268, by: 2) {
+                for x in stride(from: 0, to: 848, by: 2) {
+                    let inTop = y < 48
+                    let inBox = x >= 616 && x < 844 && y >= 48
+                    guard inTop || inBox else { continue }
+                    let o = y * bpr + x * 4
+                    if Int(base[o]) + Int(base[o + 1]) + Int(base[o + 2]) > 12 { lit += 1 }
+                }
+            }
+            XCTAssertEqual(lit, 0, "warp tunnel theme drew into a native keep-out zone")
         }
     }
 
