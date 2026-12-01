@@ -23,6 +23,7 @@
 		80F4E4D56E65CAAB8CB15CD9 /* JikongBMSDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06CB0DA1CB9E5C0B8B65C78F /* JikongBMSDriver.swift */; };
 		28D7ABCD061E6833518C9E38 /* SmartBMSBLEClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D064CCF2B94598B083905B00 /* SmartBMSBLEClient.swift */; };
 		51FBD450A18E2A4E7C0341A5 /* TianPowerBMSDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9913EBD28AA0F258E12032B /* TianPowerBMSDriver.swift */; };
+		5AECD715A3473AB5B58453DD /* YanyangBMSDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98605A165626B3F586C6259D /* YanyangBMSDriver.swift */; };
 		6AD93D76D54801FFD5DA7450 /* BatteryTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28FC72C39AC767AFA2B7E599 /* BatteryTelemetry.swift */; };
 		BE900CE260020DD81EF7666E /* BatteryTelemetryResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 530FC2F6895BAF5F25DFFBCF /* BatteryTelemetryResolver.swift */; };
 		7437F874406E5483DBDAEF3F /* VoltageBatteryEstimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7581E07DFA20E790554E6F3D /* VoltageBatteryEstimator.swift */; };
@@ -102,6 +103,7 @@
 		06CB0DA1CB9E5C0B8B65C78F /* JikongBMSDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "JikongBMSDriver.swift"; path = "Sources/NinebotDashCore/Battery/BMS/JikongBMSDriver.swift"; sourceTree = "<group>"; };
 		D064CCF2B94598B083905B00 /* SmartBMSBLEClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SmartBMSBLEClient.swift"; path = "Sources/NinebotDashCore/Battery/BMS/SmartBMSBLEClient.swift"; sourceTree = "<group>"; };
 		A9913EBD28AA0F258E12032B /* TianPowerBMSDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TianPowerBMSDriver.swift"; path = "Sources/NinebotDashCore/Battery/BMS/TianPowerBMSDriver.swift"; sourceTree = "<group>"; };
+		98605A165626B3F586C6259D /* YanyangBMSDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YanyangBMSDriver.swift"; path = "Sources/NinebotDashCore/Battery/BMS/YanyangBMSDriver.swift"; sourceTree = "<group>"; };
 		28FC72C39AC767AFA2B7E599 /* BatteryTelemetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BatteryTelemetry.swift"; path = "Sources/NinebotDashCore/Battery/BatteryTelemetry.swift"; sourceTree = "<group>"; };
 		530FC2F6895BAF5F25DFFBCF /* BatteryTelemetryResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BatteryTelemetryResolver.swift"; path = "Sources/NinebotDashCore/Battery/BatteryTelemetryResolver.swift"; sourceTree = "<group>"; };
 		7581E07DFA20E790554E6F3D /* VoltageBatteryEstimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VoltageBatteryEstimator.swift"; path = "Sources/NinebotDashCore/Battery/VoltageBatteryEstimator.swift"; sourceTree = "<group>"; };
@@ -200,6 +202,7 @@
 				06CB0DA1CB9E5C0B8B65C78F /* JikongBMSDriver.swift */,
 				D064CCF2B94598B083905B00 /* SmartBMSBLEClient.swift */,
 				A9913EBD28AA0F258E12032B /* TianPowerBMSDriver.swift */,
+				98605A165626B3F586C6259D /* YanyangBMSDriver.swift */,
 				28FC72C39AC767AFA2B7E599 /* BatteryTelemetry.swift */,
 				530FC2F6895BAF5F25DFFBCF /* BatteryTelemetryResolver.swift */,
 				7581E07DFA20E790554E6F3D /* VoltageBatteryEstimator.swift */,
@@ -364,6 +367,7 @@
 				80F4E4D56E65CAAB8CB15CD9 /* JikongBMSDriver.swift in Sources */,
 				28D7ABCD061E6833518C9E38 /* SmartBMSBLEClient.swift in Sources */,
 				51FBD450A18E2A4E7C0341A5 /* TianPowerBMSDriver.swift in Sources */,
+				5AECD715A3473AB5B58453DD /* YanyangBMSDriver.swift in Sources */,
 				6AD93D76D54801FFD5DA7450 /* BatteryTelemetry.swift in Sources */,
 				BE900CE260020DD81EF7666E /* BatteryTelemetryResolver.swift in Sources */,
 				7437F874406E5483DBDAEF3F /* VoltageBatteryEstimator.swift in Sources */,

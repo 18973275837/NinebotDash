@@ -52,7 +52,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
     private var _connectedControllerPeripheralID: String?
     private var controllerAdapter: CoreBluetoothControllerChannelAdapter?
 
-    // Independent tertiary peripheral slot for smart BLE BMS protection boards (JK / JBD / ANT / Daly / TianPower)
+    // Independent tertiary peripheral slot for smart BLE BMS protection boards (JK / JBD / ANT / Daly / TianPower / Yanyang)
     // running simultaneously alongside Ninebot NUS, external motor controller, and passive Xiaoha scanning.
     private var bmsPeripheral: CBPeripheral?
     private var bmsWriteCharacteristic: CBCharacteristic?

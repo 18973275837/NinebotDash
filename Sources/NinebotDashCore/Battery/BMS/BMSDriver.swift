@@ -76,6 +76,7 @@ public enum BMSDriverRegistry {
         case .ant: return ANTBMSDriver()
         case .daly: return DalyBMSDriver()
         case .tianpower: return TianPowerBMSDriver()
+        case .yanyang: return YanyangBMSDriver()
         }
     }
 
@@ -87,6 +88,7 @@ public enum BMSDriverRegistry {
         case .ant: return ANTBMSDriver.bleProfileStatic
         case .daly: return DalyBMSDriver.bleProfileStatic
         case .tianpower: return TianPowerBMSDriver.bleProfileStatic
+        case .yanyang: return YanyangBMSDriver.bleProfileStatic
         }
     }
 
@@ -130,7 +132,7 @@ public final class AutoDetectBMSDriver: BMSDriver {
         fallbackServiceUUIDs: [],
         preferredNotifyUUIDs: ["FFE1", "FF01", "FFF1"],
         preferredWriteUUIDs: ["FFE1", "FF02", "FFF2", "FFE2"],
-        nameHintPrefixes: ["JK-", "JK_", "JKBMS", "JBD-", "ANT-BLE", "ANT_BLE", "DL-", "TP_"],
+        nameHintPrefixes: ["JK-", "JK_", "JKBMS", "JBD-", "ANT-BLE", "ANT_BLE", "DL-", "TP_", "YY-", "YY_", "YYBMS", "YANYANG", "彦阳", "NIU_"],
         manufacturerIDs: [0x0B65, 0x4B4A, 0x0102, 0x0104, 0x0107, 0x0302, 0x0303, 0x0402],
         skipMtuRequest: true,
         allowAnyNotifyCharacteristicFallback: true
@@ -157,7 +159,8 @@ public final class AutoDetectBMSDriver: BMSDriver {
             JBDBMSDriver(),
             ANTBMSDriver(),
             DalyBMSDriver(),
-            TianPowerBMSDriver()
+            TianPowerBMSDriver(),
+            YanyangBMSDriver()
         ]
     }
 
@@ -166,35 +169,48 @@ public final class AutoDetectBMSDriver: BMSDriver {
         probeIndex = 0
         lastProbeSwitchUptime = 0
 
-        let upperName = deviceName.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let rawName = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let upperName = rawName.uppercased()
         let normSvc = activeServiceUUID.map { BMSChecksum.normalizeUUID($0) } ?? ""
+        let looksYanyang = upperName.hasPrefix("YY-") || upperName.hasPrefix("YY_")
+            || upperName.contains("YYBMS") || upperName.contains("YANYANG")
+            || upperName.contains("YYBCU") || rawName.contains("彦阳")
+            || upperName.hasPrefix("NIU_") || upperName.contains("HELTEC")
 
         let orderedKinds: [BMSKind]
         if BMSChecksum.uuidMatches(normSvc, expected: "FF00") {
-            orderedKinds = upperName.hasPrefix("TP_")
-                ? [.tianpower, .jbd]
-                : [.jbd, .tianpower]
-        } else if BMSChecksum.uuidMatches(normSvc, expected: "FFF0") {
-            orderedKinds = [.daly, .jbd]
-        } else if BMSChecksum.uuidMatches(normSvc, expected: "FFE0") {
-            if upperName.hasPrefix("ANT") {
-                orderedKinds = [.ant, .jikong, .daly]
-            } else if upperName.hasPrefix("DL-") {
-                orderedKinds = [.daly, .jikong, .ant]
+            if looksYanyang {
+                orderedKinds = [.yanyang, .jbd, .tianpower]
+            } else if upperName.hasPrefix("TP_") {
+                orderedKinds = [.tianpower, .jbd]
             } else {
-                orderedKinds = [.jikong, .ant, .daly]
+                orderedKinds = [.jbd, .tianpower]
+            }
+        } else if BMSChecksum.uuidMatches(normSvc, expected: "FFF0") {
+            orderedKinds = looksYanyang ? [.yanyang, .daly, .jbd] : [.daly, .jbd, .yanyang]
+        } else if BMSChecksum.uuidMatches(normSvc, expected: "FFE0") {
+            if looksYanyang {
+                orderedKinds = [.yanyang, .jikong, .ant, .daly]
+            } else if upperName.hasPrefix("ANT") {
+                orderedKinds = [.ant, .jikong, .daly, .yanyang]
+            } else if upperName.hasPrefix("DL-") {
+                orderedKinds = [.daly, .jikong, .ant, .yanyang]
+            } else {
+                orderedKinds = [.jikong, .ant, .daly, .yanyang]
             }
         } else {
-            if upperName.hasPrefix("ANT") {
-                orderedKinds = [.ant, .jikong, .jbd, .daly, .tianpower]
+            if looksYanyang {
+                orderedKinds = [.yanyang, .jikong, .jbd, .ant, .daly, .tianpower]
+            } else if upperName.hasPrefix("ANT") {
+                orderedKinds = [.ant, .jikong, .jbd, .daly, .tianpower, .yanyang]
             } else if upperName.hasPrefix("JBD") || upperName.contains("XIAOXIANG") {
-                orderedKinds = [.jbd, .tianpower, .jikong, .ant, .daly]
+                orderedKinds = [.jbd, .tianpower, .jikong, .ant, .daly, .yanyang]
             } else if upperName.hasPrefix("DL-") {
-                orderedKinds = [.daly, .jikong, .jbd, .ant, .tianpower]
+                orderedKinds = [.daly, .jikong, .jbd, .ant, .tianpower, .yanyang]
             } else if upperName.hasPrefix("TP_") {
-                orderedKinds = [.tianpower, .jbd, .jikong, .ant, .daly]
+                orderedKinds = [.tianpower, .jbd, .jikong, .ant, .daly, .yanyang]
             } else {
-                orderedKinds = [.jikong, .jbd, .ant, .daly, .tianpower]
+                orderedKinds = [.jikong, .jbd, .ant, .daly, .tianpower, .yanyang]
             }
         }
 

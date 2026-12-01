@@ -145,14 +145,14 @@ fun BatterySettingsSheet(
                 }
             }
 
-            // Bluetooth Smart BMS section (JK / JBD / ANT / Daly / TianPower)
+            // Bluetooth Smart BMS section (JK / JBD / ANT / Daly / TianPower / Yanyang)
             DashCard {
                 Text("蓝牙 BMS 保护板（独立通道 · 仅只读）", color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("启用蓝牙 BMS 保护板直连", color = Color.White, fontSize = 14.sp)
-                        Text("极空 / 嘉佰达(小象) / 蚂蚁 / 达锂(百衡) / 天邦达", color = DashColors.TextSecondary, fontSize = 11.5.sp)
+                        Text("极空 / 嘉佰达(小象) / 蚂蚁 / 达锂(百衡) / 天邦达 / 彦阳", color = DashColors.TextSecondary, fontSize = 11.5.sp)
                     }
                     Switch(
                         checked = bmsCfg.enabled,
@@ -168,7 +168,8 @@ fun BatterySettingsSheet(
                         options = listOf(
                             BMSKind.AUTO to "自动★",
                             BMSKind.JIKONG to "极空",
-                            BMSKind.JBD to "嘉佰达"
+                            BMSKind.JBD to "嘉佰达",
+                            BMSKind.ANT to "蚂蚁"
                         ),
                         selected = bmsCfg.kind,
                         onSelect = { onUpdateBmsConfig(bmsCfg.copy(kind = it)) }
@@ -176,9 +177,9 @@ fun BatterySettingsSheet(
                     Spacer(Modifier.height(4.dp))
                     BatteryChipRow(
                         options = listOf(
-                            BMSKind.ANT to "蚂蚁",
                             BMSKind.DALY to "达锂",
-                            BMSKind.TIANPOWER to "天邦达"
+                            BMSKind.TIANPOWER to "天邦达",
+                            BMSKind.YANYANG to "彦阳"
                         ),
                         selected = bmsCfg.kind,
                         onSelect = { onUpdateBmsConfig(bmsCfg.copy(kind = it)) }

@@ -21,7 +21,7 @@ enum class BMSKind(
         "auto",
         "自动识别（推荐）",
         "自动",
-        "建链后自动探测极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达协议（改蓝牙名亦可识别）"
+        "建链后自动探测极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳协议（改蓝牙名亦可识别）"
     ),
     JIKONG(
         "jikong",
@@ -52,10 +52,16 @@ enum class BMSKind(
         "天邦达 (TianPower)",
         "天邦达",
         "支持天邦达（TP_*）智能锂电保护板"
+    ),
+    YANYANG(
+        "yanyang",
+        "彦阳 BMS (YYBMS)",
+        "彦阳",
+        "支持武汉彦阳 YYBMS / Heltec 智能保护板（BLE Modbus RTU 只读协议）"
     );
 
     companion object {
-        val concreteKinds: List<BMSKind> = listOf(JIKONG, JBD, ANT, DALY, TIANPOWER)
+        val concreteKinds: List<BMSKind> = listOf(JIKONG, JBD, ANT, DALY, TIANPOWER, YANYANG)
 
         fun fromRaw(raw: String?): BMSKind =
             entries.firstOrNull { it.rawValue == raw } ?: AUTO

@@ -18,6 +18,7 @@ import com.zyfzsi.ninebotdash.core.bms.JikongBMSDriver
 import com.zyfzsi.ninebotdash.core.bms.MockBMSBLETransport
 import com.zyfzsi.ninebotdash.core.bms.SmartBMSBLEClient
 import com.zyfzsi.ninebotdash.core.bms.TianPowerBMSDriver
+import com.zyfzsi.ninebotdash.core.bms.YanyangBMSDriver
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerTelemetry
 import com.zyfzsi.ninebotdash.core.controller.TelemetrySourceArbiter
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
@@ -384,7 +385,16 @@ class SmartBMSTest {
             DalyBMSDriver.MODBUS_81_COMMAND,
             DalyBMSDriver.CLASSIC_A5_COMMAND,
             TianPowerBMSDriver.STATUS_COMMAND,
-            TianPowerBMSDriver.CAPACITY_COMMAND
+            TianPowerBMSDriver.CAPACITY_COMMAND,
+            YanyangBMSDriver.PACK_COMMAND,
+            YanyangBMSDriver.SOC_TEMP_CAP_COMMAND,
+            YanyangBMSDriver.TEMPS_ONLY_COMMAND,
+            YanyangBMSDriver.CAP_SOC_ONLY_COMMAND,
+            YanyangBMSDriver.STATUS_FAULT_COMMAND,
+            YanyangBMSDriver.RUN_STATE_ONLY_COMMAND,
+            YanyangBMSDriver.WARNINGS_ONLY_COMMAND,
+            YanyangBMSDriver.BALANCING_COMMAND,
+            YanyangBMSDriver.HW_TYPE_COMMAND
         )
         assertTrue(transport.writtenFrames.isNotEmpty())
         for (frame in transport.writtenFrames) {
@@ -505,6 +515,284 @@ class SmartBMSTest {
         assertEquals(0.0, client.telemetry.peakPowerWatts, 0.01)
         assertEquals(0.0, client.telemetry.peakRegenWatts, 0.01)
 
+        client.shutdown()
+    }
+
+    private fun makeYanyangModbusReply(payload: ByteArray, slaveId: Int = 0x01): ByteArray {
+        val frame = ByteArray(payload.size + 5)
+        frame[0] = (slaveId and 0xFF).toByte()
+        frame[1] = 0x03
+        frame[2] = (payload.size and 0xFF).toByte()
+        System.arraycopy(payload, 0, frame, 3, payload.size)
+        val crc = BMSChecksum.crc16Modbus(frame, 0, frame.size - 2)
+        frame[frame.size - 2] = (crc and 0xFF).toByte()
+        frame[frame.size - 1] = ((crc ushr 8) and 0xFF).toByte()
+        return frame
+    }
+
+    private fun makeYanyangModbusException(code: Int, slaveId: Int = 0x01): ByteArray {
+        val frame = ByteArray(5)
+        frame[0] = (slaveId and 0xFF).toByte()
+        frame[1] = 0x83.toByte()
+        frame[2] = (code and 0xFF).toByte()
+        val crc = BMSChecksum.crc16Modbus(frame, 0, 3)
+        frame[3] = (crc and 0xFF).toByte()
+        frame[4] = ((crc ushr 8) and 0xFF).toByte()
+        return frame
+    }
+
+    private fun makeYanyangPackReply(
+        cellCount: Int,
+        batteryType: Int = 0,
+        voltageMv: Long,
+        rawCurrentCentiADischargePos: Int,
+        powerW: Int = 0
+    ): ByteArray {
+        val p = ByteArray(12)
+        p[0] = (cellCount and 0xFF).toByte()
+        p[1] = (batteryType and 0xFF).toByte()
+        putUInt32LE(p, 2, voltageMv)
+        putUInt32LE(p, 6, rawCurrentCentiADischargePos.toLong() and 0xFFFF_FFFFL)
+        putUInt16LE(p, 10, powerW)
+        return makeYanyangModbusReply(p)
+    }
+
+    private fun makeYanyangSocTempCapReply(
+        balTempC: Int,
+        mosTempC: Int,
+        temp1C: Int,
+        temp2C: Int,
+        designDeciAh: Int,
+        actualDeciAh: Int,
+        soc: Int,
+        soh: Int = 99
+    ): ByteArray {
+        val p = ByteArray(18)
+        p[0] = ((balTempC + 40) and 0xFF).toByte()
+        p[1] = ((mosTempC + 40) and 0xFF).toByte()
+        p[2] = ((temp2C + 40) and 0xFF).toByte()
+        p[3] = ((temp1C + 40) and 0xFF).toByte()
+        putUInt16LE(p, 12, designDeciAh)
+        putUInt16LE(p, 14, actualDeciAh)
+        p[16] = (soc and 0xFF).toByte()
+        p[17] = (soh and 0xFF).toByte()
+        return makeYanyangModbusReply(p)
+    }
+
+    private fun makeYanyangCellsReply(cellsMv: List<Int>): ByteArray {
+        val p = ByteArray(cellsMv.size * 2)
+        cellsMv.forEachIndexed { idx, mv -> putUInt16LE(p, idx * 2, mv) }
+        return makeYanyangModbusReply(p)
+    }
+
+    private fun makeYanyangStatusFaultReply(runState1: Long, warnings: Long): ByteArray {
+        val p = ByteArray(12)
+        putUInt32LE(p, 0, runState1)
+        putUInt32LE(p, 8, warnings)
+        return makeYanyangModbusReply(p)
+    }
+
+    @Test
+    fun testYanyangDecodingPollingExceptionFallbackAndAutoDetect() {
+        assertEquals("FFE2", YanyangBMSDriver.BLE_PROFILE.preferredWriteUUIDs.first())
+        val yyNamed = BLEDiscoveredDevice(
+            id = "AA:BB:CC:11:22:33",
+            name = "YY-BCU20S100A",
+            rssi = -55,
+            advertisesNUS = false,
+            advertisedServiceUUIDs = listOf("FFE0")
+        )
+        assertEquals(BMSKind.YANYANG, BMSDriverRegistry.inferKind(yyNamed)?.first)
+
+        val yyDxBt24 = BLEDiscoveredDevice(
+            id = "48:87:2D:11:22:33",
+            name = "MyScooterPack",
+            rssi = -62,
+            advertisesNUS = false,
+            advertisedServiceUUIDs = listOf("FFE0")
+        )
+        assertEquals(BMSKind.YANYANG, BMSDriverRegistry.inferKind(yyDxBt24)?.first)
+
+        val driver = YanyangBMSDriver()
+        var tel = BMSTelemetry()
+
+        val hs = driver.initialHandshakeFrames()
+        assertEquals(1, hs.size)
+        assertTrue(hs[0].contentEquals(YanyangBMSDriver.PACK_COMMAND))
+
+        val noisyPrefix = byteArrayOf(0xAA.toByte(), 0xBB.toByte(), 0x01, 0x03, 0x04, 0, 0, 0, 0, 0xFF.toByte(), 0xFF.toByte())
+        val packFrame = makeYanyangPackReply(20, 0, 76_420L, 1850, 1414)
+        val combined = noisyPrefix + packFrame
+        val (t1, rPack) = driver.ingestNotification(combined, tel, 1000L, 1.0)
+        tel = t1
+        assertEquals(1, rPack.validFrames)
+        assertEquals(BMSKind.YANYANG, rPack.detectedKind)
+        assertEquals(20, tel.cellCount)
+        assertEquals(76.42, tel.packVoltageVolts ?: 0.0, 0.005)
+        assertEquals(-18.5, tel.currentAmps ?: 0.0, 0.01)
+        assertEquals(76.42 * 18.5, tel.dischargePowerWatts ?: 0.0, 1.0)
+
+        val f2 = driver.nextPollFrames(1.5, 0.0, 1.0, 0.0, 3.0)
+        assertEquals(1, f2.size)
+        assertTrue(f2[0].contentEquals(YanyangBMSDriver.SOC_TEMP_CAP_COMMAND))
+        val (t2, rSoc) = driver.ingestNotification(
+            makeYanyangSocTempCapReply(32, 39, 26, 28, 400, 336, 84, 98),
+            tel,
+            1600L,
+            1.6
+        )
+        tel = t2
+        assertEquals(1, rSoc.validFrames)
+        assertEquals(84, tel.socPercent)
+        assertEquals(39.0, tel.mosfetTempC ?: 0.0, 0.1)
+        assertEquals(listOf(26.0, 28.0), tel.temperaturesC)
+        assertEquals(40.0, tel.designCapacityAh ?: 0.0, 0.05)
+        assertEquals(33.6, tel.remainingCapacityAh ?: 0.0, 0.05)
+
+        val f3 = driver.nextPollFrames(2.0, 0.0, 1.6, 1.5, 3.0)
+        assertEquals(1, f3.size)
+        assertTrue(f3[0].contentEquals(YanyangBMSDriver.makeCellsCommand(20)))
+        val cellsFrame = makeYanyangCellsReply((0 until 20).map { 3810 + (it % 5) * 4 })
+        var cellValid = 0
+        var offset = 0
+        while (offset < cellsFrame.size) {
+            val end = min(offset + 20, cellsFrame.size)
+            val (tChunk, rChunk) = driver.ingestNotification(cellsFrame.copyOfRange(offset, end), tel, 2100L, 2.1)
+            tel = tChunk
+            cellValid += rChunk.validFrames
+            offset = end
+        }
+        assertEquals(1, cellValid)
+        assertEquals(20, tel.cellVoltagesVolts.size)
+        assertEquals(16, tel.deltaCellMillivolts)
+
+        val f4 = driver.nextPollFrames(2.5, 0.0, 2.1, 2.0, 3.0)
+        assertTrue(f4[0].contentEquals(YanyangBMSDriver.STATUS_FAULT_COMMAND))
+        val (t4, rStatus) = driver.ingestNotification(
+            makeYanyangStatusFaultReply(0x2000_0000L, (1L shl 7) or (1L shl 13) or (1L shl 15)),
+            tel,
+            2600L,
+            2.6
+        )
+        tel = t4
+        assertEquals(1, rStatus.validFrames)
+        assertEquals(true, tel.chargeMosfetOn)
+        assertEquals(false, tel.dischargeMosfetOn)
+        assertEquals("放电过流 / MOS 过温", tel.faultSummary)
+        assertEquals(null, YanyangBMSDriver.formatFaultSummary(1L shl 15))
+
+        val f5 = driver.nextPollFrames(3.0, 0.0, 2.6, 2.5, 3.0)
+        assertTrue(f5[0].contentEquals(YanyangBMSDriver.BALANCING_COMMAND))
+        val balPayload = ByteArray(4)
+        putUInt32LE(balPayload, 0, 0x0000_0004L)
+        val (t5, rBal) = driver.ingestNotification(makeYanyangModbusReply(balPayload), tel, 3100L, 3.1)
+        tel = t5
+        assertEquals(1, rBal.validFrames)
+        assertEquals(true, tel.balancingActive)
+
+        val f6 = driver.nextPollFrames(3.5, 0.0, 3.1, 3.0, 3.0)
+        assertTrue(f6[0].contentEquals(YanyangBMSDriver.HW_TYPE_COMMAND))
+        val hwPayload = ByteArray(26)
+        "YY-BCU20S100A".toByteArray().forEachIndexed { i, b -> hwPayload[i] = b }
+        val (t6, rHw) = driver.ingestNotification(makeYanyangModbusReply(hwPayload), tel, 3600L, 3.6)
+        tel = t6
+        assertEquals(1, rHw.validFrames)
+        assertEquals("YY-BCU20S100A", tel.deviceModel)
+        assertEquals("彦阳 YYBMS (YY-BCU20S100A)", tel.detectedProtocolLabel)
+
+        // Modbus 0x83 exception fallback
+        val exDriver = YanyangBMSDriver()
+        var exTel = BMSTelemetry()
+        exDriver.initialHandshakeFrames()
+        exTel = exDriver.ingestNotification(makeYanyangPackReply(16, 0, 53_200L, -650), exTel, 1000L, 1.0).first
+        assertEquals(6.5, exTel.currentAmps ?: 0.0, 0.01)
+        assertEquals(-(53.2 * 6.5), exTel.dischargePowerWatts ?: 0.0, 1.0)
+
+        assertTrue(exDriver.nextPollFrames(1.5, 0.0, 1.0, 0.0, 3.0)[0].contentEquals(YanyangBMSDriver.SOC_TEMP_CAP_COMMAND))
+        val exPair = exDriver.ingestNotification(makeYanyangModbusException(0x02), exTel, 1600L, 1.6)
+        exTel = exPair.first
+        assertTrue(exPair.second.diagnosticMessage != null)
+
+        assertTrue(exDriver.nextPollFrames(2.0, 0.0, 1.6, 1.5, 3.0)[0].contentEquals(YanyangBMSDriver.TEMPS_ONLY_COMMAND))
+        exTel = exDriver.ingestNotification(makeYanyangModbusReply(byteArrayOf(70, 74, 65, 63)), exTel, 2100L, 2.1).first
+        assertEquals(34.0, exTel.mosfetTempC ?: 0.0, 0.1)
+        assertEquals(listOf(23.0, 25.0), exTel.temperaturesC)
+
+        assertTrue(exDriver.nextPollFrames(2.5, 0.0, 2.1, 2.0, 3.0)[0].contentEquals(YanyangBMSDriver.CAP_SOC_ONLY_COMMAND))
+        val capSocPayload = ByteArray(6)
+        putUInt16LE(capSocPayload, 0, 500)
+        putUInt16LE(capSocPayload, 2, 0)
+        capSocPayload[4] = 72
+        capSocPayload[5] = 100
+        exTel = exDriver.ingestNotification(makeYanyangModbusReply(capSocPayload), exTel, 2600L, 2.6).first
+        assertEquals(72, exTel.socPercent)
+        assertEquals(36.0, exTel.remainingCapacityAh ?: 0.0, 0.05)
+
+        // End-to-end AutoDetect on FFE0 with renamed Yanyang pack + strict read-only audit
+        val transport = MockBMSBLETransport()
+        transport.simulatedDeviceName = "MyCustom72V"
+        transport.simulatedServiceUUID = "FFE0"
+        var nowSec = 50.0
+        val client = SmartBMSBLEClient(
+            transport = transport,
+            timing = SmartBMSBLEClient.TimingConfig(
+                watchdogTickSec = 0.05,
+                staleFrameMinTimeoutSec = 20.0,
+                writeModeFlipTimeoutSec = 5.0,
+                reconnectBaseDelaySec = 0.2,
+                reconnectMaxDelaySec = 1.0
+            ),
+            clockSec = { nowSec }
+        )
+        transport.onWriteHook = { frame, _ ->
+            if (frame.contentEquals(YanyangBMSDriver.PACK_COMMAND)) {
+                transport.simulateNotification(makeYanyangPackReply(20, 0, 75_600L, 1200))
+            } else if (frame.contentEquals(YanyangBMSDriver.SOC_TEMP_CAP_COMMAND)) {
+                transport.simulateNotification(makeYanyangSocTempCapReply(30, 33, 25, 26, 450, 360, 80))
+            }
+        }
+        client.connect(BMSConfig(enabled = true, kind = BMSKind.AUTO, deviceNameHint = "MyCustom72V", pollIntervalSec = 3.0))
+        client.syncBarrier()
+        client.syncBarrier()
+
+        for (delta in listOf(2.1, 2.1, 2.1, 0.6)) {
+            nowSec += delta
+            Thread.sleep(80)
+            client.syncBarrier()
+        }
+        assertEquals(BMSKind.YANYANG, client.telemetry.detectedKind)
+        assertEquals(80, client.telemetry.socPercent)
+        assertEquals(75.6, client.telemetry.packVoltageVolts ?: 0.0, 0.01)
+        assertEquals(-12.0, client.telemetry.currentAmps ?: 0.0, 0.05)
+
+        val allowedStatic = listOf(
+            JikongBMSDriver.DEVICE_INFO_COMMAND,
+            JikongBMSDriver.CELL_INFO_COMMAND,
+            ANTBMSDriver.MODERN_STATUS_COMMAND,
+            ANTBMSDriver.LEGACY_STATUS_COMMAND,
+            DalyBMSDriver.MODBUS_D2_COMMAND,
+            DalyBMSDriver.MODBUS_81_COMMAND,
+            DalyBMSDriver.CLASSIC_A5_COMMAND,
+            YanyangBMSDriver.PACK_COMMAND,
+            YanyangBMSDriver.SOC_TEMP_CAP_COMMAND,
+            YanyangBMSDriver.TEMPS_ONLY_COMMAND,
+            YanyangBMSDriver.CAP_SOC_ONLY_COMMAND,
+            YanyangBMSDriver.STATUS_FAULT_COMMAND,
+            YanyangBMSDriver.RUN_STATE_ONLY_COMMAND,
+            YanyangBMSDriver.WARNINGS_ONLY_COMMAND,
+            YanyangBMSDriver.BALANCING_COMMAND,
+            YanyangBMSDriver.HW_TYPE_COMMAND
+        )
+        assertTrue(transport.writtenFrames.isNotEmpty())
+        for (frame in transport.writtenFrames) {
+            val isDynamicCells = frame.size == 8 &&
+                (frame[0].toInt() and 0xFF) == YanyangBMSDriver.DEFAULT_SLAVE_ID &&
+                (frame[1].toInt() and 0xFF) == 0x03 &&
+                BMSChecksum.readUInt16BE(frame, 2) == 81 &&
+                BMSChecksum.readUInt16BE(frame, 4) in 3..32 &&
+                BMSChecksum.crc16Modbus(frame, 0, 6) == BMSChecksum.readUInt16LE(frame, 6)
+            assertTrue("Non-read-only frame emitted!", allowedStatic.any { it.contentEquals(frame) } || isDynamicCells)
+        }
         client.shutdown()
     }
 }

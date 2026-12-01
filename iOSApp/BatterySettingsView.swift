@@ -7,7 +7,7 @@ import NinebotDashCore
 
 /// Dedicated battery source & voltage-simulation configuration sheet:
 /// - Live resolved battery status (no phone-battery fallback when disconnected)
-/// - Bluetooth Smart BMS protection board (JK / JBD / ANT / Daly / TianPower, strictly read-only)
+/// - Bluetooth Smart BMS protection board (JK / JBD / ANT / Daly / TianPower / Yanyang, strictly read-only)
 /// - Xiaoha lithium battery periodic BLE broadcast scanner (`HBB...SOCxxx`) + optional binding
 /// - Voltage-based SOC simulation for vehicles without a metering module (auto 48V/72V + Ah input)
 struct BatterySettingsView: View {
@@ -267,7 +267,7 @@ struct BatterySettingsView: View {
         } header: {
             Text("蓝牙 BMS 保护板（独立通道 · 仅只读）")
         } footer: {
-            Text("支持极空 (JK)、嘉佰达/小象 (JBD)、蚂蚁 (ANT 新旧双代)、达锂/百衡 (Daly 三代)、天邦达保护板；与九号车机及远驱控制器蓝牙完全独立可同时在线，锁屏后台可持续刷新真实电量。全程仅发送只读状态查询帧，绝不修改保护板参数。")
+            Text("支持极空 (JK)、嘉佰达/小象 (JBD)、蚂蚁 (ANT 新旧双代)、达锂/百衡 (Daly 三代)、天邦达、彦阳 (YYBMS) 保护板；与九号车机及远驱控制器蓝牙完全独立可同时在线，锁屏后台可持续刷新真实电量。全程仅发送只读状态查询帧，绝不修改保护板参数。")
         }
     }
 

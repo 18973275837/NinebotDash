@@ -54,6 +54,7 @@ object BMSDriverRegistry {
         BMSKind.ANT -> ANTBMSDriver()
         BMSKind.DALY -> DalyBMSDriver()
         BMSKind.TIANPOWER -> TianPowerBMSDriver()
+        BMSKind.YANYANG -> YanyangBMSDriver()
     }
 
     fun profile(kind: BMSKind): BMSBLEProfile = when (kind) {
@@ -63,6 +64,7 @@ object BMSDriverRegistry {
         BMSKind.ANT -> ANTBMSDriver.BLE_PROFILE
         BMSKind.DALY -> DalyBMSDriver.BLE_PROFILE
         BMSKind.TIANPOWER -> TianPowerBMSDriver.BLE_PROFILE
+        BMSKind.YANYANG -> YanyangBMSDriver.BLE_PROFILE
     }
 
     fun inferKind(device: BLEDiscoveredDevice): Pair<BMSKind, Int>? {
@@ -100,7 +102,7 @@ class AutoDetectBMSDriver : BMSDriver {
             fallbackServiceUUIDs = emptyList(),
             preferredNotifyUUIDs = listOf("FFE1", "FF01", "FFF1"),
             preferredWriteUUIDs = listOf("FFE1", "FF02", "FFF2", "FFE2"),
-            nameHintPrefixes = listOf("JK-", "JK_", "JKBMS", "JBD-", "ANT-BLE", "ANT_BLE", "DL-", "TP_"),
+            nameHintPrefixes = listOf("JK-", "JK_", "JKBMS", "JBD-", "ANT-BLE", "ANT_BLE", "DL-", "TP_", "YY-", "YY_", "YYBMS", "YANYANG", "彦阳", "NIU_"),
             manufacturerIds = listOf(0x0B65, 0x4B4A, 0x0102, 0x0104, 0x0107, 0x0302, 0x0303, 0x0402),
             skipMtuRequest = true,
             allowAnyNotifyCharacteristicFallback = true
@@ -128,7 +130,8 @@ class AutoDetectBMSDriver : BMSDriver {
             JBDBMSDriver(),
             ANTBMSDriver(),
             DalyBMSDriver(),
-            TianPowerBMSDriver()
+            TianPowerBMSDriver(),
+            YanyangBMSDriver()
         )
     }
 
@@ -137,27 +140,37 @@ class AutoDetectBMSDriver : BMSDriver {
         probeIndex = 0
         lastProbeSwitchUptimeSec = 0.0
 
-        val upperName = deviceName.trim().uppercase()
+        val rawName = deviceName.trim()
+        val upperName = rawName.uppercase()
         val normSvc = activeServiceUUID?.let { BMSChecksum.normalizeUUID(it) }.orEmpty()
+        val looksYanyang = upperName.startsWith("YY-") || upperName.startsWith("YY_") ||
+            upperName.contains("YYBMS") || upperName.contains("YANYANG") ||
+            upperName.contains("YYBCU") || rawName.contains("彦阳") ||
+            upperName.startsWith("NIU_") || upperName.contains("HELTEC")
 
         val orderedKinds = when {
-            BMSChecksum.uuidMatches(normSvc, "FF00") ->
-                if (upperName.startsWith("TP_")) listOf(BMSKind.TIANPOWER, BMSKind.JBD)
-                else listOf(BMSKind.JBD, BMSKind.TIANPOWER)
+            BMSChecksum.uuidMatches(normSvc, "FF00") -> when {
+                looksYanyang -> listOf(BMSKind.YANYANG, BMSKind.JBD, BMSKind.TIANPOWER)
+                upperName.startsWith("TP_") -> listOf(BMSKind.TIANPOWER, BMSKind.JBD)
+                else -> listOf(BMSKind.JBD, BMSKind.TIANPOWER)
+            }
             BMSChecksum.uuidMatches(normSvc, "FFF0") ->
-                listOf(BMSKind.DALY, BMSKind.JBD)
+                if (looksYanyang) listOf(BMSKind.YANYANG, BMSKind.DALY, BMSKind.JBD)
+                else listOf(BMSKind.DALY, BMSKind.JBD, BMSKind.YANYANG)
             BMSChecksum.uuidMatches(normSvc, "FFE0") -> when {
-                upperName.startsWith("ANT") -> listOf(BMSKind.ANT, BMSKind.JIKONG, BMSKind.DALY)
-                upperName.startsWith("DL-") -> listOf(BMSKind.DALY, BMSKind.JIKONG, BMSKind.ANT)
-                else -> listOf(BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY)
+                looksYanyang -> listOf(BMSKind.YANYANG, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY)
+                upperName.startsWith("ANT") -> listOf(BMSKind.ANT, BMSKind.JIKONG, BMSKind.DALY, BMSKind.YANYANG)
+                upperName.startsWith("DL-") -> listOf(BMSKind.DALY, BMSKind.JIKONG, BMSKind.ANT, BMSKind.YANYANG)
+                else -> listOf(BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.YANYANG)
             }
             else -> when {
-                upperName.startsWith("ANT") -> listOf(BMSKind.ANT, BMSKind.JIKONG, BMSKind.JBD, BMSKind.DALY, BMSKind.TIANPOWER)
+                looksYanyang -> listOf(BMSKind.YANYANG, BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.DALY, BMSKind.TIANPOWER)
+                upperName.startsWith("ANT") -> listOf(BMSKind.ANT, BMSKind.JIKONG, BMSKind.JBD, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.YANYANG)
                 upperName.startsWith("JBD") || upperName.contains("XIAOXIANG") ->
-                    listOf(BMSKind.JBD, BMSKind.TIANPOWER, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY)
-                upperName.startsWith("DL-") -> listOf(BMSKind.DALY, BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.TIANPOWER)
-                upperName.startsWith("TP_") -> listOf(BMSKind.TIANPOWER, BMSKind.JBD, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY)
-                else -> listOf(BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.DALY, BMSKind.TIANPOWER)
+                    listOf(BMSKind.JBD, BMSKind.TIANPOWER, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.YANYANG)
+                upperName.startsWith("DL-") -> listOf(BMSKind.DALY, BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.TIANPOWER, BMSKind.YANYANG)
+                upperName.startsWith("TP_") -> listOf(BMSKind.TIANPOWER, BMSKind.JBD, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.YANYANG)
+                else -> listOf(BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.YANYANG)
             }
         }
 

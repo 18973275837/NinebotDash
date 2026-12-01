@@ -794,7 +794,7 @@ final class DashboardController: ObservableObject {
     @Published var controllerTelemetry = ExternalControllerTelemetry()
     @Published var discoveredControllerDevices: [BLEDiscoveredDevice] = []
 
-    // Independent Bluetooth Smart BMS (JK / JBD / ANT / Daly / TianPower)
+    // Independent Bluetooth Smart BMS (JK / JBD / ANT / Daly / TianPower / Yanyang)
     @Published var bmsConfig: BMSConfig = .default
     @Published var bmsState: BMSConnectionState = .disconnected
     @Published var bmsTelemetry = BMSTelemetry()
@@ -1491,7 +1491,7 @@ final class DashboardController: ObservableObject {
         }
     }
 
-    // MARK: - Bluetooth Smart BMS (JK / JBD / ANT / Daly / TianPower)
+    // MARK: - Bluetooth Smart BMS (JK / JBD / ANT / Daly / TianPower / Yanyang)
 
     var isBMSActive: Bool {
         bmsState.isActive

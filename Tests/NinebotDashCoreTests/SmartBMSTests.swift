@@ -529,7 +529,16 @@ final class SmartBMSTests: XCTestCase {
             DalyBMSDriver.modbus81Command,
             DalyBMSDriver.classicA5Command,
             TianPowerBMSDriver.statusCommand,
-            TianPowerBMSDriver.capacityCommand
+            TianPowerBMSDriver.capacityCommand,
+            YanyangBMSDriver.packCommand,
+            YanyangBMSDriver.socTempCapCommand,
+            YanyangBMSDriver.tempsOnlyCommand,
+            YanyangBMSDriver.capSocOnlyCommand,
+            YanyangBMSDriver.statusFaultCommand,
+            YanyangBMSDriver.runStateOnlyCommand,
+            YanyangBMSDriver.warningsOnlyCommand,
+            YanyangBMSDriver.balancingCommand,
+            YanyangBMSDriver.hwTypeCommand
         ]
         XCTAssertFalse(transport.writtenFrames.isEmpty)
         for frame in transport.writtenFrames {
@@ -765,6 +774,300 @@ final class SmartBMSTests: XCTestCase {
         client.syncBarrier()
         XCTAssertEqual(client.telemetry.peakPowerWatts, 0.0, accuracy: 0.01)
         XCTAssertEqual(client.telemetry.peakRegenWatts, 0.0, accuracy: 0.01)
+
+        client.disconnect()
+        client.syncBarrier()
+    }
+
+    private static func makeYanyangModbusReply(payload: [UInt8], slaveID: UInt8 = 0x01) -> Data {
+        var frame: [UInt8] = [slaveID, 0x03, UInt8(payload.count)]
+        frame.append(contentsOf: payload)
+        let crc = BMSChecksum.crc16Modbus(frame[...])
+        frame.append(UInt8(crc & 0xFF))
+        frame.append(UInt8((crc >> 8) & 0xFF))
+        return Data(frame)
+    }
+
+    private static func makeYanyangModbusException(code: UInt8, slaveID: UInt8 = 0x01) -> Data {
+        var frame: [UInt8] = [slaveID, 0x83, code]
+        let crc = BMSChecksum.crc16Modbus(frame[...])
+        frame.append(UInt8(crc & 0xFF))
+        frame.append(UInt8((crc >> 8) & 0xFF))
+        return Data(frame)
+    }
+
+    private static func makeYanyangPackReply(
+        cellCount: UInt8,
+        batteryType: UInt8 = 0,
+        voltageMv: UInt32,
+        rawCurrentCentiADischargePos: Int32,
+        powerW: UInt16 = 0
+    ) -> Data {
+        var p = [UInt8](repeating: 0, count: 12)
+        p[0] = cellCount
+        p[1] = batteryType
+        putUInt32LE(&p, at: 2, voltageMv)
+        putInt32LE(&p, at: 6, rawCurrentCentiADischargePos)
+        putUInt16LE(&p, at: 10, powerW)
+        return makeYanyangModbusReply(payload: p)
+    }
+
+    private static func makeYanyangSocTempCapReply(
+        balTempC: Int,
+        mosTempC: Int,
+        temp1C: Int,
+        temp2C: Int,
+        designDeciAh: UInt16,
+        actualDeciAh: UInt16,
+        soc: UInt8,
+        soh: UInt8 = 99
+    ) -> Data {
+        var p = [UInt8](repeating: 0, count: 18)
+        p[0] = UInt8(clamping: balTempC + 40)
+        p[1] = UInt8(clamping: mosTempC + 40)
+        p[2] = UInt8(clamping: temp2C + 40)
+        p[3] = UInt8(clamping: temp1C + 40)
+        putUInt16LE(&p, at: 12, designDeciAh)
+        putUInt16LE(&p, at: 14, actualDeciAh)
+        p[16] = soc
+        p[17] = soh
+        return makeYanyangModbusReply(payload: p)
+    }
+
+    private static func makeYanyangCellsReply(cellsMv: [UInt16]) -> Data {
+        var p = [UInt8](repeating: 0, count: cellsMv.count * 2)
+        for (idx, mv) in cellsMv.enumerated() {
+            putUInt16LE(&p, at: idx * 2, mv)
+        }
+        return makeYanyangModbusReply(payload: p)
+    }
+
+    private static func makeYanyangStatusFaultReply(runState1: UInt32, warnings: UInt32) -> Data {
+        var p = [UInt8](repeating: 0, count: 12)
+        putUInt32LE(&p, at: 0, runState1)
+        putUInt32LE(&p, at: 8, warnings)
+        return makeYanyangModbusReply(payload: p)
+    }
+
+    func testYanyangDecodingPollingAndExceptionFallback() {
+        // 1. Profile & advertisement inference (FFE2 write priority, zero interference with JK/ANT)
+        XCTAssertEqual(YanyangBMSDriver.bleProfileStatic.preferredWriteUUIDs.first, "FFE2")
+        let yyNamed = BLEDiscoveredDevice(
+            id: "UUID-YY-1",
+            name: "YY-BCU20S100A",
+            rssi: -55,
+            advertisesNUS: false,
+            advertisedServiceUUIDs: ["FFE0"]
+        )
+        XCTAssertEqual(BMSDriverRegistry.inferKind(for: yyNamed)?.kind, .yanyang)
+        XCTAssertGreaterThanOrEqual(BMSDriverRegistry.inferKind(for: yyNamed)?.score ?? 0, 100)
+
+        let yyChinese = BLEDiscoveredDevice(
+            id: "UUID-YY-2",
+            name: "彦阳BMS-72V",
+            rssi: -60,
+            advertisesNUS: false,
+            advertisedServiceUUIDs: ["FFE0"]
+        )
+        XCTAssertEqual(BMSDriverRegistry.inferKind(for: yyChinese)?.kind, .yanyang)
+
+        let yyDxBt24Mac = BLEDiscoveredDevice(
+            id: "48:87:2D:11:22:33",
+            name: "MyScooterPack",
+            rssi: -62,
+            advertisesNUS: false,
+            advertisedServiceUUIDs: ["FFE0"]
+        )
+        XCTAssertEqual(BMSDriverRegistry.inferKind(for: yyDxBt24Mac)?.kind, .yanyang)
+
+        // 2. Full sequential polling flow: pack -> socTempCap -> 20S fragmented cells -> statusFault -> balancing -> hwType
+        let driver = YanyangBMSDriver()
+        var tel = BMSTelemetry()
+
+        let hs = driver.initialHandshakeFrames()
+        XCTAssertEqual(hs, [YanyangBMSDriver.packCommand])
+
+        // Feed leading noise + corrupt CRC frame + authentic pack frame (20S, 76.420V, +18.50A discharge raw)
+        var noisy = Data([0xAA, 0xBB, 0x01, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF])
+        noisy.append(Self.makeYanyangPackReply(cellCount: 20, voltageMv: 76_420, rawCurrentCentiADischargePos: 1850, powerW: 1414))
+        let rPack = driver.ingestNotification(noisy, into: &tel, now: Date(), uptime: 1.0)
+        XCTAssertEqual(rPack.validFrames, 1)
+        XCTAssertTrue(rPack.telemetryUpdated)
+        XCTAssertEqual(rPack.detectedKind, .yanyang)
+        XCTAssertEqual(tel.cellCount, 20)
+        XCTAssertEqual(tel.packVoltageVolts ?? 0, 76.42, accuracy: 0.005)
+        XCTAssertEqual(tel.currentAmps ?? 0, -18.5, accuracy: 0.01)
+        XCTAssertEqual(tel.dischargePowerWatts ?? 0, 76.42 * 18.5, accuracy: 1.0)
+
+        // Step 2: socTempCap (112..120)
+        let f2 = driver.nextPollFrames(uptime: 1.5, connectedAtUptime: 0.0, lastValidFrameUptime: 1.0, lastPollUptime: 0.0, pollIntervalSec: 3.0)
+        XCTAssertEqual(f2, [YanyangBMSDriver.socTempCapCommand])
+        let rSoc = driver.ingestNotification(
+            Self.makeYanyangSocTempCapReply(balTempC: 32, mosTempC: 39, temp1C: 26, temp2C: 28, designDeciAh: 400, actualDeciAh: 336, soc: 84, soh: 98),
+            into: &tel,
+            now: Date(),
+            uptime: 1.6
+        )
+        XCTAssertEqual(rSoc.validFrames, 1)
+        XCTAssertEqual(tel.socPercent, 84)
+        XCTAssertEqual(tel.mosfetTempC ?? 0, 39.0, accuracy: 0.1)
+        XCTAssertEqual(tel.temperaturesC, [26.0, 28.0])
+        XCTAssertEqual(tel.designCapacityAh ?? 0, 40.0, accuracy: 0.05)
+        XCTAssertEqual(tel.remainingCapacityAh ?? 0, 33.6, accuracy: 0.05)
+
+        // Step 3: 20S cell voltages split across 20B BLE MTU notifications
+        let f3 = driver.nextPollFrames(uptime: 2.0, connectedAtUptime: 0.0, lastValidFrameUptime: 1.6, lastPollUptime: 1.5, pollIntervalSec: 3.0)
+        XCTAssertEqual(f3, [YanyangBMSDriver.makeCellsCommand(cellCount: 20)])
+        let cellMvs: [UInt16] = (0..<20).map { UInt16(3810 + ($0 % 5) * 4) } // 3.810V..3.826V -> delta 16mV
+        let cellsFrame = Self.makeYanyangCellsReply(cellsMv: cellMvs)
+        var totalCellValid = 0
+        var offset = 0
+        while offset < cellsFrame.count {
+            let end = min(offset + 20, cellsFrame.count)
+            let r = driver.ingestNotification(cellsFrame.subdata(in: offset..<end), into: &tel, now: Date(), uptime: 2.1)
+            totalCellValid += r.validFrames
+            offset = end
+        }
+        XCTAssertEqual(totalCellValid, 1)
+        XCTAssertEqual(tel.cellVoltagesVolts.count, 20)
+        XCTAssertEqual(tel.minCellVolts ?? 0, 3.810, accuracy: 0.001)
+        XCTAssertEqual(tel.maxCellVolts ?? 0, 3.826, accuracy: 0.001)
+        XCTAssertEqual(tel.deltaCellMillivolts, 16)
+
+        // Step 4: statusFault (bit 28 charge prot off -> chg ON; bit 29 dis prot ON -> dis OFF; warnings: bit 7 dis OC + bit 13 MOS OT + bit 15 full-chg ignored)
+        let f4 = driver.nextPollFrames(uptime: 2.5, connectedAtUptime: 0.0, lastValidFrameUptime: 2.1, lastPollUptime: 2.0, pollIntervalSec: 3.0)
+        XCTAssertEqual(f4, [YanyangBMSDriver.statusFaultCommand])
+        let rStatus = driver.ingestNotification(
+            Self.makeYanyangStatusFaultReply(runState1: 0x2000_0000, warnings: (1 << 7) | (1 << 13) | (1 << 15)),
+            into: &tel,
+            now: Date(),
+            uptime: 2.6
+        )
+        XCTAssertEqual(rStatus.validFrames, 1)
+        XCTAssertEqual(tel.chargeMosfetOn, true)
+        XCTAssertEqual(tel.dischargeMosfetOn, false)
+        XCTAssertEqual(tel.faultSummary, "放电过流 / MOS 过温")
+        // Pure bit 15 (full charge informational) must report healthy nil faultSummary
+        XCTAssertNil(YanyangBMSDriver.formatFaultSummary(1 << 15))
+
+        // Step 5: balancing (139..140)
+        let f5 = driver.nextPollFrames(uptime: 3.0, connectedAtUptime: 0.0, lastValidFrameUptime: 2.6, lastPollUptime: 2.5, pollIntervalSec: 3.0)
+        XCTAssertEqual(f5, [YanyangBMSDriver.balancingCommand])
+        var balPayload = [UInt8](repeating: 0, count: 4)
+        Self.putUInt32LE(&balPayload, at: 0, 0x0000_0004)
+        let rBal = driver.ingestNotification(Self.makeYanyangModbusReply(payload: balPayload), into: &tel, now: Date(), uptime: 3.1)
+        XCTAssertEqual(rBal.validFrames, 1)
+        XCTAssertEqual(tel.balancingActive, true)
+
+        // Step 6: hwType (7..19)
+        let f6 = driver.nextPollFrames(uptime: 3.5, connectedAtUptime: 0.0, lastValidFrameUptime: 3.1, lastPollUptime: 3.0, pollIntervalSec: 3.0)
+        XCTAssertEqual(f6, [YanyangBMSDriver.hwTypeCommand])
+        var hwPayload = [UInt8](repeating: 0, count: 26)
+        for (i, b) in "YY-BCU20S100A".utf8.enumerated() { hwPayload[i] = b }
+        let rHw = driver.ingestNotification(Self.makeYanyangModbusReply(payload: hwPayload), into: &tel, now: Date(), uptime: 3.6)
+        XCTAssertEqual(rHw.validFrames, 1)
+        XCTAssertEqual(tel.deviceModel, "YY-BCU20S100A")
+        XCTAssertEqual(tel.detectedProtocolLabel, "彦阳 YYBMS (YY-BCU20S100A)")
+
+        // 3. Modbus 0x83 Exception Auto-Fallback: contiguous 112..120 & 152..157 split seamlessly into 2-reg / 3-reg reads
+        let exDriver = YanyangBMSDriver()
+        var exTel = BMSTelemetry()
+        _ = exDriver.initialHandshakeFrames()
+        _ = exDriver.ingestNotification(
+            Self.makeYanyangPackReply(cellCount: 16, voltageMv: 53_200, rawCurrentCentiADischargePos: -650), // -6.5A raw -> +6.5A regen/charging
+            into: &exTel,
+            now: Date(),
+            uptime: 1.0
+        )
+        XCTAssertEqual(exTel.currentAmps ?? 0, 6.5, accuracy: 0.01)
+        XCTAssertEqual(exTel.dischargePowerWatts ?? 0, -(53.2 * 6.5), accuracy: 1.0)
+
+        let nextSoc = exDriver.nextPollFrames(uptime: 1.5, connectedAtUptime: 0.0, lastValidFrameUptime: 1.0, lastPollUptime: 0.0, pollIntervalSec: 3.0)
+        XCTAssertEqual(nextSoc, [YanyangBMSDriver.socTempCapCommand])
+        let rEx = exDriver.ingestNotification(Self.makeYanyangModbusException(code: 0x02), into: &exTel, now: Date(), uptime: 1.6)
+        XCTAssertNotNil(rEx.diagnosticMessage)
+
+        let splitTemps = exDriver.nextPollFrames(uptime: 2.0, connectedAtUptime: 0.0, lastValidFrameUptime: 1.6, lastPollUptime: 1.5, pollIntervalSec: 3.0)
+        XCTAssertEqual(splitTemps, [YanyangBMSDriver.tempsOnlyCommand])
+        _ = exDriver.ingestNotification(Self.makeYanyangModbusReply(payload: [70, 74, 65, 63]), into: &exTel, now: Date(), uptime: 2.1)
+        XCTAssertEqual(exTel.mosfetTempC ?? 0, 34.0, accuracy: 0.1)
+        XCTAssertEqual(exTel.temperaturesC, [23.0, 25.0])
+
+        let splitCapSoc = exDriver.nextPollFrames(uptime: 2.5, connectedAtUptime: 0.0, lastValidFrameUptime: 2.1, lastPollUptime: 2.0, pollIntervalSec: 3.0)
+        XCTAssertEqual(splitCapSoc, [YanyangBMSDriver.capSocOnlyCommand])
+        var capSocPayload = [UInt8](repeating: 0, count: 6)
+        Self.putUInt16LE(&capSocPayload, at: 0, 500) // 50.0Ah design
+        Self.putUInt16LE(&capSocPayload, at: 2, 0)   // 0 -> derive remaining from design * SOC
+        capSocPayload[4] = 72                        // 72% SOC
+        capSocPayload[5] = 100                       // 100% SOH
+        _ = exDriver.ingestNotification(Self.makeYanyangModbusReply(payload: capSocPayload), into: &exTel, now: Date(), uptime: 2.6)
+        XCTAssertEqual(exTel.socPercent, 72)
+        XCTAssertEqual(exTel.designCapacityAh ?? 0, 50.0, accuracy: 0.05)
+        XCTAssertEqual(exTel.remainingCapacityAh ?? 0, 36.0, accuracy: 0.05)
+
+        // 4. End-to-end AutoDetect + SmartBMSBLEClient on FFE0 with renamed Yanyang pack + strict read-only audit
+        let transport = MockBMSBLETransport()
+        transport.simulatedDeviceName = "MyCustom72V"
+        transport.simulatedServiceUUID = "FFE0"
+
+        var nowSec: TimeInterval = 50.0
+        let client = SmartBMSBLEClient(
+            transport: transport,
+            timing: .init(watchdogTickSec: 0.05, staleFrameMinTimeoutSec: 20.0, writeModeFlipTimeoutSec: 5.0, reconnectBaseDelaySec: 0.2, reconnectMaxDelaySec: 1.0),
+            uptimeProvider: { nowSec }
+        )
+        transport.onWriteHook = { frame, _ in
+            if frame == YanyangBMSDriver.packCommand {
+                transport.simulateNotification(Self.makeYanyangPackReply(cellCount: 20, voltageMv: 75_600, rawCurrentCentiADischargePos: 1200))
+            } else if frame == YanyangBMSDriver.socTempCapCommand {
+                transport.simulateNotification(Self.makeYanyangSocTempCapReply(balTempC: 30, mosTempC: 33, temp1C: 25, temp2C: 26, designDeciAh: 450, actualDeciAh: 360, soc: 80))
+            }
+        }
+        client.connect(config: BMSConfig(enabled: true, kind: .auto, deviceNameHint: "MyCustom72V", pollIntervalSec: 3.0))
+        client.syncBarrier()
+        client.syncBarrier()
+
+        // Step virtual clock through JK (0s) -> ANT (2s) -> Daly (4s) -> Yanyang (6s) -> socTempCap (6.5s)
+        for delta in [2.1, 2.1, 2.1, 0.6] {
+            nowSec += delta
+            Thread.sleep(forTimeInterval: 0.08)
+            client.syncBarrier()
+        }
+        XCTAssertEqual(client.telemetry.detectedKind, .yanyang)
+        XCTAssertEqual(client.telemetry.socPercent, 80)
+        XCTAssertEqual(client.telemetry.packVoltageVolts ?? 0, 75.6, accuracy: 0.01)
+        XCTAssertEqual(client.telemetry.currentAmps ?? 0, -12.0, accuracy: 0.05)
+
+        // Strict Read-Only Audit for every frame sent during Yanyang auto-detect & polling
+        let allowedStatic: Set<Data> = [
+            JikongBMSDriver.deviceInfoCommand,
+            JikongBMSDriver.cellInfoCommand,
+            ANTBMSDriver.modernStatusCommand,
+            ANTBMSDriver.legacyStatusCommand,
+            DalyBMSDriver.modbusD2Command,
+            DalyBMSDriver.modbus81Command,
+            DalyBMSDriver.classicA5Command,
+            YanyangBMSDriver.packCommand,
+            YanyangBMSDriver.socTempCapCommand,
+            YanyangBMSDriver.tempsOnlyCommand,
+            YanyangBMSDriver.capSocOnlyCommand,
+            YanyangBMSDriver.statusFaultCommand,
+            YanyangBMSDriver.runStateOnlyCommand,
+            YanyangBMSDriver.warningsOnlyCommand,
+            YanyangBMSDriver.balancingCommand,
+            YanyangBMSDriver.hwTypeCommand
+        ]
+        XCTAssertFalse(transport.writtenFrames.isEmpty)
+        for frame in transport.writtenFrames {
+            let bytes = [UInt8](frame)
+            let isDynamicYanyangCells = bytes.count == 8
+                && bytes[0] == YanyangBMSDriver.defaultSlaveID
+                && bytes[1] == 0x03
+                && BMSChecksum.readUInt16BE(bytes, at: 2) == 81
+                && (3...32).contains(Int(BMSChecksum.readUInt16BE(bytes, at: 4)))
+                && BMSChecksum.crc16Modbus(bytes[0..<6]) == BMSChecksum.readUInt16LE(bytes, at: 6)
+            XCTAssertTrue(allowedStatic.contains(frame) || isDynamicYanyangCells, "Forbidden non-read-only frame emitted!")
+        }
 
         client.disconnect()
         client.syncBarrier()
