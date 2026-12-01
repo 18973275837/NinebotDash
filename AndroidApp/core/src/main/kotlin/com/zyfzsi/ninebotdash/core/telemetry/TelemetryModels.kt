@@ -155,6 +155,30 @@ enum class NinebotRangeMode(val rawValue: String, val displayName: String, val s
     }
 }
 
+/**
+ * Amap weather + rain alert (Spec §5.2). Empty (`hasData == false`, `rainAlert == 0`) until the rider
+ * has an Amap Key and a GPS fix. Exact twin of Swift `WeatherReading`.
+ *
+ * - `rainAlert`: 0 = none, 1 = rain expected later today, 2 = raining now.
+ * - `alertSinceSec`: `snapshotClockSec` value when the current alert level/wording first appeared.
+ */
+data class WeatherReading(
+    val conditionText: String = "",
+    val temperatureC: Double? = null,
+    val rainAlert: Int = 0,
+    val alertText: String = "",
+    val alertSinceSec: Double = 0.0
+) {
+    val hasData: Boolean
+        get() = conditionText.isNotEmpty() || temperatureC != null
+
+    companion object {
+        const val ALERT_NONE = 0
+        const val ALERT_RAIN_LATER = 1
+        const val ALERT_RAINING_NOW = 2
+    }
+}
+
 /** Immutable telemetry frame consumed by the offscreen renderer. */
 data class TelemetrySnapshot(
     val speedKmh: Double = 0.0,
@@ -192,7 +216,8 @@ data class TelemetrySnapshot(
     val navigation: NavigationHUDState? = null,
     val tirePressure: TirePressureReading = TirePressureReading(),
     val vehicleTripDistanceKm: Double? = null,
-    val vehicleRunningTimeSec: Double? = null
+    val vehicleRunningTimeSec: Double? = null,
+    val weather: WeatherReading = WeatherReading()
 ) {
     val displayedTripDistanceKm: Double
         get() = if (!isSimulated && vehicleTripDistanceKm != null) max(0.0, vehicleTripDistanceKm) else max(0.0, tripDistanceKm)

@@ -402,7 +402,8 @@ class AmapWebServiceClient(
         return bytes
     }
 
-    private fun httpGetText(path: String, params: Map<String, String>): String {
+    /** Shared HTTPS GET used by navigation and the weather data source (`core.weather`). */
+    fun httpGetText(path: String, params: Map<String, String>): String {
         val query = params.entries.joinToString("&") { (k, v) ->
             "${encodeQueryComponent(k)}=${encodeQueryComponent(v)}"
         }

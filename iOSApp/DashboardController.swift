@@ -41,6 +41,10 @@ private final class RenderPipeline {
     private let bleTransport: CoreBluetoothTransport
     private let navEngine: CyclingNavigationEngine
     private let tileProcessor: DarkMapTileProcessor
+    /// Amap weather + rain alert (Spec §5.2); reuses the rider's navigation Amap Key.
+    private let weatherService = AmapWeatherService(client: AmapWebServiceClient())
+    /// Demo-mode rain alert anchor so the shared banner can be previewed without a Key.
+    private var demoWeatherSinceSec: Double = 0
 
     private var theme: DashboardTheme = .cyberSport
     private var dashboardModel: NinebotDashboardModel = .fiveInch
@@ -453,6 +457,23 @@ private final class RenderPipeline {
                 simpleMode: curSimpleNav
             )
             snap.navigation = navOut.hudState
+
+            // Amap weather + rain alert (Spec §5.2): background refresh every 15 min, same Key as navigation.
+            let weatherGcj = wgsPt.map { GeoCoordMath.wgs84ToGcj02($0) }
+            if !curAmapKey.isEmpty {
+                if let gcj = weatherGcj, weatherService.needsRefresh(key: curAmapKey, gcj02: gcj, uptimeSec: now) {
+                    weatherService.markAttempt(key: curAmapKey, uptimeSec: now)
+                    let svc = weatherService
+                    let key = curAmapKey
+                    Task.detached(priority: .utility) {
+                        await svc.refresh(key: key, gcj02: gcj)
+                    }
+                }
+                snap.weather = weatherService.current
+            } else if weatherService.current.hasData || weatherService.current.rainAlert != 0 {
+                weatherService.clear()
+            }
+            demoWeatherSinceSec = 0
             if navOut.shouldRequestReroute, let gcj = navOut.currentGcj02 {
                 onRequestReroute?(gcj)
             }
@@ -463,6 +484,16 @@ private final class RenderPipeline {
             }
         } else {
             renderer.setDynamicMapBackdrop(nil)
+            if demoWeatherSinceSec <= 0 {
+                demoWeatherSinceSec = snap.timestamp.timeIntervalSinceReferenceDate
+            }
+            snap.weather = WeatherReading(
+                conditionText: "多云",
+                temperatureC: 18,
+                rainAlert: WeatherReading.alertRainLater,
+                alertText: "今天白天有小雨 · 记得带雨具",
+                alertSinceSec: demoWeatherSinceSec
+            )
         }
 
         let isExtCtrlDiag = snap.telemetrySource == .externalController

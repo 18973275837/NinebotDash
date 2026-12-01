@@ -99,6 +99,16 @@
 - **核心实时功率直显完整整数瓦数**：直接显示整数 `W`（如 `1200 W`、`-680 W`），**严禁缩写成 `1.2 kW`**。
 - **线条与 H.264 4:2:0 保真**：描边统一走 `mLine(m, w)`（保底 `>= 1.4 px`），避免 1px 细丝在 H.264 4:2:0 下发糊断裂。
 
+### 3.4 天气下雨提示横幅（全主题统一，`WeatherAlertBanner.swift`）
+
+1. **由渲染器统一绘制，主题零改动**：iOS `DashboardRenderer` 与 Android `AndroidDashboardRenderer` 在当前主题绘制完成后统一调用 `drawWeatherAlertBanner(canvas:s:)`，所有官方与社区主题自动获得同一条下雨提示，**主题文件不得自行再画第二条下雨提示**。
+2. **触发与节奏（无状态、按快照时钟推导）**：仅当 `s.weather.rainAlert > 0` 时出现；提醒首次出现（或级别/文案变化）时显示 **12 秒**（0.35 s 淡入、0.6 s 淡出），提醒持续期间每 **10 分钟**重复显示 12 秒。其余时间 0 像素，不常驻、不遮挡车速。
+3. **版式**：位于工作区顶部（`topInset` 下方），水平方向自动避开九号右上悬浮车速卡（`floatingKeepout`）；高度 `clamp(屏高 × 0.096, 30, 52) px`，宽度最多 11 倍高度并居中；文字 `clamp(高 × 0.46, 14, 24) pt` 粗体白字。
+4. **无框规范**：深色半透明底带（`α 0.88`）+ **左侧单边强调色条** + 雨滴图标，不画四边外框（符合 §3.1）。
+5. **配色**：「正在下雨」橙色 `rgb(255,150,40)`；「稍后有雨」蓝色 `rgb(80,170,255)`。
+6. **文案**（由数据源生成，主题只读）：`正在下小雨 · 注意路滑`、`今天白天有中雨 · 记得带雨具`、`今晚有小雨 · 记得带雨具`（天气词照搬高德原文，雨、雪、雨夹雪、冰雹都算）。
+7. **模拟骑行**：模拟骑行模式注入一条示例提醒（`今天白天有小雨 · 记得带雨具`），进入模拟后 12 秒内可直接预览横幅效果。
+
 ---
 
 ## 4. 动效平滑过渡与功率 ↔ 纵向 G 值共用组件规范
@@ -130,6 +140,27 @@
 | **原厂胎压与胎温 (TPMS)** | `0x04:0x8A` (`10B`) | M5 P 布局：`后压=b[2]/50 bar`，`前压=b[3]/50 bar`，`后温=b[4]-40 °C`，`前温=b[5]-40 °C` | 字节为 `0` 视为无传感器样本；每 `30 s` 低频轮询，不支持车型超时立即冷却 `60 s / 300 s` 不拖慢车速；`75 s` 保鲜 | `tirePressure` (`TirePressureReading`) |
 
 > **里程字段调用约定**：所有仪表主题展示「里程」时，统一读取 **`s.displayedTripDistanceKm`**（或通过 `MetricKind.tripDistance` 自动解析），即可无缝享有「连上九号蓝牙显示原车 Gen2 单次里程、未连蓝牙自动显示手机 GPS 里程」的一致体验。
+
+### 5.2 天气数据源（高德 Web 服务，`WeatherReading`）
+
+| 项目 | 规则 |
+| :--- | :--- |
+| **Key** | 直接复用骑行导航填写的高德「Web服务」Key，不新增配置项；未配置 Key 或无 GPS 定位时 `s.weather` 保持空（`hasData == false`、`rainAlert == 0`） |
+| **定位到城市** | 当前位置（WGS-84 → GCJ-02）调用 `/v3/geocode/regeo` 取区县 `adcode`；移动超过 **3 km** 才重新逆地理，平时缓存 |
+| **实况 + 预报** | `/v3/weather/weatherInfo?extensions=base`（实况天气、气温）+ `extensions=all`（今天白天/夜间天气）；成功后每 **15 分钟**刷新，失败 **2 分钟**后重试；全部在后台线程，失败静默，绝不影响投屏 |
+| **下雨判定** | 天气词含「雨 / 雪 / 冰雹」即视为路面湿滑。实况湿滑 → `rainAlert = 2`（正在下）；18:00 前今天白天预报湿滑，或今晚预报湿滑 → `rainAlert = 1`（稍后有雨）；否则 `0` |
+| **`alertSinceSec`** | 提醒级别或文案变化那一刻的 `snapshotClockSec` 值（iOS 为 `timeIntervalSinceReferenceDate`，Android 为 epoch 秒），横幅据此计算显示节奏 |
+| **精度说明** | 高德个人 Key 只提供实况与逐日（白天/夜间）预报，没有逐小时或分钟级降水，因此只能提示「今天/今晚有雨」，不能精确到几点下雨 |
+
+| `WeatherReading` 字段 | 类型 | 含义 |
+| :--- | :--- | :--- |
+| `conditionText` | `String` | 实况天气词（如 `多云`），无数据为空串 |
+| `temperatureC` | `Double?` | 实况气温 `°C` |
+| `rainAlert` | `Int` | `0` 无 / `1` 稍后有雨 / `2` 正在下 |
+| `alertText` | `String` | 横幅文案 |
+| `alertSinceSec` | `Double` | 见上表 |
+
+实现：Swift `Sources/NinebotDashCore/Weather/AmapWeather.swift` 与 Kotlin `core/weather/AmapWeather.kt` 为逐行孪生，单测分别为 `AmapWeatherTests.swift` / `AmapWeatherTest.kt`。主题如需常驻显示温度，可读 `s.weather.hasData` / `conditionText` / `temperatureC`，无数据时 0 像素隐藏。
 
 ---
 

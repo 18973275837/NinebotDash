@@ -249,6 +249,41 @@ public enum NinebotRangeMode: String, CaseIterable, Codable, Sendable, Identifia
     }
 }
 
+/// Amap weather + rain alert (Spec §5.2). Empty (`hasData == false`, `rainAlert == 0`) until the rider
+/// has an Amap Key and a GPS fix. Exact twin of Kotlin `WeatherReading`.
+///
+/// - `rainAlert`: 0 = none, 1 = rain expected later today, 2 = raining now.
+/// - `alertSinceSec`: `snapshotClockSec` value when the current alert level/wording first appeared.
+public struct WeatherReading: Equatable, Sendable {
+    public static let alertNone: Int = 0
+    public static let alertRainLater: Int = 1
+    public static let alertRainingNow: Int = 2
+
+    public var conditionText: String
+    public var temperatureC: Double?
+    public var rainAlert: Int
+    public var alertText: String
+    public var alertSinceSec: Double
+
+    public init(
+        conditionText: String = "",
+        temperatureC: Double? = nil,
+        rainAlert: Int = 0,
+        alertText: String = "",
+        alertSinceSec: Double = 0
+    ) {
+        self.conditionText = conditionText
+        self.temperatureC = temperatureC
+        self.rainAlert = rainAlert
+        self.alertText = alertText
+        self.alertSinceSec = alertSinceSec
+    }
+
+    public var hasData: Bool {
+        !conditionText.isEmpty || temperatureC != nil
+    }
+}
+
 /// Immutable telemetry frame consumed by the offscreen renderer.
 public struct TelemetrySnapshot: Sendable {
     public var speedKmh: Double
@@ -312,6 +347,9 @@ public struct TelemetrySnapshot: Sendable {
     public var vehicleTripDistanceKm: Double?
     public var vehicleRunningTimeSec: TimeInterval?
 
+    /// Amap weather + rain alert (empty until an Amap Key and GPS fix are available).
+    public var weather: WeatherReading
+
     public init(
         speedKmh: Double = 0,
         maxSpeedKmh: Double = 0,
@@ -348,7 +386,8 @@ public struct TelemetrySnapshot: Sendable {
         navigation: NavigationHUDState? = nil,
         tirePressure: TirePressureReading = TirePressureReading(),
         vehicleTripDistanceKm: Double? = nil,
-        vehicleRunningTimeSec: TimeInterval? = nil
+        vehicleRunningTimeSec: TimeInterval? = nil,
+        weather: WeatherReading = WeatherReading()
     ) {
         self.speedKmh = speedKmh
         self.maxSpeedKmh = maxSpeedKmh
@@ -386,6 +425,7 @@ public struct TelemetrySnapshot: Sendable {
         self.tirePressure = tirePressure
         self.vehicleTripDistanceKm = vehicleTripDistanceKm
         self.vehicleRunningTimeSec = vehicleRunningTimeSec
+        self.weather = weather
     }
 
     /// Prefers Gen2 original vehicle trip distance (`0x01:0xB9`) when live & non-simulated, falling back to App stats.

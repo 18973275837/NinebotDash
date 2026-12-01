@@ -67,6 +67,8 @@ import com.zyfzsi.ninebotdash.core.telemetry.DiagnosticLogStore
 import com.zyfzsi.ninebotdash.core.telemetry.DisplayTelemetryAnimator
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
+import com.zyfzsi.ninebotdash.core.telemetry.WeatherReading
+import com.zyfzsi.ninebotdash.core.weather.AmapWeatherService
 import com.zyfzsi.ninebotdash.core.update.AppReleaseInfo
 import com.zyfzsi.ninebotdash.core.update.AppUpdateChecker
 import com.zyfzsi.ninebotdash.http.AndroidHttpPreviewServer
@@ -359,6 +361,17 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         connectionOpener = { url -> AndroidDarkMapTileManager.openInternetConnection(appContext, url) }
     )
     private val navEngine = CyclingNavigationEngine()
+    private val weatherExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "NinebotDash-Weather").apply { isDaemon = true }
+    }
+    /** Amap weather + rain alert (Spec §5.2); reuses the rider's navigation Amap Key. */
+    private val weatherService = AmapWeatherService(
+        fetchText = { path, params -> amapClient.httpGetText(path, params) },
+        wallClockSec = { System.currentTimeMillis() / 1000.0 },
+        localHour = { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+    )
+    /** Demo-mode rain alert anchor so the shared banner can be previewed without a Key. */
+    private var demoWeatherSinceSec: Double = 0.0
     private val darkMapTiles = AndroidDarkMapTileManager(appContext)
     @Volatile
     private var storedAmapKey: String = ""
@@ -1824,6 +1837,17 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 simpleMode = state.navSimpleModeEnabled
             )
             snap = snap.copy(navigation = navOut.hudState)
+
+            // Amap weather + rain alert (Spec §5.2): background refresh every 15 min, same Key as navigation.
+            val weatherGcj = wgsPt?.let { GeoCoordMath.wgs84ToGcj02(it) }
+            if (curKey.isNotEmpty()) {
+                if (weatherGcj != null && weatherService.needsRefresh(curKey, weatherGcj, now)) {
+                    weatherService.markAttempt(curKey, now)
+                    weatherExecutor.execute { weatherService.refreshBlocking(curKey, weatherGcj) }
+                }
+                snap = snap.copy(weather = weatherService.current)
+            }
+            demoWeatherSinceSec = 0.0
             val rerouteGcj = navOut.currentGcj02
             if (navOut.shouldRequestReroute && rerouteGcj != null) {
                 triggerAutomaticReroute(rerouteGcj)
@@ -1835,6 +1859,18 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             }
         } else {
             renderer.setDynamicMapBackdrop(null)
+            if (demoWeatherSinceSec <= 0.0) {
+                demoWeatherSinceSec = snap.timestampMs / 1000.0
+            }
+            snap = snap.copy(
+                weather = WeatherReading(
+                    conditionText = "多云",
+                    temperatureC = 18.0,
+                    rainAlert = WeatherReading.ALERT_RAIN_LATER,
+                    alertText = "今天白天有小雨 · 记得带雨具",
+                    alertSinceSec = demoWeatherSinceSec
+                )
+            )
         }
 
         lastRenderedSnapshot = snap
@@ -2888,6 +2924,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
 
         storedAmapKey = ""
+        weatherService.clear()
         darkMapTiles.clearCache()
         renderer.setDynamicMapBackdrop(null)
         _uiState.update {
