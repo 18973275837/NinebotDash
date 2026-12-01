@@ -339,7 +339,7 @@ swift run NinebotDashPreview --target 192.168.1.1 --fps 30 --theme motosport
 
 开发过程中参考了以下开源项目的协议分析与实践经验，在此致谢：
 
-- **[xmz28/CarWithin](https://github.com/xmz28/CarWithin)**（GPL-3.0）：参考其九号多尺寸仪表投屏协议（5 寸 H.264/UDP、4.3 寸 JPEG/UDP、7 寸 H.264/KCP）、UDP `5012/5013` 封包、默认网段、BLE `0x23:0x71` 投屏开屏模式，以及 **极核（ZEEHO）6.2 寸 PXC/MotoPlay 反向 TCP 投屏握手与 `1024×480 / 488 / 484` 尺寸协商规范**。
+- **[xmz28/CarWithin](https://github.com/xmz28/CarWithin)**（AGPL-3.0）：参考其九号多尺寸仪表投屏协议（5 寸 H.264/UDP、4.3 寸 JPEG/UDP、7 寸 H.264/KCP）、UDP `5012/5013` 封包、默认网段、BLE `0x23:0x71` 投屏开屏模式，以及 **极核（ZEEHO）6.2 寸 PXC/MotoPlay 反向 TCP 投屏握手与 `1024×480 / 488 / 484` 尺寸协商规范**。
 - **[xmz28/ninebot_pro](https://github.com/xmz28/ninebot_pro)**：参考其 Android 仪表 Wi-Fi Direct (P2P) 连接、心跳节拍与重连防抖实践。
 - **[NinebotEnhance](https://github.com/lzl20110/NinebotEnhance)**：参考其 Android 高版本蓝牙（API 26–35）适配与投屏交互思路。
 - **[skywind3000/kcp](https://github.com/skywind3000/kcp)**：参考 KCP 线协议规范实现 7 寸仪表零依赖 Swift / Kotlin 兼容客户端。
@@ -351,8 +351,9 @@ swift run NinebotDashPreview --target 192.168.1.1 --fps 30 --theme motosport
 
 ## 开源许可与免责声明
 
-- **开源许可**：本项目采用 **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** 协议开源。任何修改或衍生分发均须遵循 GPL-3.0 协议要求保留版权声明与相同许可。
-- **商标与非官方声明**：`Ninebot`、`Segway`、`九号`、`ZEEHO`、`极核` 及相关标识均为各自权利人的注册商标。本项目为独立第三方开源项目，与九号公司（Ninebot / Segway）、极核（ZEEHO / 春风动力）及任何车辆制造商无隶属、合作、授权或背书关系。
+- **开源许可**：本项目源代码采用 **[GNU General Public License v3.0 (GPL-3.0-only)](LICENSE)** 协议开源，并附带依据 GPL-3.0 第 7 条制定的品牌保护与来源区分条款（详见 **[NOTICE](NOTICE)**）。任何复制、修改或衍生分发均须遵循 GPL-3.0 保留完整版权声明、作者署名、修改日期及相同开源许可。
+- **品牌保护与非混淆要求（GPL-3.0 §7）**：代码开源不代表授予 `NinebotDash` 项目名、`FluxCluster` 标识、官方 App 图标及 `com.zyfzsi.ninebotdash` 包名的使用权。任何第三方修改版或二次打包分发须更换显著不同的应用名称、图标与 Bundle ID / Application ID，并明确标注为非官方衍生版本（详见 [NOTICE](NOTICE)）。本仓库为 NinebotDash 唯一官方发布渠道。
+- **第三方商标与非官方声明**：`Ninebot`、`Segway`、`九号`、`ZEEHO`、`极核` 及相关标识均为各自权利人的注册商标。本项目为独立第三方开源项目，与九号公司（Ninebot / Segway）、极核（ZEEHO / 春风动力）及任何车辆制造商无隶属、合作、授权或背书关系。
 - **骑行安全免责声明**：本软件按「原样（AS IS）」提供，仅作辅助骑行显示用途。实际车速、电量与行车安全请以车辆原厂显示及道路状况为准，骑行途中请遵守交通法规，切勿低头操作手机。
 
 ---
