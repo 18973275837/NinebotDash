@@ -291,4 +291,28 @@ class AndroidStreamRecoveryTest {
         assertNull(AndroidNetworkAddress.detectSameSubnetConflict(cleanIfaces, "192.168.1.1", preferP2p = true))
         assertNull(AndroidNetworkAddress.detectSameSubnetConflict(cleanIfaces, "192.168.1.1", preferP2p = false))
     }
+
+    @Test
+    fun testFourThreeInchHeartbeatGatePolicy() {
+        // 1. Reply validation: requires matching unconsumed sentAt, monotonic order, and < 4.0s age
+        assertFalse(AndroidNinebotStreamer.isValidFourThreeHeartbeatReply(null, Double.NEGATIVE_INFINITY, 10.0))
+        assertFalse(AndroidNinebotStreamer.isValidFourThreeHeartbeatReply(Double.NaN, Double.NEGATIVE_INFINITY, 10.0))
+        assertTrue(AndroidNinebotStreamer.isValidFourThreeHeartbeatReply(10.0, Double.NEGATIVE_INFINITY, 10.02))
+        assertFalse(AndroidNinebotStreamer.isValidFourThreeHeartbeatReply(10.0, Double.NEGATIVE_INFINITY, 14.0))
+        assertFalse(AndroidNinebotStreamer.isValidFourThreeHeartbeatReply(10.0, Double.NEGATIVE_INFINITY, 14.5))
+        assertFalse(AndroidNinebotStreamer.isValidFourThreeHeartbeatReply(10.0, 11.0, 11.05))
+        assertTrue(AndroidNinebotStreamer.isValidFourThreeHeartbeatReply(12.0, 11.0, 12.03))
+
+        // 2. Video frame gate: blocks before first reply, allows within 4.0s, pauses at >= 4.0s or on model mismatch
+        assertFalse(AndroidNinebotStreamer.canSendFourThreeJpegFrame(null, 10.0, false))
+        assertTrue(AndroidNinebotStreamer.canSendFourThreeJpegFrame(10.0, 10.5, false))
+        assertTrue(AndroidNinebotStreamer.canSendFourThreeJpegFrame(10.0, 13.99, false))
+        assertFalse(AndroidNinebotStreamer.canSendFourThreeJpegFrame(10.0, 14.0, false))
+        assertFalse(AndroidNinebotStreamer.canSendFourThreeJpegFrame(10.0, 10.5, true))
+
+        // 3. Conditional 72B BYE: only sent while heartbeat session is live
+        assertFalse(AndroidNinebotStreamer.shouldSendFourThreeBye(null, 10.0))
+        assertTrue(AndroidNinebotStreamer.shouldSendFourThreeBye(10.0, 12.5))
+        assertFalse(AndroidNinebotStreamer.shouldSendFourThreeBye(10.0, 14.0))
+    }
 }

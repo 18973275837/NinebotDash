@@ -51,6 +51,9 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             model: NinebotDashboardModel = NinebotDashboardModel.FIVE_INCH
         ): Int = model.recommendedBitrate(fps)
 
+        /** 4.3-inch JPEG/RTP dashboard heartbeat validity window (aligned with CarWithin PR #78). */
+        const val JPEG_REPLY_TIMEOUT_SEC: Double = 4.0
+
         /**
          * Stepped cooldown for proactive UDP socket recovery during prolonged silence:
          * - Startup handshake (<15s without first reply): 2.0s
@@ -65,6 +68,42 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 consecutiveNoReplyRecoveries == 3 -> 15.0
                 else -> 30.0
             }
+        }
+
+        /**
+         * Validates that a 4.3-inch UDP 5013 reply matches a recent, unconsumed probe sent in the current
+         * session and is not older than an already accepted reply (prevents duplicate/stale replays from
+         * opening the video gate or prolonging a timed-out session).
+         */
+        fun isValidFourThreeHeartbeatReply(
+            sentAt: Double?,
+            lastAcceptedSentAt: Double,
+            now: Double
+        ): Boolean {
+            if (sentAt == null || !sentAt.isFinite()) return false
+            return sentAt >= lastAcceptedSentAt && (now - sentAt) < JPEG_REPLY_TIMEOUT_SEC
+        }
+
+        /**
+         * Returns true only when the 4.3-inch dashboard has acknowledged a recent 5013 heartbeat within
+         * [JPEG_REPLY_TIMEOUT_SEC] and no model mismatch has been detected.
+         */
+        fun canSendFourThreeJpegFrame(
+            lastHeartbeatReply: Double?,
+            now: Double,
+            unsupportedDashboardDetected: Boolean
+        ): Boolean {
+            if (unsupportedDashboardDetected || lastHeartbeatReply == null) return false
+            return (now - lastHeartbeatReply) < JPEG_REPLY_TIMEOUT_SEC
+        }
+
+        /** Sends the 72-byte 4.3-inch RTCP SR+BYE teardown packet only when a live heartbeat session is active. */
+        fun shouldSendFourThreeBye(
+            lastHeartbeatReply: Double?,
+            now: Double
+        ): Boolean {
+            if (lastHeartbeatReply == null) return false
+            return (now - lastHeartbeatReply) < JPEG_REPLY_TIMEOUT_SEC
         }
     }
 
@@ -116,6 +155,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
     private var heartbeatCounter: Long = 0L
     private val heartbeatSentAt = LinkedHashMap<Long, Double>()
     private var lastHeartbeatReply: Double? = null
+    private var lastAcceptedJpegHeartbeatSentAt: Double = Double.NEGATIVE_INFINITY
     private var smoothedRttMs: Double = 0.0
     private var windowPeakRttMs: Double = 0.0
     private var lastKeyframeTime: Double = Double.NEGATIVE_INFINITY
@@ -648,6 +688,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             heartbeatSentAt.clear()
             heartbeatPacer.reset()
             lastHeartbeatReply = null
+            lastAcceptedJpegHeartbeatSentAt = Double.NEGATIVE_INFINITY
             smoothedRttMs = 0.0
             windowPeakRttMs = 0.0
             lastKeyframeTime = Double.NEGATIVE_INFINITY
@@ -763,6 +804,10 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         awaitingP2pLink = true
         lastP2pWaitProbeTime = now
         consecutiveLinkErrors = 0
+        lastHeartbeatReply = null
+        lastAcceptedJpegHeartbeatSentAt = Double.NEGATIVE_INFINITY
+        heartbeatSentAt.clear()
+        heartbeatPacer.reset()
         kcpTask?.cancel(false)
         kcpTask = null
         kcpSession = null
@@ -917,11 +962,16 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         kcpAcknowledged = false
 
         val finalSnap = synchronized(lock) { currentStats }
+        val stopNow = uptimeSec()
         controlSocket?.let { cSock ->
             if (activeModel.codec == NinebotTransportCodec.JPEG_UDP) {
-                val bye = jpegPacketizer.makeBye(lastJpegTimestampMs, System.currentTimeMillis())
-                runCatching { cSock.send(bye) }
-                emitLog("已发送 4.3 寸停止信号 (72B RTCP SR+BYE)，本次累计发送 ${finalSnap.framesSent} 帧 / ${finalSnap.packetsSent} 包 (${finalSnap.bytesSent / 1024} KB)")
+                if (shouldSendFourThreeBye(lastHeartbeatReply, stopNow)) {
+                    val bye = jpegPacketizer.makeBye(lastJpegTimestampMs, System.currentTimeMillis())
+                    runCatching { cSock.send(bye) }
+                    emitLog("已发送 4.3 寸停止信号 (72B RTCP SR+BYE)，本次累计发送 ${finalSnap.framesSent} 帧 / ${finalSnap.packetsSent} 包 (${finalSnap.bytesSent / 1024} KB)")
+                } else {
+                    emitLog("已停止 4.3 寸推流（未收到有效仪表心跳或已超时，未发送 BYE），本次累计发送 ${finalSnap.framesSent} 帧 / ${finalSnap.packetsSent} 包 (${finalSnap.bytesSent / 1024} KB)")
+                }
             } else {
                 runCatching { cSock.send(NinebotPacketizer.BYE_PACKET) }
                 emitLog(
@@ -930,6 +980,9 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 )
             }
         }
+        lastHeartbeatReply = null
+        lastAcceptedJpegHeartbeatSentAt = Double.NEGATIVE_INFINITY
+        heartbeatSentAt.clear()
         controlSocket?.close()
         videoSocket?.close()
         controlSocket = null
@@ -1185,6 +1238,11 @@ class AndroidNinebotStreamer(private val appContext: Context) {
     private fun acceptHeartbeatReplyOnWorker(echoed: Long, byteCount: Int, now: Double, note: String = ""): Boolean {
         val delta = (heartbeatCounter - echoed) and 0xFFFF_FFFFL
         if (delta >= 16L && echoed != 0L) return false
+        val isFourThreeJpeg = activeModel.codec == NinebotTransportCodec.JPEG_UDP
+        val matchedSentAt = heartbeatSentAt.remove(echoed)
+        if (isFourThreeJpeg && !isValidFourThreeHeartbeatReply(matchedSentAt, lastAcceptedJpegHeartbeatSentAt, now)) {
+            return false
+        }
         consecutiveLinkErrors = 0
         consecutiveNoReplyRecoveries = 0
         awaitingP2pLink = false
@@ -1201,11 +1259,16 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             }
         }
         val prevReply = lastHeartbeatReply
-        val wasConnected = prevReply != null && (now - prevReply) < 4.0
-        lastHeartbeatReply = now
+        val wasConnected = prevReply != null && (now - prevReply) < JPEG_REPLY_TIMEOUT_SEC
+        if (isFourThreeJpeg && matchedSentAt != null) {
+            lastAcceptedJpegHeartbeatSentAt = matchedSentAt
+            lastHeartbeatReply = matchedSentAt
+        } else {
+            lastHeartbeatReply = now
+        }
         var measuredRttMs: Double? = null
         var replyDecision: NinebotHeartbeatPacer.ReplyDecision? = null
-        heartbeatSentAt.remove(echoed)?.let { sentAt ->
+        matchedSentAt?.let { sentAt ->
             val rttMs = max(0.0, (now - sentAt) * 1000.0)
             measuredRttMs = rttMs
             val decision = heartbeatPacer.recordReply(
@@ -1230,8 +1293,13 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         }
         if (!wasConnected) {
             val rttNote = measuredRttMs?.let { String.format(Locale.US, "，RTT %.1fms", it) } ?: ""
-            emitLog("收到${activeModel.shortActionTitle}心跳回应 (counter=$echoed, ${byteCount}B$rttNote$note)，立即发送关键帧")
-            lastKeyframeTime = Double.NEGATIVE_INFINITY
+            if (isFourThreeJpeg) {
+                lastJpegSendTime = Double.NEGATIVE_INFINITY
+                emitLog("收到${activeModel.shortActionTitle}心跳回应 (counter=$echoed, ${byteCount}B$rttNote$note)，开始发送 JPEG 画面")
+            } else {
+                emitLog("收到${activeModel.shortActionTitle}心跳回应 (counter=$echoed, ${byteCount}B$rttNote$note)，立即发送关键帧")
+                lastKeyframeTime = Double.NEGATIVE_INFINITY
+            }
         }
         if (replyDecision?.feedCongestionGovernor != false) {
             measuredRttMs?.let { rtt ->
@@ -1470,6 +1538,8 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 connected && currentStats.portConflictDetected -> "投屏通道被占用 · 可能黑屏或卡顿（请关闭九号出行）"
                 connected && activeModel.codec == NinebotTransportCodec.H264_KCP && !kcpAcknowledged ->
                     if (currentStats.framesSent > 0) "7 寸已回应 · 正在同步画面…" else "7 寸已回应 · 准备画面…"
+                connected && activeModel.codec == NinebotTransportCodec.JPEG_UDP ->
+                    if (currentStats.framesSent > 0) "4.3 寸已回应 · 已发送画面（需仪表在投屏页）" else "4.3 寸已回应 · 准备画面"
                 connected -> if (currentStats.framesSent > 0) "${activeModel.shortBadge}仪表已回应 · 正在推流" else "${activeModel.shortBadge}仪表已回应 · 准备画面"
                 now - startedAtSec > 4.0 -> if (currentStats.portConflictDetected) {
                     "投屏通道被占用 · 请划掉九号出行后点击重连"
@@ -1490,7 +1560,11 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             }
         }
         if (heartbeatJustLost && !unsupportedDashboardDetected) {
-            emitLog("超过 4 秒未收到仪表心跳回应，8 秒无回应将自动重建 UDP Socket 重连…")
+            if (activeModel.codec == NinebotTransportCodec.JPEG_UDP) {
+                emitLog("超过 4 秒未收到 4.3 寸仪表心跳回应，已暂停发送 JPEG 画面（8 秒无回应将自动重建 UDP Socket 重连…）")
+            } else {
+                emitLog("超过 4 秒未收到仪表心跳回应，8 秒无回应将自动重建 UDP Socket 重连…")
+            }
         } else if (!connected && !unsupportedDashboardDetected && !loggedNoReplyHint && now - startedAtSec > 5.0) {
             loggedNoReplyHint = true
             val s = stats
@@ -1624,6 +1698,11 @@ class AndroidNinebotStreamer(private val appContext: Context) {
     }
 
     private fun processJpegFrameOnWorker(bitmap: Bitmap, vSock: NinebotUdpSocket, now: Double) {
+        // 4.3-inch JPEG dashboards (e.g. 2026 MZ130 / N385) require a live 5013 heartbeat reply
+        // before accepting UDP 5012 JPEG frames and must pause immediately on >=4s heartbeat loss.
+        if (!canSendFourThreeJpegFrame(lastHeartbeatReply, now, unsupportedDashboardDetected)) {
+            return
+        }
         if (now < lastJpegBackoffUntil) return
         val capFps = max(1, min(targetFps, activeModel.maxFps))
         val minInterval = 1.0 / capFps.toDouble()
