@@ -998,11 +998,13 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(DashboardTheme.fromSaved("bmw"), .motoSport)
         XCTAssertEqual(DashboardTheme.fromSaved(" BMW "), .motoSport)
         XCTAssertEqual(DashboardTheme.fromSaved("warp"), .warpTunnel)
+        XCTAssertEqual(DashboardTheme.fromSaved("apex"), .apexDial)
         XCTAssertTrue(DashboardTheme.warpTunnel.isContinuousDynamic)
         XCTAssertFalse(DashboardTheme.hyperdrive.isContinuousDynamic)
+        XCTAssertFalse(DashboardTheme.apexDial.isContinuousDynamic)
         XCTAssertNil(DashboardTheme.fromSaved("firefly"))
         XCTAssertNil(DashboardTheme.fromSaved(""))
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 10)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 11)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -3660,7 +3662,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(stageMirrored.workRect.maxY, 540.0 - 34.0, accuracy: 0.01, "Bottom dock inset must lift lower slots automatically")
 
         // 3. Auto-Registry & Full Matrix Pixel Audit: All Registered Themes x Declared Screen Topologies x (Cruise + GPS-Only + Nav+TPMS)
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 10)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 11)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count

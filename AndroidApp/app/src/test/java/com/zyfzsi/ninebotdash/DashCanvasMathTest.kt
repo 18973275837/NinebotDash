@@ -77,7 +77,7 @@ class DashCanvasMathTest {
 
     @Test
     fun allAutoRegisteredThemesDrawAcrossDeclaredScreenProfilesWithoutThrowing() {
-        assertEquals(10, DashboardTheme.officialThemes.size)
+        assertEquals(11, DashboardTheme.officialThemes.size)
         assertEquals(
             DashboardTheme.entries.size,
             DashboardTheme.officialThemes.size + DashboardTheme.communityThemes.size
@@ -277,6 +277,10 @@ class DashCanvasMathTest {
             if (theme == DashboardTheme.VIRTUAL_COCKPIT) {
                 assertTrue("cockpit must render full integer watts (1200 & 1200 W)! texts=$texts", texts.any { it == "1200" } && texts.any { it == "1200 W" })
                 assertFalse("cockpit must not render decimal kW! texts=$texts", texts.any { it.contains("kW") })
+            }
+            if (theme == DashboardTheme.APEX_DIAL) {
+                assertTrue("apex must render full integer watts (1200 & W)! texts=$texts", texts.any { it == "1200" } && texts.any { it == "W" })
+                assertFalse("apex must not render decimal kW! texts=$texts", texts.any { it.contains("kW") })
             }
 
             texts.clear()
