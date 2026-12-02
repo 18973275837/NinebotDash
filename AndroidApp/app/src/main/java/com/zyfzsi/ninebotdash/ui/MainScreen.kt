@@ -148,6 +148,7 @@ fun MainScreen(
     onRequestP2pPermissions: () -> Unit,
     onRequestBlePermissions: () -> Unit,
     onRequestLocationPermissions: () -> Unit,
+    onRequestBackgroundLocation: () -> Unit,
     onCopyText: (String, String) -> Unit,
     onOpenUrl: (String) -> Unit,
     onShareLogsFile: () -> Unit,
@@ -497,6 +498,7 @@ fun MainScreen(
             onWeatherAlertChange = { runtime.setWeatherAlertEnabled(it) },
             onHttpPortChange = { runtime.setHttpPort(it) },
             onRestartHttp = { runtime.startPreviewServer() },
+            onRequestBackgroundLocation = onRequestBackgroundLocation,
             onOpenBatteryOptimization = onOpenBatteryOptimization,
             onCheckForUpdates = { runtime.checkForUpdates(manual = true) },
             onOpenReleasesPage = {

@@ -30,6 +30,55 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
+ * Pure Android 10+/11+ (API 29+/30+) incremental location permission rules.
+ *
+ * Per Android 11+ (`targetSdk >= 30`) platform rules, `ACCESS_FINE_LOCATION` and
+ * `ACCESS_BACKGROUND_LOCATION` MUST NEVER be requested in the same runtime prompt — doing so
+ * causes the OS to silently ignore the entire request. Step 1 requests foreground location (+
+ * notification permission on API 33+); Step 2 requests `ACCESS_BACKGROUND_LOCATION` separately
+ * only after foreground location is granted.
+ */
+object LocationPermissionPolicy {
+    fun foregroundPermissions(sdkInt: Int): List<String> = buildList {
+        add(Manifest.permission.ACCESS_FINE_LOCATION)
+        add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
+            add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    fun missingForegroundPermissions(sdkInt: Int, grantedPermissions: Set<String>): List<String> =
+        foregroundPermissions(sdkInt).filter { it !in grantedPermissions }
+
+    fun isBackgroundLocationGranted(
+        sdkInt: Int,
+        hasFineLocation: Boolean,
+        hasRawBackgroundLocation: Boolean
+    ): Boolean = if (sdkInt < Build.VERSION_CODES.Q) {
+        hasFineLocation
+    } else {
+        hasFineLocation && hasRawBackgroundLocation
+    }
+
+    fun needsSeparateBackgroundRequest(
+        sdkInt: Int,
+        hasFineLocation: Boolean,
+        hasRawBackgroundLocation: Boolean
+    ): Boolean = sdkInt >= Build.VERSION_CODES.Q && hasFineLocation && !hasRawBackgroundLocation
+
+    fun shouldPromptBackgroundUpgrade(
+        sdkInt: Int,
+        hasFineLocation: Boolean,
+        hasRawBackgroundLocation: Boolean,
+        alreadyPrompted: Boolean
+    ): Boolean = !alreadyPrompted && needsSeparateBackgroundRequest(
+        sdkInt = sdkInt,
+        hasFineLocation = hasFineLocation,
+        hasRawBackgroundLocation = hasRawBackgroundLocation
+    )
+}
+
+/**
  * Pure Android `LocationManager.GPS_PROVIDER` + 50 Hz magnetometer-free 6-axis IMU provider
  * (zero Google Play Services dependency).
  *
@@ -103,6 +152,20 @@ class AndroidLocationMotionProvider(private val appContext: Context) : SensorEve
         ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
 
+    fun hasBackgroundLocationPermission(): Boolean {
+        val hasRawBg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        return LocationPermissionPolicy.isBackgroundLocationGranted(
+            sdkInt = Build.VERSION.SDK_INT,
+            hasFineLocation = hasLocationPermission(),
+            hasRawBackgroundLocation = hasRawBg
+        )
+    }
+
     fun start() {
         if (started) {
             if (!locationListening && hasLocationPermission()) startGpsUpdates()
@@ -122,7 +185,12 @@ class AndroidLocationMotionProvider(private val appContext: Context) : SensorEve
     fun onPermissionGranted() {
         if (started && !locationListening && hasLocationPermission()) {
             startGpsUpdates()
-            onLog?.invoke("GPS 定位权限已就绪（原生 GNSS 多普勒 + 50Hz Smith Predictor 延迟补偿）")
+            val bgHint = if (hasBackgroundLocationPermission()) {
+                "后台始终允许已就绪"
+            } else {
+                "当前仅前台允许，锁屏骑行建议在设置中开启「后台定位权限 → 始终允许」"
+            }
+            onLog?.invoke("GPS 定位权限已就绪（原生 GNSS 多普勒 + 50Hz Smith Predictor 延迟补偿；$bgHint）")
         }
     }
 

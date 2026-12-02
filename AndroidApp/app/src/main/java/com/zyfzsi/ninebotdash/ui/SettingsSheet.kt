@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Navigation
@@ -81,6 +82,7 @@ fun SettingsSheet(
     onWeatherAlertChange: (Boolean) -> Unit,
     onHttpPortChange: (Int) -> Unit,
     onRestartHttp: () -> Unit,
+    onRequestBackgroundLocation: () -> Unit,
     onOpenBatteryOptimization: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onOpenReleasesPage: () -> Unit,
@@ -251,6 +253,26 @@ fun SettingsSheet(
                     checked = state.antiPreemptKeepalive,
                     onCheckedChange = onAntiPreemptChange
                 )
+                RowDivider()
+                ListRow(
+                    title = "后台定位权限",
+                    subtitle = when {
+                        state.hasBackgroundLocationPermission -> "已授予「始终允许」，锁屏骑行 GPS 持续稳定"
+                        state.hasFineLocationPermission -> "当前仅「使用时允许」，点此设为「始终允许」防止锁屏断流"
+                        else -> "尚未授予定位权限，点此按步骤开启「始终允许」"
+                    },
+                    icon = Icons.Default.LocationOn,
+                    iconTint = if (state.hasBackgroundLocationPermission) DashColors.Green else DashColors.Amber,
+                    onClick = onRequestBackgroundLocation,
+                    showChevron = false
+                ) {
+                    Text(
+                        text = if (state.hasBackgroundLocationPermission) "已始终允许" else "去设置",
+                        color = if (state.hasBackgroundLocationPermission) DashColors.Green else DashColors.Amber,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
                 RowDivider()
                 ListRow(
                     title = "关闭电池优化",

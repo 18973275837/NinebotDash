@@ -190,6 +190,8 @@ data class DashboardUiState(
     val logs: List<String> = emptyList(),
     val redactDiagnosticLogs: Boolean = true,
     val showWelcomeNotice: Boolean = false,
+    val hasFineLocationPermission: Boolean = false,
+    val hasBackgroundLocationPermission: Boolean = false,
     val updateCheck: UpdateCheckUiState = UpdateCheckUiState(),
     val appVersionLabel: String = "${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})"
 ) {
@@ -491,7 +493,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             navTravelMode = navMode,
             navDarkMapBackdropEnabled = navDarkMap,
             navSimpleModeEnabled = navSimpleMode,
-            showWelcomeNotice = showWelcome
+            showWelcomeNotice = showWelcome,
+            hasFineLocationPermission = sensorProvider.hasLocationPermission(),
+            hasBackgroundLocationPermission = sensorProvider.hasBackgroundLocationPermission()
         )
     }
 
@@ -605,6 +609,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             pauseXiaoha = !foreground && !_uiState.value.isStreamingToNinebot
         )
         if (foreground) {
+            refreshLocationPermissionState(upgradeRunningServiceIfNeeded = true)
             maybeAutoConnectBleOnForeground("应用进入前台")
         } else if (autoBleConnectInFlight && !_uiState.value.bleState.isConnected && !_uiState.value.isStreamingToNinebot) {
             autoBleConnectInFlight = false
@@ -614,10 +619,53 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     }
 
     fun onPermissionsUpdated() {
+        val prevFine = _uiState.value.hasFineLocationPermission
+        val prevBg = _uiState.value.hasBackgroundLocationPermission
         sensorProvider.onPermissionGranted()
+        refreshLocationPermissionState(upgradeRunningServiceIfNeeded = !prevFine || !prevBg)
         linkManager.p2pManager.refreshConnectionInfo()
         applyXiaohaScannerConfig()
         maybeAutoConnectBleOnForeground("权限已授予")
+    }
+
+    fun refreshLocationPermissionState(upgradeRunningServiceIfNeeded: Boolean = false) {
+        val hasFine = sensorProvider.hasLocationPermission()
+        val hasBg = sensorProvider.hasBackgroundLocationPermission()
+        val prev = _uiState.value
+        val changed = (prev.hasFineLocationPermission != hasFine || prev.hasBackgroundLocationPermission != hasBg)
+        if (changed) {
+            _uiState.update {
+                it.copy(
+                    hasFineLocationPermission = hasFine,
+                    hasBackgroundLocationPermission = hasBg
+                )
+            }
+        }
+        if (hasFine) {
+            sensorProvider.onPermissionGranted()
+        }
+        // If location permission was granted/upgraded after streaming already started (or a
+        // background-started FGS had to drop LOCATION), re-issue startForeground in the foreground
+        // so Android 14+ promotes the running FGS to include FOREGROUND_SERVICE_TYPE_LOCATION.
+        if (upgradeRunningServiceIfNeeded &&
+            hasFine &&
+            appForeground &&
+            prev.isStreamingToNinebot &&
+            prev.keepAliveEnabled &&
+            (changed || !DashboardForegroundService.lastStartedWithLocation)
+        ) {
+            DashboardForegroundService.start(
+                appContext,
+                "NinebotDash 正在投屏到${prev.dashboardModel.shortActionTitle}"
+            )
+        }
+    }
+
+    fun hasPromptedBackgroundLocation(): Boolean =
+        prefs.getBoolean("nd_bg_loc_prompted_v1", false)
+
+    fun markBackgroundLocationPrompted() {
+        prefs.edit().putBoolean("nd_bg_loc_prompted_v1", true).apply()
     }
 
     // MARK: - Settings Mutators
@@ -2724,6 +2772,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             "蓝牙 BMS 保护板" to bmsMeta,
             "BLE 0x23:0x71 开屏" to "开关=${if (s.bleProjectionTriggerEnabled) "开(${s.bleProjectionMode.shortName})" else "关"} | 状态=${s.tftProjectionState.statusText} | 探活应答=${bleClient.tftProjectionStats.keepaliveRepliesSent} 次 | 退屏ACK=${bleClient.tftProjectionStats.exitAcksSent} 次 | P2P自动联动=${if (s.autoConnectAndCastOnP2p) "开" else "关"}",
             "电量来源与电压" to "${s.resolvedBattery.summaryText} | 电压寄存器=${s.bleTelemetry.activeVoltageSourceDesc ?: String.format(Locale.US, "0x%02X:0x%02X", s.vehicleProfile.voltageReg.board, s.vehicleProfile.voltageReg.register)} | 小哈=${if (s.batterySettings.xiaohaEnabled) "开" else "关"} | 容量=${s.batterySettings.batteryCapacityAh.toInt()}Ah",
+            "定位权限" to "精确定位=${if (s.hasFineLocationPermission) "已授予" else "未授予"} | 后台始终允许=${if (s.hasBackgroundLocationPermission) "已授予" else "未授予"}",
             "主题与模式" to "${s.selectedTheme.displayName} (${s.selectedTheme.rawValue}) · 模拟骑行=${s.isDemoMode} · BLE优先=${s.preferBleTelemetry} · IMU融合=${s.imuFusionEnabled} · 帧率=${s.targetFps} FPS",
             "HTTP 预览" to if (s.isPreviewServerRunning) s.httpPreviewUrl else "已关闭"
         )
