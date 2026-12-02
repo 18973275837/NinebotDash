@@ -33,7 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -118,6 +119,7 @@ import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
+import com.zyfzsi.ninebotdash.core.telemetry.ThemeFavorites
 import com.zyfzsi.ninebotdash.core.update.AppReleaseInfo
 import com.zyfzsi.ninebotdash.core.update.AppUpdateChecker
 import com.zyfzsi.ninebotdash.service.DashboardRuntime
@@ -265,7 +267,11 @@ fun MainScreen(
                     )
                 }
             }
-            ThemeStrip(selected = state.selectedTheme, onSelect = { runtime.selectTheme(it) })
+            ThemeStrip(
+                selected = state.selectedTheme,
+                favorites = state.favoriteThemes,
+                onSelect = { runtime.selectTheme(it) }
+            )
 
             SectionHeader("仪表连接方式")
             DashboardLinkCard(
@@ -512,8 +518,10 @@ fun MainScreen(
     if (showThemeGallery) {
         ThemeGallerySheet(
             selectedTheme = state.selectedTheme,
+            favoriteThemes = state.favoriteThemes,
             currentDashboardModel = state.dashboardModel,
             onApplyTheme = { runtime.selectTheme(it) },
+            onToggleFavorite = { runtime.toggleFavoriteTheme(it) },
             onOpenUrl = onOpenUrl,
             onDismiss = { showThemeGallery = false }
         )
@@ -945,8 +953,14 @@ private fun DashboardLinkCard(
 /* -------------------------------------------------------------------------- */
 
 @Composable
-private fun ThemeStrip(selected: DashboardTheme, onSelect: (DashboardTheme) -> Unit) {
-    val themes = DashboardTheme.entries
+private fun ThemeStrip(
+    selected: DashboardTheme,
+    favorites: Set<DashboardTheme>,
+    onSelect: (DashboardTheme) -> Unit
+) {
+    // Starred themes are pinned to the front; numbering keeps the catalogue position.
+    val catalogue = DashboardTheme.entries
+    val themes = ThemeFavorites.pinnedFirst(favorites)
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (themes.indexOf(selected) - 1).coerceAtLeast(0))
     LazyRow(
         state = listState,
@@ -959,8 +973,10 @@ private fun ThemeStrip(selected: DashboardTheme, onSelect: (DashboardTheme) -> U
             layout(constraints.maxWidth, placeable.height) { placeable.place(-bleed, 0) }
         }
     ) {
-        itemsIndexed(themes) { idx, theme ->
+        items(themes, key = { it.name }) { theme ->
+            val idx = catalogue.indexOf(theme)
             val isSel = theme == selected
+            val isFav = theme in favorites
             val border by animateColorAsState(if (isSel) DashColors.Cyan else DashColors.CardBorder, label = "themeBorder")
             Column(
                 modifier = Modifier
@@ -973,8 +989,12 @@ private fun ThemeStrip(selected: DashboardTheme, onSelect: (DashboardTheme) -> U
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    if (theme.isCommunity) {
-                        Box(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (theme.isCommunity) {
                             Text(
                                 "社区",
                                 color = DashColors.Purple,
@@ -985,15 +1005,17 @@ private fun ThemeStrip(selected: DashboardTheme, onSelect: (DashboardTheme) -> U
                                     .background(DashColors.Purple.copy(alpha = 0.16f))
                                     .padding(horizontal = 6.dp, vertical = 1.dp)
                             )
+                        } else {
+                            Text(
+                                String.format(Locale.US, "%02d", idx + 1),
+                                color = if (isSel) DashColors.Cyan else DashColors.TextTertiary,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
                         }
-                    } else {
-                        Text(
-                            String.format(Locale.US, "%02d", idx + 1),
-                            color = if (isSel) DashColors.Cyan else DashColors.TextTertiary,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.weight(1f)
-                        )
+                        if (isFav) {
+                            Icon(Icons.Filled.Star, contentDescription = "已收藏", tint = DashColors.Amber, modifier = Modifier.size(12.dp))
+                        }
                     }
                     if (isSel) {
                         Icon(Icons.Default.CheckCircle, contentDescription = "已选", tint = DashColors.Cyan, modifier = Modifier.size(16.dp))

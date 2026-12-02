@@ -52,7 +52,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -96,6 +98,7 @@ import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
+import com.zyfzsi.ninebotdash.core.telemetry.ThemeFavorites
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
 import com.zyfzsi.ninebotdash.renderer.AndroidDashboardRenderer
 import com.zyfzsi.ninebotdash.renderer.DashScreenProfile
@@ -104,15 +107,16 @@ import kotlinx.coroutines.withContext
 
 private enum class GalleryCategory(val label: String) {
     ALL("全部"),
+    FAVORITES("收藏"),
     OFFICIAL("官方"),
     COMMUNITY("社区");
 
-    val themes: List<DashboardTheme>
-        get() = when (this) {
-            ALL -> DashboardTheme.entries
-            OFFICIAL -> DashboardTheme.officialThemes
-            COMMUNITY -> DashboardTheme.communityThemes
-        }
+    fun themes(favorites: Set<DashboardTheme>): List<DashboardTheme> = when (this) {
+        ALL -> DashboardTheme.entries
+        FAVORITES -> ThemeFavorites.ordered(favorites)
+        OFFICIAL -> DashboardTheme.officialThemes
+        COMMUNITY -> DashboardTheme.communityThemes
+    }
 }
 
 private enum class GalleryPreviewScenario(val label: String) {
@@ -263,8 +267,10 @@ private enum class GalleryPreviewScreen(val label: String, val profile: DashScre
 @Composable
 fun ThemeGallerySheet(
     selectedTheme: DashboardTheme,
+    favoriteThemes: Set<DashboardTheme>,
     currentDashboardModel: NinebotDashboardModel,
     onApplyTheme: (DashboardTheme) -> Unit,
+    onToggleFavorite: (DashboardTheme) -> Unit,
     onOpenUrl: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -278,8 +284,10 @@ fun ThemeGallerySheet(
     ) {
         ThemeGalleryScreen(
             selectedTheme = selectedTheme,
+            favoriteThemes = favoriteThemes,
             currentDashboardModel = currentDashboardModel,
             onApplyTheme = onApplyTheme,
+            onToggleFavorite = onToggleFavorite,
             onOpenUrl = onOpenUrl,
             onDismiss = onDismiss
         )
@@ -289,8 +297,10 @@ fun ThemeGallerySheet(
 @Composable
 private fun ThemeGalleryScreen(
     selectedTheme: DashboardTheme,
+    favoriteThemes: Set<DashboardTheme>,
     currentDashboardModel: NinebotDashboardModel,
     onApplyTheme: (DashboardTheme) -> Unit,
+    onToggleFavorite: (DashboardTheme) -> Unit,
     onOpenUrl: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -318,7 +328,7 @@ private fun ThemeGalleryScreen(
         previewBitmap = rendered
     }
 
-    val filteredThemes = selectedCategory.themes
+    val filteredThemes = selectedCategory.themes(favoriteThemes)
     val inspectedIndex = filteredThemes.indexOf(inspectedTheme)
     val stepTheme: (Int) -> Unit = { delta ->
         if (filteredThemes.isNotEmpty()) {
@@ -328,16 +338,30 @@ private fun ThemeGalleryScreen(
     }
     val selectCategory: (GalleryCategory) -> Unit = { cat ->
         selectedCategory = cat
-        val list = cat.themes
+        val list = cat.themes(favoriteThemes)
         if (list.isNotEmpty() && !list.contains(inspectedTheme)) {
             inspectedTheme = list.first()
+        }
+    }
+    // Un-starring the inspected theme inside the「收藏」tab moves the inspection to its
+    // neighbour so the preview never points at a vanished card.
+    val toggleFavorite: (DashboardTheme) -> Unit = { theme ->
+        val before = filteredThemes
+        val removing = theme in favoriteThemes
+        onToggleFavorite(theme)
+        if (selectedCategory == GalleryCategory.FAVORITES && removing && theme == inspectedTheme) {
+            val idx = before.indexOf(theme)
+            val after = before - theme
+            if (idx >= 0 && after.isNotEmpty()) {
+                inspectedTheme = after[minOf(idx, after.size - 1)]
+            }
         }
     }
 
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = inspectedIndex.coerceAtLeast(0))
     // Keep the inspected card on screen (e.g. after swiping the preview or switching category).
     LaunchedEffect(inspectedTheme, selectedCategory) {
-        val idx = selectedCategory.themes.indexOf(inspectedTheme)
+        val idx = selectedCategory.themes(favoriteThemes).indexOf(inspectedTheme)
         if (idx < 0) return@LaunchedEffect
         withFrameNanos { }
         val info = listState.layoutInfo
@@ -375,6 +399,8 @@ private fun ThemeGalleryScreen(
                     maxPreviewHeight = maxPreviewHeight,
                     theme = inspectedTheme,
                     isActive = inspectedTheme == selectedTheme,
+                    isFavorite = inspectedTheme in favoriteThemes,
+                    onToggleFavorite = { toggleFavorite(inspectedTheme) },
                     positionLabel = if (inspectedIndex >= 0) "${inspectedIndex + 1} / ${filteredThemes.size}" else "",
                     screen = previewScreen,
                     isScreenCovered = isPreviewCovered,
@@ -397,16 +423,24 @@ private fun ThemeGalleryScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (filteredThemes.isEmpty()) {
-                        item { CommunityEmptyCard(onOpenUrl) }
+                        item {
+                            if (selectedCategory == GalleryCategory.FAVORITES) {
+                                FavoritesEmptyCard()
+                            } else {
+                                CommunityEmptyCard(onOpenUrl)
+                            }
+                        }
                     } else {
                         items(filteredThemes, key = { it.name }) { theme ->
                             GalleryThemeCardRow(
                                 theme = theme,
                                 isInspected = theme == inspectedTheme,
                                 isActive = theme == selectedTheme,
+                                isFavorite = theme in favoriteThemes,
                                 currentModel = currentDashboardModel,
                                 onOpenUrl = onOpenUrl,
-                                onClick = { inspectedTheme = theme }
+                                onClick = { inspectedTheme = theme },
+                                onToggleFavorite = { toggleFavorite(theme) }
                             )
                         }
                     }
@@ -434,7 +468,7 @@ private fun ThemeGalleryScreen(
                             previewStage(availableHeight * 0.58f)
                         }
                         Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            GalleryCategoryTabs(selected = selectedCategory, onSelect = selectCategory)
+                            GalleryCategoryTabs(selected = selectedCategory, favorites = favoriteThemes, onSelect = selectCategory)
                             Spacer(Modifier.height(8.dp))
                             themeList(Modifier.weight(1f), PaddingValues(bottom = 8.dp))
                         }
@@ -446,7 +480,7 @@ private fun ThemeGalleryScreen(
                     }
                     Spacer(Modifier.height(10.dp))
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        GalleryCategoryTabs(selected = selectedCategory, onSelect = selectCategory)
+                        GalleryCategoryTabs(selected = selectedCategory, favorites = favoriteThemes, onSelect = selectCategory)
                     }
                     Spacer(Modifier.height(8.dp))
                     themeList(Modifier.weight(1f), PaddingValues(start = 16.dp, end = 16.dp, bottom = 8.dp))
@@ -554,6 +588,8 @@ private fun GalleryPreviewStage(
     maxPreviewHeight: Dp,
     theme: DashboardTheme,
     isActive: Boolean,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
     positionLabel: String,
     screen: GalleryPreviewScreen,
     isScreenCovered: Boolean,
@@ -662,6 +698,11 @@ private fun GalleryPreviewStage(
                 Pill(theme.tier.shortBadge, if (theme.isCommunity) DashColors.Purple else DashColors.Cyan)
                 if (isActive) Pill("使用中", DashColors.Green)
             }
+            GalleryFavoriteButton(
+                isFavorite = isFavorite,
+                themeName = theme.displayName,
+                onClick = onToggleFavorite
+            )
             if (positionLabel.isNotEmpty()) {
                 Text(
                     positionLabel,
@@ -865,9 +906,13 @@ private fun <T> GallerySegmented(
 }
 
 @Composable
-private fun GalleryCategoryTabs(selected: GalleryCategory, onSelect: (GalleryCategory) -> Unit) {
+private fun GalleryCategoryTabs(
+    selected: GalleryCategory,
+    favorites: Set<DashboardTheme>,
+    onSelect: (GalleryCategory) -> Unit
+) {
     GallerySegmented(
-        options = GalleryCategory.entries.map { it to "${it.label} (${it.themes.size})" },
+        options = GalleryCategory.entries.map { it to "${it.label} (${it.themes(favorites).size})" },
         selected = selected,
         onSelect = onSelect,
         modifier = Modifier.fillMaxWidth()
@@ -952,9 +997,11 @@ private fun GalleryThemeCardRow(
     theme: DashboardTheme,
     isInspected: Boolean,
     isActive: Boolean,
+    isFavorite: Boolean,
     currentModel: NinebotDashboardModel,
     onOpenUrl: (String) -> Unit,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onToggleFavorite: () -> Unit
 ) {
     val compatible = theme.compatibility.supports(currentModel)
     val borderColor by animateColorAsState(
@@ -971,61 +1018,78 @@ private fun GalleryThemeCardRow(
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
+        // Title + tag lines on the left, a full-height star toggle on the right (no extra card height).
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
+            Column(
                 modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    theme.displayName,
-                    color = if (isInspected) DashColors.Cyan else DashColors.TextPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Pill(theme.tier.shortBadge, if (theme.isCommunity) DashColors.Purple else DashColors.Cyan)
-                if (theme.isLightAppearance) Pill("浅色", DashColors.Amber)
-                if (theme.isContinuousDynamic) Pill("动态", DashColors.Purple)
-            }
-            if (isActive) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.Default.CheckCircle, null, tint = DashColors.Green, modifier = Modifier.size(14.dp))
-                    Text("使用中", color = DashColors.Green, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            theme.displayName,
+                            color = if (isInspected) DashColors.Cyan else DashColors.TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Pill(theme.tier.shortBadge, if (theme.isCommunity) DashColors.Purple else DashColors.Cyan)
+                        if (theme.isLightAppearance) Pill("浅色", DashColors.Amber)
+                        if (theme.isContinuousDynamic) Pill("动态", DashColors.Purple)
+                    }
+                    if (isActive) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(Icons.Default.CheckCircle, null, tint = DashColors.Green, modifier = Modifier.size(14.dp))
+                            Text("使用中", color = DashColors.Green, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    } else if (isInspected) {
+                        Text("预览中", color = DashColors.Cyan, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
-            } else if (isInspected) {
-                Text("预览中", color = DashColors.Cyan, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                theme.shortTag,
-                color = DashColors.TextSecondary,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                theme.compatibility.compactScreensSummary,
-                color = if (compatible) DashColors.TextTertiary else DashColors.Amber,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        theme.shortTag,
+                        color = DashColors.TextSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        theme.compatibility.compactScreensSummary,
+                        color = if (compatible) DashColors.TextTertiary else DashColors.Amber,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+            }
+            GalleryFavoriteButton(
+                isFavorite = isFavorite,
+                themeName = theme.displayName,
+                onClick = onToggleFavorite,
+                modifier = Modifier.padding(start = 4.dp)
             )
         }
 
@@ -1150,6 +1214,62 @@ private fun GalleryThemeDetails(
                     lineHeight = 16.sp
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun GalleryFavoriteButton(
+    isFavorite: Boolean,
+    themeName: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+            contentDescription = if (isFavorite) "取消收藏「$themeName」" else "收藏「$themeName」",
+            tint = if (isFavorite) DashColors.Amber else DashColors.TextTertiary,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun FavoritesEmptyCard() {
+    Surface(
+        color = DashColors.CardSurface,
+        shape = DashShapes.Card,
+        border = BorderStroke(1.dp, DashColors.Amber.copy(alpha = 0.35f))
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Outlined.StarBorder, null, tint = DashColors.Amber, modifier = Modifier.size(22.dp))
+                Text(
+                    "还没有收藏的主题",
+                    color = DashColors.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
+                )
+            }
+            Text(
+                "在「全部」里点主题卡片右侧的 ☆ 即可收藏。收藏的主题会集中显示在这里，并在首页主题栏置顶，方便快速切换。",
+                color = DashColors.TextSecondary,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp
+            )
         }
     }
 }
