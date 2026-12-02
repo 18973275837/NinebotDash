@@ -19,7 +19,7 @@ import com.zyfzsi.ninebotdash.renderer.*
 // swiftCase: coinOp
 // kotlinCase: COIN_OP
 // tier: community
-// order: 1070
+// order: 1010
 // name: 投币乐园
 // shortTag: 紫晶游乐厅
 // subtitle: 投币街机 · 像素道具 · 棋盘计分
