@@ -12,9 +12,10 @@
         android:usesPermissionFlags="neverForLocation"
         tools:targetApi="tiramisu" />
 
-    <!-- GPS + Legacy BLE/Wi-Fi Direct (API <= 32) -->
+    <!-- GPS + Legacy BLE/Wi-Fi Direct (API <= 32) + Lock-screen Background GPS (API 29+) -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
     <!-- BLE (API 26–30 legacy + API 31+ modern) -->
     <uses-permission

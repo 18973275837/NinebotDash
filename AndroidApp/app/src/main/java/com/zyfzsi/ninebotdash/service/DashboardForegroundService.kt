@@ -41,6 +41,43 @@ class DashboardForegroundService : Service() {
         const val EXTRA_STATUS_TEXT = "status_text"
         const val EXTRA_TITLE = "title_text"
 
+        @Volatile
+        var lastStartedWithLocation: Boolean = false
+            internal set
+
+        /**
+         * Returns ordered foreground-service type masks from strongest to safest fallback.
+         * Never lets a `CONNECTED_DEVICE` SecurityException strip `LOCATION` when location
+         * permission is granted.
+         */
+        fun foregroundServiceTypeCandidates(
+            sdkInt: Int,
+            hasLocationPermission: Boolean,
+            hasConnectedDevicePermission: Boolean
+        ): List<Int> {
+            if (sdkInt < Build.VERSION_CODES.Q) return listOf(0)
+            val candidates = ArrayList<Int>(4)
+            if (hasConnectedDevicePermission && hasLocationPermission) {
+                candidates.add(
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                )
+            }
+            if (hasLocationPermission) {
+                candidates.add(ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            }
+            if (hasConnectedDevicePermission) {
+                candidates.add(ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            }
+            val finalFallback = if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            } else {
+                0
+            }
+            candidates.add(finalFallback)
+            return candidates.distinct()
+        }
+
         fun start(context: Context, title: String = "NinebotDash 正在投屏到九号 5 寸仪表") {
             val intent = Intent(context, DashboardForegroundService::class.java).apply {
                 action = ACTION_START
@@ -134,32 +171,69 @@ class DashboardForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        lastStartedWithLocation = false
         releaseLocks()
         super.onDestroy()
     }
 
+    private fun hasConnectedDeviceFgsPermission(): Boolean {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CHANGE_WIFI_STATE) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return true
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return true
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.NEARBY_WIFI_DEVICES) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return true
+        }
+        return false
+    }
+
     private fun startForegroundSafe(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            var fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
             val hasLoc = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
                 PackageManager.PERMISSION_GRANTED ||
                 ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) ==
                 PackageManager.PERMISSION_GRANTED
-            if (hasLoc) {
-                fgsType = fgsType or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-            }
-            try {
-                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
-            } catch (_: SecurityException) {
-                // Fallback to specialUse if runtime nearby/location permissions aren't granted yet on API 34+
-                val fallbackType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                } else {
-                    0
+            val hasConnectedDev = hasConnectedDeviceFgsPermission()
+            val candidates = foregroundServiceTypeCandidates(
+                sdkInt = Build.VERSION.SDK_INT,
+                hasLocationPermission = hasLoc,
+                hasConnectedDevicePermission = hasConnectedDev
+            )
+            var lastError: SecurityException? = null
+            for (fgsType in candidates) {
+                try {
+                    ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+                    val wantsLocation = hasLoc
+                    val gotLocation = (fgsType and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) != 0
+                    lastStartedWithLocation = gotLocation
+                    if (wantsLocation && !gotLocation && lastError != null) {
+                        runCatching {
+                            DashboardRuntime.get(this).appendLog(
+                                "⚠️ 后台启动定位前台服务受系统限制，已降级保活；请在设置中将「后台定位权限」设为「始终允许」以防止锁屏 GPS 中断",
+                                "GPS"
+                            )
+                        }
+                    }
+                    return
+                } catch (e: SecurityException) {
+                    lastError = e
                 }
-                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fallbackType)
             }
+            // Ultimate safety net if all typed candidates fail on a heavily customized OEM ROM
+            lastStartedWithLocation = false
+            startForeground(NOTIFICATION_ID, notification)
         } else {
+            lastStartedWithLocation = true
             startForeground(NOTIFICATION_ID, notification)
         }
     }
