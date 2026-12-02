@@ -2787,4 +2787,147 @@ class NinebotDashCoreTest {
         fusion.ingestHorizontalWorldAccel(axMps2 = 0.0, ayMps2 = 0.0, rotationRateMag = 0.0, uptime = 102.02)
         assertEquals(36.0, fusion.speedKmh, 0.001)
     }
+
+    @Test
+    fun testFactoryNosRegisterDecodingAndFreshness() {
+        assertEquals(NinebotRegisterSpec(0x01, 0x5E), NinebotVehicleProfile.DEFAULT_TWO_WHEELER.nosReg)
+        assertEquals(NinebotRegisterSpec(0x01, 0x5E), NinebotVehicleProfile.SCOOTER_GT3.nosReg)
+
+        var tel = VehicleBLETelemetry()
+        val (ok1, t1) = tel.applyDecodedPayload(byteArrayOf(85, 1), NinebotTelemetryField.NOS, uptimeSec = 100.0)
+        assertTrue(ok1)
+        tel = t1
+        assertEquals(85, tel.nosPercent)
+        assertEquals(true, tel.nosOpen)
+
+        assertEquals(85, tel.freshReadings(105.5).nosPercent)
+        assertNull(tel.freshReadings(106.5).nosPercent)
+
+        val (okZero, tZero) = tel.applyDecodedPayload(byteArrayOf(0, 0), NinebotTelemetryField.NOS, uptimeSec = 108.0)
+        assertTrue(okZero)
+        assertEquals(0, tZero.nosPercent)
+        assertEquals(false, tZero.nosOpen)
+
+        assertFalse(tel.applyDecodedPayload(byteArrayOf(0xFF.toByte(), 0xFF.toByte()), NinebotTelemetryField.NOS).first)
+        assertFalse(tel.applyDecodedPayload(byteArrayOf(105, 1), NinebotTelemetryField.NOS).first)
+        assertFalse(tel.applyDecodedPayload(byteArrayOf(80, 2), NinebotTelemetryField.NOS).first)
+    }
+
+    @Test
+    fun testFactoryAndAlgorithmicNitroBoostEngineParity() {
+        val defaultCfg = NitroBoostConfig.DEFAULT
+        assertTrue(defaultCfg.enabled)
+        assertEquals(NitroTriggerMode.AUTO, defaultCfg.mode)
+        assertEquals(NitroSensitivity.STANDARD, defaultCfg.sensitivity)
+        assertTrue(defaultCfg.algorithmCooldownEnabled)
+
+        // 1. Factory 0.2/0.8 EMA per BLE packet + regen cutoff
+        val fEngine = NitroBoostEngine()
+        val seed = fEngine.step(
+            config = defaultCfg, dt = 1.0 / 30.0, speedKmh = 38.0, vehiclePowerWatts = 1900.0,
+            longitudinalG = 0.22, batteryNominalVoltage = 72, batteryVoltageVolts = 76.4,
+            bleConnected = true, factoryNosPercent = 100, factoryNosOpen = true,
+            factoryNosUpdatedUptime = 10.0, isSimulated = false
+        )
+        assertTrue(seed.isFactorySource)
+        assertTrue(seed.hasTank)
+        assertFalse(seed.isActive)
+
+        val fire = fEngine.step(
+            config = defaultCfg, dt = 1.0 / 30.0, speedKmh = 42.0, vehiclePowerWatts = 2450.0,
+            longitudinalG = 0.30, batteryNominalVoltage = 72, batteryVoltageVolts = 75.8,
+            bleConnected = true, factoryNosPercent = 94, factoryNosOpen = true,
+            factoryNosUpdatedUptime = 10.42, isSimulated = false
+        )
+        assertTrue(fire.isActive)
+        assertTrue(fire.isFactorySource)
+
+        repeat(10) {
+            val mid = fEngine.step(
+                config = defaultCfg, dt = 1.0 / 30.0, speedKmh = 44.0, vehiclePowerWatts = 2500.0,
+                longitudinalG = 0.28, batteryNominalVoltage = 72, batteryVoltageVolts = 75.6,
+                bleConnected = true, factoryNosPercent = 94, factoryNosOpen = true,
+                factoryNosUpdatedUptime = 10.42, isSimulated = false
+            )
+            assertTrue(mid.isActive)
+        }
+
+        val brakeCut = fEngine.step(
+            config = defaultCfg, dt = 1.0 / 30.0, speedKmh = 40.0, vehiclePowerWatts = -180.0,
+            longitudinalG = -0.25, batteryNominalVoltage = 72, batteryVoltageVolts = 76.5,
+            bleConnected = true, factoryNosPercent = 94, factoryNosOpen = true,
+            factoryNosUpdatedUptime = 10.42, isSimulated = false
+        )
+        assertFalse(brakeCut.isActive)
+
+        // 2. Auto fallback on non-NOS [0,0] 48V commuter e-bike + optional cooldown vs zero-cooldown
+        val e48 = NitroBoostEngine()
+        var r48 = NitroReading()
+        for (i in 0 until 10) {
+            r48 = e48.step(
+                config = defaultCfg, dt = 0.05, speedKmh = 14.0 + i * 0.9,
+                vehiclePowerWatts = 680.0, longitudinalG = 0.18,
+                batteryNominalVoltage = 48, batteryVoltageVolts = 51.0,
+                bleConnected = true, factoryNosPercent = 0, factoryNosOpen = false,
+                factoryNosUpdatedUptime = 20.0 + i * 0.05, isSimulated = false
+            )
+        }
+        assertTrue(r48.isActive)
+        assertFalse(r48.isFactorySource)
+
+        // Cooldown depletion & regen fast unlock
+        val eCool = NitroBoostEngine()
+        val coolCfg = NitroBoostConfig(enabled = true, mode = NitroTriggerMode.ALGORITHM_ONLY, sensitivity = NitroSensitivity.STANDARD, algorithmCooldownEnabled = true)
+        var coolState = NitroReading()
+        for (i in 0 until 130) {
+            coolState = eCool.step(
+                config = coolCfg, dt = 0.05, speedKmh = 20.0 + kotlin.math.min(55.0, i * 0.6),
+                vehiclePowerWatts = 2800.0, longitudinalG = 0.34,
+                batteryNominalVoltage = 72, batteryVoltageVolts = 75.0,
+                bleConnected = false, factoryNosPercent = null, factoryNosOpen = null,
+                factoryNosUpdatedUptime = null, isSimulated = false
+            )
+        }
+        assertFalse(coolState.isActive)
+        assertFalse(coolState.isOpen)
+        repeat(56) {
+            coolState = eCool.step(
+                config = coolCfg, dt = 0.05, speedKmh = 38.0, vehiclePowerWatts = -450.0,
+                longitudinalG = -0.22, batteryNominalVoltage = 72, batteryVoltageVolts = 77.5,
+                bleConnected = false, factoryNosPercent = null, factoryNosOpen = null,
+                factoryNosUpdatedUptime = null, isSimulated = false
+            )
+        }
+        assertTrue(coolState.isOpen)
+
+        // Unlimited zero-cooldown mode
+        val eUnlimited = NitroBoostEngine()
+        val noCoolCfg = coolCfg.copy(algorithmCooldownEnabled = false)
+        var unlimState = NitroReading()
+        for (i in 0 until 200) {
+            unlimState = eUnlimited.step(
+                config = noCoolCfg, dt = 0.05, speedKmh = 22.0 + kotlin.math.min(60.0, i * 0.5),
+                vehiclePowerWatts = 2800.0, longitudinalG = 0.34,
+                batteryNominalVoltage = 72, batteryVoltageVolts = 75.0,
+                bleConnected = false, factoryNosPercent = null, factoryNosOpen = null,
+                factoryNosUpdatedUptime = null, isSimulated = false
+            )
+        }
+        assertTrue(unlimState.isActive)
+        assertTrue(unlimState.isOpen)
+        assertEquals(100.0, unlimState.levelPercent, 0.01)
+
+        // FrameGate keeps full FPS during Nitro & 0.65s fade-out tail
+        val gate = DashboardFrameGate(idleKeepaliveInterval = 0.5)
+        val nitroSnap = TelemetrySnapshot(
+            speedKmh = 0.0, longitudinalG = 0.0, vehiclePowerWatts = 0.0, isSimulated = false,
+            nitro = NitroReading(isEnabled = true, hasTank = true, isOpen = true, isActive = true, levelPercent = 80.0, intensity = 1.0, isFactorySource = true)
+        )
+        assertTrue(gate.shouldSend(nitroSnap, DashboardTheme.CYBER_SPORT, 50.0))
+        assertTrue(gate.shouldSend(nitroSnap, DashboardTheme.CYBER_SPORT, 50.04))
+        val fadingSnap = nitroSnap.copy(nitro = nitroSnap.nitro.copy(isActive = false))
+        assertTrue(gate.shouldSend(fadingSnap, DashboardTheme.CYBER_SPORT, 50.30))
+        assertTrue(gate.shouldSend(fadingSnap, DashboardTheme.CYBER_SPORT, 50.60))
+        assertFalse(gate.shouldSend(fadingSnap, DashboardTheme.CYBER_SPORT, 50.80))
+    }
 }

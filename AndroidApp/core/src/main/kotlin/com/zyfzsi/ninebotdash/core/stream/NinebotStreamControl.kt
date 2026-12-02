@@ -214,12 +214,15 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         val navHeadingBucket: Int,
         val navRoadKey: String,
         val navSimpleMode: Boolean,
-        val weatherKey: String
+        val weatherKey: String,
+        val nitroActive: Boolean,
+        val nitroBucket: Int
     )
 
     private var lastSentState: VisualState? = null
     private var lastSentUptime: Double = Double.NEGATIVE_INFINITY
     private var lastPowerActiveUptime: Double = Double.NEGATIVE_INFINITY
+    private var lastNitroActiveUptime: Double = Double.NEGATIVE_INFINITY
     private var lastNavSessionActive: Boolean? = null
     private var lastNavTransitionUptime: Double = Double.NEGATIVE_INFINITY
 
@@ -227,6 +230,7 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         lastSentState = null
         lastSentUptime = Double.NEGATIVE_INFINITY
         lastPowerActiveUptime = Double.NEGATIVE_INFINITY
+        lastNitroActiveUptime = Double.NEGATIVE_INFINITY
         lastNavSessionActive = null
         lastNavTransitionUptime = Double.NEGATIVE_INFINITY
     }
@@ -254,9 +258,14 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         if (absWatts > 25.0) {
             lastPowerActiveUptime = uptime
         }
+        val nitroActiveNow = snapshot.nitro.isEnabled && snapshot.nitro.isActive
+        if (nitroActiveNow) {
+            lastNitroActiveUptime = uptime
+        }
         val redlineActive = speed >= maxScale * 0.875
         val maxPowerStrobe = watts >= powerScale * 0.84
         val powerDecayActive = (uptime - lastPowerActiveUptime) < 1.8
+        val nitroFXActive = nitroActiveNow || (uptime - lastNitroActiveUptime) < 0.65
         val significantG = abs(snapshot.longitudinalG) >= 0.08
 
         val supportsNav = theme.capabilities.supportsNavigation
@@ -301,7 +310,9 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
             navHeadingBucket = if (navSessionActive) (((snapshot.navigation?.mapHeadingDeg ?: 0.0) / 3.0).roundToInt()) else 0,
             navRoadKey = if (navSessionActive) "${snapshot.navigation?.nextRoadName.orEmpty()}|${snapshot.navigation?.destinationName.orEmpty()}" else "",
             navSimpleMode = if (navSessionActive) (snapshot.navigation?.simpleMode ?: false) else false,
-            weatherKey = "${snapshot.weather.rainAlert}|${snapshot.weather.alertText}"
+            weatherKey = "${snapshot.weather.rainAlert}|${snapshot.weather.alertText}",
+            nitroActive = nitroActiveNow,
+            nitroBucket = if (snapshot.nitro.isEnabled) snapshot.nitro.levelPercent.roundToInt() else -1
         )
         // Rain banner fade-in / hold / fade-out must not be throttled to 2 FPS at a standstill.
         val weatherBannerActive = snapshot.weather.bannerActive(snapshot.timestampMs / 1000.0)
@@ -310,6 +321,7 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
             speed >= 0.4 ||
             absWatts > 25.0 ||
             powerDecayActive ||
+            nitroFXActive ||
             navTransitionActive ||
             redlineActive ||
             maxPowerStrobe ||

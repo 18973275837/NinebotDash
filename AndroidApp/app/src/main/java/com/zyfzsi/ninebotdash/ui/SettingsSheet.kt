@@ -22,8 +22,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
@@ -57,6 +59,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
+import com.zyfzsi.ninebotdash.core.telemetry.NitroSensitivity
+import com.zyfzsi.ninebotdash.core.telemetry.NitroTriggerMode
 import com.zyfzsi.ninebotdash.service.DashboardUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -80,6 +84,10 @@ fun SettingsSheet(
     onPreferBleChange: (Boolean) -> Unit,
     onKeepoutGuidesChange: (Boolean) -> Unit,
     onWeatherAlertChange: (Boolean) -> Unit,
+    onNitroEnabledChange: (Boolean) -> Unit,
+    onNitroModeChange: (NitroTriggerMode) -> Unit,
+    onNitroSensitivityChange: (NitroSensitivity) -> Unit,
+    onNitroCooldownChange: (Boolean) -> Unit,
     onHttpPortChange: (Int) -> Unit,
     onRestartHttp: () -> Unit,
     onRequestBackgroundLocation: () -> Unit,
@@ -334,6 +342,47 @@ fun SettingsSheet(
                     checked = state.weatherAlertEnabled,
                     onCheckedChange = onWeatherAlertChange
                 )
+                RowDivider(startInset = 16.dp)
+                SwitchRow(
+                    title = "氮气加速特效",
+                    subtitle = "触发原厂氮气或满把爆发加速时，全表盘叠加紫色线条穿梭与双侧爆闪",
+                    icon = Icons.Default.Bolt,
+                    iconTint = DashColors.Purple,
+                    accent = DashColors.Purple,
+                    checked = state.nitroEnabled,
+                    onCheckedChange = onNitroEnabledChange
+                )
+                if (state.nitroEnabled) {
+                    LabeledBlock(label = "氮气触发方式", hint = state.nitroMode.displayName, startPadding = 64.dp) {
+                        ChipRow(
+                            options = NitroTriggerMode.entries.map { it to it.shortLabel },
+                            selected = state.nitroMode,
+                            onSelect = onNitroModeChange
+                        )
+                    }
+                    if (state.nitroMode != NitroTriggerMode.FACTORY_ONLY) {
+                        SwitchRow(
+                            title = "算法氮气蓄力冷却",
+                            subtitle = if (state.nitroAlgorithmCooldownEnabled) {
+                                "满管约喷 5 秒，巡航/回收自动回充（耗尽冷却）"
+                            } else {
+                                "已关闭冷却：每次猛加速即刻无限触发紫色穿梭"
+                            },
+                            icon = Icons.Default.LocalFireDepartment,
+                            iconTint = DashColors.Purple,
+                            accent = DashColors.Purple,
+                            checked = state.nitroAlgorithmCooldownEnabled,
+                            onCheckedChange = onNitroCooldownChange
+                        )
+                        LabeledBlock(label = "算法触发灵敏度", hint = null, startPadding = 64.dp) {
+                            ChipRow(
+                                options = NitroSensitivity.entries.map { it to it.shortLabel },
+                                selected = state.nitroSensitivity,
+                                onSelect = onNitroSensitivityChange
+                            )
+                        }
+                    }
+                }
                 RowDivider(startInset = 16.dp)
                 SwitchRow(
                     title = "显示遮挡区参考框",

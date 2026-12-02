@@ -12,10 +12,12 @@ import android.graphics.Color
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
+import com.zyfzsi.ninebotdash.renderer.generated.NitroOverlayFXState
 import com.zyfzsi.ninebotdash.renderer.generated.PowerFXState
 import com.zyfzsi.ninebotdash.renderer.generated.ReactiveThemeState
 import com.zyfzsi.ninebotdash.renderer.generated.dispatchGeneratedTheme
 import com.zyfzsi.ninebotdash.renderer.generated.drawKeepoutDebugOverlay
+import com.zyfzsi.ninebotdash.renderer.generated.drawNitroWarpOverlay
 import com.zyfzsi.ninebotdash.renderer.generated.drawWeatherAlertBanner
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
@@ -37,6 +39,7 @@ class AndroidDashboardRenderer(private val appContext: Context? = null) {
 
     private val powerFX = PowerFXState()
     private val reactiveFX = ReactiveThemeState()
+    private val nitroFX = NitroOverlayFXState()
     @Volatile
     private var dynamicMapBackdrop: Bitmap? = null
     private val spriteCache = HashMap<String, Bitmap>()
@@ -144,6 +147,9 @@ class AndroidDashboardRenderer(private val appContext: Context? = null) {
             dashCanvas.restore()
             dashCanvas.screen = screenProfile
         }
+
+        // Global frameless Nitro Boost purple shuttle + dual screen-edge strobe overlay (all themes & screen profiles).
+        drawNitroWarpOverlay(dashCanvas, nitroFX, snapshot, theme.isLightAppearance)
 
         if (drawKeepoutGuides) {
             drawKeepoutDebugOverlay(dashCanvas)

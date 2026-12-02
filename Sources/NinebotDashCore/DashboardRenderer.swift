@@ -43,6 +43,7 @@ public final class DashboardRenderer {
     private var dynamicMapBackdrop: CGImage?
     private let powerFX = PowerFXState()
     private let reactiveFX = ReactiveThemeState()
+    private let nitroFX = NitroOverlayFXState()
 
     public init() {
         let defaultKey = PoolSizeKey(width: Self.width, height: Self.height)
@@ -166,6 +167,14 @@ public final class DashboardRenderer {
             canvas.restore()
             canvas.screen = screenProfile
         }
+
+        // Global frameless Nitro Boost purple shuttle + dual screen-edge strobe overlay (all themes & screen profiles).
+        drawNitroWarpOverlay(
+            canvas: canvas,
+            fx: nitroFX,
+            s: snapshot,
+            isLightTheme: theme.isLightAppearance
+        )
 
         if drawKeepoutGuides {
             drawKeepoutDebugOverlay(canvas: canvas)

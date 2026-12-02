@@ -176,6 +176,29 @@ public final class NinebotBLETelemetryClient {
     private var lowFreqIndex = 0
     private var pollsSinceLastLowFreq = 0
     private var externalControllerYieldMode = false
+    private var nitroPollingEnabled = false
+    private var lastNosPollUptime: TimeInterval = 0
+    private var consecutiveZeroNosReads: Int = 0
+    private var loggedFactoryNosDetected = false
+
+    /// Enables or disables read-only polling of factory NOS (`DIS 0x01:0x5E`).
+    /// When disabled, `.nos` consumes zero BLE radio airtime.
+    public func setNitroPollingEnabled(_ enabled: Bool) {
+        queue.async { [weak self] in
+            guard let self, self.nitroPollingEnabled != enabled else { return }
+            self.nitroPollingEnabled = enabled
+            self.lastNosPollUptime = 0
+            self.consecutiveZeroNosReads = 0
+            if !enabled {
+                self.loggedFactoryNosDetected = false
+                let updated = self.stateLock.withLock { () -> VehicleBLETelemetry in
+                    self._telemetry.clearField(.nos)
+                    return self._telemetry
+                }
+                self.onTelemetryUpdated?(updated)
+            }
+        }
+    }
 
     /// When an external motor controller actively owns real-time speed & power, throttle Ninebot
     /// BLE polling to low-frequency background keepalive (~1.2s, skipping speed/power reads) so
@@ -331,6 +354,9 @@ public final class NinebotBLETelemetryClient {
             self.lastSpeedSuccessUptime = 0
             self.speedWindowStart = 0
             self.speedWindowCount = 0
+            self.lastNosPollUptime = 0
+            self.consecutiveZeroNosReads = 0
+            self.loggedFactoryNosDetected = false
             let cleared = self.stateLock.withLock { () -> VehicleBLETelemetry in
                 self._telemetry.clearLiveReadings()
                 self._measuredSpeedHz = 0
@@ -375,6 +401,9 @@ public final class NinebotBLETelemetryClient {
             self.everSucceededFields.removeAll()
             self.voltageProbeIndex = 0
             self.lockedVoltageCandidateIndex = nil
+            self.lastNosPollUptime = 0
+            self.consecutiveZeroNosReads = 0
+            self.loggedFactoryNosDetected = false
             let cleared = self.stateLock.withLock { () -> VehicleBLETelemetry in
                 self._telemetry.clearLiveReadings()
                 self._measuredSpeedHz = 0
@@ -734,6 +763,20 @@ public final class NinebotBLETelemetryClient {
                             speedWindowStart = nowUptime
                             speedWindowCount = 0
                         }
+                    }
+                } else if current.field == .nos {
+                    let (pct, open) = stateLock.withLock { (_telemetry.nosPercent, _telemetry.nosOpen) }
+                    if open == true || (pct ?? 0) > 0 {
+                        consecutiveZeroNosReads = 0
+                        if !loggedFactoryNosDetected {
+                            loggedFactoryNosDetected = true
+                            emitLog(String(
+                                format: "原厂氮气状态 (0x%02X:0x%02X) 已识别：余量 %d%% · %@",
+                                current.spec.board, current.spec.register, pct ?? 0, open == true ? "允许释放" : "未允许"
+                            ))
+                        }
+                    } else {
+                        consecutiveZeroNosReads = min(consecutiveZeroNosReads + 1, 100)
                     }
                 }
             } else if current.field == .voltage {
@@ -1136,7 +1179,11 @@ public final class NinebotBLETelemetryClient {
         if externalControllerYieldMode {
             // Yield BLE radio airtime to the external motor controller: skip high-frequency
             // speed/power reads and only cycle low-frequency vehicle metadata (battery, voltage,
-            // range, DIS lock/power state, main power).
+            // range, DIS lock/power state, main power, and optional factory NOS).
+            if nitroPollingEnabled && isReady(.nos) && (lastNosPollUptime == 0 || now - lastNosPollUptime >= 1.2) {
+                lastNosPollUptime = now
+                return .nos
+            }
             for offset in 0..<lowFreqOrder.count {
                 let idx = (lowFreqIndex + offset) % lowFreqOrder.count
                 let candidate = lowFreqOrder[idx]
@@ -1156,6 +1203,18 @@ public final class NinebotBLETelemetryClient {
             highFreqStep = 1
             pollsSinceLastLowFreq += 1
             return .speed
+        }
+
+        // Smart factory NOS (`DIS 0x01:0x5E`) polling when global Nitro is enabled:
+        // - Active NOS vehicles poll every ~0.42s (~2.4 Hz) to catch real-time `nos_value` decay;
+        // - Non-NOS vehicles returning `0x0000` >= 6 times automatically demote to a gentle 5.0s check.
+        if nitroPollingEnabled && isReady(.nos) {
+            let nosInterval = (!loggedFactoryNosDetected && consecutiveZeroNosReads >= 6) ? 5.0 : 0.42
+            if lastNosPollUptime == 0 || (now - lastNosPollUptime) >= nosInterval {
+                lastNosPollUptime = now
+                pollsSinceLastLowFreq += 1
+                return .nos
+            }
         }
 
         // Interleave 1 low-frequency register after every 8 high-frequency reads to keep

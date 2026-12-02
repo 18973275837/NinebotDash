@@ -193,6 +193,7 @@ class AndroidKeystoreCredentialStore(
             put("tires", regJson(p.tirePressureReg))
             put("disStatus", regJson(p.disStatusReg))
             put("mainPower", regJson(p.mainPowerReg))
+            put("nos", regJson(p.nosReg))
         }.toString()
     }
 
@@ -232,7 +233,8 @@ class AndroidKeystoreCredentialStore(
             tripDurationReg = readReg("tripDur", dis, 0xBA),
             tirePressureReg = readReg("tires", ble, 0x8A, com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading.PAYLOAD_LENGTH),
             disStatusReg = readReg("disStatus", dis, 0xB2),
-            mainPowerReg = readReg("mainPower", vcu, 0x03)
+            mainPowerReg = readReg("mainPower", vcu, 0x03),
+            nosReg = readReg("nos", dis, 0x5E)
         )
     }
 }
