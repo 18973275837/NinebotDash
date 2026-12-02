@@ -106,6 +106,15 @@ private enum HomePrimaryTab: String, CaseIterable, Identifiable {
         case .themes: return "主题"
         }
     }
+
+    func iconName(isSelected: Bool) -> String {
+        switch self {
+        case .dashboard:
+            return "speedometer"
+        case .themes:
+            return isSelected ? "paintpalette.fill" : "paintpalette"
+        }
+    }
 }
 
 struct ContentView: View {
@@ -128,10 +137,14 @@ struct ContentView: View {
     @State private var homeViewportHeight: CGFloat = 0
 
     private func switchPrimaryTab(_ tab: HomePrimaryTab) {
+        let changed = primaryTab != tab
         if tab == .themes {
             hasVisitedThemesTab = true
         }
-        withAnimation(.easeInOut(duration: 0.18)) {
+        if changed {
+            UISelectionFeedbackGenerator().selectionChanged()
+        }
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
             primaryTab = tab
         }
     }
@@ -222,35 +235,51 @@ struct ContentView: View {
     }
 
     private var topPrimaryTabBar: some View {
-        HStack(alignment: .center, spacing: 22) {
-            ForEach(HomePrimaryTab.allCases) { tab in
-                let isSelected = primaryTab == tab
-                Button {
-                    switchPrimaryTab(tab)
-                } label: {
-                    VStack(spacing: 4) {
-                        Text(tab.title)
-                            .font(.system(size: 22, weight: isSelected ? .bold : .semibold))
-                            .foregroundStyle(isSelected ? DS.textPrimary : DS.textTertiary)
-                        ZStack {
-                            Capsule()
-                                .fill(Color.clear)
-                                .frame(width: 24, height: 3.5)
+        HStack(alignment: .center, spacing: 10) {
+            HStack(spacing: 4) {
+                ForEach(HomePrimaryTab.allCases) { tab in
+                    let isSelected = primaryTab == tab
+                    Button {
+                        switchPrimaryTab(tab)
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: tab.iconName(isSelected: isSelected))
+                                .font(.system(size: 15, weight: .semibold))
+                            Text(tab.title)
+                                .font(.system(size: 16.5, weight: isSelected ? .bold : .semibold))
+                        }
+                        .foregroundStyle(isSelected ? DS.accentText : DS.textSecondary)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background {
                             if isSelected {
-                                Capsule()
-                                    .fill(DS.accent)
-                                    .frame(width: 24, height: 3.5)
-                                    .matchedGeometryEffect(id: "primaryTabUnderline", in: primaryTabNamespace)
+                                RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                                    .fill(DS.surface)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                                            .fill(DS.accent.opacity(0.10))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                                            .stroke(DS.accent.opacity(0.48), lineWidth: 1.2)
+                                    )
+                                    .shadow(color: Color.black.opacity(0.08), radius: 4, y: 1.5)
+                                    .matchedGeometryEffect(id: "primaryTabPill", in: primaryTabNamespace)
                             }
                         }
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
-
-            Spacer()
+            .padding(4)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(DS.surfaceHigh)
+            .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous)
+                    .stroke(DS.border, lineWidth: 1)
+            )
 
             Button {
                 showSettings = true
@@ -258,10 +287,16 @@ struct ContentView: View {
                 Image(systemName: "gearshape")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(DS.textPrimary)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 44, height: 44)
+                    .background(DS.surfaceHigh)
+                    .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous)
+                            .stroke(DS.border, lineWidth: 1)
+                    )
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .accessibilityLabel("设置")
         }
         .padding(.horizontal, 16)

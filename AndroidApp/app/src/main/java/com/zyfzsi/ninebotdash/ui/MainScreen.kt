@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
@@ -99,10 +101,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -131,9 +136,9 @@ import com.zyfzsi.ninebotdash.stream.LinkMode
 import com.zyfzsi.ninebotdash.stream.NinebotP2pManager
 import java.util.Locale
 
-private enum class MainPrimaryTab(val label: String) {
-    DASHBOARD("仪表"),
-    THEMES("主题")
+private enum class MainPrimaryTab(val label: String, val icon: ImageVector) {
+    DASHBOARD("仪表", Icons.Default.Speed),
+    THEMES("主题", Icons.Default.Palette)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -700,47 +705,94 @@ private fun MainPrimaryTopBar(
     onSelectTab: (MainPrimaryTab) -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(DashColors.BgObsidian)
             .statusBarsPadding()
-            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(22.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Surface(
+            modifier = Modifier
+                .weight(1f)
+                .height(44.dp),
+            color = DashColors.CardSurface,
+            shape = DashShapes.Inner,
+            border = BorderStroke(1.dp, DashColors.CardBorder)
         ) {
-            MainPrimaryTab.entries.forEach { tab ->
-                val isSelected = tab == selectedTab
-                Column(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { onSelectTab(tab) }
-                        .padding(top = 2.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        tab.label,
-                        color = if (isSelected) DashColors.TextPrimary else DashColors.TextTertiary,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                        fontSize = 22.sp
-                    )
-                    Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MainPrimaryTab.entries.forEach { tab ->
+                    val isSelected = tab == selectedTab
+                    val pillShape = RoundedCornerShape(10.5.dp)
                     Box(
                         modifier = Modifier
-                            .width(24.dp)
-                            .height(3.5.dp)
-                            .clip(DashShapes.Pill)
-                            .background(if (isSelected) DashColors.Cyan else Color.Transparent)
-                    )
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(pillShape)
+                            .background(if (isSelected) DashColors.CyanMuted else Color.Transparent)
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(1.1.dp, DashColors.Cyan.copy(alpha = 0.52f), pillShape)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clickable {
+                                if (!isSelected) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectTab(tab)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                tab.icon,
+                                contentDescription = null,
+                                tint = if (isSelected) DashColors.Cyan else DashColors.TextSecondary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                tab.label,
+                                color = if (isSelected) DashColors.Cyan else DashColors.TextSecondary,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                fontSize = 15.5.sp
+                            )
+                        }
+                    }
                 }
             }
         }
-        Spacer(Modifier.weight(1f))
-        IconButton(onClick = onOpenSettings) {
-            Icon(Icons.Default.Settings, contentDescription = "设置", tint = DashColors.TextPrimary)
+
+        Surface(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(DashShapes.Inner)
+                .clickable(onClick = onOpenSettings),
+            color = DashColors.CardSurface,
+            shape = DashShapes.Inner,
+            border = BorderStroke(1.dp, DashColors.CardBorder)
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                Icon(
+                    Icons.Default.Settings,
+                    contentDescription = "设置",
+                    tint = DashColors.TextPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }
