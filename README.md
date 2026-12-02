@@ -155,6 +155,11 @@ flowchart LR
 
 NinebotDash 已在 iOS / Android 双端内置独立的 **「仪表主题画廊」**（支持按 `官方 / 社区` 分类浏览、在线切换实车功率 / 仅手机测速 / 高德导航及多尺寸屏幕预览、查看完整简介与适配品牌/尺寸标签，并展示创作者署名与 GitHub 主页）。
 
+| 社区主题 | 预览 | 简介 | 作者 |
+| :--- | :---: | :--- | :--- |
+| **月球**<br>`moon` | <img src="assets/community/moon/preview.jpg" alt="月球" width="220" /> | 纯矢量月面居中承载大车速，月面光环随实时负荷冷蓝 / 暖橙红 / 回收绿联动，左侧弧线同步指示驱动与动能回收；下方整瓦功率 / 纵向 G 共用读数，底部无框排布胎压、时间、里程、电量与续航，支持导航让位。 | [@shaun071212-cell](https://github.com/shaun071212-cell) |
+| **光点**<br>`lightdots` | <img src="assets/community/lightdots/preview.jpg" alt="光点" width="220" /> | 纯黑点阵画布配居中金色光点环，以 0.32 秒恒定节拍向外扩散光波脉冲（静止显示 `READY`，起步切为大车速），避让区与底部指标边缘柔和渐隐；下方整瓦功率 / 纵向 G 共用读数，支持全尺寸屏幕与导航热插拔。 | [@shaun071212-cell](https://github.com/shaun071212-cell) |
+
 欢迎开发者与设计爱好者通过 GitHub PR 为 NinebotDash 创作自定义仪表盘！审核合并后将随下一个正式版双端同步发布：
 
 - **开发与投稿全流程**：👉 **[社区主题开发与投稿指南（CONTRIBUTING_THEMES.md）](docs/CONTRIBUTING_THEMES.md)**
