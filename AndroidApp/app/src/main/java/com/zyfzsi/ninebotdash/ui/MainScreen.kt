@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -94,6 +95,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -229,27 +231,7 @@ fun MainScreen(
                 onSwitchSuggestedModel = { runtime.setDashboardModel(it) }
             )
 
-            SectionHeader("仪表连接方式")
-            DashboardLinkCard(
-                state = state,
-                onSelectLinkMode = { runtime.setLinkMode(it) },
-                onOpenP2pScanner = {
-                    if (!NinebotP2pManager.hasPermissions(context)) {
-                        onRequestP2pPermissions()
-                    }
-                    showP2pScanner = true
-                },
-                onReconnectLastP2p = {
-                    if (!NinebotP2pManager.hasPermissions(context)) {
-                        onRequestP2pPermissions()
-                    } else {
-                        runtime.reconnectLastP2p()
-                    }
-                },
-                onDisconnectP2p = { runtime.disconnectP2pGroup() },
-                onTrustCurrentP2p = { runtime.trustCurrentP2pGroup() }
-            )
-
+            // Theme picker sits right under the live preview so both stay on one screen (Issue #20).
             SectionHeader("仪表主题") {
                 Row(
                     modifier = Modifier
@@ -282,6 +264,27 @@ fun MainScreen(
                 }
             }
             ThemeStrip(selected = state.selectedTheme, onSelect = { runtime.selectTheme(it) })
+
+            SectionHeader("仪表连接方式")
+            DashboardLinkCard(
+                state = state,
+                onSelectLinkMode = { runtime.setLinkMode(it) },
+                onOpenP2pScanner = {
+                    if (!NinebotP2pManager.hasPermissions(context)) {
+                        onRequestP2pPermissions()
+                    }
+                    showP2pScanner = true
+                },
+                onReconnectLastP2p = {
+                    if (!NinebotP2pManager.hasPermissions(context)) {
+                        onRequestP2pPermissions()
+                    } else {
+                        runtime.reconnectLastP2p()
+                    }
+                },
+                onDisconnectP2p = { runtime.disconnectP2pGroup() },
+                onTrustCurrentP2p = { runtime.trustCurrentP2pGroup() }
+            )
 
             LiveTelemetrySection(state = state)
 
@@ -710,6 +713,9 @@ private fun HeroCard(runtime: DashboardRuntime, state: DashboardUiState) {
     }
     val status = streamStatusOf(state)
 
+    // Cap the preview height on wide / short windows so the theme strip below stays visible (Issue #20).
+    val maxPreviewHeight = (LocalConfiguration.current.screenHeightDp * 0.36f).dp
+
     Surface(
         color = DashColors.CardSurface,
         shape = DashShapes.Card,
@@ -718,7 +724,8 @@ private fun HeroCard(runtime: DashboardRuntime, state: DashboardUiState) {
         Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .align(Alignment.CenterHorizontally)
+                    .heightIn(max = maxPreviewHeight)
                     .aspectRatio(previewRatio)
                     .clip(DashShapes.Inner)
                     .background(Color.Black),

@@ -64,6 +64,7 @@ struct ContentView: View {
     @State private var copiedURLHint = false
     @State private var copiedLogHint = false
     @State private var exportedShareItem: ShareableURL?
+    @State private var homeViewportHeight: CGFloat = 0
 
     var body: some View {
         ZStack {
@@ -166,6 +167,13 @@ struct ContentView: View {
                     .padding(.bottom, 12)
                 }
                 .scrollIndicators(.hidden)
+                .background(
+                    GeometryReader { geo in
+                        Color.clear
+                            .onAppear { homeViewportHeight = geo.size.height }
+                            .onChange(of: geo.size.height) { homeViewportHeight = $0 }
+                    }
+                )
                 .background(DS.bg.ignoresSafeArea())
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     streamActionBar
@@ -341,6 +349,10 @@ struct ContentView: View {
                 }
                 .padding(8)
             }
+            // Cap the preview height on wide / short windows so the theme strip below stays
+            // visible on the same screen (Issue #20).
+            .frame(maxWidth: homeViewportHeight > 0 ? max(200, homeViewportHeight * 0.36 * previewAspectRatio) : .infinity)
+            .frame(maxWidth: .infinity)
 
             HStack(spacing: 10) {
                 StatusDot(color: streamStatusColor, size: 9)
