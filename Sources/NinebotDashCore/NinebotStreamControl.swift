@@ -276,11 +276,11 @@ public final class DashboardFrameGate {
         if nitroActiveNow {
             lastNitroActiveUptime = now
         }
-        // Keep full FPS while moving, while PowerFX peak-hold decays (~1.8s), while Nitro fades out (~0.65s), or while strobes run.
+        // Keep full FPS while moving, while PowerFX peak-hold decays (~1.8s), while Nitro fades out (~0.85s), or while strobes run.
         let redlineActive = speed >= maxScale * 0.875
         let maxPowerStrobe = watts >= powerScale * 0.84
         let powerDecayActive = (now - lastPowerActiveUptime) < 1.8
-        let nitroFXActive = nitroActiveNow || (now - lastNitroActiveUptime) < 0.65
+        let nitroFXActive = nitroActiveNow || (now - lastNitroActiveUptime) < 0.85
         let significantG = abs(s.longitudinalG) >= 0.08
 
         let supportsNav = theme.capabilities.supportsNavigation

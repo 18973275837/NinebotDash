@@ -14,42 +14,66 @@ import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
 import com.zyfzsi.ninebotdash.renderer.*
 
 
-// MARK: - Full-Screen Pure Nitro Takeover HUD & Reserved 3-State NOS Tank Widget
+// MARK: - Two-Stage Pure Nitro Takeover HUD & Reserved 3-State NOS Tank Widget
 // Auto-synced to Android Kotlin via `Tools/sync_themes.py`.
 //
-// 1) `drawNitroWarpOverlay`: When Nitro Mode activates (`s.nitro.isEnabled && s.nitro.isActive`),
-//    forcibly switches to a pure full-bleed (`0..sp.width x 0..sp.height`, ignoring keepouts)
-//    Nitro overdrive view:
-//      - True leftmost (`x = 0`) & rightmost (`x = sp.width`) full-height (`y = 0..sp.height`) purple strobe bars
-//      - Full-screen 3D radial purple speed-shuttle streaks (zero boxes / zero borders)
-//      - Centered giant speed numeral + centered smaller power readout ONLY
-// 2) `drawNitroGaugeWidget`: Reserved frameless 3-state NOS progress bar widget (disabled gray /
-//    accumulating / active-or-full highlight) ready for future themes without modifying existing themes.
+// Two-Stage Entry & Smooth Exit Choreography:
+//   - Stage 1 (`0.00s .. 0.42s`, "先在原主题穿梭"):
+//       Original theme remains visible underneath while full-height leftmost/rightmost purple
+//       strobe strips and 96 3D radial purple speed-shuttle streaks burst across the screen.
+//   - Stage 2 (`0.42s .. 1.14s`, "渐渐进入纯氮气模式"):
+//       Deep abyssal-violet full-bleed void smoothly dissolves away the original theme (`takeoverMix: 0 -> 1`),
+//       while the centered giant speed numeral & smaller power readout zoom/fade into focus.
+//   - Stage 3 (`>= 1.14s`, Pure Nitro Overdrive):
+//       100% opaque pure Nitro screen (underlying theme rendering skipped to save CPU).
+//   - Exit (`isActive -> false`):
+//       Pure Nitro void smoothly lifts (`tau = 0.15s`) to reveal the live original theme while
+//       residual purple shuttle streaks glide out (`tau = 0.24s`).
 
 class NitroOverlayFXState {
     var lastStamp: Double = -1.0
-    var activeMix: Double = 0.0
+    var shuttleMix: Double = 0.0
+    var takeoverMix: Double = 0.0
+    var entryElapsed: Double = 0.0
     var ignitionFlash: Double = 0.0
     var shuttlePhase: Double = 0.37
     var strobePhase: Double = 0.18
     var surgePhase: Double = 0.42
     var smoothedIntensity: Double = 1.0
     var wasActive: Boolean = false
+    var lastThemeKey: String = ""
 
 }
 
-fun updateNitroOverlayFX(fx: NitroOverlayFXState, s: TelemetrySnapshot) {
+/// Advances the two-stage Nitro transition state once per frame before theme dispatch so renderers
+/// know whether `fx.takeoverMix >= 0.998` allows skipping the underlying theme completely.
+fun stepNitroOverlayFX(fx: NitroOverlayFXState, s: TelemetrySnapshot, themeKey: String) {
+    val stage1HoldSec = 0.42
+    val stage2DissolveSec = 0.72
+
     val now = snapshotClockSec(s)
     val isNowActive = s.nitro.isEnabled && s.nitro.isActive
-    val targetActive = if (isNowActive) 1.0 else 0.0
     val rawIntensity = if (isNowActive) dClamp(s.nitro.intensity, 0.75, 1.0) else fx.smoothedIntensity
+    val themeChanged = (fx.lastThemeKey != "" && fx.lastThemeKey != themeKey)
+    fx.lastThemeKey = themeKey
 
     val dt = if ((fx.lastStamp > 0.0 && now > fx.lastStamp)) (now - fx.lastStamp) else -1.0
     if (dt <= 0.0 || dt > 2.0) {
         if (fx.lastStamp < 0.0 || isNowActive != fx.wasActive || dt > 2.0) {
-            fx.activeMix = targetActive
-            fx.ignitionFlash = if (isNowActive) 0.65 else 0.0
-            fx.smoothedIntensity = if (isNowActive) dClamp(s.nitro.intensity, 0.75, 1.0) else 1.0
+            if (isNowActive) {
+                // Static single-frame snapshot (no live frame clock yet) shows steady-state Pure Nitro
+                fx.entryElapsed = stage1HoldSec + stage2DissolveSec + 0.5
+                fx.shuttleMix = 1.0
+                fx.takeoverMix = 1.0
+                fx.ignitionFlash = 0.65
+                fx.smoothedIntensity = dClamp(s.nitro.intensity, 0.75, 1.0)
+            } else {
+                fx.entryElapsed = 0.0
+                fx.shuttleMix = 0.0
+                fx.takeoverMix = 0.0
+                fx.ignitionFlash = 0.0
+                fx.smoothedIntensity = 1.0
+            }
             fx.wasActive = isNowActive
         }
         fx.lastStamp = now
@@ -57,27 +81,52 @@ fun updateNitroOverlayFX(fx: NitroOverlayFXState, s: TelemetrySnapshot) {
     }
 
     if (isNowActive) {
-        if (!fx.wasActive) {
-            fx.ignitionFlash = 1.0
+        if (!fx.wasActive || themeChanged) {
+            if (!themeChanged && fx.takeoverMix > 0.06) {
+                // Brief throttle blip while still fading out: resume smoothly from current takeover level
+                fx.entryElapsed = stage1HoldSec + fx.takeoverMix * stage2DissolveSec
+                fx.ignitionFlash = 0.65
+            } else {
+                // Fresh Nitro entry (or live theme switch in preview): start at Stage 1 ("先在原主题穿梭")
+                fx.entryElapsed = 0.0
+                fx.takeoverMix = 0.0
+                fx.ignitionFlash = 1.0
+            }
         }
-        // Immediate hard takeover on Nitro entry ("强行切到纯氮气的渲染")
-        fx.activeMix = 1.0
+        fx.entryElapsed += dt
+
+        val sRamp = smoothstep(dClamp(fx.entryElapsed / 0.18, 0.0, 1.0))
+        fx.shuttleMix = dClamp(dMax(0.38, sRamp), 0.0, 1.0)
+
+        if (fx.entryElapsed <= stage1HoldSec) {
+            fx.takeoverMix = 0.0
+        } else {
+            val rawT = dClamp((fx.entryElapsed - stage1HoldSec) / stage2DissolveSec, 0.0, 1.0)
+            fx.takeoverMix = smoothstep(rawT)
+        }
     } else {
-        val aMix = 1.0 - dExp(-dt / 0.14)
-        fx.activeMix += (0.0 - fx.activeMix) * aMix
-        if (fx.activeMix < 0.006) {
-            fx.activeMix = 0.0
+        fx.entryElapsed = 0.0
+        val aTakeover = 1.0 - dExp(-dt / 0.15)
+        fx.takeoverMix += (0.0 - fx.takeoverMix) * aTakeover
+        if (fx.takeoverMix < 0.006) {
+            fx.takeoverMix = 0.0
+        }
+
+        val aShuttle = 1.0 - dExp(-dt / 0.24)
+        fx.shuttleMix += (0.0 - fx.shuttleMix) * aShuttle
+        if (fx.shuttleMix < 0.006) {
+            fx.shuttleMix = 0.0
         }
     }
     fx.wasActive = isNowActive
 
-    val aFlash = 1.0 - dExp(-dt / 0.20)
+    val aFlash = 1.0 - dExp(-dt / 0.22)
     fx.ignitionFlash += (0.0 - fx.ignitionFlash) * aFlash
 
     val aInt = 1.0 - dExp(-dt / 0.12)
     fx.smoothedIntensity += (rawIntensity - fx.smoothedIntensity) * aInt
 
-    if (fx.activeMix > 0.004) {
+    if (fx.shuttleMix > 0.004 || fx.takeoverMix > 0.004) {
         val shuttleRate = 2.05 + 1.35 * fx.smoothedIntensity + 0.60 * fx.ignitionFlash
         fx.shuttlePhase = dRem(fx.shuttlePhase + shuttleRate * dt, 1.0)
         fx.strobePhase = dRem(fx.strobePhase + 7.8 * dt, 1.0)
@@ -87,15 +136,15 @@ fun updateNitroOverlayFX(fx: NitroOverlayFXState, s: TelemetrySnapshot) {
     fx.lastStamp = now
 }
 
-private fun drawNitroEdgeStrobeStrip(canvas: DashCanvas, edgeX: Double, height: Double, inwardSign: Double, bloomW: Double, auraW: Double, coreW: Double, strobe: Double, surgePhase: Double, mix: Double) {
+private fun drawNitroEdgeStrobeStrip(canvas: DashCanvas, edgeX: Double, height: Double, inwardSign: Double, bloomW: Double, auraW: Double, coreW: Double, strobe: Double, surgePhase: Double, mix: Double, darkSceneMix: Double) {
     if (height < 24.0 || mix <= 0.01) {
         return
     }
 
-    val deepViolet = rgba(124.0, 28.0, 248.0)
-    val neonPurple = rgba(208.0, 54.0, 255.0)
-    val hotMagenta = rgba(236.0, 72.0, 248.0)
-    val hotCore = rgba(250.0, 228.0, 255.0)
+    val deepViolet = mixColor(rgba(104.0, 20.0, 214.0), rgba(124.0, 28.0, 248.0), darkSceneMix)
+    val neonPurple = mixColor(rgba(168.0, 24.0, 226.0), rgba(208.0, 54.0, 255.0), darkSceneMix)
+    val hotMagenta = mixColor(rgba(196.0, 34.0, 224.0), rgba(236.0, 72.0, 248.0), darkSceneMix)
+    val hotCore = mixColor(rgba(218.0, 96.0, 255.0), rgba(250.0, 228.0, 255.0), darkSceneMix)
 
     // 1. Wide inward purple plasma bloom spanning full 0..height
     val bloomX = if (inwardSign > 0.0) edgeX else (edgeX - bloomW)
@@ -112,7 +161,7 @@ private fun drawNitroEdgeStrobeStrip(canvas: DashCanvas, edgeX: Double, height: 
     val auraAlpha = dClamp(0.76 * strobe * mix, 0.0, 0.96)
     canvas.fillLinearGradient( rect = auraRect, x1 = edgeX, y1 = height * 0.5, x2 = innerAuraX, y2 = height * 0.5, colors = listOf(withAlpha(hotMagenta, auraAlpha), withAlpha(hotMagenta, 0.0)), locations = listOf(0.0, 1.0) )
 
-    // 3. Full-height blazing neon core strip right on leftmost/rightmost edge (0..height, top & bottom filled!)
+    // 3. Full-height blazing neon core strip right on leftmost/rightmost edge (0..height, top & bottom filled)
     val coreX = if (inwardSign > 0.0) edgeX else (edgeX - coreW)
     val coreRect = DashRect(x = coreX, y = 0.0, width = coreW, height = height)
     val railAlpha = dClamp((0.58 + 0.42 * strobe) * mix, 0.0, 1.0)
@@ -134,12 +183,12 @@ private fun drawNitroEdgeStrobeStrip(canvas: DashCanvas, edgeX: Double, height: 
     }
 }
 
-/// Full-bleed pure Nitro Boost takeover renderer (`0..sp.width x 0..sp.height`, ignoring all keepouts).
-/// Renders leftmost/rightmost full-height strobe bars + 3D radial purple shuttle streaks + centered giant speed & smaller power ONLY.
+/// Renders the two-stage Nitro warp transition & pure Nitro takeover HUD across `0..sp.width x 0..sp.height` (ignoring keepouts).
+/// Expects `stepNitroOverlayFX` to have been called for this frame by the host renderer.
 fun drawNitroWarpOverlay(canvas: DashCanvas, fx: NitroOverlayFXState, s: TelemetrySnapshot, isLightTheme: Boolean) {
-    updateNitroOverlayFX(fx = fx, s = s)
-    val mix = dClamp(fx.activeMix, 0.0, 1.0)
-    if (mix <= 0.008) {
+    val sMix = dClamp(fx.shuttleMix, 0.0, 1.0)
+    val tMix = dClamp(fx.takeoverMix, 0.0, 1.0)
+    if (sMix <= 0.006 && tMix <= 0.006) {
         return
     }
 
@@ -150,10 +199,10 @@ fun drawNitroWarpOverlay(canvas: DashCanvas, fx: NitroOverlayFXState, s: Telemet
         return
     }
 
-    val isNowActive = s.nitro.isEnabled && s.nitro.isActive
     val scalePx = dMin(W / 848.0, H / 480.0)
     val lineScale = dMax(0.85, scalePx)
     val intensity = fx.smoothedIntensity
+    val darkSceneMix = if (isLightTheme) smoothstep(dClamp(tMix / 0.64, 0.0, 1.0)) else 1.0
 
     // Dual-harmonic ~7.8 Hz adrenaline strobe wave + initial ignition flash
     val w1 = 0.5 + 0.5 * dSin(fx.strobePhase * 2.0 * DASH_PI)
@@ -168,24 +217,35 @@ fun drawNitroWarpOverlay(canvas: DashCanvas, fx: NitroOverlayFXState, s: Telemet
     canvas.save()
     canvas.clipRect(rect = DashRect(x = 0.0, y = 0.0, width = W, height = H))
 
-    // 0. Pure Nitro Abyssal-Violet Full-Screen Backdrop (100% opaque while active, smooth fade on exit)
-    val bgAlpha = if (isNowActive) 1.0 else dClamp(mix * mix * 0.94, 0.0, 1.0)
-    canvas.fillRect( rect = DashRect(x = 0.0, y = 0.0, width = W, height = H), color = rgba(4.0, 2.0, 11.0, bgAlpha) )
-    canvas.drawRadialGlow( cx = vpX, cy = vpY, radius = dMax(W, H) * 0.56, innerColor = rgba(96.0, 20.0, 196.0, dClamp((0.22 + 0.10 * strobeWave) * mix, 0.0, 0.42)), outerColor = rgba(4.0, 2.0, 11.0, 0.0) )
+    // 0. Stage 2A Pure Nitro Abyssal-Violet Dissolve Backdrop:
+    //    Reaches ~95%+ opacity by tMix=0.62 BEFORE the centered Pure Nitro speed numeral emerges,
+    //    eliminating any double-speedometer ghosting during both entry and exit!
+    val voidAlpha = smoothstep(dClamp(tMix / 0.64, 0.0, 1.0))
+    if (voidAlpha > 0.004) {
+        canvas.fillRect( rect = DashRect(x = 0.0, y = 0.0, width = W, height = H), color = rgba(4.0, 2.0, 11.0, voidAlpha) )
+        canvas.drawRadialGlow( cx = vpX, cy = vpY, radius = dMax(W, H) * 0.56, innerColor = rgba(96.0, 20.0, 196.0, dClamp((0.22 + 0.10 * strobeWave) * voidAlpha, 0.0, 0.42)), outerColor = rgba(4.0, 2.0, 11.0, 0.0) )
+    }
+
+    // Subtle initial purple ignition flash across screen edges when Stage 1 fires
+    if (fx.ignitionFlash > 0.04) {
+        val flashAlpha = dClamp(fx.ignitionFlash * 0.16 * sMix, 0.0, 0.22)
+        canvas.drawRadialGlow( cx = vpX, cy = vpY, radius = dMax(W, H) * 0.68, innerColor = rgba(168.0, 48.0, 255.0, 0.0), outerColor = rgba(168.0, 48.0, 255.0, flashAlpha) )
+    }
 
     // 1. True Leftmost (`x = 0`) & Rightmost (`x = W`) Full-Height (`0..H`) Strobe Light Strips
+    val edgeMix = dMax(sMix, tMix)
     val bloomW = dClamp(92.0 * scalePx, 52.0, 128.0)
     val auraW = dClamp(24.0 * scalePx, 14.0, 34.0)
     val coreW = dClamp(8.0 * scalePx, 5.0, 11.5)
 
-    drawNitroEdgeStrobeStrip( canvas = canvas, edgeX = 0.0, height = H, inwardSign = 1.0, bloomW = bloomW, auraW = auraW, coreW = coreW, strobe = strobe, surgePhase = fx.surgePhase, mix = mix )
-    drawNitroEdgeStrobeStrip( canvas = canvas, edgeX = W, height = H, inwardSign = -1.0, bloomW = bloomW, auraW = auraW, coreW = coreW, strobe = strobe, surgePhase = dRem(fx.surgePhase + 0.5, 1.0), mix = mix )
+    drawNitroEdgeStrobeStrip( canvas = canvas, edgeX = 0.0, height = H, inwardSign = 1.0, bloomW = bloomW, auraW = auraW, coreW = coreW, strobe = strobe, surgePhase = fx.surgePhase, mix = edgeMix, darkSceneMix = darkSceneMix )
+    drawNitroEdgeStrobeStrip( canvas = canvas, edgeX = W, height = H, inwardSign = -1.0, bloomW = bloomW, auraW = auraW, coreW = coreW, strobe = strobe, surgePhase = dRem(fx.surgePhase + 0.5, 1.0), mix = edgeMix, darkSceneMix = darkSceneMix )
 
-    // 2. 80 Full-Screen 3D Radial Purple Shuttle Streaks (frameless speed lines across entire 0..W x 0..H)
-    val violetGlow = rgba(138.0, 43.0, 255.0)
-    val electricPurple = rgba(176.0, 92.0, 255.0)
-    val magentaStreak = rgba(220.0, 68.0, 244.0)
-    val coreLavender = rgba(248.0, 228.0, 255.0)
+    // 2. 96 Full-Screen 3D Radial Purple Shuttle Streaks (active in BOTH Stage 1 original-theme warp & Stage 2/3 pure Nitro)
+    val violetGlow = mixColor(rgba(112.0, 28.0, 224.0), rgba(138.0, 43.0, 255.0), darkSceneMix)
+    val electricPurple = mixColor(rgba(136.0, 36.0, 238.0), rgba(176.0, 92.0, 255.0), darkSceneMix)
+    val magentaStreak = mixColor(rgba(182.0, 24.0, 220.0), rgba(220.0, 68.0, 244.0), darkSceneMix)
+    val coreLavender = mixColor(rgba(148.0, 26.0, 232.0), rgba(248.0, 228.0, 255.0), darkSceneMix)
 
     val aspectStretchX = dClamp((W / H) * 0.84, 1.20, 1.85)
     val streakCount = 96
@@ -197,7 +257,7 @@ fun drawNitroWarpOverlay(canvas: DashCanvas, fx: NitroOverlayFXState, s: Telemet
         val dx = dCos(baseAngle) * aspectStretchX
         val dy = dSin(baseAngle) * 0.96
         val r0 = clearR * dExp(u * 1.42)
-        val len = (20.0 + 136.0 * u * u) * scalePx * (0.76 + 0.42 * intensity) * (0.45 + 0.55 * mix)
+        val len = (20.0 + 136.0 * u * u) * scalePx * (0.76 + 0.42 * intensity) * (0.45 + 0.55 * sMix)
 
         val x1 = vpX + dx * r0
         val y1 = vpY + dy * r0
@@ -206,7 +266,7 @@ fun drawNitroWarpOverlay(canvas: DashCanvas, fx: NitroOverlayFXState, s: Telemet
 
         val fadeIn = dClamp(u / 0.15, 0.0, 1.0)
         val fadeOut = dClamp((1.0 - u) / 0.10, 0.0, 1.0)
-        val baseAlpha = fadeIn * fadeOut * (0.38 + 0.62 * u) * mix
+        val baseAlpha = fadeIn * fadeOut * (0.38 + 0.62 * u) * sMix
 
         if (baseAlpha > 0.02) {
             val tier = i % 3
@@ -226,9 +286,10 @@ fun drawNitroWarpOverlay(canvas: DashCanvas, fx: NitroOverlayFXState, s: Telemet
         }
     }
 
-    // 3. Minimalist Pure Nitro Center HUD: Giant Speed + Smaller Power ONLY (frameless, centered)
-    val hudAlpha = if (isNowActive) 1.0 else dClamp(mix * mix * 1.15, 0.0, 1.0)
-    if (hudAlpha > 0.02) {
+    // 3. Stage 2B -> 3 Pure Nitro Center HUD: Emerges cleanly once the original theme has dissolved into the dark void (`tMix > 0.52`)
+    val hudAlpha = smoothstep(dClamp((tMix - 0.52) / 0.48, 0.0, 1.0))
+    if (hudAlpha > 0.01) {
+        val zoom = 0.86 + 0.14 * hudAlpha
         val speedInt = iClamp(roundInt(dMax(0.0, s.speedKmh)), 0, 999)
         val speedText = "${speedInt}"
         val cx = W * 0.5
@@ -237,18 +298,18 @@ fun drawNitroWarpOverlay(canvas: DashCanvas, fx: NitroOverlayFXState, s: Telemet
         val _opt1 = s.vehiclePowerWatts
         if (_opt1 != null) {
             val rawWatts = _opt1
-            val speedSize = (if (speedInt >= 100) 164.0 else 192.0) * scalePx
+            val speedSize = (if (speedInt >= 100) 164.0 else 192.0) * scalePx * zoom
             val speedY = H * 0.43
             canvas.drawText( text = speedText, x = cx, y = speedY, size = speedSize, weight = DashFontWeight.HEAVY, color = rgba(253.0, 249.0, 255.0, hudAlpha), align = DashTextAlign.CENTER, monoDigits = true, glowColor = rgba(198.0, 64.0, 255.0, speedGlowAlpha) )
 
             val powerText = "${roundInt(rawWatts)} W"
-            val powerSize = 40.0 * scalePx
-            val powerY = H * 0.70
+            val powerSize = 40.0 * scalePx * zoom
+            val powerY = H * (0.67 + 0.03 * hudAlpha)
             val powerCol = if (rawWatts < -20.0) rgba(112.0, 242.0, 198.0, hudAlpha) else rgba(232.0, 184.0, 255.0, hudAlpha)
             val powerGlow = if (rawWatts < -20.0) rgba(52.0, 211.0, 153.0, 0.45 * hudAlpha) else rgba(182.0, 52.0, 255.0, 0.52 * hudAlpha)
             canvas.drawText( text = powerText, x = cx, y = powerY, size = powerSize, weight = DashFontWeight.HEAVY, color = powerCol, align = DashTextAlign.CENTER, monoDigits = true, glowColor = powerGlow )
         } else {
-            val speedSize = (if (speedInt >= 100) 170.0 else 198.0) * scalePx
+            val speedSize = (if (speedInt >= 100) 170.0 else 198.0) * scalePx * zoom
             canvas.drawText( text = speedText, x = cx, y = H * 0.48, size = speedSize, weight = DashFontWeight.HEAVY, color = rgba(253.0, 249.0, 255.0, hudAlpha), align = DashTextAlign.CENTER, monoDigits = true, glowColor = rgba(198.0, 64.0, 255.0, speedGlowAlpha) )
         }
     }
