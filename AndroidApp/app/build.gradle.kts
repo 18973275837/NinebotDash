@@ -1,9 +1,38 @@
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
 import java.util.Properties
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+abstract class SyncLegalAssetsTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val licenseFile: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val noticeFile: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copyFiles() {
+        val out = outputDir.get().asFile
+        out.mkdirs()
+        licenseFile.get().asFile.copyTo(out.resolve("LICENSE"), overwrite = true)
+        noticeFile.get().asFile.copyTo(out.resolve("NOTICE"), overwrite = true)
+    }
 }
 
 val keystorePropsFile = rootProject.file("keystore.properties")
@@ -70,6 +99,22 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val taskName = "sync${variant.name.replaceFirstChar { it.uppercase() }}LegalAssets"
+        val legalTask = tasks.register<SyncLegalAssetsTask>(taskName) {
+            group = "ninebotdash"
+            description = "Bundle repository LICENSE and NOTICE into ${variant.name} APK assets"
+            licenseFile.set(rootProject.projectDir.parentFile.resolve("LICENSE"))
+            noticeFile.set(rootProject.projectDir.parentFile.resolve("NOTICE"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            legalTask,
+            SyncLegalAssetsTask::outputDir,
+        )
     }
 }
 
