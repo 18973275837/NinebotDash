@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 import CoreMedia
 import CoreVideo
 import Foundation
@@ -173,6 +177,7 @@ public final class NinebotStreamer {
 
         let resolvedBitrate = bitrate ?? model.recommendedBitrate(forFps: clampedFps)
         let wasZeeho = lock.withLock { () -> Bool in
+            active = false
             let prev = usingZeeho
             usingZeeho = false
             return prev
@@ -180,8 +185,8 @@ public final class NinebotStreamer {
         if wasZeeho {
             zeehoStreamer.stop()
         }
-        stop()
         queue.async { [weak self] in
+            self?.stopOnQueue(publishFinalStats: false)
             self?.startOnQueue(
                 targetIP: targetIP,
                 localIP: localIP,

@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 #if os(iOS)
 import SwiftUI
 import UIKit
@@ -105,6 +109,7 @@ struct ContentView: View {
     @State private var copiedURLHint = false
     @State private var copiedLogHint = false
     @State private var exportedShareItem: ShareableURL?
+    @State private var homeViewportHeight: CGFloat = 0
 
     var body: some View {
         ZStack {
@@ -148,8 +153,10 @@ struct ContentView: View {
                         SectionHeader(title: "车辆与导航")
                         GroupCard {
                             navigationRow
-                            RowDivider()
-                            bleRow
+                            if controller.dashboardModel.brand != .zeeho {
+                                RowDivider()
+                                bleRow
+                            }
                             if controller.externalControllerConfig.enabled {
                                 RowDivider()
                                 externalControllerRow
@@ -205,6 +212,13 @@ struct ContentView: View {
                     .padding(.bottom, 12)
                 }
                 .scrollIndicators(.hidden)
+                .background(
+                    GeometryReader { geo in
+                        Color.clear
+                            .onAppear { homeViewportHeight = geo.size.height }
+                            .onChange(of: geo.size.height) { homeViewportHeight = $0 }
+                    }
+                )
                 .background(DS.bg.ignoresSafeArea())
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     streamActionBar
@@ -277,6 +291,11 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.2), value: controller.showWelcomeNotice)
         .onAppear {
             controller.onHomeAppear()
+        }
+        .onChange(of: controller.dashboardModel) { model in
+            if model.brand == .zeeho {
+                showBLESettings = false
+            }
         }
     }
 
@@ -378,6 +397,10 @@ struct ContentView: View {
                 .padding(8)
             }
             .environment(\.colorScheme, .dark) // The preview badges sit on a dark scrim over the instrument image.
+            // Cap the preview height on wide / short windows so the theme strip below stays
+            // visible on the same screen (Issue #20).
+            .frame(maxWidth: homeViewportHeight > 0 ? max(200, homeViewportHeight * 0.36 * previewAspectRatio) : .infinity)
+            .frame(maxWidth: .infinity)
 
             HStack(spacing: 10) {
                 StatusDot(color: streamStatusColor, size: 9)
@@ -695,7 +718,12 @@ struct ContentView: View {
                 return ("小哈锂电：等待电量广播…", DS.amber)
             }
             if controller.bleState.isConnected { return (b.summaryText, DS.green) }
-            if b.sourceKind == .none { return ("未接入（可连车辆蓝牙、蓝牙 BMS 或小哈锂电）", DS.textSecondary) }
+            if b.sourceKind == .none {
+                let emptyHint = controller.dashboardModel.brand == .zeeho
+                    ? "未接入（可连蓝牙 BMS 或小哈锂电）"
+                    : "未接入（可连车辆蓝牙、蓝牙 BMS 或小哈锂电）"
+                return (emptyHint, DS.textSecondary)
+            }
             return (b.summaryText, DS.textSecondary)
         }()
         return ListRow(
@@ -1646,20 +1674,22 @@ private struct SettingsSheet: View {
                         tint: DS.green,
                         action: onOpenBatterySettings
                     )
-                    SettingsNavRow(
-                        title: "九号车辆蓝牙",
-                        subtitle: controller.hasValidBLECredentials
-                            ? "已导入凭证，\(controller.bleState.statusText)"
-                            : "车辆 SN、离线凭证与车型",
-                        icon: "antenna.radiowaves.left.and.right",
-                        tint: DS.blue,
-                        action: onOpenBLESettings
-                    )
+                    if controller.dashboardModel.brand != .zeeho {
+                        SettingsNavRow(
+                            title: "九号车辆蓝牙",
+                            subtitle: controller.hasValidBLECredentials
+                                ? "已导入凭证，\(controller.bleState.statusText)"
+                                : "车辆 SN、离线凭证与车型",
+                            icon: "antenna.radiowaves.left.and.right",
+                            tint: DS.blue,
+                            action: onOpenBLESettings
+                        )
+                    }
                     SettingsNavRow(
                         title: "外接控制器",
                         subtitle: controller.externalControllerConfig.enabled
                             ? "\(controller.externalControllerConfig.kind.displayName)，\(controller.controllerState.statusText)"
-                            : "未启用（可与九号蓝牙同时连接）",
+                            : (controller.dashboardModel.brand == .zeeho ? "未启用" : "未启用（可与九号蓝牙同时连接）"),
                         icon: "cpu",
                         tint: DS.purple,
                         action: onOpenControllerSettings
@@ -1717,7 +1747,7 @@ private struct SettingsSheet: View {
                     Toggle(isOn: $controller.keepAliveEnabled) {
                         SettingsLabel(title: "锁屏后台保活", subtitle: "息屏装兜骑行时保持仪表画面不断连", icon: "lock.iphone", tint: DS.accent)
                     }
-                    if controller.hasEverConnectedBLE {
+                    if controller.dashboardModel.brand != .zeeho && controller.hasEverConnectedBLE {
                         Toggle(isOn: $controller.autoConnectAndCastOnDashboardWiFi) {
                             SettingsLabel(
                                 title: "连上仪表 Wi-Fi 自动投屏",
@@ -1739,8 +1769,13 @@ private struct SettingsSheet: View {
                 }
 
                 Section("测速与表盘") {
-                    Toggle(isOn: $controller.preferBLETelemetry) {
-                        SettingsLabel(title: "优先使用车辆蓝牙数据", subtitle: "连上车辆蓝牙后，用车辆车速与电量替代手机测速", icon: "antenna.radiowaves.left.and.right", tint: DS.blue)
+                    if controller.dashboardModel.brand != .zeeho {
+                        Toggle(isOn: $controller.preferBLETelemetry) {
+                            SettingsLabel(title: "优先使用车辆蓝牙数据", subtitle: "连上车辆蓝牙后，用车辆车速与电量替代手机测速", icon: "antenna.radiowaves.left.and.right", tint: DS.blue)
+                        }
+                    }
+                    Toggle(isOn: $controller.weatherAlertEnabled) {
+                        SettingsLabel(title: "下雨天气提醒", subtitle: "填了高德 Key 时，每 15 分钟用当前位置查一次高德天气，要下雨时仪表顶部弹提示", icon: "cloud.rain", tint: DS.accent)
                     }
                     Toggle(isOn: $controller.imuFusionEnabled) {
                         SettingsLabel(title: "车速灵敏度优化", subtitle: "融合手机惯导，让起步、刹车时车速更跟手（推荐）", icon: "gyroscope", tint: DS.accent)

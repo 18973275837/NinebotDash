@@ -82,8 +82,8 @@
 
 ### 主要特性
 
-- **双端一致与单文件主题注册**：仪表主题以 Swift（`DashCanvas`）为单一真源，支持单文件 `@ninebot-theme` 声明式零样板自动注册，经 `Tools/sync_themes.py` 自动同步生成 Android Kotlin 与 Xcode 工程索引，保证双端 10 套主题渲染一致；支持锁屏后台持续推流与非投屏状态休眠；内置静默版本检查（仅提示前往 Releases 手动下载，离线静默跳过）。
-- **全主题可插拔高德骑行导航**：配置个人免费高德「Web服务」Key 后，**全部 10 套内置主题**均原生支持高德导航视口动态热插拔与无框暗角融合（支持电动车 / 自行车路线规划、偏航重算、路口转向提示与暗黑街景底图），并提供适合 4.3 寸小屏或强光环境的 **简易导航模式**（纯黑背景大号转向箭头、转向距离与剩余里程）；投屏走仪表 Wi-Fi、导航走手机蜂窝数据，纯视觉显示不打断音频。
+- **双端一致与单文件主题注册**：仪表主题以 Swift（`DashCanvas`）为单一真源，支持单文件 `@ninebot-theme` 声明式零样板自动注册，经 `Tools/sync_themes.py` 自动同步生成 Android Kotlin 与 Xcode 工程索引，保证双端 11 套主题渲染一致；支持锁屏后台持续推流与非投屏状态休眠；内置静默版本检查（仅提示前往 Releases 手动下载，离线静默跳过）。
+- **全主题可插拔高德骑行导航**：配置个人免费高德「Web服务」Key 后，**全部 11 套内置主题**均原生支持高德导航视口动态热插拔与无框暗角融合（支持电动车 / 自行车路线规划、偏航重算、路口转向提示与暗黑街景底图），并提供适合 4.3 寸小屏或强光环境的 **简易导航模式**（纯黑背景大号转向箭头、转向距离与剩余里程）；投屏走仪表 Wi-Fi、导航走手机蜂窝数据，纯视觉显示不打断音频。
 - **跨车型响应式座舱与多尺寸联动**：主力支持 **九号 5 寸屏（`848×480` H.264/UDP）**，实验性支持 **九号 4.3 寸（`480×272` JPEG/UDP）**、**九号 7 寸（`1024×600` H.264/KCP）** 以及 **极核 6.2 寸（`1024×480` / AE6 `1024×484` / 高分 `2048×968` PXC/TCP 自动发现，支持 Full-Range 黑场优化、等比视口与独立 `60 FPS` 选项）**；全部主题遵循无框车机座舱 HMI 架构（[设计规范 v3.2](docs/DASHBOARD_DESIGN_SPEC.md)），可根据不同尺寸及原生状态栏/悬浮窗位置自动重排安全区与导航镜像；支持仪表网段识别、Wi-Fi 自动联动、可选实验性 **BLE 投屏开屏（`0x23:0x71` 白名单）** 与热开关机重连。
 - **低延迟与链路保护**：默认 `15 FPS` 低延迟档位，内置 `5013` 心跳积压排空、动态关键帧画质保护与静止低帧保活；支持端口占用检测、防抢屏保活以及 Android Wi-Fi Direct 蓝牙 MAC 同号段核验与断线重连。
 - **多来源电量与原厂胎压优显**：支持原厂电量、蓝牙智能 BMS 保护板直连、无库仑计车型 **48V / 60V / 72V 实时电压 + 容量估算** 以及 **小哈锂电 BLE 广播读取**（支持绑定防串台与锁屏保持）；连入带原厂胎压车型（`0x04:0x8A`）时，全量主题优先以紧凑无框副状态栏呈现前后胎压与胎温并支持高低压/高温异常告警变色，无胎压车型自动零像素折叠不留空白。
@@ -135,24 +135,30 @@ flowchart LR
 
 ## 内置主题
 
-基于 **FluxCluster 流光座舱引擎** 构建，支持在 App 内实时切换；全部 10 套主题均采用无框车机座舱 UI（Spec v3.2），原生支持 **可插拔高德导航视口**、**紧凑胎压胎温优显**、**功率 `W` ↔ 纵向 `±G` 同组件切换** 以及 `60 / 80 / 100 / 120 km/h` 最高刻度调节，由作者 [@Fancy](https://github.com/zyfzsi) 制作并内置于 NinebotDash：
+基于 **FluxCluster 流光座舱引擎** 构建，支持在 App 内实时切换；全部 11 套主题均采用无框车机座舱 UI（Spec v3.2），原生支持 **可插拔高德导航视口**、**紧凑胎压胎温优显**、**功率 `W` ↔ 纵向 `±G` 同组件切换** 以及 `60 / 80 / 100 / 120 km/h` 最高刻度调节，由作者 [@Fancy](https://github.com/zyfzsi) 制作并内置于 NinebotDash：
 
 | 主题 | 预览 | 简介 | 作者 / 来源 |
 | :--- | :---: | :--- | :--- |
-| **1. 曲速穿梭**<br>`warp` | <img src="assets/warp.jpg" alt="曲速穿梭" width="220" /> | 动态科幻穿梭风格：3D 透视八角曲速隧道、56 道随速拉长星流光束、跑道脉冲与轻微转向视差，居中大车速搭配双侧速度瞄准弧及宽幅等离子功率/G 值共用推进带（支持可插拔导航视口、待机柔顺漂移与红线/回收色域联动）。更多视图：[高功率态](assets/warp-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **2. 战机导航**<br>`navhud` | <img src="assets/navhud.jpg" alt="战机导航" width="220" /> | 战机平视座舱风格：无框暗角融合导航视口（未开启导航时展示巡航电子罗盘与航向），居中大字车速搭配双侧标尺与底部双向功率/G 值推进带，可切换简易大箭头导航模式。更多视图：[简易导航](assets/navhud-simple.jpg) · [高功率态](assets/navhud-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **3. 超跑座舱**<br>`cockpit` | <img src="assets/cockpit.jpg" alt="超跑座舱" width="220" /> | 双表盘金属座舱风格：居中指针车速大表盘配红区刻度，左上为功率/纵向 G 共用副圆表，搭配无框对称遥测读数、紧凑胎压条与可插拔导航视口。更多视图：[高功率态](assets/cockpit-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **4. 动能竞速**<br>`kinetik` | <img src="assets/kinetik.jpg" alt="动能竞速" width="220" /> | 红白居中功率圆环风格：中间开放式圆环展示实时整瓦功率输出与左下动能回收（无功率时同环切为纵向 G 值），搭配底部无框能量条、右侧遥测读数与可插拔导航视口。更多视图：[高功率态](assets/kinetik-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **5. 锋线竞速**<br>`blade` | <img src="assets/blade.jpg" alt="锋线竞速" width="220" /> | 橙黑折线功率条风格：斜体大字车速搭配折线形功率/纵向 G 推进带与回收槽，右侧无框展示实时功率、峰值与骑行统计，支持导航视口动态让位。更多视图：[高功率态](assets/blade-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **6. 超维引擎**<br>`hyper` | <img src="assets/hyper.jpg" alt="超维引擎" width="220" /> | 超维环形仪表风格：分段式圆形速度环、随里程旋转的装饰外环与功率/纵向 G 能量弧，支持导航接入时自动平移主环。更多视图：[高功率态](assets/hyper-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **7. Moto Sport**<br>`motosport` | <img src="assets/motosport.jpg" alt="Moto Sport" width="220" /> | 机车全彩 TFT 座舱：高挑斜体大车速搭配经典弧形拐角三色渐升速度带、20 段锥形功率/纵向 G 量程弧，左侧配备可随导航热插拔动态折叠的 9 阶斜切电量阶梯柱与紧凑胎压栏。更多视图：[高功率态](assets/motosport-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **8. 运动霓虹**<br>`cyber` | <img src="assets/cyber.jpg" alt="运动霓虹" width="220" /> | 赛博霓虹车机风格：青紫双色霓虹速度环与高对比度车速，搭配无框遥测读数、紧凑胎压状态与功率/纵向 G 圆表，适合夜间骑行。 | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **9. 赛道遥测**<br>`track` | <img src="assets/track.jpg" alt="赛道遥测" width="220" /> | 赛道遥测横条风格：顶部全宽分段式速度/红线负荷灯带，搭配大字号车速、双向功率/纵向 G 计量条与无框遥测分区。 | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **10. 极简高亮**<br>`daylight` | <img src="assets/daylight.jpg" alt="极简高亮" width="220" /> | 白底黑字日间高反差风格：纯白底色配粗黑大号车速、高对比度刻度条与深色紧凑胎压/电量读数，适合正午强光阅读。 | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **1. 钛曜巨盘**<br>`apex` | <img src="assets/apex.jpg" alt="钛曜巨盘" width="220" /> | 克制原厂风巨型单表盘座舱：纯白与钛灰单色主视觉搭配高区朱红警示，超大座拱主车速盘占据大幅视野，右翼集成时间与线性刀锋功率/纵向 G 共用推进槽，底部单轴无框呈现紧凑胎压、内联电量条与单次里程，支持导航视口热插拔让位。更多视图：[高功率态](assets/apex-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **2. 曲速穿梭**<br>`warp` | <img src="assets/warp.jpg" alt="曲速穿梭" width="220" /> | 动态科幻穿梭风格：3D 透视八角曲速隧道、56 道随速拉长星流光束、跑道脉冲与轻微转向视差，居中大车速搭配双侧速度瞄准弧及宽幅等离子功率/G 值共用推进带（支持可插拔导航视口、待机柔顺漂移与红线/回收色域联动）。更多视图：[高功率态](assets/warp-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **3. 战机导航**<br>`navhud` | <img src="assets/navhud.jpg" alt="战机导航" width="220" /> | 战机平视座舱风格：无框暗角融合导航视口（未开启导航时展示巡航电子罗盘与航向），居中大字车速搭配双侧标尺与底部双向功率/G 值推进带，可切换简易大箭头导航模式。更多视图：[简易导航](assets/navhud-simple.jpg) · [高功率态](assets/navhud-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **4. 超跑座舱**<br>`cockpit` | <img src="assets/cockpit.jpg" alt="超跑座舱" width="220" /> | 双表盘金属座舱风格：居中指针车速大表盘配红区刻度，左上为功率/纵向 G 共用副圆表，搭配无框对称遥测读数、紧凑胎压条与可插拔导航视口。更多视图：[高功率态](assets/cockpit-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **5. 动能竞速**<br>`kinetik` | <img src="assets/kinetik.jpg" alt="动能竞速" width="220" /> | 红白居中功率圆环风格：中间开放式圆环展示实时整瓦功率输出与左下动能回收（无功率时同环切为纵向 G 值），搭配底部无框能量条、右侧遥测读数与可插拔导航视口。更多视图：[高功率态](assets/kinetik-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **6. 锋线竞速**<br>`blade` | <img src="assets/blade.jpg" alt="锋线竞速" width="220" /> | 橙黑折线功率条风格：斜体大字车速搭配折线形功率/纵向 G 推进带与回收槽，右侧无框展示实时功率、峰值与骑行统计，支持导航视口动态让位。更多视图：[高功率态](assets/blade-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **7. 超维引擎**<br>`hyper` | <img src="assets/hyper.jpg" alt="超维引擎" width="220" /> | 超维环形仪表风格：分段式圆形速度环、随里程旋转的装饰外环与功率/纵向 G 能量弧，支持导航接入时自动平移主环。更多视图：[高功率态](assets/hyper-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **8. Moto Sport**<br>`motosport` | <img src="assets/motosport.jpg" alt="Moto Sport" width="220" /> | 机车全彩 TFT 座舱：高挑斜体大车速搭配经典弧形拐角三色渐升速度带、20 段锥形功率/纵向 G 量程弧，左侧配备可随导航热插拔动态折叠的 9 阶斜切电量阶梯柱与紧凑胎压栏。更多视图：[高功率态](assets/motosport-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **9. 运动霓虹**<br>`cyber` | <img src="assets/cyber.jpg" alt="运动霓虹" width="220" /> | 赛博霓虹车机风格：青紫双色霓虹速度环与高对比度车速，搭配无框遥测读数、紧凑胎压状态与功率/纵向 G 圆表，适合夜间骑行。 | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **10. 赛道遥测**<br>`track` | <img src="assets/track.jpg" alt="赛道遥测" width="220" /> | 赛道遥测横条风格：顶部全宽分段式速度/红线负荷灯带，搭配大字号车速、双向功率/纵向 G 计量条与无框遥测分区。 | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **11. 极简高亮**<br>`daylight` | <img src="assets/daylight.jpg" alt="极简高亮" width="220" /> | 白底黑字日间高反差风格：纯白底色配粗黑大号车速、高对比度刻度条与深色紧凑胎压/电量读数，适合正午强光阅读。 | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
 
 ### 社区主题与投稿共创
 
 NinebotDash 已在 iOS / Android 双端内置独立的 **「仪表主题画廊」**（支持按 `官方 / 社区` 分类浏览、在线切换实车功率 / 仅手机测速 / 高德导航及多尺寸屏幕预览、查看完整简介与适配品牌/尺寸标签，并展示创作者署名与 GitHub 主页）。
+
+| 社区主题 | 预览 | 简介 | 作者 |
+| :--- | :---: | :--- | :--- |
+| **月球**<br>`moon` | <img src="assets/community/moon/preview.jpg" alt="月球" width="220" /> | 纯矢量月面居中承载大车速，月面光环随实时负荷冷蓝 / 暖橙红 / 回收绿联动，左侧弧线同步指示驱动与动能回收；下方整瓦功率 / 纵向 G 共用读数，底部无框排布胎压、时间、里程、电量与续航，支持导航让位。 | [@shaun071212-cell](https://github.com/shaun071212-cell) |
+| **光点**<br>`lightdots` | <img src="assets/community/lightdots/preview.jpg" alt="光点" width="220" /> | 纯黑点阵画布配居中金色光点环，以 0.32 秒恒定节拍向外扩散光波脉冲（静止显示 `READY`，起步切为大车速），避让区与底部指标边缘柔和渐隐；下方整瓦功率 / 纵向 G 共用读数，支持全尺寸屏幕与导航热插拔。 | [@shaun071212-cell](https://github.com/shaun071212-cell) |
 
 欢迎开发者与设计爱好者通过 GitHub PR 为 NinebotDash 创作自定义仪表盘！审核合并后将随下一个正式版双端同步发布：
 
@@ -200,14 +206,16 @@ NinebotDash 已在 iOS / Android 双端内置独立的 **「仪表主题画廊�
 
 ## 高德骑行导航
 
-> 可选功能。不配置高德 Key 仍可正常使用全部 10 套主题（含「战机导航」巡航视图）。
+> 可选功能。不配置高德 Key 仍可正常使用全部 11 套主题（含「战机导航」巡航视图）。
 
 1. **申请高德 Key**：登录 [高德开放平台控制台](https://console.amap.com/dev/key/app) 完成个人实名认证 → 创建应用 → 添加 Key，**服务平台选择「Web服务」**（个人免费额度可满足日常骑行）。
    > 注意：请勿选择「Web端(JS API)」「iOS平台」或「Android平台」；创建「Web服务」Key 时 IP 白名单留空即可，无需配置数字签名或安全密钥。
 2. **保存并校验**：在 NinebotDash 首页点击 **「高德骑行导航」**（或在设置页进入），粘贴 Key 并点击 **「保存并验证 Key」**。
-3. **发起导航**：选择 **电动车** 或 **自行车** 模式，搜索目的地即可在**当前任意主题**内动态嵌入导航视口（支持随时切换全部 10 套主题，纯视觉引导不打断音乐或通话）。若使用 4.3 寸小屏或偏好大字显示，可在「路线与显示偏好」中开启 **「简易导航模式」**。
+3. **发起导航**：选择 **电动车** 或 **自行车** 模式，搜索目的地即可在**当前任意主题**内动态嵌入导航视口（支持随时切换全部 11 套主题，纯视觉引导不打断音乐或通话）。若使用 4.3 寸小屏或偏好大字显示，可在「路线与显示偏好」中开启 **「简易导航模式」**。
 
-> 隐私说明：高德 Key 仅加密保存在本机，仅在请求高德搜索、路径规划与静态底图接口时发送至高德，不上传其他服务器，也不写入诊断日志。
+> 隐私说明：高德 Key 仅加密保存在本机，仅在请求高德搜索、路径规划、静态底图与天气接口时发送至高德，不上传其他服务器，也不写入诊断日志。
+>
+> 下雨天气提醒（设置 →「下雨天气提醒」，默认开启）：已保存高德 Key 时，App 每 15 分钟把当前位置（GCJ-02 坐标）发给高德逆地理接口换取区县编码，再用区县编码查询实况与当日预报；同一区县内只发区县编码，骑出约 3 km 才重新发送位置。关闭开关后不再发起任何天气请求。
 
 ---
 
@@ -339,7 +347,7 @@ swift run NinebotDashPreview --target 192.168.1.1 --fps 30 --theme motosport
 
 开发过程中参考了以下开源项目的协议分析与实践经验，在此致谢：
 
-- **[xmz28/CarWithin](https://github.com/xmz28/CarWithin)**（GPL-3.0）：参考其九号多尺寸仪表投屏协议（5 寸 H.264/UDP、4.3 寸 JPEG/UDP、7 寸 H.264/KCP）、UDP `5012/5013` 封包、默认网段、BLE `0x23:0x71` 投屏开屏模式，以及 **极核（ZEEHO）6.2 寸 PXC/MotoPlay 反向 TCP 投屏握手与 `1024×480 / 488 / 484` 尺寸协商规范**。
+- **[xmz28/CarWithin](https://github.com/xmz28/CarWithin)**（AGPL-3.0）：参考其九号多尺寸仪表投屏协议（5 寸 H.264/UDP、4.3 寸 JPEG/UDP、7 寸 H.264/KCP）、UDP `5012/5013` 封包、默认网段、BLE `0x23:0x71` 投屏开屏模式，以及 **极核（ZEEHO）6.2 寸 PXC/MotoPlay 反向 TCP 投屏握手与 `1024×480 / 488 / 484` 尺寸协商规范**。
 - **[xmz28/ninebot_pro](https://github.com/xmz28/ninebot_pro)**：参考其 Android 仪表 Wi-Fi Direct (P2P) 连接、心跳节拍与重连防抖实践。
 - **[NinebotEnhance](https://github.com/lzl20110/NinebotEnhance)**：参考其 Android 高版本蓝牙（API 26–35）适配与投屏交互思路。
 - **[skywind3000/kcp](https://github.com/skywind3000/kcp)**：参考 KCP 线协议规范实现 7 寸仪表零依赖 Swift / Kotlin 兼容客户端。
@@ -351,8 +359,9 @@ swift run NinebotDashPreview --target 192.168.1.1 --fps 30 --theme motosport
 
 ## 开源许可与免责声明
 
-- **开源许可**：本项目采用 **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** 协议开源。任何修改或衍生分发均须遵循 GPL-3.0 协议要求保留版权声明与相同许可。
-- **商标与非官方声明**：`Ninebot`、`Segway`、`九号`、`ZEEHO`、`极核` 及相关标识均为各自权利人的注册商标。本项目为独立第三方开源项目，与九号公司（Ninebot / Segway）、极核（ZEEHO / 春风动力）及任何车辆制造商无隶属、合作、授权或背书关系。
+- **开源许可**：本项目源代码采用 **[GNU General Public License v3.0 (GPL-3.0-only)](LICENSE)** 协议开源，并附带依据 GPL-3.0 第 7 条制定的品牌保护与来源区分条款（详见 **[NOTICE](NOTICE)**）。任何复制、修改或衍生分发均须遵循 GPL-3.0 保留完整版权声明、作者署名、修改日期及相同开源许可。
+- **品牌保护与非混淆要求（GPL-3.0 §7）**：代码开源不代表授予 `NinebotDash` 项目名、`FluxCluster` 标识、官方 App 图标及 `com.zyfzsi.ninebotdash` 包名的使用权。任何第三方修改版或二次打包分发须更换显著不同的应用名称、图标与 Bundle ID / Application ID，并明确标注为非官方衍生版本（详见 [NOTICE](NOTICE)）。本仓库为 NinebotDash 唯一官方发布渠道。
+- **第三方商标与非官方声明**：`Ninebot`、`Segway`、`九号`、`ZEEHO`、`极核` 及相关标识均为各自权利人的注册商标。本项目为独立第三方开源项目，与九号公司（Ninebot / Segway）、极核（ZEEHO / 春风动力）及任何车辆制造商无隶属、合作、授权或背书关系。
 - **骑行安全免责声明**：本软件按「原样（AS IS）」提供，仅作辅助骑行显示用途。实际车速、电量与行车安全请以车辆原厂显示及道路状况为准，骑行途中请遵守交通法规，切勿低头操作手机。
 
 ---

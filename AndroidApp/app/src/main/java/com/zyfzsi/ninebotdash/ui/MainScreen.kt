@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 package com.zyfzsi.ninebotdash.ui
 
 import androidx.compose.animation.AnimatedVisibility
@@ -23,6 +27,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -76,6 +81,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,6 +95,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -105,6 +112,7 @@ import com.zyfzsi.ninebotdash.core.ble.NinebotBLEConnectionState
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerConnectionState
 import com.zyfzsi.ninebotdash.core.navigation.NavigationStatus
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
+import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
@@ -140,11 +148,19 @@ fun MainScreen(
     var showP2pScanner by remember { mutableStateOf(false) }
     var showLogs by remember { mutableStateOf(false) }
     var confirmResetTrip by remember { mutableStateOf(false) }
+    val isZeeho = state.dashboardModel.brand == DashboardBrand.ZEEHO
+
+    LaunchedEffect(isZeeho) {
+        if (isZeeho) {
+            showBleSettings = false
+        }
+    }
 
     val onToggleStream: () -> Unit = toggle@{
         if (!state.isStreamingToNinebot && !state.isAutoConnectingP2p) {
             onRequestLocationPermissions()
-            if (state.linkMode == LinkMode.WIFI_DIRECT_P2P &&
+            if (state.dashboardModel.brand == DashboardBrand.NINEBOT &&
+                state.linkMode == LinkMode.WIFI_DIRECT_P2P &&
                 !state.p2pState.isGroupFormed &&
                 state.p2pState.savedDashboard != null &&
                 !NinebotP2pManager.hasPermissions(context)
@@ -215,27 +231,7 @@ fun MainScreen(
                 onSwitchSuggestedModel = { runtime.setDashboardModel(it) }
             )
 
-            SectionHeader("仪表连接方式")
-            DashboardLinkCard(
-                state = state,
-                onSelectLinkMode = { runtime.setLinkMode(it) },
-                onOpenP2pScanner = {
-                    if (!NinebotP2pManager.hasPermissions(context)) {
-                        onRequestP2pPermissions()
-                    }
-                    showP2pScanner = true
-                },
-                onReconnectLastP2p = {
-                    if (!NinebotP2pManager.hasPermissions(context)) {
-                        onRequestP2pPermissions()
-                    } else {
-                        runtime.reconnectLastP2p()
-                    }
-                },
-                onDisconnectP2p = { runtime.disconnectP2pGroup() },
-                onTrustCurrentP2p = { runtime.trustCurrentP2pGroup() }
-            )
-
+            // Theme picker sits right under the live preview so both stay on one screen (Issue #20).
             SectionHeader("仪表主题") {
                 Row(
                     modifier = Modifier
@@ -269,6 +265,27 @@ fun MainScreen(
             }
             ThemeStrip(selected = state.selectedTheme, onSelect = { runtime.selectTheme(it) })
 
+            SectionHeader("仪表连接方式")
+            DashboardLinkCard(
+                state = state,
+                onSelectLinkMode = { runtime.setLinkMode(it) },
+                onOpenP2pScanner = {
+                    if (!NinebotP2pManager.hasPermissions(context)) {
+                        onRequestP2pPermissions()
+                    }
+                    showP2pScanner = true
+                },
+                onReconnectLastP2p = {
+                    if (!NinebotP2pManager.hasPermissions(context)) {
+                        onRequestP2pPermissions()
+                    } else {
+                        runtime.reconnectLastP2p()
+                    }
+                },
+                onDisconnectP2p = { runtime.disconnectP2pGroup() },
+                onTrustCurrentP2p = { runtime.trustCurrentP2pGroup() }
+            )
+
             LiveTelemetrySection(state = state)
 
             SectionHeader("车辆与导航")
@@ -279,22 +296,24 @@ fun MainScreen(
                     onSwitchToNavTheme = { runtime.selectTheme(DashboardTheme.NAV_HUD) },
                     onStopNavigation = { runtime.stopNavigation() }
                 )
-                RowDivider()
-                BleRow(
-                    state = state,
-                    onToggleBle = {
-                        if (!AndroidBleTransport.hasPermissions(context)) {
-                            onRequestBlePermissions()
-                            return@BleRow
-                        }
-                        if (state.hasValidBleCredentials || state.isBleActive) {
-                            runtime.toggleBleConnection()
-                        } else {
-                            showBleSettings = true
-                        }
-                    },
-                    onOpenSettings = { showBleSettings = true }
-                )
+                if (!isZeeho) {
+                    RowDivider()
+                    BleRow(
+                        state = state,
+                        onToggleBle = {
+                            if (!AndroidBleTransport.hasPermissions(context)) {
+                                onRequestBlePermissions()
+                                return@BleRow
+                            }
+                            if (state.hasValidBleCredentials || state.isBleActive) {
+                                runtime.toggleBleConnection()
+                            } else {
+                                showBleSettings = true
+                            }
+                        },
+                        onOpenSettings = { showBleSettings = true }
+                    )
+                }
                 if (state.externalControllerConfig.enabled) {
                     RowDivider()
                     ExternalControllerRow(
@@ -465,6 +484,7 @@ fun MainScreen(
             onMaxScaleChange = { runtime.setMaxScaleKmh(it) },
             onPreferBleChange = { runtime.setPreferBleTelemetry(it) },
             onKeepoutGuidesChange = { runtime.setDrawKeepoutGuides(it) },
+            onWeatherAlertChange = { runtime.setWeatherAlertEnabled(it) },
             onHttpPortChange = { runtime.setHttpPort(it) },
             onRestartHttp = { runtime.startPreviewServer() },
             onOpenBatteryOptimization = onOpenBatteryOptimization,
@@ -519,7 +539,7 @@ fun MainScreen(
         )
     }
 
-    if (showBleSettings) {
+    if (showBleSettings && !isZeeho) {
         BleSettingsSheet(
             state = state,
             onDismiss = {
@@ -694,6 +714,9 @@ private fun HeroCard(runtime: DashboardRuntime, state: DashboardUiState) {
     }
     val status = streamStatusOf(state)
 
+    // Cap the preview height on wide / short windows so the theme strip below stays visible (Issue #20).
+    val maxPreviewHeight = (LocalConfiguration.current.screenHeightDp * 0.36f).dp
+
     Surface(
         color = DashColors.CardSurface,
         shape = DashShapes.Card,
@@ -702,7 +725,8 @@ private fun HeroCard(runtime: DashboardRuntime, state: DashboardUiState) {
         Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .align(Alignment.CenterHorizontally)
+                    .heightIn(max = maxPreviewHeight)
                     .aspectRatio(previewRatio)
                     .clip(DashShapes.Inner)
                     .background(Color.Black),
@@ -1241,7 +1265,11 @@ private fun BatteryRow(state: DashboardUiState, onOpen: () -> Unit) {
         }
         state.bleState.isConnected -> battery.summaryText to DashColors.Green
         battery.sourceKind == BatterySourceKind.NONE ->
-            "未接入（可连车辆蓝牙、蓝牙 BMS 或小哈锂电）" to DashColors.TextSecondary
+            (if (state.dashboardModel.brand == DashboardBrand.ZEEHO) {
+                "未接入（可连蓝牙 BMS 或小哈锂电）"
+            } else {
+                "未接入（可连车辆蓝牙、蓝牙 BMS 或小哈锂电）"
+            }) to DashColors.TextSecondary
         else -> battery.summaryText to DashColors.TextSecondary
     }
     ListRow(

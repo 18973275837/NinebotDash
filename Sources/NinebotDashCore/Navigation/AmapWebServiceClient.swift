@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 import Foundation
 
 public enum AmapNavigationError: LocalizedError, Equatable, Sendable {
@@ -464,7 +468,8 @@ public final class AmapWebServiceClient {
 
     // MARK: - Internal Helpers
 
-    private func getData(path: String, params: [(String, String)]) async throws -> Data {
+    /// Shared HTTPS GET used by navigation and the weather data source (`AmapWeatherService`).
+    func getData(path: String, params: [(String, String)]) async throws -> Data {
         guard let url = Self.buildQueryURL(path: path, params: params) else {
             throw AmapNavigationError.invalidResponse
         }

@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 package com.zyfzsi.ninebotdash.stream
 
 import android.content.Context
@@ -223,6 +227,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
 
         val resolvedBitrate = bitrate ?: model.recommendedBitrate(clampedFps)
         val wasZeeho = synchronized(lock) {
+            active = false
             val prev = usingZeeho
             usingZeeho = false
             prev
@@ -230,8 +235,8 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         if (wasZeeho) {
             zeehoStreamer.stop()
         }
-        stop()
         worker.execute {
+            stopOnWorker(publishFinalStats = false)
             startOnWorker(
                 targetIP = targetIP,
                 localIP = localIP,

@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 package com.zyfzsi.ninebotdash.core.stream
 
 import com.zyfzsi.ninebotdash.core.battery.BatterySourceKind
@@ -204,7 +208,8 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         val navBackdropToken: Int,
         val navHeadingBucket: Int,
         val navRoadKey: String,
-        val navSimpleMode: Boolean
+        val navSimpleMode: Boolean,
+        val weatherKey: String
     )
 
     private var lastSentState: VisualState? = null
@@ -289,8 +294,11 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
             navBackdropToken = if (navSessionActive) (snapshot.navigation?.mapBackdropToken ?: 0) else 0,
             navHeadingBucket = if (navSessionActive) (((snapshot.navigation?.mapHeadingDeg ?: 0.0) / 3.0).roundToInt()) else 0,
             navRoadKey = if (navSessionActive) "${snapshot.navigation?.nextRoadName.orEmpty()}|${snapshot.navigation?.destinationName.orEmpty()}" else "",
-            navSimpleMode = if (navSessionActive) (snapshot.navigation?.simpleMode ?: false) else false
+            navSimpleMode = if (navSessionActive) (snapshot.navigation?.simpleMode ?: false) else false,
+            weatherKey = "${snapshot.weather.rainAlert}|${snapshot.weather.alertText}"
         )
+        // Rain banner fade-in / hold / fade-out must not be throttled to 2 FPS at a standstill.
+        val weatherBannerActive = snapshot.weather.bannerActive(snapshot.timestampMs / 1000.0)
 
         val activeMotionOrFX = snapshot.isSimulated ||
             speed >= 0.4 ||
@@ -299,7 +307,8 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
             navTransitionActive ||
             redlineActive ||
             maxPowerStrobe ||
-            significantG
+            significantG ||
+            weatherBannerActive
 
         var effectiveIdleInterval = idleKeepaliveInterval
         if (theme.isContinuousDynamic) {

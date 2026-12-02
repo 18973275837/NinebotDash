@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 package com.zyfzsi.ninebotdash.core.navigation
 
 import kotlin.math.PI
@@ -112,6 +116,10 @@ class CyclingNavigationEngine {
     }
 
     fun stopNavigation() = synchronized(lock) {
+        stopNavigationLocked()
+    }
+
+    private fun stopNavigationLocked() {
         activeRoute = null
         pendingDestinationName = ""
         flattened.clear()
@@ -428,6 +436,10 @@ class CyclingNavigationEngine {
             isDemoRoute = false,
             simpleMode = simpleMode
         )
+        // Emit one-shot ARRIVED event for callers, then immediately clear active route & stop navigation.
+        if (status == NavigationStatus.ARRIVED) {
+            stopNavigationLocked()
+        }
         UpdateOutput(hud, shouldReroute, gcjPoint)
     }
 

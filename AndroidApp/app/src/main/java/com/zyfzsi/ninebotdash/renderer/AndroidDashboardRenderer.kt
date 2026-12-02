@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 package com.zyfzsi.ninebotdash.renderer
 
 import android.content.Context
@@ -12,6 +16,7 @@ import com.zyfzsi.ninebotdash.renderer.generated.PowerFXState
 import com.zyfzsi.ninebotdash.renderer.generated.ReactiveThemeState
 import com.zyfzsi.ninebotdash.renderer.generated.dispatchGeneratedTheme
 import com.zyfzsi.ninebotdash.renderer.generated.drawKeepoutDebugOverlay
+import com.zyfzsi.ninebotdash.renderer.generated.drawWeatherAlertBanner
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -132,6 +137,8 @@ class AndroidDashboardRenderer(private val appContext: Context? = null) {
         }
 
         dispatchGeneratedTheme(theme, dashCanvas, powerFX, reactiveFX, snapshot)
+        // Shared rain alert strip on top of every theme (Spec §3.4).
+        drawWeatherAlertBanner(dashCanvas, snapshot)
 
         if (needsZeehoViewport || needsLegacyViewport) {
             dashCanvas.restore()

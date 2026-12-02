@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 import CoreGraphics
 import CoreMedia
 import CoreText
@@ -9,7 +13,7 @@ import VideoToolbox
 
 /// macOS CLI preview, self-test, icon generator, and direct-stream utility for NinebotDash.
 /// Usage:
-///   NinebotDashPreview [--port 9888] [--theme cyber|track|daylight|motosport|hyper|blade|kinetik|cockpit|navhud|warp] [--fps 25] [--target 192.168.1.1]
+///   NinebotDashPreview [--port 9888] [--theme cyber|track|daylight|motosport|hyper|blade|kinetik|cockpit|navhud|warp|apex] [--fps 25] [--target 192.168.1.1]
 ///   NinebotDashPreview --self-test
 ///   NinebotDashPreview --dump-dir /path/to/dir [--keepout-overlay]
 ///   NinebotDashPreview --dump-states /path/to/dir [--theme motosport] [--keepout-overlay]

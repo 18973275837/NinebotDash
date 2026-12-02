@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 package com.zyfzsi.ninebotdash.core.telemetry
 
 import com.zyfzsi.ninebotdash.core.battery.BatterySourceKind
@@ -151,6 +155,45 @@ enum class NinebotRangeMode(val rawValue: String, val displayName: String, val s
     }
 }
 
+/**
+ * Amap weather + rain alert (Spec §5.2). Empty (`hasData == false`, `rainAlert == 0`) until the rider
+ * has an Amap Key and a GPS fix. Exact twin of Swift `WeatherReading`.
+ *
+ * - `rainAlert`: 0 = none, 1 = rain expected later today, 2 = raining now.
+ * - `alertSinceSec`: `snapshotClockSec` value when the current alert level/wording first appeared.
+ */
+data class WeatherReading(
+    val conditionText: String = "",
+    val temperatureC: Double? = null,
+    val rainAlert: Int = 0,
+    val alertText: String = "",
+    val alertSinceSec: Double = 0.0
+) {
+    val hasData: Boolean
+        get() = conditionText.isNotEmpty() || temperatureC != null
+
+    /**
+     * True while the shared rain banner is on screen or fading (same window as
+     * `weatherAlertBannerAlpha` in `Themes/WeatherAlertBanner.swift`), so the frame gate keeps a
+     * smooth cadence at a standstill. [clockSec] is the snapshot clock (epoch seconds on Android).
+     */
+    fun bannerActive(clockSec: Double): Boolean {
+        if (rainAlert <= 0 || alertSinceSec <= 0.0 || alertText.isEmpty()) return false
+        val age = clockSec - alertSinceSec
+        if (age < 0.0) return false
+        return age % BANNER_REPEAT_SEC < BANNER_SHOW_SEC + 0.5
+    }
+
+    companion object {
+        const val ALERT_NONE = 0
+        const val ALERT_RAIN_LATER = 1
+        const val ALERT_RAINING_NOW = 2
+        /** Keep in sync with `weatherBannerShowSec` / `weatherBannerRepeatSec` (Spec §3.4). */
+        const val BANNER_SHOW_SEC = 12.0
+        const val BANNER_REPEAT_SEC = 600.0
+    }
+}
+
 /** Immutable telemetry frame consumed by the offscreen renderer. */
 data class TelemetrySnapshot(
     val speedKmh: Double = 0.0,
@@ -188,7 +231,8 @@ data class TelemetrySnapshot(
     val navigation: NavigationHUDState? = null,
     val tirePressure: TirePressureReading = TirePressureReading(),
     val vehicleTripDistanceKm: Double? = null,
-    val vehicleRunningTimeSec: Double? = null
+    val vehicleRunningTimeSec: Double? = null,
+    val weather: WeatherReading = WeatherReading()
 ) {
     val displayedTripDistanceKm: Double
         get() = if (!isSimulated && vehicleTripDistanceKm != null) max(0.0, vehicleTripDistanceKm) else max(0.0, tripDistanceKm)

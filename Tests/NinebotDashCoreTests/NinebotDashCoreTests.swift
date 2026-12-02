@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 #if canImport(XCTest)
 import CoreMedia
 import CoreVideo
@@ -994,11 +998,13 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(DashboardTheme.fromSaved("bmw"), .motoSport)
         XCTAssertEqual(DashboardTheme.fromSaved(" BMW "), .motoSport)
         XCTAssertEqual(DashboardTheme.fromSaved("warp"), .warpTunnel)
+        XCTAssertEqual(DashboardTheme.fromSaved("apex"), .apexDial)
         XCTAssertTrue(DashboardTheme.warpTunnel.isContinuousDynamic)
         XCTAssertFalse(DashboardTheme.hyperdrive.isContinuousDynamic)
+        XCTAssertFalse(DashboardTheme.apexDial.isContinuousDynamic)
         XCTAssertNil(DashboardTheme.fromSaved("firefly"))
         XCTAssertNil(DashboardTheme.fromSaved(""))
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 10)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 11)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -2613,6 +2619,14 @@ final class NinebotDashCoreTests: XCTestCase {
 
         let arrived = engine.update(wgs84Point: p2, gpsAccuracyMeters: 5.0, headingDegrees: 270.0, speedKmh: 5.0, uptime: 45.0)
         XCTAssertEqual(arrived.hudState.status, .arrived)
+        XCTAssertNil(engine.currentRoute)
+        XCTAssertEqual(engine.currentStatus, .idle)
+
+        // Subsequent updates after arrival stay idle with no active route or reroute
+        let afterArrival = engine.update(wgs84Point: p2, gpsAccuracyMeters: 5.0, headingDegrees: 270.0, speedKmh: 0.0, uptime: 46.0)
+        XCTAssertEqual(afterArrival.hudState.status, .idle)
+        XCTAssertEqual(afterArrival.hudState.destinationName, "")
+        XCTAssertFalse(afterArrival.shouldRequestReroute)
     }
 
     func testNavHudThemeKeepoutZeroOverlapAndFrameGateNavSensitivity() throws {
@@ -3648,7 +3662,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(stageMirrored.workRect.maxY, 540.0 - 34.0, accuracy: 0.01, "Bottom dock inset must lift lower slots automatically")
 
         // 3. Auto-Registry & Full Matrix Pixel Audit: All Registered Themes x Declared Screen Topologies x (Cruise + GPS-Only + Nav+TPMS)
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 10)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 11)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count

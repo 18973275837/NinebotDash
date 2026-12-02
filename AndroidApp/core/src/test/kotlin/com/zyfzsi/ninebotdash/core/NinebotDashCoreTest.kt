@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 package com.zyfzsi.ninebotdash.core
 
 import com.zyfzsi.ninebotdash.core.battery.*
@@ -205,6 +209,21 @@ class NinebotDashCoreTest {
         assertEquals(0, capCleared?.level)
         assertEquals(900_000, capCleared?.targetBitrate)
         assertNull(gov.dashboardBitrateCap)
+    }
+
+    @Test
+    fun testDashboardFrameGateKeepsRainBannerSmoothWhenParked() {
+        val gate = DashboardFrameGate(0.5)
+        val alert = WeatherReading(conditionText = "小雨", rainAlert = WeatherReading.ALERT_RAINING_NOW, alertText = "正在下小雨 · 注意路滑", alertSinceSec = 1000.0)
+        val parked = TelemetrySnapshot(speedKmh = 0.0, longitudinalG = 0.01, vehiclePowerWatts = 0.0, isSimulated = false, timestampMs = 1_000_000L, weather = alert)
+        assertTrue(gate.shouldSend(parked, DashboardTheme.HYPERDRIVE, 50.0))
+        // Banner window (0..12.5 s after alertSinceSec): every frame goes out, no 2 FPS throttle.
+        assertTrue(gate.shouldSend(parked.copy(timestampMs = 1_000_070L), DashboardTheme.HYPERDRIVE, 50.07))
+        assertTrue(gate.shouldSend(parked.copy(timestampMs = 1_011_800L), DashboardTheme.HYPERDRIVE, 50.14))
+        // Outside the window: back to idle throttling.
+        assertFalse(gate.shouldSend(parked.copy(timestampMs = 1_030_000L), DashboardTheme.HYPERDRIVE, 50.21))
+        // Next repeat 10 minutes later is smooth again.
+        assertTrue(gate.shouldSend(parked.copy(timestampMs = 1_600_200L), DashboardTheme.HYPERDRIVE, 50.28))
     }
 
     @Test
@@ -1790,6 +1809,13 @@ class NinebotDashCoreTest {
         assertEquals(NavigationStatus.NAVIGATING, back.hudState.status)
         val arrived = engine.update(p2, 5.0, 270.0, 5.0, 45.0)
         assertEquals(NavigationStatus.ARRIVED, arrived.hudState.status)
+        assertNull(engine.currentRoute)
+        assertEquals(NavigationStatus.IDLE, engine.currentStatus)
+
+        val afterArrival = engine.update(p2, 5.0, 270.0, 0.0, 46.0)
+        assertEquals(NavigationStatus.IDLE, afterArrival.hudState.status)
+        assertEquals("", afterArrival.hudState.destinationName)
+        assertFalse(afterArrival.shouldRequestReroute)
 
         val gate = DashboardFrameGate(0.5)
         val parked1 = TelemetrySnapshot(

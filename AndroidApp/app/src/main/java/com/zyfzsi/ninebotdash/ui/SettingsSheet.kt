@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 package com.zyfzsi.ninebotdash.ui
 
 import androidx.compose.foundation.BorderStroke
@@ -51,6 +55,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
+import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.service.DashboardUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -73,6 +78,7 @@ fun SettingsSheet(
     onMaxScaleChange: (Double) -> Unit,
     onPreferBleChange: (Boolean) -> Unit,
     onKeepoutGuidesChange: (Boolean) -> Unit,
+    onWeatherAlertChange: (Boolean) -> Unit,
     onHttpPortChange: (Int) -> Unit,
     onRestartHttp: () -> Unit,
     onOpenBatteryOptimization: () -> Unit,
@@ -83,6 +89,7 @@ fun SettingsSheet(
     var ipDraft by remember(state.manualTargetIp) { mutableStateOf(state.manualTargetIp) }
     var portDraft by remember(state.httpPort) { mutableStateOf(state.httpPort.toString()) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isZeeho = state.dashboardModel.brand == DashboardBrand.ZEEHO
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -123,19 +130,23 @@ fun SettingsSheet(
                     iconTint = DashColors.Green,
                     onClick = onOpenBatterySettings
                 )
-                RowDivider()
-                ListRow(
-                    title = "九号车辆蓝牙",
-                    subtitle = if (state.hasValidBleCredentials) "已导入凭证，${state.bleState.statusText}" else "车辆 SN、离线凭证与车型",
-                    icon = Icons.Default.Bluetooth,
-                    iconTint = DashColors.Blue,
-                    onClick = onOpenBleSettings
-                )
+                if (!isZeeho) {
+                    RowDivider()
+                    ListRow(
+                        title = "九号车辆蓝牙",
+                        subtitle = if (state.hasValidBleCredentials) "已导入凭证，${state.bleState.statusText}" else "车辆 SN、离线凭证与车型",
+                        icon = Icons.Default.Bluetooth,
+                        iconTint = DashColors.Blue,
+                        onClick = onOpenBleSettings
+                    )
+                }
                 RowDivider()
                 ListRow(
                     title = "外接控制器",
                     subtitle = if (state.externalControllerConfig.enabled) {
                         "${state.externalControllerConfig.kind.displayName}，${state.controllerState.statusText}"
+                    } else if (isZeeho) {
+                        "未启用"
                     } else {
                         "未启用（可与九号蓝牙同时连接）"
                     },
@@ -215,7 +226,7 @@ fun SettingsSheet(
                     checked = state.keepAliveEnabled,
                     onCheckedChange = onKeepAliveChange
                 )
-                if (state.hasEverConnectedBle) {
+                if (!isZeeho && state.hasEverConnectedBle) {
                     RowDivider()
                     SwitchRow(
                         title = "自动连接车辆并投屏",
@@ -256,15 +267,17 @@ fun SettingsSheet(
             // ── Data source & gauge ─────────────────────────────────────────
             SectionHeader("测速与表盘")
             GroupCard {
-                SwitchRow(
-                    title = "优先使用车辆蓝牙数据",
-                    subtitle = "连上车辆蓝牙后，用车辆车速与电量替代手机测速",
-                    icon = Icons.Default.Bluetooth,
-                    iconTint = DashColors.Blue,
-                    checked = state.preferBleTelemetry,
-                    onCheckedChange = onPreferBleChange
-                )
-                RowDivider()
+                if (!isZeeho) {
+                    SwitchRow(
+                        title = "优先使用车辆蓝牙数据",
+                        subtitle = "连上车辆蓝牙后，用车辆车速与电量替代手机测速",
+                        icon = Icons.Default.Bluetooth,
+                        iconTint = DashColors.Blue,
+                        checked = state.preferBleTelemetry,
+                        onCheckedChange = onPreferBleChange
+                    )
+                    RowDivider()
+                }
                 SwitchRow(
                     title = "车速灵敏度优化",
                     subtitle = "融合手机惯导，让起步、刹车时车速更跟手（推荐）",
@@ -290,6 +303,15 @@ fun SettingsSheet(
                         onSelect = onMaxScaleChange
                     )
                 }
+                RowDivider(startInset = 16.dp)
+                SwitchRow(
+                    title = "下雨天气提醒",
+                    subtitle = "填了高德 Key 时，每 15 分钟用当前位置查一次高德天气，要下雨时仪表顶部弹提示",
+                    icon = Icons.Default.Warning,
+                    iconTint = DashColors.Cyan,
+                    checked = state.weatherAlertEnabled,
+                    onCheckedChange = onWeatherAlertChange
+                )
                 RowDivider(startInset = 16.dp)
                 SwitchRow(
                     title = "显示遮挡区参考框",

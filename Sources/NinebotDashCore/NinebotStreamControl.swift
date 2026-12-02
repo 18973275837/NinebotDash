@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 import Foundation
 
 /// Adaptive congestion controller for the Ninebot 5-inch TFT UDP link.
@@ -213,6 +217,7 @@ public final class DashboardFrameGate {
         var navHeadingBucket: Int
         var navRoadKey: String
         var navSimpleMode: Bool
+        var weatherKey: String
     }
 
     private var lastSentState: VisualState?
@@ -295,8 +300,11 @@ public final class DashboardFrameGate {
             navBackdropToken: navSessionActive ? (s.navigation?.mapBackdropToken ?? 0) : 0,
             navHeadingBucket: navSessionActive ? Int(((s.navigation?.mapHeadingDeg ?? 0.0) / 3.0).rounded()) : 0,
             navRoadKey: navSessionActive ? "\(s.navigation?.nextRoadName ?? "")|\(s.navigation?.destinationName ?? "")" : "",
-            navSimpleMode: navSessionActive ? (s.navigation?.simpleMode ?? false) : false
+            navSimpleMode: navSessionActive ? (s.navigation?.simpleMode ?? false) : false,
+            weatherKey: "\(s.weather.rainAlert)|\(s.weather.alertText)"
         )
+        // Rain banner fade-in / hold / fade-out must not be throttled to 2 FPS at a standstill.
+        let weatherBannerActive = s.weather.bannerActive(clockSec: s.timestamp.timeIntervalSinceReferenceDate)
 
         let activeMotionOrFX = s.isSimulated
             || speed >= 0.4
@@ -306,6 +314,7 @@ public final class DashboardFrameGate {
             || redlineActive
             || maxPowerStrobe
             || significantG
+            || weatherBannerActive
 
         var effectiveIdleInterval = idleKeepaliveInterval
         if theme.isContinuousDynamic {

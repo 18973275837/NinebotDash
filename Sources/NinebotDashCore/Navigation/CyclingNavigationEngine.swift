@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
 import Foundation
 
 /// Raster tile placement metadata provided by `DarkMapTileProcessor` so the vector route
@@ -133,17 +137,21 @@ public final class CyclingNavigationEngine {
 
     public func stopNavigation() {
         lock.withLock {
-            activeRoute = nil
-            pendingDestinationName = ""
-            flattened.removeAll()
-            stepEndCumulativeMeters.removeAll()
-            stepEndVertexIndex.removeAll()
-            status = .idle
-            matchedVertexIndex = 0
-            matchedCumulativeMeters = 0.0
-            offRouteSinceUptime = nil
-            lastRerouteUptime = -.infinity
+            stopNavigationLocked()
         }
+    }
+
+    private func stopNavigationLocked() {
+        activeRoute = nil
+        pendingDestinationName = ""
+        flattened.removeAll()
+        stepEndCumulativeMeters.removeAll()
+        stepEndVertexIndex.removeAll()
+        status = .idle
+        matchedVertexIndex = 0
+        matchedCumulativeMeters = 0.0
+        offRouteSinceUptime = nil
+        lastRerouteUptime = -.infinity
     }
 
     /// Advances navigation state from a GPS/telemetry sample and builds a render-ready `NavigationHUDState`.
@@ -498,6 +506,10 @@ public final class CyclingNavigationEngine {
                 isDemoRoute: false,
                 simpleMode: simpleMode
             )
+            // Emit one-shot `.arrived` event for callers, then immediately clear active route & stop navigation.
+            if status == .arrived {
+                stopNavigationLocked()
+            }
             return UpdateOutput(hudState: hud, shouldRequestReroute: shouldReroute, currentGcj02: gcjPoint)
         }
     }
