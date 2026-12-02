@@ -292,7 +292,7 @@ public final class HTTPPreviewServer {
 
         switch path {
         case "/", "/index.html":
-            let html = Data(Self.viewerHTML.utf8)
+            let html = Data(Self.makeViewerHTML(allowThemeSwitch: onSelectTheme != nil).utf8)
             sendResponse(connection, status: "200 OK", contentType: "text/html; charset=utf-8", body: html)
 
         case "/frame.jpg", "/snapshot.jpg":
@@ -327,6 +327,11 @@ public final class HTTPPreviewServer {
             )
 
         case "/api/theme":
+            guard onSelectTheme != nil else {
+                sendResponse(connection, status: "403 Forbidden", contentType: "application/json",
+                             body: Data("{\"ok\":false,\"error\":\"theme switching is only allowed in app\"}".utf8))
+                return
+            }
             if let name = query["name"], let theme = DashboardTheme.fromSaved(name) {
                 DispatchQueue.main.async { [weak self] in
                     self?.onSelectTheme?(theme)
@@ -469,7 +474,7 @@ public final class HTTPPreviewServer {
             .replacingOccurrences(of: "\"", with: "&quot;")
     }
 
-    private static var viewerHTML: String {
+    private static func makeViewerHTML(allowThemeSwitch: Bool) -> String {
         func buttonHTML(_ t: DashboardTheme) -> String {
             let tip = escapeHTML("\(t.tier.displayName) · 作者：\(t.author) · \(t.compatibility.compactScreensSummary)")
             let badge = t.isCommunity ? " [社区]" : ""
@@ -478,7 +483,9 @@ public final class HTTPPreviewServer {
         let officialButtons = DashboardTheme.officialThemes.map(buttonHTML).joined(separator: "\n          ")
         let communityButtons = DashboardTheme.communityThemes.map(buttonHTML).joined(separator: "\n          ")
         let themeButtonsHTML: String
-        if communityButtons.isEmpty {
+        if !allowThemeSwitch {
+            themeButtonsHTML = "<span style=\"color:var(--muted);font-size:12px;\">主题切换仅支持在 App 内操作</span>"
+        } else if communityButtons.isEmpty {
             themeButtonsHTML = officialButtons
         } else {
             themeButtonsHTML = officialButtons + "\n          <span style=\"color:var(--muted);font-size:12px;margin:0 4px;\">| 社区：</span>\n          " + communityButtons

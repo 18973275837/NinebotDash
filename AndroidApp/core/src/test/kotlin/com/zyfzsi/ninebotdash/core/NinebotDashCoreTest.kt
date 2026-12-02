@@ -1249,6 +1249,319 @@ class NinebotDashCoreTest {
     }
 
     @Test
+    fun testTFTNaviThemeWhitelistCryptoAutoSendSwitchAndPostOpenRefresh() {
+        // 1. Whitelisted 0x23:0x06 idx=0xF7 encryption/decryption + forbidden-board rejection
+        val keyData = NinebotHex.decodeOrNull(VEC_BLE_KEY_HEX_16)!!
+        val txCipher = NinebotV2SessionCipher().apply { activateAuthSession(keyData, VEC_AUTH_PARAM) }
+        val rxCipher = NinebotV2SessionCipher().apply { activateAuthSession(keyData, VEC_AUTH_PARAM) }
+
+        val encNight = txCipher.encryptTFTNaviThemeCommand(0x23, NinebotTFTNaviThemeAppearance.NIGHT_WHITE)
+        val decNight = rxCipher.decryptFrame(encNight.wire)
+        assertEquals(encNight.counter, decNight.counter)
+        assertArrayEquals(
+            byteArrayOf(0x5A, 0xA5.toByte(), 0x04, 0x3E, 0x23, 0x06, 0xF7.toByte(), 0x01, 0x00, 0x01, 0x00),
+            decNight.plain
+        )
+
+        val encDay = txCipher.encryptTFTNaviThemeCommand(0x23, NinebotTFTNaviThemeAppearance.DAY_BLACK)
+        val decDay = rxCipher.decryptFrame(encDay.wire)
+        assertEquals(encDay.counter, decDay.counter)
+        assertArrayEquals(
+            byteArrayOf(0x5A, 0xA5.toByte(), 0x04, 0x3E, 0x23, 0x06, 0xF7.toByte(), 0x01, 0x00, 0x00, 0x00),
+            decDay.plain
+        )
+
+        // Strict single-board whitelist: ONLY 0x23 is allowed (all 255 other addresses including 0x07 BMS must fail without consuming txCounter)
+        val counterBeforeInvalid = txCipher.txCounter
+        for (boardInt in 0..255) {
+            if (boardInt == 0x23) continue
+            assertThrows(NinebotV2CryptoException.ForbiddenTargetBoard::class.java) {
+                txCipher.encryptTFTNaviThemeCommand(boardInt, NinebotTFTNaviThemeAppearance.NIGHT_WHITE)
+            }
+        }
+        assertEquals(counterBeforeInvalid, txCipher.txCounter)
+
+        // Unauthenticated / pre-comm cipher must NEVER build a serial=0 0x06/0xF7 frame
+        val unauthCipher = NinebotV2SessionCipher()
+        assertThrows(NinebotV2CryptoException.NotAuthenticated::class.java) {
+            unauthCipher.encryptTFTNaviThemeCommand(0x23, NinebotTFTNaviThemeAppearance.NIGHT_WHITE)
+        }
+        unauthCipher.configurePreComm(VEC_SN)
+        assertThrows(NinebotV2CryptoException.NotAuthenticated::class.java) {
+            unauthCipher.encryptTFTNaviThemeCommand(0x23, NinebotTFTNaviThemeAppearance.DAY_BLACK)
+        }
+        assertEquals(0L, unauthCipher.txCounter)
+
+        // 2. Mode resolution against theme isLightAppearance metadata
+        assertNull(NinebotTFTNaviThemeMode.OFF.resolvedAppearance(false))
+        assertNull(NinebotTFTNaviThemeMode.OFF.resolvedAppearance(true))
+        assertEquals(
+            NinebotTFTNaviThemeAppearance.NIGHT_WHITE,
+            NinebotTFTNaviThemeMode.FOLLOW_THEME.resolvedAppearance(DashboardTheme.CYBER_SPORT.isLightAppearance)
+        )
+        assertEquals(
+            NinebotTFTNaviThemeAppearance.DAY_BLACK,
+            NinebotTFTNaviThemeMode.FOLLOW_THEME.resolvedAppearance(DashboardTheme.DAYLIGHT_CLEAN.isLightAppearance)
+        )
+        assertEquals(NinebotTFTNaviThemeAppearance.NIGHT_WHITE, NinebotTFTNaviThemeMode.NIGHT_WHITE.resolvedAppearance(true))
+        assertEquals(NinebotTFTNaviThemeAppearance.DAY_BLACK, NinebotTFTNaviThemeMode.DAY_BLACK.resolvedAppearance(false))
+
+        // 3. Full serial flow: pre-connect auto-send -> live switch -> no dup -> post-0x71 ACK refresh -> OFF stops writes
+        val transport = MockBLETransport()
+        val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16)
+        vehicle.setRegisterUInt16LE(0x01, 0x26, 295) // 29.5 km/h
+        vehicle.attach(transport)
+
+        val timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0,
+            requestTimeoutSec = 0.12,
+            pollIntervalSec = 0.01,
+            registerCooldownSec = 5.0,
+            maxRegisterCooldownSec = 30.0,
+            maxConsecutiveTimeouts = 4,
+            maxConsecutiveMACErrors = 2,
+            reconnectBaseDelaySec = 0.1,
+            reconnectMaxDelaySec = 0.2,
+            tftCommandTimeoutSec = 0.06,
+            tftRetryDelaySec = 0.06,
+            tftMaxStartAttempts = 2
+        )
+        val client = NinebotBLETelemetryClient(transport = transport, timing = timing)
+        client.configureTFTNaviTheme(NinebotTFTNaviThemeAppearance.NIGHT_WHITE)
+        client.connect(NinebotBLECredentials(sn = VEC_SN, bleKeyHex = VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+
+        val waitAuth = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < waitAuth &&
+            !(client.state.isConnected && client.tftNaviThemeStats.sentCount >= 1L && (client.telemetry.speedKmh ?: 0.0) > 25.0)
+        ) {
+            Thread.sleep(10)
+        }
+        assertTrue(client.state.isConnected)
+        assertEquals(1L, client.tftNaviThemeStats.sentCount)
+        assertEquals(NinebotTFTNaviThemeAppearance.NIGHT_WHITE, client.tftNaviThemeStats.lastSentAppearance)
+
+        client.configureTFTNaviTheme(NinebotTFTNaviThemeAppearance.DAY_BLACK)
+        val waitDay = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < waitDay && client.tftNaviThemeStats.sentCount < 2L) {
+            Thread.sleep(10)
+        }
+        assertEquals(2L, client.tftNaviThemeStats.sentCount)
+        assertEquals(NinebotTFTNaviThemeAppearance.DAY_BLACK, client.tftNaviThemeStats.lastSentAppearance)
+
+        client.configureTFTNaviTheme(NinebotTFTNaviThemeAppearance.DAY_BLACK, forceSend = false)
+        Thread.sleep(50)
+        client.syncBarrier()
+        assertEquals(2L, client.tftNaviThemeStats.sentCount)
+
+        client.configureTFTProjection(enabled = true, mode = NinebotTFTProjectionMode.SIMPLE_NAVI)
+        client.requestTFTProjectionStart(NinebotTFTProjectionMode.SIMPLE_NAVI, resetDashboardExit = true)
+        val waitPostOpen = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < waitPostOpen &&
+            (client.tftProjectionState != NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.SIMPLE_NAVI, 0) ||
+                client.tftNaviThemeStats.sentCount < 3L)
+        ) {
+            Thread.sleep(10)
+        }
+        assertEquals(NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.SIMPLE_NAVI, 0), client.tftProjectionState)
+        assertEquals(3L, client.tftNaviThemeStats.sentCount)
+
+        val naviFrames = vehicle.auditedRequests.filter { it.board == 0x23 && it.command == 0x06 && it.register == 0xF7 }
+        assertEquals(3, naviFrames.size)
+        assertArrayEquals(byteArrayOf(0x01, 0x00, 0x01, 0x00), naviFrames[0].payload)
+        assertArrayEquals(byteArrayOf(0x01, 0x00, 0x00, 0x00), naviFrames[1].payload)
+        assertArrayEquals(byteArrayOf(0x01, 0x00, 0x00, 0x00), naviFrames[2].payload)
+
+        val startFrames = vehicle.auditedRequests.filter {
+            it.board == 0x23 && it.command == 0x71 && it.register == 0x00 && it.payload.contentEquals(byteArrayOf(0x01))
+        }
+        assertEquals(1, startFrames.size)
+        assertTrue(naviFrames[2].counter > startFrames[0].counter)
+
+        // Turning OFF (`null`) prevents any further 0x06 frames even on another confirmed 0x71 start
+        client.configureTFTNaviTheme(null)
+        client.requestTFTProjectionStart(NinebotTFTProjectionMode.MAP_NAVI, resetDashboardExit = true)
+        val waitOff = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < waitOff &&
+            client.tftProjectionState != NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.MAP_NAVI, 0)
+        ) {
+            Thread.sleep(10)
+        }
+        assertEquals(NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.MAP_NAVI, 0), client.tftProjectionState)
+        Thread.sleep(50)
+        client.syncBarrier()
+        assertEquals(3L, client.tftNaviThemeStats.sentCount)
+
+        val ctrs = vehicle.seenCountersPerSession.last()
+        assertTrue(ctrs.size > 8)
+        for (i in 1 until ctrs.size) {
+            assertTrue("V2 counter must stay strictly monotonic", ctrs[i] > ctrs[i - 1])
+        }
+
+        client.shutdown()
+    }
+
+    @Test
+    fun testTFTNaviThemeSecurityRevocationPacingDelayedAckAndExitRecovery() {
+        // A. Custom non-0x23 tftBoard profile (e.g. 0x07 BMS) must never transmit 0x06/0xF7
+        run {
+            val transport = MockBLETransport()
+            val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16)
+            vehicle.setRegisterUInt16LE(0x01, 0x26, 150)
+            vehicle.attach(transport)
+            val timing = NinebotBLETelemetryClient.TimingConfig(
+                authTimeoutSec = 1.0, requestTimeoutSec = 0.12, pollIntervalSec = 0.01,
+                registerCooldownSec = 5.0, maxRegisterCooldownSec = 30.0,
+                maxConsecutiveTimeouts = 4, maxConsecutiveMACErrors = 2,
+                reconnectBaseDelaySec = 0.1, reconnectMaxDelaySec = 0.2,
+                tftCommandTimeoutSec = 0.06, tftRetryDelaySec = 0.06, tftMaxStartAttempts = 2
+            )
+            val client = NinebotBLETelemetryClient(transport = transport, timing = timing)
+            val badProfile = NinebotVehicleProfile.DEFAULT_TWO_WHEELER.copy(tftBoard = 0x07)
+            client.configureTFTNaviTheme(NinebotTFTNaviThemeAppearance.NIGHT_WHITE)
+            client.connect(NinebotBLECredentials(sn = VEC_SN, bleKeyHex = VEC_BLE_KEY_HEX_16), badProfile)
+            val deadline = System.currentTimeMillis() + 1500L
+            while (System.currentTimeMillis() < deadline && !(client.state.isConnected && (client.telemetry.speedKmh ?: 0.0) > 10.0)) {
+                Thread.sleep(10)
+            }
+            assertTrue(client.state.isConnected)
+            assertEquals(0L, client.tftNaviThemeStats.sentCount)
+            assertTrue(vehicle.auditedRequests.none { it.command == 0x06 })
+            client.shutdown()
+        }
+
+        // B. Synchronous revocation inside onStateChanged(Connected) must execute and emit ZERO 0x06 frames
+        run {
+            val transport = MockBLETransport()
+            val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16)
+            vehicle.attach(transport)
+            val timing = NinebotBLETelemetryClient.TimingConfig(
+                authTimeoutSec = 1.0, requestTimeoutSec = 0.12, pollIntervalSec = 0.01,
+                registerCooldownSec = 5.0, maxRegisterCooldownSec = 30.0,
+                maxConsecutiveTimeouts = 4, maxConsecutiveMACErrors = 2,
+                reconnectBaseDelaySec = 0.1, reconnectMaxDelaySec = 0.2,
+                tftCommandTimeoutSec = 0.06, tftRetryDelaySec = 0.06, tftMaxStartAttempts = 2
+            )
+            val client = NinebotBLETelemetryClient(transport = transport, timing = timing)
+            client.configureTFTNaviTheme(NinebotTFTNaviThemeAppearance.NIGHT_WHITE)
+            val revocationTriggered = java.util.concurrent.atomic.AtomicBoolean(false)
+            client.onStateChanged = { st ->
+                if (st.isConnected) {
+                    client.configureTFTNaviTheme(null)
+                    client.disconnect()
+                    revocationTriggered.set(true)
+                }
+            }
+            client.connect(NinebotBLECredentials(sn = VEC_SN, bleKeyHex = VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+            val deadline = System.currentTimeMillis() + 2000L
+            while (System.currentTimeMillis() < deadline &&
+                !(revocationTriggered.get() && client.state == NinebotBLEConnectionState.Disconnected)
+            ) {
+                Thread.sleep(10)
+            }
+            client.syncBarrier()
+            assertTrue("Connected callback must actually fire before asserting revocation", revocationTriggered.get())
+            assertEquals(NinebotBLEConnectionState.Disconnected, client.state)
+            assertEquals(0L, client.tftNaviThemeStats.sentCount)
+            assertTrue("Revoked session must emit zero 0x06 frames", vehicle.auditedRequests.none { it.command == 0x06 })
+            client.shutdown()
+        }
+
+        // C. Minimum inter-frame pacing + delayed 0x71 ACK in Starting retry window + 0xFF exit without telemetry stall
+        run {
+            val transport = MockBLETransport()
+            val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16)
+            vehicle.setRegisterUInt16LE(0x01, 0x26, 220)
+            vehicle.attach(transport)
+            val timing = NinebotBLETelemetryClient.TimingConfig(
+                authTimeoutSec = 1.0, requestTimeoutSec = 0.15, pollIntervalSec = 0.07,
+                registerCooldownSec = 5.0, maxRegisterCooldownSec = 30.0,
+                maxConsecutiveTimeouts = 4, maxConsecutiveMACErrors = 2,
+                reconnectBaseDelaySec = 0.1, reconnectMaxDelaySec = 0.2,
+                tftCommandTimeoutSec = 0.07, tftRetryDelaySec = 0.50, tftMaxStartAttempts = 2
+            )
+            val client = NinebotBLETelemetryClient(transport = transport, timing = timing)
+            client.configureTFTProjection(enabled = true, mode = NinebotTFTProjectionMode.SIMPLE_NAVI)
+            client.configureTFTNaviTheme(NinebotTFTNaviThemeAppearance.NIGHT_WHITE)
+            client.onStateChanged = { st ->
+                if (st.isConnected) {
+                    client.requestTFTProjectionStart(NinebotTFTProjectionMode.SIMPLE_NAVI, resetDashboardExit = true)
+                }
+            }
+            client.connect(NinebotBLECredentials(sn = VEC_SN, bleKeyHex = VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+            val waitPacing = System.currentTimeMillis() + 2000L
+            while (System.currentTimeMillis() < waitPacing &&
+                (client.tftProjectionState != NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.SIMPLE_NAVI, 0) ||
+                    client.tftNaviThemeStats.sentCount < 2L)
+            ) {
+                Thread.sleep(10)
+            }
+            assertEquals(NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.SIMPLE_NAVI, 0), client.tftProjectionState)
+            val reqsAfterPacing = vehicle.auditedRequests
+            val firstNavi = reqsAfterPacing.firstOrNull { it.command == 0x06 && it.register == 0xF7 }
+            val firstStart = firstNavi?.let { n ->
+                reqsAfterPacing.firstOrNull { it.command == 0x71 && it.register == 0x00 && it.counter > n.counter }
+            }
+            assertNotNull("Expected auth 0x06/0xF7 followed by 0x71 start", firstStart)
+            val gap = firstStart!!.receivedAtUptimeSec - firstNavi!!.receivedAtUptimeSec
+            assertTrue("Must enforce minimum spacing between fire-and-forget 0x06 and next 0x71 (got ${gap}s)", gap >= timing.pollIntervalSec * 0.7)
+
+            // Delayed 0x71 ACK during Starting retry window
+            val countBeforeDelayed = client.tftNaviThemeStats.sentCount
+            vehicle.dropTFTProjectionCommands = true
+            client.requestTFTProjectionStart(NinebotTFTProjectionMode.MAP_NAVI, resetDashboardExit = true)
+            Thread.sleep(160)
+            val stRetry = client.tftProjectionState
+            assertTrue("Expected Starting retry window state, got $stRetry", stRetry is NinebotTFTProjectionState.Starting && stRetry.mode == NinebotTFTProjectionMode.MAP_NAVI)
+            vehicle.dropTFTProjectionCommands = false
+            vehicle.injectTFTStartAck(transport)
+            val waitDelayedAck = System.currentTimeMillis() + 1500L
+            while (System.currentTimeMillis() < waitDelayedAck &&
+                (client.tftProjectionState != NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.MAP_NAVI, 0) ||
+                    client.tftNaviThemeStats.sentCount <= countBeforeDelayed)
+            ) {
+                Thread.sleep(10)
+            }
+            assertEquals(NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.MAP_NAVI, 0), client.tftProjectionState)
+            assertTrue(client.tftNaviThemeStats.sentCount > countBeforeDelayed)
+
+            // 0xFF exit while tftProjectionEnabled toggled OFF mid-flight must NOT stall telemetry polling
+            vehicle.dropTFTProjectionCommands = true
+            client.requestTFTProjectionStart(NinebotTFTProjectionMode.SIMPLE_NAVI, resetDashboardExit = true)
+            val waitInFlightStart = System.currentTimeMillis() + 1500L
+            while (System.currentTimeMillis() < waitInFlightStart) {
+                val st = client.tftProjectionState
+                if (st is NinebotTFTProjectionState.Starting && st.mode == NinebotTFTProjectionMode.SIMPLE_NAVI) break
+                Thread.sleep(5)
+            }
+            val inFlightSt = client.tftProjectionState
+            assertTrue(
+                "Expected in-flight Starting(SIMPLE_NAVI) before injecting 0xFF, got $inFlightSt",
+                inFlightSt is NinebotTFTProjectionState.Starting && inFlightSt.mode == NinebotTFTProjectionMode.SIMPLE_NAVI
+            )
+            client.configureTFTProjection(enabled = false, mode = NinebotTFTProjectionMode.SIMPLE_NAVI)
+            vehicle.injectTFTDashboardExit(transport)
+            val readsAfterExit = client.readStats.first
+            val waitPollingAlive = System.currentTimeMillis() + 1500L
+            while (System.currentTimeMillis() < waitPollingAlive && client.readStats.first <= readsAfterExit + 1L) {
+                Thread.sleep(15)
+            }
+            assertTrue("Telemetry polling must continue after 0xFF clears in-flight start", client.readStats.first > readsAfterExit + 1L)
+
+            // Back-to-back same-appearance update must NOT swallow the first pending transition
+            val beforeRapid = client.tftNaviThemeStats.sentCount
+            client.configureTFTNaviTheme(NinebotTFTNaviThemeAppearance.DAY_BLACK, forceSend = false)
+            client.configureTFTNaviTheme(NinebotTFTNaviThemeAppearance.DAY_BLACK, forceSend = false)
+            val waitRapid = System.currentTimeMillis() + 1500L
+            while (System.currentTimeMillis() < waitRapid && client.tftNaviThemeStats.sentCount <= beforeRapid) {
+                Thread.sleep(10)
+            }
+            assertEquals(beforeRapid + 1L, client.tftNaviThemeStats.sentCount)
+            assertEquals(NinebotTFTNaviThemeAppearance.DAY_BLACK, client.tftNaviThemeStats.lastSentAppearance)
+            client.shutdown()
+        }
+    }
+
+    @Test
     fun testSpeedFusionTurnRealignmentConflictGuardAndCalmCruiseBias() {
         // Part A: 90° right turn + acceleration WITH GPS course in an arbitrarily rotated horizontal IMU plane
         run {

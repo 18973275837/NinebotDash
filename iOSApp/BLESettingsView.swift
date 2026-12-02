@@ -51,6 +51,9 @@ struct BLESettingsView: View {
                 statusAndPrioritySection
                 if controller.hasEverConnectedBLE {
                     tftProjectionSection
+                    if controller.dashboardModel == .fiveInch {
+                        tftNaviThemeSection
+                    }
                 }
                 credentialsSection
                 vehicleProfileSection
@@ -121,9 +124,7 @@ struct BLESettingsView: View {
                 }
             }
         } header: {
-            Text((controller.hasEverConnectedBLE && controller.bleProjectionTriggerEnabled)
-                 ? "连接状态（数据读取 + 自动开屏，绝不控车）"
-                 : "连接状态（仅读取数据，绝不控车）")
+            Text(connectionStatusHeaderText)
         } footer: {
             Text("避免与官方「九号出行」App 后台并发连接车辆，以免触发断线或投屏延迟。")
         }
@@ -180,6 +181,60 @@ struct BLESettingsView: View {
             Text("实验功能：自动唤醒仪表投屏")
         } footer: {
             Text("仅用于自动开启或退出仪表投屏界面，绝不触碰任何车辆控制设置。点击停止投屏后会退出仪表画面并保持蓝牙连接。")
+        }
+    }
+
+    private var connectionStatusHeaderText: String {
+        let proj = controller.hasEverConnectedBLE && controller.bleProjectionTriggerEnabled
+        let naviTheme = controller.effectiveTFTNaviThemeAppearance != nil
+        switch (proj, naviTheme) {
+        case (true, true): return "连接状态（数据读取 + 自动开屏与字体颜色，绝不控车）"
+        case (true, false): return "连接状态（数据读取 + 自动开屏，绝不控车）"
+        case (false, true): return "连接状态（数据读取 + 仪表字体颜色，绝不控车）"
+        case (false, false): return "连接状态（仅读取数据，绝不控车）"
+        }
+    }
+
+    private var tftNaviThemeSection: some View {
+        let isStandardScreenBoard = controller.vehicleProfile.tftBoard == 0x23
+        return Section {
+            Picker("投屏字体颜色", selection: $controller.bleTFTNaviThemeMode) {
+                ForEach(NinebotTFTNaviThemeMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .disabled(!isStandardScreenBoard)
+
+            if !isStandardScreenBoard {
+                Label("已自定义屏幕模块地址，为确保安全已自动停用字体颜色同步", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(DS.amber)
+            } else if let appearance = controller.effectiveTFTNaviThemeAppearance {
+                HStack(spacing: 8) {
+                    Image(systemName: appearance == .nightWhite ? "moon.stars.fill" : "sun.max.fill")
+                        .foregroundStyle(appearance == .nightWhite ? DS.accentText : DS.amber)
+                    Text(
+                        controller.bleTFTNaviThemeMode == .followTheme
+                            ? "当前自动匹配：\(appearance.displayName)（跟随「\(controller.selectedTheme.displayName)」）"
+                            : "当前设定：\(appearance.displayName)"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+
+                if controller.bleState.isConnected {
+                    Button("立即同步字体颜色") {
+                        controller.triggerTFTNaviThemeSyncNow()
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(DS.accent)
+                    .font(.caption.weight(.semibold))
+                }
+            }
+        } header: {
+            Text("实验功能：5 寸仪表投屏字体颜色")
+        } footer: {
+            Text("仅调整九号 5 寸仪表投屏时顶部状态栏与悬浮卡片的文字颜色，解决黑底黑字或白底白字看不清的问题；退出投屏后不影响日常仪表显示，也不涉及任何车辆控制。")
         }
     }
 

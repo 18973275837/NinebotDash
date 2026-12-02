@@ -259,7 +259,8 @@ class AndroidHttpPreviewServer {
 
             when (path) {
                 "/", "/index.html" -> {
-                    sendResponse(out, "200 OK", "text/html; charset=utf-8", VIEWER_HTML.toByteArray(Charsets.UTF_8))
+                    val html = if (onSelectTheme != null) VIEWER_HTML_INTERACTIVE else VIEWER_HTML_READONLY_THEMES
+                    sendResponse(out, "200 OK", "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8))
                 }
 
                 "/frame.jpg", "/snapshot.jpg" -> {
@@ -319,13 +320,23 @@ class AndroidHttpPreviewServer {
                 }
 
                 "/api/theme" -> {
-                    val name = query["name"]
-                    val theme = DashboardTheme.fromRaw(name)
-                    if (theme != null) {
-                        mainHandler.post { onSelectTheme?.invoke(theme) }
-                        sendResponse(out, "200 OK", "application/json", "{\"ok\":true,\"theme\":\"${theme.rawValue}\"}".toByteArray())
+                    val handler = onSelectTheme
+                    if (handler == null) {
+                        sendResponse(
+                            out,
+                            "403 Forbidden",
+                            "application/json",
+                            "{\"ok\":false,\"error\":\"theme switching is only allowed in app\"}".toByteArray()
+                        )
                     } else {
-                        sendResponse(out, "400 Bad Request", "application/json", "{\"ok\":false,\"error\":\"invalid theme\"}".toByteArray())
+                        val name = query["name"]
+                        val theme = DashboardTheme.fromRaw(name)
+                        if (theme != null) {
+                            mainHandler.post { handler.invoke(theme) }
+                            sendResponse(out, "200 OK", "application/json", "{\"ok\":true,\"theme\":\"${theme.rawValue}\"}".toByteArray())
+                        } else {
+                            sendResponse(out, "400 Bad Request", "application/json", "{\"ok\":false,\"error\":\"invalid theme\"}".toByteArray())
+                        }
                     }
                 }
 
@@ -409,7 +420,10 @@ class AndroidHttpPreviewServer {
             .replace(">", "&gt;")
             .replace("\"", "&quot;")
 
-        private val VIEWER_HTML: String by lazy {
+        private val VIEWER_HTML_INTERACTIVE: String by lazy { buildViewerHtml(allowThemeSwitch = true) }
+        private val VIEWER_HTML_READONLY_THEMES: String by lazy { buildViewerHtml(allowThemeSwitch = false) }
+
+        private fun buildViewerHtml(allowThemeSwitch: Boolean): String {
             fun buttonHtml(t: DashboardTheme): String {
                 val tip = escapeHtml("${t.tier.displayName} · 作者：${t.author} · ${t.compatibility.compactScreensSummary}")
                 val badge = if (t.isCommunity) " [社区]" else ""
@@ -417,13 +431,15 @@ class AndroidHttpPreviewServer {
             }
             val officialHtml = DashboardTheme.officialThemes.joinToString("\n      ", transform = ::buttonHtml)
             val communityHtml = DashboardTheme.communityThemes.joinToString("\n      ", transform = ::buttonHtml)
-            val themeButtonsHtml = if (communityHtml.isEmpty()) {
+            val themeButtonsHtml = if (!allowThemeSwitch) {
+                "<span style=\"color:var(--muted);font-size:12px;\">主题切换仅支持在 App 内操作</span>"
+            } else if (communityHtml.isEmpty()) {
                 officialHtml
             } else {
                 "$officialHtml\n      <span style=\"color:var(--muted);font-size:12px;margin:0 4px;\">| 社区：</span>\n      $communityHtml"
             }
             val themeIdsJs = DashboardTheme.entries.joinToString(",") { "'${it.rawValue}'" }
-            """
+            return """
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>

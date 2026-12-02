@@ -55,8 +55,11 @@ import com.zyfzsi.ninebotdash.core.ble.NinebotBLECredentials
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLEProtocolKind
 import com.zyfzsi.ninebotdash.core.ble.NinebotPowerDecodingMode
 import com.zyfzsi.ninebotdash.core.ble.NinebotRegisterSpec
+import com.zyfzsi.ninebotdash.core.ble.NinebotTFTNaviThemeAppearance
+import com.zyfzsi.ninebotdash.core.ble.NinebotTFTNaviThemeMode
 import com.zyfzsi.ninebotdash.core.ble.NinebotTFTProjectionMode
 import com.zyfzsi.ninebotdash.core.ble.NinebotVehicleProfile
+import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.service.DashboardUiState
 import java.util.Locale
 
@@ -71,6 +74,8 @@ fun BleSettingsSheet(
     onPreferBleChange: (Boolean) -> Unit,
     onBleProjectionTriggerChange: (Boolean) -> Unit,
     onBleProjectionModeChange: (NinebotTFTProjectionMode) -> Unit,
+    onBleTFTNaviThemeModeChange: (NinebotTFTNaviThemeMode) -> Unit,
+    onManualTftNaviThemeSync: () -> Unit,
     onManualTftStart: () -> Unit,
     onManualTftStop: () -> Unit,
     onSaveCredentials: (NinebotBLECredentials) -> Unit,
@@ -127,10 +132,15 @@ fun BleSettingsSheet(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(state.bleState.statusText, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                         Text(
-                            if (state.hasEverConnectedBle && state.bleProjectionTriggerEnabled) {
-                                "数据读取 + 自动开屏，绝不控车"
-                            } else {
-                                "仅读取车辆数据，绝不控车"
+                            run {
+                                val proj = state.hasEverConnectedBle && state.bleProjectionTriggerEnabled
+                                val naviTheme = state.effectiveTFTNaviThemeAppearance != null
+                                when {
+                                    proj && naviTheme -> "数据读取 + 自动开屏与字体颜色，绝不控车"
+                                    proj -> "数据读取 + 自动开屏，绝不控车"
+                                    naviTheme -> "数据读取 + 仪表字体颜色，绝不控车"
+                                    else -> "仅读取车辆数据，绝不控车"
+                                }
                             },
                             color = DashColors.TextSecondary,
                             fontSize = 11.5.sp
@@ -232,6 +242,87 @@ fun BleSettingsSheet(
                             color = DashColors.TextSecondary,
                             fontSize = 11.sp
                         )
+                    }
+                }
+            }
+
+            if (state.dashboardModel == NinebotDashboardModel.FIVE_INCH) {
+                val isStandardScreenBoard = (state.vehicleProfile.tftBoard and 0xFF) == 0x23
+                DashCard {
+                    Text("实验功能：5 寸仪表投屏字体颜色", color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "调整九号 5 寸仪表投屏时顶部状态栏与悬浮卡片的文字颜色，解决黑底黑字或白底白字看不清的问题；退出投屏后不影响日常仪表显示，也不涉及车辆控制。",
+                        color = DashColors.TextSecondary,
+                        fontSize = 11.5.sp
+                    )
+                    if (!isStandardScreenBoard) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "已自定义屏幕模块地址，为确保安全已自动停用字体颜色同步。",
+                            color = DashColors.Amber,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    val modeRows = listOf(
+                        listOf(NinebotTFTNaviThemeMode.OFF, NinebotTFTNaviThemeMode.FOLLOW_THEME),
+                        listOf(NinebotTFTNaviThemeMode.NIGHT_WHITE, NinebotTFTNaviThemeMode.DAY_BLACK)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        modeRows.forEach { rowModes ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                rowModes.forEach { mode ->
+                                    val selected = state.bleTFTNaviThemeMode == mode
+                                    val label = when (mode) {
+                                        NinebotTFTNaviThemeMode.OFF -> "不控制（默认）"
+                                        NinebotTFTNaviThemeMode.FOLLOW_THEME -> "跟随主题（推荐）"
+                                        NinebotTFTNaviThemeMode.NIGHT_WHITE -> "固定夜间白字"
+                                        NinebotTFTNaviThemeMode.DAY_BLACK -> "固定白天黑字"
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onBleTFTNaviThemeModeChange(mode) },
+                                        enabled = isStandardScreenBoard,
+                                        modifier = Modifier.weight(1f),
+                                        border = BorderStroke(1.dp, if (selected && isStandardScreenBoard) DashColors.Cyan else DashColors.CardBorder)
+                                    ) {
+                                        Text(
+                                            label,
+                                            color = if (selected && isStandardScreenBoard) DashColors.Cyan else if (isStandardScreenBoard) Color.White else DashColors.TextSecondary,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    state.effectiveTFTNaviThemeAppearance?.let { appearance ->
+                        Spacer(Modifier.height(8.dp))
+                        val statusColor = if (appearance == NinebotTFTNaviThemeAppearance.NIGHT_WHITE) {
+                            DashColors.Cyan
+                        } else {
+                            DashColors.Amber
+                        }
+                        Text(
+                            if (state.bleTFTNaviThemeMode == NinebotTFTNaviThemeMode.FOLLOW_THEME) {
+                                "当前自动匹配：${appearance.displayName}（跟随「${state.selectedTheme.displayName}」）"
+                            } else {
+                                "当前设定：${appearance.displayName}"
+                            },
+                            color = statusColor,
+                            fontSize = 12.sp
+                        )
+                        if (state.bleState.isConnected) {
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = onManualTftNaviThemeSync,
+                                modifier = Modifier.fillMaxWidth(),
+                                border = BorderStroke(1.dp, DashColors.Cyan.copy(alpha = 0.7f))
+                            ) {
+                                Text("立即同步字体颜色", color = DashColors.Cyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
             }

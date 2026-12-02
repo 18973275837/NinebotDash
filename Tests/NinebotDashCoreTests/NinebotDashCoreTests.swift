@@ -2090,6 +2090,306 @@ final class NinebotDashCoreTests: XCTestCase {
         client.syncBarrier()
     }
 
+    func testTFTNaviThemeWhitelistCryptoAutoSendSwitchAndPostOpenRefresh() throws {
+        // 1. Whitelisted 0x23:0x06 idx=0xF7 encryption/decryption + forbidden-board rejection
+        let keyData = try XCTUnwrap(Data(ninebotHexString: Self.vecBLEKeyHex16))
+        let txCipher = NinebotV2SessionCipher()
+        let rxCipher = NinebotV2SessionCipher()
+        try txCipher.activateAuthSession(bleKey: keyData, authParam: Self.vecAuthParam)
+        try rxCipher.activateAuthSession(bleKey: keyData, authParam: Self.vecAuthParam)
+
+        let (wireNight, ctrNight) = try txCipher.encryptTFTNaviThemeCommand(tftBoard: 0x23, appearance: .nightWhite)
+        let (plainNight, decCtrNight) = try rxCipher.decryptFrame(wireNight)
+        XCTAssertEqual(decCtrNight, ctrNight)
+        XCTAssertEqual([UInt8](plainNight), [0x5A, 0xA5, 0x04, 0x3E, 0x23, 0x06, 0xF7, 0x01, 0x00, 0x01, 0x00])
+
+        let (wireDay, ctrDay) = try txCipher.encryptTFTNaviThemeCommand(tftBoard: 0x23, appearance: .dayBlack)
+        let (plainDay, decCtrDay) = try rxCipher.decryptFrame(wireDay)
+        XCTAssertEqual(decCtrDay, ctrDay)
+        XCTAssertEqual([UInt8](plainDay), [0x5A, 0xA5, 0x04, 0x3E, 0x23, 0x06, 0xF7, 0x01, 0x00, 0x00, 0x00])
+
+        // Strict single-board whitelist: ONLY 0x23 is allowed (all 255 other addresses including 0x07 BMS must fail without consuming txCounter)
+        let counterBeforeInvalid = txCipher.txCounter
+        for boardInt in 0...255 where boardInt != 0x23 {
+            let forbidden = UInt8(boardInt)
+            XCTAssertThrowsError(try txCipher.encryptTFTNaviThemeCommand(tftBoard: forbidden, appearance: .nightWhite)) { err in
+                XCTAssertEqual(err as? NinebotV2CryptoError, .forbiddenTargetBoard(forbidden))
+            }
+        }
+        XCTAssertEqual(txCipher.txCounter, counterBeforeInvalid, "Rejected board must never consume txCounter")
+
+        // Unauthenticated / pre-comm cipher must NEVER build a serial=0 0x06/0xF7 frame
+        let unauthCipher = NinebotV2SessionCipher()
+        XCTAssertThrowsError(try unauthCipher.encryptTFTNaviThemeCommand(tftBoard: 0x23, appearance: .nightWhite)) { err in
+            XCTAssertEqual(err as? NinebotV2CryptoError, .notAuthenticated)
+        }
+        unauthCipher.configurePreComm(bleName: Self.vecSN)
+        XCTAssertThrowsError(try unauthCipher.encryptTFTNaviThemeCommand(tftBoard: 0x23, appearance: .dayBlack)) { err in
+            XCTAssertEqual(err as? NinebotV2CryptoError, .notAuthenticated)
+        }
+        XCTAssertEqual(unauthCipher.txCounter, 0)
+
+        // 2. Mode resolution against theme isLightAppearance metadata
+        XCTAssertNil(NinebotTFTNaviThemeMode.off.resolvedAppearance(forLightTheme: false))
+        XCTAssertNil(NinebotTFTNaviThemeMode.off.resolvedAppearance(forLightTheme: true))
+        XCTAssertEqual(NinebotTFTNaviThemeMode.followTheme.resolvedAppearance(forLightTheme: DashboardTheme.cyberSport.isLightAppearance), .nightWhite)
+        XCTAssertEqual(NinebotTFTNaviThemeMode.followTheme.resolvedAppearance(forLightTheme: DashboardTheme.daylightClean.isLightAppearance), .dayBlack)
+        XCTAssertEqual(NinebotTFTNaviThemeMode.nightWhite.resolvedAppearance(forLightTheme: true), .nightWhite)
+        XCTAssertEqual(NinebotTFTNaviThemeMode.dayBlack.resolvedAppearance(forLightTheme: false), .dayBlack)
+
+        // 3. Full client flow: pre-connect config -> auto-send on V2 auth -> live switch -> no dup when unchanged -> post-0x71 ACK refresh -> OFF stops writes
+        let transport = MockBLETransport()
+        let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 295) // 29.5 km/h
+        vehicle.attach(to: transport)
+
+        let timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.12,
+            pollIntervalSec: 0.01,
+            registerCooldownSec: 5.0,
+            maxRegisterCooldownSec: 30.0,
+            maxConsecutiveTimeouts: 4,
+            maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.1,
+            reconnectMaxDelaySec: 0.2,
+            tftCommandTimeoutSec: 0.06,
+            tftRetryDelaySec: 0.06,
+            tftMaxStartAttempts: 2
+        )
+        let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+
+        // Pre-configured before connect -> must auto-send immediately once V2 auth completes
+        client.configureTFTNaviTheme(.nightWhite)
+        client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+
+        let waitAuthSend = Date().addingTimeInterval(2.0)
+        while Date() < waitAuthSend && !(client.state.isConnected && client.tftNaviThemeStats.sentCount >= 1 && (client.telemetry.speedKmh ?? 0) > 25.0) {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertTrue(client.state.isConnected)
+        XCTAssertEqual(client.tftNaviThemeStats.sentCount, 1)
+        XCTAssertEqual(client.tftNaviThemeStats.lastSentAppearance, .nightWhite)
+
+        // Switching to dayBlack sends immediately; re-applying same appearance without forceSend does NOT duplicate
+        client.configureTFTNaviTheme(.dayBlack)
+        let waitDay = Date().addingTimeInterval(1.5)
+        while Date() < waitDay && client.tftNaviThemeStats.sentCount < 2 {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertEqual(client.tftNaviThemeStats.sentCount, 2)
+        XCTAssertEqual(client.tftNaviThemeStats.lastSentAppearance, .dayBlack)
+
+        client.configureTFTNaviTheme(.dayBlack, forceSend: false)
+        Thread.sleep(forTimeInterval: 0.05)
+        client.syncBarrier()
+        XCTAssertEqual(client.tftNaviThemeStats.sentCount, 2, "Unchanged appearance without forceSend must not emit duplicate writeNR frames")
+
+        // Enabling 0x71 and opening screen must automatically re-send 0x23:0x06 idx=0xF7 after 0x71 ACK succeeds
+        client.configureTFTProjection(enabled: true, mode: .simpleNavi)
+        client.requestTFTProjectionStart(mode: .simpleNavi, resetDashboardExit: true)
+        let waitPostOpen = Date().addingTimeInterval(1.5)
+        while Date() < waitPostOpen && (client.tftProjectionState != .active(mode: .simpleNavi, keepaliveReplies: 0) || client.tftNaviThemeStats.sentCount < 3) {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertEqual(client.tftProjectionState, .active(mode: .simpleNavi, keepaliveReplies: 0))
+        XCTAssertEqual(client.tftNaviThemeStats.sentCount, 3, "Successful 0x71 open-screen ACK must auto-refresh 0x23:0x06/0xF7")
+
+        let naviFrames = vehicle.auditedRequests.filter { $0.board == 0x23 && $0.command == 0x06 && $0.register == 0xF7 }
+        XCTAssertEqual(naviFrames.count, 3)
+        XCTAssertEqual(naviFrames[0].payload, Data([0x01, 0x00, 0x01, 0x00]))
+        XCTAssertEqual(naviFrames[1].payload, Data([0x01, 0x00, 0x00, 0x00]))
+        XCTAssertEqual(naviFrames[2].payload, Data([0x01, 0x00, 0x00, 0x00]))
+
+        // Verify post-open 0x06/0xF7 counter is strictly after 0x71 start counter
+        let startFrames = vehicle.auditedRequests.filter { $0.board == 0x23 && $0.command == 0x71 && $0.register == 0x00 && $0.payload == Data([0x01]) }
+        XCTAssertEqual(startFrames.count, 1)
+        XCTAssertGreaterThan(naviFrames[2].counter, startFrames[0].counter)
+
+        // Turning OFF (`nil`) prevents any further 0x06 frames even on another confirmed 0x71 start
+        client.configureTFTNaviTheme(nil)
+        client.requestTFTProjectionStart(mode: .mapNavi, resetDashboardExit: true)
+        let waitOff = Date().addingTimeInterval(1.5)
+        while Date() < waitOff && client.tftProjectionState != .active(mode: .mapNavi, keepaliveReplies: 0) {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertEqual(client.tftProjectionState, .active(mode: .mapNavi, keepaliveReplies: 0), "Second 0x71 start must actually complete before asserting zero extra 0x06 frames")
+        Thread.sleep(forTimeInterval: 0.05)
+        client.syncBarrier()
+        XCTAssertEqual(client.tftNaviThemeStats.sentCount, 3)
+
+        // All counters in session must remain strictly monotonic
+        let ctrs = try XCTUnwrap(vehicle.seenCountersPerSession.last)
+        XCTAssertGreaterThan(ctrs.count, 8)
+        for i in 1..<ctrs.count {
+            XCTAssertGreaterThan(ctrs[i], ctrs[i - 1], "V2 counter must stay strictly monotonic across telemetry + 0x71 + 0x06/0xF7")
+        }
+
+        client.disconnect()
+        client.syncBarrier()
+    }
+
+    func testTFTNaviThemeSecurityRevocationPacingDelayedAckAndExitRecovery() throws {
+        // A. Custom non-0x23 tftBoard profile (e.g. 0x07 BMS) must never transmit 0x06/0xF7
+        do {
+            let transport = MockBLETransport()
+            let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+            vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 150)
+            vehicle.attach(to: transport)
+            let timing = NinebotBLETelemetryClient.TimingConfig(
+                authTimeoutSec: 1.0, requestTimeoutSec: 0.12, pollIntervalSec: 0.01,
+                registerCooldownSec: 5.0, maxRegisterCooldownSec: 30.0,
+                maxConsecutiveTimeouts: 4, maxConsecutiveMACErrors: 2,
+                reconnectBaseDelaySec: 0.1, reconnectMaxDelaySec: 0.2,
+                tftCommandTimeoutSec: 0.06, tftRetryDelaySec: 0.06, tftMaxStartAttempts: 2
+            )
+            let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+            var badProfile = NinebotVehicleProfile.defaultTwoWheeler
+            badProfile.tftBoard = 0x07
+            client.configureTFTNaviTheme(.nightWhite)
+            client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: badProfile)
+            let deadline = Date().addingTimeInterval(1.5)
+            while Date() < deadline && !(client.state.isConnected && (client.telemetry.speedKmh ?? 0) > 10.0) {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            XCTAssertTrue(client.state.isConnected)
+            XCTAssertEqual(client.tftNaviThemeStats.sentCount, 0)
+            XCTAssertTrue(vehicle.auditedRequests.filter { $0.command == 0x06 }.isEmpty)
+            client.disconnect()
+            client.syncBarrier()
+        }
+
+        // B. Synchronous revocation inside onStateChanged(.connected) must execute and emit ZERO 0x06 frames
+        do {
+            let transport = MockBLETransport()
+            let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+            vehicle.attach(to: transport)
+            let timing = NinebotBLETelemetryClient.TimingConfig(
+                authTimeoutSec: 1.0, requestTimeoutSec: 0.12, pollIntervalSec: 0.01,
+                registerCooldownSec: 5.0, maxRegisterCooldownSec: 30.0,
+                maxConsecutiveTimeouts: 4, maxConsecutiveMACErrors: 2,
+                reconnectBaseDelaySec: 0.1, reconnectMaxDelaySec: 0.2,
+                tftCommandTimeoutSec: 0.06, tftRetryDelaySec: 0.06, tftMaxStartAttempts: 2
+            )
+            let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+            client.configureTFTNaviTheme(.nightWhite)
+            let revLock = NSLock()
+            var revocationTriggered = false
+            client.onStateChanged = { st in
+                if st.isConnected {
+                    client.configureTFTNaviTheme(nil)
+                    client.disconnect()
+                    revLock.withLock { revocationTriggered = true }
+                }
+            }
+            client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+            let deadline = Date().addingTimeInterval(2.0)
+            while Date() < deadline && !(revLock.withLock({ revocationTriggered }) && client.state == .disconnected) {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            client.syncBarrier()
+            XCTAssertTrue(revLock.withLock { revocationTriggered }, "Connected callback must actually fire before asserting revocation")
+            XCTAssertEqual(client.state, .disconnected)
+            XCTAssertEqual(client.tftNaviThemeStats.sentCount, 0)
+            XCTAssertTrue(vehicle.auditedRequests.filter { $0.command == 0x06 }.isEmpty, "Revoked session must emit zero 0x06 frames")
+        }
+
+        // C. Minimum inter-frame pacing (>= pollIntervalSec) + delayed 0x71 ACK in .starting retry window + 0xFF exit without telemetry stall
+        do {
+            let transport = MockBLETransport()
+            let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+            vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 220)
+            vehicle.attach(to: transport)
+            let timing = NinebotBLETelemetryClient.TimingConfig(
+                authTimeoutSec: 1.0, requestTimeoutSec: 0.15, pollIntervalSec: 0.07,
+                registerCooldownSec: 5.0, maxRegisterCooldownSec: 30.0,
+                maxConsecutiveTimeouts: 4, maxConsecutiveMACErrors: 2,
+                reconnectBaseDelaySec: 0.1, reconnectMaxDelaySec: 0.2,
+                tftCommandTimeoutSec: 0.07, tftRetryDelaySec: 0.50, tftMaxStartAttempts: 2
+            )
+            let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+            client.configureTFTProjection(enabled: true, mode: .simpleNavi)
+            client.configureTFTNaviTheme(.nightWhite)
+            client.onStateChanged = { st in
+                if st.isConnected {
+                    // Immediately enqueue 0x71 right as auth succeeds -> must respect pollIntervalSec after auth 0x06/0xF7
+                    client.requestTFTProjectionStart(mode: .simpleNavi, resetDashboardExit: true)
+                }
+            }
+            client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+            let waitPacing = Date().addingTimeInterval(2.0)
+            while Date() < waitPacing && (client.tftProjectionState != .active(mode: .simpleNavi, keepaliveReplies: 0) || client.tftNaviThemeStats.sentCount < 2) {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            XCTAssertEqual(client.tftProjectionState, .active(mode: .simpleNavi, keepaliveReplies: 0))
+            let reqsAfterPacing = vehicle.auditedRequests
+            if let firstNavi = reqsAfterPacing.first(where: { $0.command == 0x06 && $0.register == 0xF7 }),
+               let firstStart = reqsAfterPacing.first(where: { $0.command == 0x71 && $0.register == 0x00 && $0.counter > firstNavi.counter }) {
+                let gap = firstStart.receivedAtUptime - firstNavi.receivedAtUptime
+                XCTAssertGreaterThanOrEqual(gap, timing.pollIntervalSec * 0.7, "Must enforce minimum spacing between fire-and-forget 0x06 and next 0x71 (got \(gap)s)")
+            } else {
+                XCTFail("Expected auth 0x06/0xF7 followed by 0x71 start")
+            }
+
+            // Delayed 0x71 ACK during `.starting` retry window (between attempt #1 timeout and attempt #2 retry)
+            let countBeforeDelayed = client.tftNaviThemeStats.sentCount
+            vehicle.dropTFTProjectionCommands = true
+            client.requestTFTProjectionStart(mode: .mapNavi, resetDashboardExit: true)
+            // Wait past attempt #1 timeout (0.07s) while still inside 0.50s retry gap
+            Thread.sleep(forTimeInterval: 0.16)
+            if case .starting(let mode, let attempt, _) = client.tftProjectionState {
+                XCTAssertEqual(mode, .mapNavi)
+                XCTAssertEqual(attempt, 1)
+            } else {
+                XCTFail("Expected .starting retry window state, got \(client.tftProjectionState)")
+            }
+            vehicle.dropTFTProjectionCommands = false
+            vehicle.injectTFTStartAck(to: transport)
+            let waitDelayedAck = Date().addingTimeInterval(1.5)
+            while Date() < waitDelayedAck && (client.tftProjectionState != .active(mode: .mapNavi, keepaliveReplies: 0) || client.tftNaviThemeStats.sentCount <= countBeforeDelayed) {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            XCTAssertEqual(client.tftProjectionState, .active(mode: .mapNavi, keepaliveReplies: 0), "Delayed 0x71 ACK in .starting window must promote to .active")
+            XCTAssertGreaterThan(client.tftNaviThemeStats.sentCount, countBeforeDelayed, "Delayed 0x71 ACK must also trigger post-open 0x06/0xF7 refresh")
+
+            // 0xFF dashboard exit while tftProjectionEnabled is toggled OFF mid-flight must NOT stall telemetry polling
+            vehicle.dropTFTProjectionCommands = true
+            client.requestTFTProjectionStart(mode: .simpleNavi, resetDashboardExit: true)
+            let waitInFlightStart = Date().addingTimeInterval(1.5)
+            while Date() < waitInFlightStart {
+                if case .starting(let mode, _, _) = client.tftProjectionState, mode == .simpleNavi { break }
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+            if case .starting(let mode, _, _) = client.tftProjectionState {
+                XCTAssertEqual(mode, .simpleNavi)
+            } else {
+                XCTFail("Expected in-flight .starting(.simpleNavi) before injecting 0xFF, got \(client.tftProjectionState)")
+            }
+            client.configureTFTProjection(enabled: false, mode: .simpleNavi)
+            vehicle.injectTFTDashboardExit(to: transport)
+            let readsAfterExit = client.readStats.ok
+            let waitPollingAlive = Date().addingTimeInterval(1.5)
+            while Date() < waitPollingAlive && client.readStats.ok <= readsAfterExit + 1 {
+                Thread.sleep(forTimeInterval: 0.015)
+            }
+            XCTAssertGreaterThan(client.readStats.ok, readsAfterExit + 1, "Telemetry polling must keep running after 0xFF clears in-flight start with projection disabled")
+
+            // Back-to-back theme switch (dayBlack followed immediately by another dayBlack without forceSend) must NOT swallow the transition
+            let beforeRapid = client.tftNaviThemeStats.sentCount
+            client.configureTFTNaviTheme(.dayBlack, forceSend: false)
+            client.configureTFTNaviTheme(.dayBlack, forceSend: false)
+            let waitRapid = Date().addingTimeInterval(1.5)
+            while Date() < waitRapid && client.tftNaviThemeStats.sentCount <= beforeRapid {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            XCTAssertEqual(client.tftNaviThemeStats.sentCount, beforeRapid + 1, "Second same-appearance update must not invalidate first queued transition")
+            XCTAssertEqual(client.tftNaviThemeStats.lastSentAppearance, .dayBlack)
+
+            client.disconnect()
+            client.syncBarrier()
+        }
+    }
+
     func testSpeedFusionTurnRealignmentConflictGuardAndCalmCruiseBias() {
         // Part A: 90° right turn + acceleration WITH GPS course in an arbitrarily rotated horizontal IMU plane
         do {

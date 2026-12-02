@@ -133,6 +133,7 @@ public final class NinebotV2SessionCipher {
     public private(set) var aesKey: Data
     private var aesKeyBytes: [UInt8]
     private var authPrefix8: [UInt8] = [UInt8](repeating: 0, count: 8)
+    private var isAuthSessionActive: Bool = false
     public private(set) var txCounter: UInt32 = 0
     public private(set) var rxCounter: UInt32 = 0
 
@@ -187,6 +188,7 @@ public final class NinebotV2SessionCipher {
     public func reset() {
         txCounter = 0
         rxCounter = 0
+        isAuthSessionActive = false
         authPrefix8 = [UInt8](repeating: 0, count: 8)
         setDerivedKey(first: nil, second: nil)
     }
@@ -209,6 +211,7 @@ public final class NinebotV2SessionCipher {
         authPrefix8 = Array(authParam.prefix(8))
         txCounter = 1
         rxCounter = 1
+        isAuthSessionActive = true
         setDerivedKey(first: bleKey, second: authParam)
     }
 
@@ -268,6 +271,27 @@ public final class NinebotV2SessionCipher {
         let payload = command.payloadBytes
         var plain = Data(capacity: 7 + payload.count)
         plain.append(contentsOf: [0x5A, 0xA5, UInt8(payload.count), 0x3E, tftBoard, 0x71, command.indexByte])
+        plain.append(contentsOf: payload)
+        return try encryptFrameInternal(plain)
+    }
+
+    /// Strictly whitelisted 5-inch TFT projection overlay font appearance command (`cmd = 0x06 writeNR, idx = 0xF7`).
+    /// Closed enum `NinebotTFTNaviThemeAppearance` restricts payload to `[01 00 01 00]` (night/white) or `[01 00 00 00]` (day/black).
+    /// Enforces a strict single-board whitelist (`tftBoard == 0x23` ONLY) and requires an active encrypted session (`serial >= 2`)
+    /// before consuming a rolling counter or constructing any ciphertext.
+    public func encryptTFTNaviThemeCommand(
+        tftBoard: UInt8 = 0x23,
+        appearance: NinebotTFTNaviThemeAppearance
+    ) throws -> (wire: Data, counter: UInt32) {
+        guard tftBoard == 0x23 else {
+            throw NinebotV2CryptoError.forbiddenTargetBoard(tftBoard)
+        }
+        guard isAuthSessionActive && txCounter >= 1 else {
+            throw NinebotV2CryptoError.notAuthenticated
+        }
+        let payload = appearance.payloadBytes
+        var plain = Data(capacity: 7 + payload.count)
+        plain.append(contentsOf: [0x5A, 0xA5, UInt8(payload.count), 0x3E, 0x23, 0x06, 0xF7])
         plain.append(contentsOf: payload)
         return try encryptFrameInternal(plain)
     }

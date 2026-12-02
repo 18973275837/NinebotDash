@@ -1071,6 +1071,17 @@ if CommandLine.arguments.contains("--self-test") {
                 var rejectedVCU = false
                 do { _ = try txCipher.encryptTFTProjectionCommand(tftBoard: 0x09, command: .start(.mapNavi)) } catch { rejectedVCU = true }
                 check(rejectedVCU, "Must reject non-TFT board 0x09")
+                let (wNight, _) = try txCipher.encryptTFTNaviThemeCommand(tftBoard: 0x23, appearance: .nightWhite)
+                check([UInt8](try rxCipher.decryptFrame(wNight).plain) == [0x5A, 0xA5, 0x04, 0x3E, 0x23, 0x06, 0xF7, 0x01, 0x00, 0x01, 0x00], "0x06/0xF7 night white frame")
+                let (wDay, _) = try txCipher.encryptTFTNaviThemeCommand(tftBoard: 0x23, appearance: .dayBlack)
+                check([UInt8](try rxCipher.decryptFrame(wDay).plain) == [0x5A, 0xA5, 0x04, 0x3E, 0x23, 0x06, 0xF7, 0x01, 0x00, 0x00, 0x00], "0x06/0xF7 day black frame")
+                var rejectedNaviThemeBMS = false
+                do { _ = try txCipher.encryptTFTNaviThemeCommand(tftBoard: 0x07, appearance: .nightWhite) } catch { rejectedNaviThemeBMS = true }
+                check(rejectedNaviThemeBMS, "0x06/0xF7 must enforce strict 0x23-only whitelist (reject 0x07 BMS)")
+                let unauthNaviCipher = NinebotV2SessionCipher()
+                var rejectedUnauthNavi = false
+                do { _ = try unauthNaviCipher.encryptTFTNaviThemeCommand(tftBoard: 0x23, appearance: .nightWhite) } catch { rejectedUnauthNavi = true }
+                check(rejectedUnauthNavi, "0x06/0xF7 must reject unauthenticated serial=0 cipher")
 
                 let d49 = LocalNetworkAddress.detectDashboardWiFi(wifiIP: "192.168.49.120", configuredTargetIP: "192.168.1.1")
                 let d1 = LocalNetworkAddress.detectDashboardWiFi(wifiIP: "192.168.1.50", configuredTargetIP: "192.168.1.1")
@@ -1099,10 +1110,15 @@ if CommandLine.arguments.contains("--self-test") {
                 check(client.state.isConnected, "BLE connected for 0x71 test")
 
                 client.configureTFTProjection(enabled: true, mode: .mapNavi)
+                client.configureTFTNaviTheme(.dayBlack)
+                let tNavi = Date().addingTimeInterval(1.5)
+                while Date() < tNavi && client.tftNaviThemeStats.sentCount < 1 { Thread.sleep(forTimeInterval: 0.01) }
+                check(client.tftNaviThemeStats.sentCount == 1 && client.tftNaviThemeStats.lastSentAppearance == .dayBlack, "0x23:0x06/0xF7 live send")
                 client.requestTFTProjectionStart(mode: .mapNavi, resetDashboardExit: true)
                 let t1 = Date().addingTimeInterval(1.5)
-                while Date() < t1 && client.tftProjectionState != .active(mode: .mapNavi, keepaliveReplies: 0) { Thread.sleep(forTimeInterval: 0.01) }
+                while Date() < t1 && (client.tftProjectionState != .active(mode: .mapNavi, keepaliveReplies: 0) || client.tftNaviThemeStats.sentCount < 2) { Thread.sleep(forTimeInterval: 0.01) }
                 check(client.tftProjectionState == .active(mode: .mapNavi, keepaliveReplies: 0), "0x23:0x71 MapNavi empty ACK")
+                check(client.tftNaviThemeStats.sentCount == 2 && client.tftNaviThemeStats.lastSentAppearance == .dayBlack, "0x23:0x06/0xF7 post-0x71 ACK refresh")
 
                 vehicle.injectTFTKeepaliveInquiry(to: transport)
                 let t2 = Date().addingTimeInterval(1.5)
