@@ -131,6 +131,7 @@ import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.ThemeFavorites
 import com.zyfzsi.ninebotdash.core.update.AppReleaseInfo
 import com.zyfzsi.ninebotdash.core.update.AppUpdateChecker
+import com.zyfzsi.ninebotdash.core.whatsnew.WhatsNewCatalog
 import com.zyfzsi.ninebotdash.service.DashboardRuntime
 import com.zyfzsi.ninebotdash.service.DashboardUiState
 import com.zyfzsi.ninebotdash.stream.LinkMode
@@ -521,6 +522,10 @@ fun MainScreen(
             onOpenReleasesPage = {
                 onOpenUrl(AppUpdateChecker.sanitizedReleaseUrl(state.updateCheck.latestRelease?.releaseUrl))
             },
+            onShowWhatsNew = {
+                showSettings = false
+                runtime.reopenWhatsNew()
+            },
             onShowWelcomeNotice = {
                 showSettings = false
                 runtime.reopenWelcomeNotice()
@@ -531,6 +536,17 @@ fun MainScreen(
     if (state.showWelcomeNotice) {
         WelcomeNoticeDialog(
             onConfirm = { runtime.dismissWelcomeNotice() }
+        )
+    } else if (state.showWhatsNew) {
+        WhatsNewDialog(
+            release = WhatsNewCatalog.current,
+            selectedTheme = state.selectedTheme,
+            onSelectTheme = { theme ->
+                runtime.selectTheme(theme)
+                runtime.dismissWhatsNew()
+            },
+            onOpenUrl = onOpenUrl,
+            onDismiss = { runtime.dismissWhatsNew() }
         )
     }
 

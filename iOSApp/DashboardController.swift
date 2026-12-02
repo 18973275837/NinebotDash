@@ -1005,6 +1005,7 @@ final class DashboardController: ObservableObject {
         }
     }
     @Published var showWelcomeNotice: Bool = false
+    @Published var showWhatsNew: Bool = false
     @Published var isCheckingForUpdates: Bool = false
     @Published var latestReleaseInfo: AppReleaseInfo?
     @Published var isUpdateAvailable: Bool = false
@@ -1155,7 +1156,13 @@ final class DashboardController: ObservableObject {
         if d.object(forKey: "nd_demo") != nil {
             isDemoMode = d.bool(forKey: "nd_demo")
         }
-        showWelcomeNotice = !d.bool(forKey: "nd_has_seen_welcome_guide_v1")
+        let hasSeenWelcome = d.bool(forKey: "nd_has_seen_welcome_guide_v1")
+        showWelcomeNotice = !hasSeenWelcome
+        showWhatsNew = WhatsNewPolicy.shouldPresentOnLaunch(
+            hasSeenWelcome: hasSeenWelcome,
+            lastSeenKey: d.string(forKey: WhatsNewPolicy.seenReleaseKeyStorageKey),
+            currentKey: WhatsNewCatalog.current.releaseKey
+        )
         if let savedModel = d.string(forKey: "nd_dashboard_model"),
            let m = NinebotDashboardModel(rawValue: savedModel) {
             dashboardModel = m
@@ -1316,12 +1323,31 @@ final class DashboardController: ObservableObject {
     }
 
     func dismissWelcomeNotice() {
-        UserDefaults.standard.set(true, forKey: "nd_has_seen_welcome_guide_v1")
+        let d = UserDefaults.standard
+        d.set(true, forKey: "nd_has_seen_welcome_guide_v1")
+        if WhatsNewPolicy.shouldRecordSeenOnWelcomeDismiss(
+            existingSeenKey: d.string(forKey: WhatsNewPolicy.seenReleaseKeyStorageKey),
+            currentKey: WhatsNewCatalog.current.releaseKey
+        ) {
+            d.set(WhatsNewCatalog.current.releaseKey, forKey: WhatsNewPolicy.seenReleaseKeyStorageKey)
+        }
         showWelcomeNotice = false
     }
 
     func reopenWelcomeNotice() {
         showWelcomeNotice = true
+    }
+
+    func dismissWhatsNew() {
+        UserDefaults.standard.set(
+            WhatsNewCatalog.current.releaseKey,
+            forKey: WhatsNewPolicy.seenReleaseKeyStorageKey
+        )
+        showWhatsNew = false
+    }
+
+    func reopenWhatsNew() {
+        showWhatsNew = true
     }
 
     func dismissUpdateBanner() {

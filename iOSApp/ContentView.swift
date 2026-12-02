@@ -186,6 +186,7 @@ struct ContentView: View {
                     onOpenControllerSettings: { presentAfterSettings { showControllerSettings = true } },
                     onOpenBatterySettings: { presentAfterSettings { showBatterySettings = true } },
                     onOpenNavigationSettings: { presentAfterSettings { showNavigationSheet = true } },
+                    onOpenWhatsNew: { presentAfterSettings { controller.reopenWhatsNew() } },
                     onOpenWelcomeNotice: { presentAfterSettings { controller.reopenWelcomeNotice() } }
                 )
             }
@@ -215,15 +216,33 @@ struct ContentView: View {
                 }
                 .transition(.opacity)
                 .zIndex(10)
+            } else if controller.showWhatsNew {
+                WhatsNewOverlayView(
+                    release: WhatsNewCatalog.current,
+                    selectedTheme: controller.selectedTheme,
+                    onSelectTheme: { theme in
+                        controller.selectedTheme = theme
+                        controller.dismissWhatsNew()
+                    },
+                    onDismiss: {
+                        controller.dismissWhatsNew()
+                    }
+                )
+                .transition(.opacity)
+                .zIndex(10)
             }
         }
         .background(PanelWindowAppearance(style: panelAppearance.interfaceStyle).frame(width: 0, height: 0))
         .animation(.easeInOut(duration: 0.2), value: controller.showWelcomeNotice)
+        .animation(.easeInOut(duration: 0.2), value: controller.showWhatsNew)
         .onAppear {
             controller.onHomeAppear()
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-openThemesTab") {
                 switchPrimaryTab(.themes)
+            }
+            if ProcessInfo.processInfo.arguments.contains("-showWhatsNew") {
+                controller.reopenWhatsNew()
             }
             #endif
         }
@@ -1781,6 +1800,7 @@ private struct SettingsSheet: View {
     let onOpenControllerSettings: () -> Void
     let onOpenBatterySettings: () -> Void
     let onOpenNavigationSettings: () -> Void
+    let onOpenWhatsNew: () -> Void
     let onOpenWelcomeNotice: () -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -2039,6 +2059,13 @@ private struct SettingsSheet: View {
                         let target = AppUpdateChecker.sanitizedReleaseURL(controller.latestReleaseInfo?.releaseURL)
                         if let url = URL(string: target) { openURL(url) }
                     }
+                    SettingsNavRow(
+                        title: "本次更新内容",
+                        subtitle: "\(WhatsNewCatalog.current.versionBadge) 社区致谢与新功能",
+                        icon: "sparkles",
+                        tint: DS.purple,
+                        action: onOpenWhatsNew
+                    )
                     SettingsNavRow(title: "免费声明与使用步骤", icon: "info.circle", tint: DS.amber, action: onOpenWelcomeNotice)
                     LabeledContent("本机地址", value: controller.localIP)
                 }

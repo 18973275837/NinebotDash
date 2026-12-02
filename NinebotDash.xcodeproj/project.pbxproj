@@ -38,6 +38,7 @@
 		B90EC9CAAE45372E4207E8F7 /* DiagnosticLogStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B184DCC718F6CAA47036482 /* DiagnosticLogStore.swift */; };
 		DA9A480E777C8710FBD9684E /* DisplayTelemetryAnimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5CDF092F38AEA9404F2C4BF /* DisplayTelemetryAnimator.swift */; };
 		E5C51264910B204A1608F857 /* GeneratedThemeRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D4ED95F2FABD99FE3EE75FA /* GeneratedThemeRegistry.swift */; };
+		DF5ED133A0509A6BC54DD46E /* GeneratedWhatsNew.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CCF6ED79DA86174D70CA302 /* GeneratedWhatsNew.swift */; };
 		5ECE4376EEF13A8025EEA451 /* HTTPPreviewServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25D96F07E19354B21637482D /* HTTPPreviewServer.swift */; };
 		EA332B524C143416669C4E17 /* AmapWebServiceClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A6D49E54E7D4B57024979D /* AmapWebServiceClient.swift */; };
 		915F8FDAC9C17979F0BD28DE /* CyclingNavigationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7802C139C4EE797694C88331 /* CyclingNavigationEngine.swift */; };
@@ -83,6 +84,7 @@
 		91104F8BE7446188D4B199F3 /* WarpTunnelTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01718AF3E068ECF740D781EC /* WarpTunnelTheme.swift */; };
 		8DB278F1E423F5492FDB63D4 /* WeatherAlertBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD649CC81D6E1D7F9D949C1A /* WeatherAlertBanner.swift */; };
 		861567238D5E8A7C99D95EE7 /* AmapWeather.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EF656F78E7A08F99277EC43 /* AmapWeather.swift */; };
+		3E49850B6500434F763D73B4 /* WhatsNewModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20E5D2CC035E574C1F6395BE /* WhatsNewModels.swift */; };
 		355B43DCF1D18E7CBE16EEE1 /* ZeehoPXCProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = E19446947D24DD771E25CD56 /* ZeehoPXCProtocol.swift */; };
 		5D6C4F698780C1AA8548D5E3 /* ZeehoPXCStreamer.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB8E9C5E727A6F9D0700721C /* ZeehoPXCStreamer.swift */; };
 		AB983DA949AEFDB71E10EDA4 /* BLESettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 767E2B707D2AAEE97C8C2E53 /* BLESettingsView.swift */; };
@@ -98,6 +100,7 @@
 		F4BDB59789D3DA5B7A466B45 /* NinebotDashApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FD89DE691C5DD75B8127912 /* NinebotDashApp.swift */; };
 		AB6211C718258E2F342F823C /* ThemeGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D026DF07C95BC7B94A104028 /* ThemeGalleryView.swift */; };
 		C7441443747F15F1DDA48A5D /* UpdateNotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905EA5CC6F584A46D8AD7419 /* UpdateNotificationManager.swift */; };
+		93DA970B8EDD453989F028BA /* WhatsNewOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A406D97FDD7ECA83E8210B28 /* WhatsNewOverlayView.swift */; };
 		77AC19BA822A36558E872458 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 8DF494B08EFE863EF94FD574 /* LICENSE */; };
 		88DEF819B7A3305D6049D524 /* NOTICE in Resources */ = {isa = PBXBuildFile; fileRef = E99C112CD7462D14E2AA6772 /* NOTICE */; };
 /* End PBXBuildFile section */
@@ -136,6 +139,7 @@
 		1B184DCC718F6CAA47036482 /* DiagnosticLogStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DiagnosticLogStore.swift"; path = "Sources/NinebotDashCore/DiagnosticLogStore.swift"; sourceTree = "<group>"; };
 		B5CDF092F38AEA9404F2C4BF /* DisplayTelemetryAnimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DisplayTelemetryAnimator.swift"; path = "Sources/NinebotDashCore/DisplayTelemetryAnimator.swift"; sourceTree = "<group>"; };
 		1D4ED95F2FABD99FE3EE75FA /* GeneratedThemeRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GeneratedThemeRegistry.swift"; path = "Sources/NinebotDashCore/GeneratedThemeRegistry.swift"; sourceTree = "<group>"; };
+		8CCF6ED79DA86174D70CA302 /* GeneratedWhatsNew.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GeneratedWhatsNew.swift"; path = "Sources/NinebotDashCore/GeneratedWhatsNew.swift"; sourceTree = "<group>"; };
 		25D96F07E19354B21637482D /* HTTPPreviewServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HTTPPreviewServer.swift"; path = "Sources/NinebotDashCore/HTTPPreviewServer.swift"; sourceTree = "<group>"; };
 		A4A6D49E54E7D4B57024979D /* AmapWebServiceClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AmapWebServiceClient.swift"; path = "Sources/NinebotDashCore/Navigation/AmapWebServiceClient.swift"; sourceTree = "<group>"; };
 		7802C139C4EE797694C88331 /* CyclingNavigationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CyclingNavigationEngine.swift"; path = "Sources/NinebotDashCore/Navigation/CyclingNavigationEngine.swift"; sourceTree = "<group>"; };
@@ -181,6 +185,7 @@
 		01718AF3E068ECF740D781EC /* WarpTunnelTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WarpTunnelTheme.swift"; path = "Sources/NinebotDashCore/Themes/WarpTunnelTheme.swift"; sourceTree = "<group>"; };
 		BD649CC81D6E1D7F9D949C1A /* WeatherAlertBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WeatherAlertBanner.swift"; path = "Sources/NinebotDashCore/Themes/WeatherAlertBanner.swift"; sourceTree = "<group>"; };
 		7EF656F78E7A08F99277EC43 /* AmapWeather.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AmapWeather.swift"; path = "Sources/NinebotDashCore/Weather/AmapWeather.swift"; sourceTree = "<group>"; };
+		20E5D2CC035E574C1F6395BE /* WhatsNewModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WhatsNewModels.swift"; path = "Sources/NinebotDashCore/WhatsNewModels.swift"; sourceTree = "<group>"; };
 		E19446947D24DD771E25CD56 /* ZeehoPXCProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ZeehoPXCProtocol.swift"; path = "Sources/NinebotDashCore/ZeehoPXCProtocol.swift"; sourceTree = "<group>"; };
 		DB8E9C5E727A6F9D0700721C /* ZeehoPXCStreamer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ZeehoPXCStreamer.swift"; path = "Sources/NinebotDashCore/ZeehoPXCStreamer.swift"; sourceTree = "<group>"; };
 		767E2B707D2AAEE97C8C2E53 /* BLESettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BLESettingsView.swift"; path = "iOSApp/BLESettingsView.swift"; sourceTree = "<group>"; };
@@ -196,6 +201,7 @@
 		5FD89DE691C5DD75B8127912 /* NinebotDashApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotDashApp.swift"; path = "iOSApp/NinebotDashApp.swift"; sourceTree = "<group>"; };
 		D026DF07C95BC7B94A104028 /* ThemeGalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ThemeGalleryView.swift"; path = "iOSApp/ThemeGalleryView.swift"; sourceTree = "<group>"; };
 		905EA5CC6F584A46D8AD7419 /* UpdateNotificationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UpdateNotificationManager.swift"; path = "iOSApp/UpdateNotificationManager.swift"; sourceTree = "<group>"; };
+		A406D97FDD7ECA83E8210B28 /* WhatsNewOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WhatsNewOverlayView.swift"; path = "iOSApp/WhatsNewOverlayView.swift"; sourceTree = "<group>"; };
 		8DF494B08EFE863EF94FD574 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; name = "LICENSE"; path = "LICENSE"; sourceTree = "<group>"; };
 		E99C112CD7462D14E2AA6772 /* NOTICE */ = {isa = PBXFileReference; lastKnownFileType = text; name = "NOTICE"; path = "NOTICE"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -255,6 +261,7 @@
 				1B184DCC718F6CAA47036482 /* DiagnosticLogStore.swift */,
 				B5CDF092F38AEA9404F2C4BF /* DisplayTelemetryAnimator.swift */,
 				1D4ED95F2FABD99FE3EE75FA /* GeneratedThemeRegistry.swift */,
+				8CCF6ED79DA86174D70CA302 /* GeneratedWhatsNew.swift */,
 				25D96F07E19354B21637482D /* HTTPPreviewServer.swift */,
 				A4A6D49E54E7D4B57024979D /* AmapWebServiceClient.swift */,
 				7802C139C4EE797694C88331 /* CyclingNavigationEngine.swift */,
@@ -300,6 +307,7 @@
 				01718AF3E068ECF740D781EC /* WarpTunnelTheme.swift */,
 				BD649CC81D6E1D7F9D949C1A /* WeatherAlertBanner.swift */,
 				7EF656F78E7A08F99277EC43 /* AmapWeather.swift */,
+				20E5D2CC035E574C1F6395BE /* WhatsNewModels.swift */,
 				E19446947D24DD771E25CD56 /* ZeehoPXCProtocol.swift */,
 				DB8E9C5E727A6F9D0700721C /* ZeehoPXCStreamer.swift */,
 			);
@@ -324,6 +332,7 @@
 				5FD89DE691C5DD75B8127912 /* NinebotDashApp.swift */,
 				D026DF07C95BC7B94A104028 /* ThemeGalleryView.swift */,
 				905EA5CC6F584A46D8AD7419 /* UpdateNotificationManager.swift */,
+				A406D97FDD7ECA83E8210B28 /* WhatsNewOverlayView.swift */,
 			);
 			name = iOSApp;
 			sourceTree = "<group>";
@@ -438,6 +447,7 @@
 				B90EC9CAAE45372E4207E8F7 /* DiagnosticLogStore.swift in Sources */,
 				DA9A480E777C8710FBD9684E /* DisplayTelemetryAnimator.swift in Sources */,
 				E5C51264910B204A1608F857 /* GeneratedThemeRegistry.swift in Sources */,
+				DF5ED133A0509A6BC54DD46E /* GeneratedWhatsNew.swift in Sources */,
 				5ECE4376EEF13A8025EEA451 /* HTTPPreviewServer.swift in Sources */,
 				EA332B524C143416669C4E17 /* AmapWebServiceClient.swift in Sources */,
 				915F8FDAC9C17979F0BD28DE /* CyclingNavigationEngine.swift in Sources */,
@@ -483,6 +493,7 @@
 				91104F8BE7446188D4B199F3 /* WarpTunnelTheme.swift in Sources */,
 				8DB278F1E423F5492FDB63D4 /* WeatherAlertBanner.swift in Sources */,
 				861567238D5E8A7C99D95EE7 /* AmapWeather.swift in Sources */,
+				3E49850B6500434F763D73B4 /* WhatsNewModels.swift in Sources */,
 				355B43DCF1D18E7CBE16EEE1 /* ZeehoPXCProtocol.swift in Sources */,
 				5D6C4F698780C1AA8548D5E3 /* ZeehoPXCStreamer.swift in Sources */,
 				AB983DA949AEFDB71E10EDA4 /* BLESettingsView.swift in Sources */,
@@ -498,6 +509,7 @@
 				F4BDB59789D3DA5B7A466B45 /* NinebotDashApp.swift in Sources */,
 				AB6211C718258E2F342F823C /* ThemeGalleryView.swift in Sources */,
 				C7441443747F15F1DDA48A5D /* UpdateNotificationManager.swift in Sources */,
+				93DA970B8EDD453989F028BA /* WhatsNewOverlayView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

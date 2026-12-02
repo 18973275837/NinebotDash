@@ -63,6 +63,8 @@ import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.stream.NinebotPacketizer
 import com.zyfzsi.ninebotdash.core.stream.NinebotStreamStats
 import com.zyfzsi.ninebotdash.core.stream.NinebotTransportCodec
+import com.zyfzsi.ninebotdash.core.whatsnew.WhatsNewCatalog
+import com.zyfzsi.ninebotdash.core.whatsnew.WhatsNewPolicy
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.NitroReading
@@ -203,6 +205,7 @@ data class DashboardUiState(
     val logs: List<String> = emptyList(),
     val redactDiagnosticLogs: Boolean = true,
     val showWelcomeNotice: Boolean = false,
+    val showWhatsNew: Boolean = false,
     val hasFineLocationPermission: Boolean = false,
     val hasBackgroundLocationPermission: Boolean = false,
     val updateCheck: UpdateCheckUiState = UpdateCheckUiState(),
@@ -457,7 +460,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             ?: DashboardTheme.CYBER_SPORT
         val favoriteThemes = ThemeFavorites.decode(prefs.getString(ThemeFavorites.STORAGE_KEY, null))
         val demo = prefs.getBoolean("nd_demo", false)
-        val showWelcome = !prefs.getBoolean("nd_has_seen_welcome_guide_v1", false)
+        val hasSeenWelcome = prefs.getBoolean("nd_has_seen_welcome_guide_v1", false)
+        val showWelcome = !hasSeenWelcome
+        val showWhatsNew = WhatsNewPolicy.shouldPresentOnLaunch(
+            hasSeenWelcome = hasSeenWelcome,
+            lastSeenKey = prefs.getString(WhatsNewPolicy.SEEN_RELEASE_KEY_STORAGE_KEY, null),
+            currentKey = WhatsNewCatalog.current.releaseKey
+        )
         val linkMode = LinkMode.fromId(prefs.getString("nd_link_mode", LinkMode.WIFI_DIRECT_P2P.id))
         val dashboardModel = NinebotDashboardModel.fromRaw(prefs.getString("nd_dashboard_model", NinebotDashboardModel.FIVE_INCH.rawValue))
         val targetIp = prefs.getString("nd_target_ip", null)?.takeIf { it.isNotBlank() } ?: dashboardModel.defaultIp
@@ -536,6 +545,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             navDarkMapBackdropEnabled = navDarkMap,
             navSimpleModeEnabled = navSimpleMode,
             showWelcomeNotice = showWelcome,
+            showWhatsNew = showWhatsNew,
             hasFineLocationPermission = sensorProvider.hasLocationPermission(),
             hasBackgroundLocationPermission = sensorProvider.hasBackgroundLocationPermission()
         )
@@ -748,12 +758,31 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     }
 
     fun dismissWelcomeNotice() {
-        prefs.edit().putBoolean("nd_has_seen_welcome_guide_v1", true).apply()
+        val editor = prefs.edit().putBoolean("nd_has_seen_welcome_guide_v1", true)
+        if (WhatsNewPolicy.shouldRecordSeenOnWelcomeDismiss(
+                existingSeenKey = prefs.getString(WhatsNewPolicy.SEEN_RELEASE_KEY_STORAGE_KEY, null),
+                currentKey = WhatsNewCatalog.current.releaseKey
+            )
+        ) {
+            editor.putString(WhatsNewPolicy.SEEN_RELEASE_KEY_STORAGE_KEY, WhatsNewCatalog.current.releaseKey)
+        }
+        editor.apply()
         _uiState.update { it.copy(showWelcomeNotice = false) }
     }
 
     fun reopenWelcomeNotice() {
         _uiState.update { it.copy(showWelcomeNotice = true) }
+    }
+
+    fun dismissWhatsNew() {
+        prefs.edit()
+            .putString(WhatsNewPolicy.SEEN_RELEASE_KEY_STORAGE_KEY, WhatsNewCatalog.current.releaseKey)
+            .apply()
+        _uiState.update { it.copy(showWhatsNew = false) }
+    }
+
+    fun reopenWhatsNew() {
+        _uiState.update { it.copy(showWhatsNew = true) }
     }
 
     fun dismissUpdateBanner() {
