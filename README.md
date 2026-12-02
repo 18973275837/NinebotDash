@@ -158,7 +158,7 @@ NinebotDash 已在 iOS / Android 双端内置独立的 **「仪表主题画廊�
 | 社区主题 | 预览 | 简介 | 作者 |
 | :--- | :---: | :--- | :--- |
 | **月球**<br>`moon` | <img src="assets/community/moon/preview.jpg" alt="月球" width="220" /> | 纯矢量月面居中承载大车速，月面光环随实时负荷冷蓝 / 暖橙红 / 回收绿联动，左侧弧线同步指示驱动与动能回收；下方整瓦功率 / 纵向 G 共用读数，底部无框排布胎压、时间、里程、电量与续航，支持导航让位。 | [@shaun071212-cell](https://github.com/shaun071212-cell) |
-| **掌上街机**<br>`pocketarcade` | <img src="assets/community/pocketarcade/preview.jpg" alt="掌上街机" width="220" /> | 橙色街机显示点阵车速，像素骑手上方显示功率或纵向 G。开启导航后骑手让位给路线，底栏保留本次极速和时钟。 | [NineUp](https://github.com/cixiangtao) |
+| **掌上街机**<br>`pocketarcade` | <img src="assets/community/pocketarcade/preview.jpg" alt="掌上街机" width="220" /> | 橙色街机显示点阵车速，像素骑手上方显示功率或纵向 G。开启导航后骑手让位给路线，底栏保留本次极速和时钟。 | [cixiangtao](https://github.com/cixiangtao) |
 | **光点**<br>`lightdots` | <img src="assets/community/lightdots/preview.jpg" alt="光点" width="220" /> | 纯黑点阵画布配居中金色光点环，以 0.32 秒恒定节拍向外扩散光波脉冲（静止显示 `READY`，起步切为大车速），避让区与底部指标边缘柔和渐隐；下方整瓦功率 / 纵向 G 共用读数，支持全尺寸屏幕与导航热插拔。 | [@shaun071212-cell](https://github.com/shaun071212-cell) |
 | **投币乐园**<br>`coinop` | <img src="assets/community/coinop/preview.jpg" alt="投币乐园" width="220" /> | 紫色棋盘上的红橙像素街机显示车速，机台底沿显示实时功率或纵向 G 值。左右计分区保留本次极速和时间，导航在侧面展开。 | [cixiangtao](https://github.com/cixiangtao) |
 
