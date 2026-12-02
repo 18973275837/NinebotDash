@@ -22,6 +22,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
     case pocketArcade = "pocketarcade"
     case coinOp = "coinop"
     case windline = "windline"
+    case orbitalPost = "orbitalpost"
     case moon = "moon"
     case lightDots = "lightdots"
 
@@ -52,6 +53,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .pocketArcade: return .community
         case .coinOp: return .community
         case .windline: return .community
+        case .orbitalPost: return .community
         case .moon: return .community
         case .lightDots: return .community
         }
@@ -78,6 +80,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .pocketArcade: return false
         case .coinOp: return false
         case .windline: return false
+        case .orbitalPost: return false
         case .moon: return false
         case .lightDots: return false
         }
@@ -100,6 +103,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .pocketArcade: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false)
         case .coinOp: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false)
         case .windline: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false)
+        case .orbitalPost: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false)
         case .moon: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false)
         case .lightDots: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true)
         }
@@ -122,6 +126,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .pocketArcade: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .coinOp: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .windline: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
+        case .orbitalPost: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .moon: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .lightDots: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         }
@@ -144,6 +149,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .pocketArcade: return [.pixel]
         case .coinOp: return [.pixel]
         case .windline: return []
+        case .orbitalPost: return []
         case .moon: return [.minimal, .scifi]
         case .lightDots: return [.minimal, .pixel]
         }
@@ -182,6 +188,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .pocketArcade: return "掌上街机"
         case .coinOp: return "投币乐园"
         case .windline: return "风切线"
+        case .orbitalPost: return "星轨邮局"
         case .moon: return "月球"
         case .lightDots: return "光点"
         }
@@ -203,6 +210,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .pocketArcade: return "口袋骑手"
         case .coinOp: return "紫晶游乐厅"
         case .windline: return "弯线赛道"
+        case .orbitalPost: return "深夜星邮"
         case .moon: return "月面光环"
         case .lightDots: return "金色光点环"
         }
@@ -224,6 +232,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .pocketArcade: return "街机时速 · 本次极速 · 24 小时时钟"
         case .coinOp: return "投币街机 · 像素道具 · 棋盘计分"
         case .windline: return "朱红骑手 · 赛道弯线 · 冲线旗"
+        case .orbitalPost: return "暗夜星河 · 月牙刻度 · 星兔邮差"
         case .moon: return "矢量月面 · 随负荷变色光环 · 双向功率弧"
         case .lightDots: return "光点阵列 · 0.32 秒恒定脉冲 · 整瓦功率"
         }
@@ -246,6 +255,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .pocketArcade: return "橙色街机显示实时时速，底栏两侧常驻本次极速与当前时间。骑手上方显示整瓦功率或纵向 G，开启导航后骑手切换为路线并避开原车浮窗。"
         case .coinOp: return "亮紫棋盘中央的红橙街机显示时速与实时功率（仅手机测速时显示纵向 G 值），左右计分区常驻本次极速和当前时间，底部记录单程里程。导航出现时占用上方空位。"
         case .windline: return "骑手望向中央时速，靛蓝弯线接入双向负载条。底部并排显示本次极速、当前时间与单程里程，导航开启时骑手让位。"
+        case .orbitalPost: return "星兔沿深蓝夜空送信，月牙环抱实时车速与负载。左下显示当前时间，右侧依次显示本次极速和单程里程，导航开启时替换星兔。"
         case .moon: return "纯矢量月球居中承载大车速，月面外的光环在静止时偏冷蓝、输出功率时转暖橙红、动能回收时转绿，左侧弧线同步显示驱动与回收；下方整瓦功率/纵向 G 共用读数，底部无框排布时间、电压、里程、电量与续航，导航时地图自动让位。"
         case .lightDots: return "黑底点阵画布上，居中的金色光点环以固定 0.32 秒节拍向外扩散冲击波，静止待命显示 READY，起步后切换为大车速；下方整瓦功率/纵向 G 共用读数，底部无框排布时间、电压、里程、电量与续航，导航时地图自动让位。"
         }
@@ -268,6 +278,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .pocketArcade: return "cixiangtao"
         case .coinOp: return "cixiangtao"
         case .windline: return "cixiangtao"
+        case .orbitalPost: return "cixiangtao"
         case .moon: return "@shaun071212-cell"
         case .lightDots: return "@shaun071212-cell"
         }
@@ -290,6 +301,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .pocketArcade: return "https://github.com/cixiangtao"
         case .coinOp: return "https://github.com/cixiangtao"
         case .windline: return "https://github.com/cixiangtao"
+        case .orbitalPost: return "https://github.com/cixiangtao"
         case .moon: return "https://github.com/shaun071212-cell"
         case .lightDots: return "https://github.com/shaun071212-cell"
         }
@@ -319,6 +331,7 @@ public func dispatchRegisteredTheme(
     case .pocketArcade: drawPocketArcadeTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .coinOp: drawCoinOpTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .windline: drawWindlineTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
+    case .orbitalPost: drawOrbitalPostTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .moon: drawMoonTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .lightDots: drawLightDotsTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     }
