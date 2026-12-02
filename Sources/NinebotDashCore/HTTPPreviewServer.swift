@@ -321,6 +321,11 @@ public final class HTTPPreviewServer {
             )
 
         case "/api/theme":
+            guard onSelectTheme != nil else {
+                sendResponse(connection, status: "403 Forbidden", contentType: "application/json",
+                             body: Data("{\"ok\":false,\"error\":\"theme switching is only allowed in app\"}".utf8))
+                return
+            }
             if let name = query["name"], let theme = DashboardTheme.fromSaved(name) {
                 DispatchQueue.main.async { [weak self] in
                     self?.onSelectTheme?(theme)

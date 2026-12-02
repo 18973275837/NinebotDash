@@ -245,6 +245,7 @@ fun BleSettingsSheet(
             }
 
             if (state.dashboardModel == NinebotDashboardModel.FIVE_INCH) {
+                val isStandardScreenBoard = (state.vehicleProfile.tftBoard and 0xFF) == 0x23
                 DashCard {
                     Text("实验功能：5 寸仪表投屏字体颜色", color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     Spacer(Modifier.height(4.dp))
@@ -253,6 +254,14 @@ fun BleSettingsSheet(
                         color = DashColors.TextSecondary,
                         fontSize = 11.5.sp
                     )
+                    if (!isStandardScreenBoard) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "已自定义屏幕模块地址，为确保安全已自动停用字体颜色同步。",
+                            color = DashColors.Amber,
+                            fontSize = 11.5.sp
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     val modeRows = listOf(
                         listOf(NinebotTFTNaviThemeMode.OFF, NinebotTFTNaviThemeMode.FOLLOW_THEME),
@@ -271,12 +280,13 @@ fun BleSettingsSheet(
                                     }
                                     OutlinedButton(
                                         onClick = { onBleTFTNaviThemeModeChange(mode) },
+                                        enabled = isStandardScreenBoard,
                                         modifier = Modifier.weight(1f),
-                                        border = BorderStroke(1.dp, if (selected) DashColors.Cyan else DashColors.CardBorder)
+                                        border = BorderStroke(1.dp, if (selected && isStandardScreenBoard) DashColors.Cyan else DashColors.CardBorder)
                                     ) {
                                         Text(
                                             label,
-                                            color = if (selected) DashColors.Cyan else Color.White,
+                                            color = if (selected && isStandardScreenBoard) DashColors.Cyan else if (isStandardScreenBoard) Color.White else DashColors.TextSecondary,
                                             fontSize = 12.sp,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                         )

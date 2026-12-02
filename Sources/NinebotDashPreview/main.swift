@@ -1030,9 +1030,13 @@ if CommandLine.arguments.contains("--self-test") {
                 check([UInt8](try rxCipher.decryptFrame(wNight).plain) == [0x5A, 0xA5, 0x04, 0x3E, 0x23, 0x06, 0xF7, 0x01, 0x00, 0x01, 0x00], "0x06/0xF7 night white frame")
                 let (wDay, _) = try txCipher.encryptTFTNaviThemeCommand(tftBoard: 0x23, appearance: .dayBlack)
                 check([UInt8](try rxCipher.decryptFrame(wDay).plain) == [0x5A, 0xA5, 0x04, 0x3E, 0x23, 0x06, 0xF7, 0x01, 0x00, 0x00, 0x00], "0x06/0xF7 day black frame")
-                var rejectedNaviThemeVCU = false
-                do { _ = try txCipher.encryptTFTNaviThemeCommand(tftBoard: 0x01, appearance: .nightWhite) } catch { rejectedNaviThemeVCU = true }
-                check(rejectedNaviThemeVCU, "0x06/0xF7 must reject non-TFT board 0x01")
+                var rejectedNaviThemeBMS = false
+                do { _ = try txCipher.encryptTFTNaviThemeCommand(tftBoard: 0x07, appearance: .nightWhite) } catch { rejectedNaviThemeBMS = true }
+                check(rejectedNaviThemeBMS, "0x06/0xF7 must enforce strict 0x23-only whitelist (reject 0x07 BMS)")
+                let unauthNaviCipher = NinebotV2SessionCipher()
+                var rejectedUnauthNavi = false
+                do { _ = try unauthNaviCipher.encryptTFTNaviThemeCommand(tftBoard: 0x23, appearance: .nightWhite) } catch { rejectedUnauthNavi = true }
+                check(rejectedUnauthNavi, "0x06/0xF7 must reject unauthenticated serial=0 cipher")
 
                 let d49 = LocalNetworkAddress.detectDashboardWiFi(wifiIP: "192.168.49.120", configuredTargetIP: "192.168.1.1")
                 let d1 = LocalNetworkAddress.detectDashboardWiFi(wifiIP: "192.168.1.50", configuredTargetIP: "192.168.1.1")

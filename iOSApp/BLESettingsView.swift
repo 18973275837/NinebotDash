@@ -194,14 +194,20 @@ struct BLESettingsView: View {
     }
 
     private var tftNaviThemeSection: some View {
-        Section {
+        let isStandardScreenBoard = controller.vehicleProfile.tftBoard == 0x23
+        return Section {
             Picker("投屏字体颜色", selection: $controller.bleTFTNaviThemeMode) {
                 ForEach(NinebotTFTNaviThemeMode.allCases) { mode in
                     Text(mode.displayName).tag(mode)
                 }
             }
+            .disabled(!isStandardScreenBoard)
 
-            if let appearance = controller.effectiveTFTNaviThemeAppearance {
+            if !isStandardScreenBoard {
+                Label("已自定义屏幕模块地址，为确保安全已自动停用字体颜色同步", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(DS.amber)
+            } else if let appearance = controller.effectiveTFTNaviThemeAppearance {
                 HStack(spacing: 8) {
                     Image(systemName: appearance == .nightWhite ? "moon.stars.fill" : "sun.max.fill")
                         .foregroundStyle(appearance == .nightWhite ? DS.accentText : DS.amber)

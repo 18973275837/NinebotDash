@@ -110,6 +110,7 @@ class NinebotV2SessionCipher {
     private var aesKeyBytes: ByteArray = deriveKey(null, null)
     val aesKey: ByteArray get() = aesKeyBytes.copyOf()
     private var authPrefix8: ByteArray = ByteArray(8)
+    private var isAuthSessionActive: Boolean = false
     var txCounter: Long = 0L
         private set
     var rxCounter: Long = 0L
@@ -125,6 +126,7 @@ class NinebotV2SessionCipher {
     fun reset() {
         txCounter = 0L
         rxCounter = 0L
+        isAuthSessionActive = false
         authPrefix8 = ByteArray(8)
         aesKeyBytes = deriveKey(null, null)
     }
@@ -144,6 +146,7 @@ class NinebotV2SessionCipher {
         authPrefix8 = authParam.copyOfRange(0, 8)
         txCounter = 1L
         rxCounter = 1L
+        isAuthSessionActive = true
         aesKeyBytes = deriveKey(bleKey, authParam)
     }
 
@@ -215,12 +218,16 @@ class NinebotV2SessionCipher {
     /**
      * Strictly whitelisted 5-inch TFT projection overlay font appearance command (`cmd = 0x06 writeNR, idx = 0xF7`).
      * Closed enum restricts payload to `[01 00 01 00]` (night/white) or `[01 00 00 00]` (day/black).
-     * Explicitly rejects vehicle control / telemetry boards (`0x01`, `0x04`, `0x09`, `0x16`, `0x3E`).
+     * Enforces a strict single-board whitelist (`tftBoard == 0x23` ONLY) and requires an active encrypted session (`serial >= 2`)
+     * before consuming a rolling counter or constructing any ciphertext.
      */
     fun encryptTFTNaviThemeCommand(tftBoard: Int = 0x23, appearance: NinebotTFTNaviThemeAppearance): EncryptedFrame {
         val b = tftBoard and 0xFF
-        if (b == 0x01 || b == 0x04 || b == 0x09 || b == 0x16 || b == 0x3E) {
+        if (b != 0x23) {
             throw NinebotV2CryptoException.ForbiddenTargetBoard(b)
+        }
+        if (!isAuthSessionActive || txCounter < 1L) {
+            throw NinebotV2CryptoException.NotAuthenticated()
         }
         val payload = appearance.payloadBytes
         val plain = ByteArray(7 + payload.size)
@@ -228,7 +235,7 @@ class NinebotV2SessionCipher {
         plain[1] = 0xA5.toByte()
         plain[2] = (payload.size and 0xFF).toByte()
         plain[3] = 0x3E
-        plain[4] = b.toByte()
+        plain[4] = 0x23
         plain[5] = 0x06
         plain[6] = 0xF7.toByte()
         payload.copyInto(plain, 7)

@@ -133,7 +133,8 @@ class MockNinebotV2VehicleResponder(
         val command: Int,
         val register: Int,
         val counter: Long,
-        val payload: ByteArray = ByteArray(0)
+        val payload: ByteArray = ByteArray(0),
+        val receivedAtUptimeSec: Double = System.nanoTime() / 1_000_000_000.0
     ) {
         val isHandshake: Boolean get() = command == 0x5B || command == 0x5D
     }
@@ -208,6 +209,19 @@ class MockNinebotV2VehicleResponder(
                 c to nextCtr
             } ?: return
             val wire = pair.first.encryptMockVehicleTFTFrame(board, 0x30, payload, pair.second)
+            transport.simulateNotification(wire)
+        }
+    }
+
+    fun injectTFTStartAck(transport: MockBLETransport, board: Int = 0x23, payload: ByteArray = ByteArray(0)) {
+        synchronized(txLock) {
+            val pair = synchronized(lock) {
+                val c = sessionCipher ?: return@synchronized null
+                val nextCtr = maxOf(c.rxCounter, c.txCounter, lastVehicleCounter) + 1L
+                lastVehicleCounter = nextCtr
+                c to nextCtr
+            } ?: return
+            val wire = pair.first.encryptMockVehicleTFTFrame(board, 0x00, payload, pair.second)
             transport.simulateNotification(wire)
         }
     }

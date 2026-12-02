@@ -842,7 +842,8 @@ final class DashboardController: ObservableObject {
             UserDefaults.standard.set(bleProjectionTriggerEnabled, forKey: "nd_ble_tft_trigger")
             let effective = hasEverConnectedBLE && bleProjectionTriggerEnabled
             bleClient.configureTFTProjection(enabled: effective, mode: bleProjectionMode)
-            appendLog("BLE 直启 TFT 投屏（0x23:0x71 白名单）：\(effective ? "已开启（\(bleProjectionMode.shortName)）" : "已关闭（恢复 100% 严格只读）")", category: "BLE")
+            let offStatus = effectiveTFTNaviThemeAppearance != nil ? "已关闭（仍保留 5 寸字体颜色同步）" : "已关闭（恢复 100% 严格只读）"
+            appendLog("BLE 直启 TFT 投屏（0x23:0x71 白名单）：\(effective ? "已开启（\(bleProjectionMode.shortName)）" : offStatus)", category: "BLE")
             if effective && isStreamingToNinebot && bleState.isConnected {
                 bleClient.requestTFTProjectionStart(mode: bleProjectionMode, resetDashboardExit: true)
             }
@@ -869,9 +870,11 @@ final class DashboardController: ObservableObject {
         }
     }
 
-    /// Effective 5-inch TFT overlay font appearance resolved from user mode, vehicle model, and current theme light/dark metadata.
+    /// Effective 5-inch TFT overlay font appearance resolved from user mode, vehicle model, strict 0x23 TFT board, and current theme light/dark metadata.
     var effectiveTFTNaviThemeAppearance: NinebotTFTNaviThemeAppearance? {
-        guard hasEverConnectedBLE, dashboardModel == .fiveInch else { return nil }
+        guard hasEverConnectedBLE,
+              dashboardModel == .fiveInch,
+              vehicleProfile.tftBoard == 0x23 else { return nil }
         return bleTFTNaviThemeMode.resolvedAppearance(forLightTheme: selectedTheme.isLightAppearance)
     }
 
@@ -1492,9 +1495,17 @@ final class DashboardController: ObservableObject {
     }
 
     func saveBLECredentials(_ credentials: NinebotBLECredentials) {
+        let previousSN = bleCredentials?.sn
+        let switchedVehicle = (previousSN != nil && !previousSN!.isEmpty && previousSN != credentials.sn)
         do {
             try credentialStore.saveCredentials(credentials)
             bleCredentials = credentials
+            if switchedVehicle && bleTFTNaviThemeMode.isEnabled {
+                bleTFTNaviThemeMode = .off
+                UserDefaults.standard.set(NinebotTFTNaviThemeMode.off.rawValue, forKey: "nd_ble_tft_navi_theme_mode")
+                bleClient.configureTFTNaviTheme(nil)
+                appendLog("检测到更换车辆 SN（\(previousSN!) -> \(credentials.sn)），已自动关闭 5 寸仪表字体颜色同步，连上新车后请按需重新开启", category: "BLE")
+            }
             if case .keyInvalid = bleState {
                 bleState = .disconnected
             }
@@ -1506,6 +1517,10 @@ final class DashboardController: ObservableObject {
     }
 
     func clearBLECredentials() {
+        // Synchronously revoke write authorization and connection request BEFORE deleting credentials
+        // so any concurrent in-flight auth callback cannot emit a stale 0x06 frame or resurrect state.
+        bleClient.configureTFTNaviTheme(nil)
+        bleClient.configureTFTProjection(enabled: false, mode: bleProjectionMode)
         bleClient.disconnect()
         hasEverConnectedBLE = false
         UserDefaults.standard.set(false, forKey: "nd_has_ever_connected_ble")
@@ -1514,12 +1529,10 @@ final class DashboardController: ObservableObject {
         bleTFTNaviThemeMode = .off
         UserDefaults.standard.set(NinebotTFTNaviThemeMode.off.rawValue, forKey: "nd_ble_tft_navi_theme_mode")
         pendingAutoCastWiFiKey = nil
-        bleClient.configureTFTProjection(enabled: false, mode: bleProjectionMode)
-        bleClient.configureTFTNaviTheme(nil)
         do {
             try credentialStore.deleteCredentials()
             bleCredentials = nil
-            appendLog("已清除钥匙串中的离线蓝牙凭证（已重新锁定自动联动与 BLE 开屏设置）", category: "BLE")
+            appendLog("已清除钥匙串中的离线蓝牙凭证（已重新锁定自动联动与仪表显示实验设置）", category: "BLE")
         } catch {
             appendLog("清除离线蓝牙凭证失败：\(error.localizedDescription)", category: "BLE")
         }
@@ -1528,6 +1541,7 @@ final class DashboardController: ObservableObject {
     func updateVehicleProfile(_ profile: NinebotVehicleProfile) {
         vehicleProfile = profile
         bleClient.updateProfile(profile)
+        syncTFTNaviThemeToBLEClient(forceSend: false)
         pipeline.update(ninebotRangeMode: profile.rangeMode)
         do {
             try credentialStore.saveProfile(profile)
@@ -2165,6 +2179,10 @@ final class DashboardController: ObservableObject {
         bleClient.onStateChanged = { [weak self] newState in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                if newState.isConnected && (self.bleCredentials == nil || !self.bleClient.isConnectionRequested) {
+                    // Discard stale connected callback from a session that was already disconnected or cleared.
+                    return
+                }
                 let wasConnected = self.bleState.isConnected
                 self.bleState = newState
                 if newState.isConnected && !wasConnected {
@@ -2515,12 +2533,8 @@ final class DashboardController: ObservableObject {
                 self.refreshLocalIP()
             }
         }
-        previewServer.onSelectTheme = { [weak self] theme in
-            Task { @MainActor in
-                self?.selectedTheme = theme
-                self?.appendLog("通过 HTTP 预览页切换主题：\(theme.displayName)", category: "HTTP")
-            }
-        }
+        // Keep LAN HTTP preview strictly read-only for theme selection (theme switching is in-app only).
+        previewServer.onSelectTheme = nil
         previewServer.onSetDemoMode = { [weak self] enabled in
             Task { @MainActor in
                 self?.isDemoMode = enabled

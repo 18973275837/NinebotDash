@@ -315,13 +315,23 @@ class AndroidHttpPreviewServer {
                 }
 
                 "/api/theme" -> {
-                    val name = query["name"]
-                    val theme = DashboardTheme.fromRaw(name)
-                    if (theme != null) {
-                        mainHandler.post { onSelectTheme?.invoke(theme) }
-                        sendResponse(out, "200 OK", "application/json", "{\"ok\":true,\"theme\":\"${theme.rawValue}\"}".toByteArray())
+                    val handler = onSelectTheme
+                    if (handler == null) {
+                        sendResponse(
+                            out,
+                            "403 Forbidden",
+                            "application/json",
+                            "{\"ok\":false,\"error\":\"theme switching is only allowed in app\"}".toByteArray()
+                        )
                     } else {
-                        sendResponse(out, "400 Bad Request", "application/json", "{\"ok\":false,\"error\":\"invalid theme\"}".toByteArray())
+                        val name = query["name"]
+                        val theme = DashboardTheme.fromRaw(name)
+                        if (theme != null) {
+                            mainHandler.post { handler.invoke(theme) }
+                            sendResponse(out, "200 OK", "application/json", "{\"ok\":true,\"theme\":\"${theme.rawValue}\"}".toByteArray())
+                        } else {
+                            sendResponse(out, "400 Bad Request", "application/json", "{\"ok\":false,\"error\":\"invalid theme\"}".toByteArray())
+                        }
                     }
                 }
 

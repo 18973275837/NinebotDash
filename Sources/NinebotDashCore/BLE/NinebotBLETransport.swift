@@ -153,6 +153,7 @@ public final class MockNinebotV2VehicleResponder {
         public let register: UInt8
         public let counter: UInt32
         public let payload: Data
+        public let receivedAtUptime: TimeInterval
 
         public var isHandshake: Bool {
             command == 0x5B || command == 0x5D
@@ -163,13 +164,15 @@ public final class MockNinebotV2VehicleResponder {
             command: UInt8,
             register: UInt8,
             counter: UInt32,
-            payload: Data = Data()
+            payload: Data = Data(),
+            receivedAtUptime: TimeInterval = ProcessInfo.processInfo.systemUptime
         ) {
             self.board = board
             self.command = command
             self.register = register
             self.counter = counter
             self.payload = payload
+            self.receivedAtUptime = receivedAtUptime
         }
     }
 
@@ -195,9 +198,17 @@ public final class MockNinebotV2VehicleResponder {
     public var tftAckPayload: Data = Data()
     public var corruptNextMACCount: Int = 0
     public var registerValues: [UInt16: Data] = [:] // (board<<8)|reg -> payload
-    public private(set) var auditedRequests: [AuditedRequest] = []
-    public private(set) var seenCountersPerSession: [[UInt32]] = []
+    private var _auditedRequests: [AuditedRequest] = []
+    private var _seenCountersPerSession: [[UInt32]] = []
     public private(set) var maxConcurrentInFlightObserved: Int = 0
+
+    public var auditedRequests: [AuditedRequest] {
+        lock.withLock { _auditedRequests }
+    }
+
+    public var seenCountersPerSession: [[UInt32]] {
+        lock.withLock { _seenCountersPerSession }
+    }
 
     public init(sn: String, bleKeyHex: String, bleName: String? = nil) throws {
         guard let snBytes = sn.data(using: .ascii),
@@ -264,6 +275,30 @@ public final class MockNinebotV2VehicleResponder {
         }
     }
 
+    /// Injects a delayed TFT `0x23:0x71 idx=0x00` open-screen ACK notification for offline tests.
+    public func injectTFTStartAck(
+        to transport: MockBLETransport,
+        board: UInt8 = 0x23,
+        payload: Data = Data()
+    ) {
+        txLock.withLock {
+            let pair: (NinebotV2SessionCipher, UInt32)? = lock.withLock {
+                guard let c = sessionCipher else { return nil }
+                let nextCtr = max(c.rxCounter, max(c.txCounter, lastVehicleCounter)) + 1
+                lastVehicleCounter = nextCtr
+                return (c, nextCtr)
+            }
+            guard let (activeCipher, ctr) = pair,
+                  let wire = try? activeCipher.encryptMockVehicleTFTFrame(
+                    sourceBoard: board,
+                    index: 0x00,
+                    payload: payload,
+                    counter: ctr
+                  ) else { return }
+            transport.simulateNotification(wire)
+        }
+    }
+
     /// Injects an unsolicited TFT `0x23:0x71 idx=0xFF data=[0x00]` dashboard exit notification.
     public func injectTFTDashboardExit(
         to transport: MockBLETransport,
@@ -313,8 +348,8 @@ public final class MockNinebotV2VehicleResponder {
             guard p.count >= 7, p[5] == 0x5B else { return }
 
             let (pairedIdx, authParam, chunks): (UInt8, Data, Int) = lock.withLock {
-                auditedRequests.append(AuditedRequest(board: p[4], command: p[5], register: p[6], counter: 0))
-                seenCountersPerSession.append([])
+                _auditedRequests.append(AuditedRequest(board: p[4], command: p[5], register: p[6], counter: 0))
+                _seenCountersPerSession.append([])
                 let nextCipher = NinebotV2SessionCipher()
                 try? nextCipher.activateAuthSession(bleKey: bleKeyData, authParam: authParamToReturn)
                 sessionCipher = nextCipher
@@ -347,9 +382,9 @@ public final class MockNinebotV2VehicleResponder {
         if cmd == 0x5D {
             txLock.withLock {
                 let (authIdx, badMAC, chunks, replyCtr): (UInt8, Bool, Int, UInt32) = lock.withLock {
-                    auditedRequests.append(AuditedRequest(board: board, command: cmd, register: reg, counter: ctr, payload: reqPayload))
-                    if !seenCountersPerSession.isEmpty {
-                        seenCountersPerSession[seenCountersPerSession.count - 1].append(ctr)
+                    _auditedRequests.append(AuditedRequest(board: board, command: cmd, register: reg, counter: ctr, payload: reqPayload))
+                    if !_seenCountersPerSession.isEmpty {
+                        _seenCountersPerSession[_seenCountersPerSession.count - 1].append(ctr)
                     }
                     let rc = max(ctr, lastVehicleCounter + 1)
                     lastVehicleCounter = rc
@@ -373,15 +408,15 @@ public final class MockNinebotV2VehicleResponder {
         if cmd == 0x71 {
             txLock.withLock {
                 let tftDecision: (reply: Bool, ackPayload: Data, corruptMAC: Bool, replyCtr: UInt32) = lock.withLock {
-                    auditedRequests.append(AuditedRequest(
+                    _auditedRequests.append(AuditedRequest(
                         board: board,
                         command: cmd,
                         register: reg,
                         counter: ctr,
                         payload: reqPayload
                     ))
-                    if !seenCountersPerSession.isEmpty {
-                        seenCountersPerSession[seenCountersPerSession.count - 1].append(ctr)
+                    if !_seenCountersPerSession.isEmpty {
+                        _seenCountersPerSession[_seenCountersPerSession.count - 1].append(ctr)
                     }
                     maxConcurrentInFlightObserved = max(maxConcurrentInFlightObserved, 1)
                     guard reg == 0x00, !dropAllRequests, !dropTFTProjectionCommands else {
@@ -416,15 +451,15 @@ public final class MockNinebotV2VehicleResponder {
         if cmd == 0x06 {
             // writeNR (no ACK) — record audited frame & monotonic counter without sending any reply
             lock.withLock {
-                auditedRequests.append(AuditedRequest(
+                _auditedRequests.append(AuditedRequest(
                     board: board,
                     command: cmd,
                     register: reg,
                     counter: ctr,
                     payload: reqPayload
                 ))
-                if !seenCountersPerSession.isEmpty {
-                    seenCountersPerSession[seenCountersPerSession.count - 1].append(ctr)
+                if !_seenCountersPerSession.isEmpty {
+                    _seenCountersPerSession[_seenCountersPerSession.count - 1].append(ctr)
                 }
                 maxConcurrentInFlightObserved = max(maxConcurrentInFlightObserved, 1)
             }
@@ -433,15 +468,15 @@ public final class MockNinebotV2VehicleResponder {
 
         txLock.withLock {
             let decision: (drop: Bool, corruptMAC: Bool, payload: Data, replyCtr: UInt32) = lock.withLock {
-                auditedRequests.append(AuditedRequest(
+                _auditedRequests.append(AuditedRequest(
                     board: board,
                     command: cmd,
                     register: reg,
                     counter: ctr,
                     payload: reqPayload
                 ))
-                if !seenCountersPerSession.isEmpty {
-                    seenCountersPerSession[seenCountersPerSession.count - 1].append(ctr)
+                if !_seenCountersPerSession.isEmpty {
+                    _seenCountersPerSession[_seenCountersPerSession.count - 1].append(ctr)
                 }
                 maxConcurrentInFlightObserved = max(maxConcurrentInFlightObserved, 1)
                 if dropAllRequests || dropRegisters.contains(key) {
