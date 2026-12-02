@@ -11,6 +11,7 @@ import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.ThemeCompatibility
+import com.zyfzsi.ninebotdash.core.telemetry.ThemeStyleTag
 import com.zyfzsi.ninebotdash.core.telemetry.ThemeTier
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
 import com.zyfzsi.ninebotdash.renderer.*
@@ -98,7 +99,22 @@ class DashCanvasMathTest {
             if (theme.tier == ThemeTier.OFFICIAL) {
                 assertEquals(theme == DashboardTheme.WARP_TUNNEL, theme.isContinuousDynamic)
             }
+            assertTrue("${theme.rawValue} may declare at most 3 style tags", theme.styleTags.size <= 3)
+            assertEquals("${theme.rawValue} styleTags must be unique", theme.styleTags.toSet().size, theme.styleTags.size)
+            assertTrue("${theme.rawValue} primaryStyleLabel must be non-empty", theme.primaryStyleLabel.isNotBlank())
         }
+        for (styleTag in ThemeStyleTag.entries) {
+            assertTrue(
+                "Every ThemeStyleTag (${styleTag.rawValue}) must match at least one registered theme",
+                DashboardTheme.entries.any { styleTag in it.styleTags }
+            )
+        }
+        assertEquals("像素", DashboardTheme.POCKET_ARCADE.primaryStyleLabel)
+        assertEquals("机械", DashboardTheme.VIRTUAL_COCKPIT.primaryStyleLabel)
+        assertEquals("极简", DashboardTheme.MOON.primaryStyleLabel)
+        assertEquals("导航", DashboardTheme.NAV_HUD.primaryStyleLabel)
+        assertEquals("科幻", DashboardTheme.WARP_TUNNEL.primaryStyleLabel)
+        assertEquals("竞速", DashboardTheme.TRACK_PRO.primaryStyleLabel)
 
         val ninebot5Only = ThemeCompatibility(
             brands = listOf(DashboardBrand.NINEBOT),

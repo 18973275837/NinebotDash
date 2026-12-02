@@ -19,6 +19,7 @@ import Foundation
 // appearance: dark
 // brands: all
 // screens: all
+// tags: mechanical, minimal
 // entry: drawApexDialTheme
 // reactive: true
 // navigation: true

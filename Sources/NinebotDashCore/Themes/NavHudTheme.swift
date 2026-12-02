@@ -19,6 +19,7 @@ import Foundation
 // appearance: dark
 // brands: all
 // screens: all
+// tags: navigation, scifi
 // entry: drawNavHudTheme
 // reactive: true
 // navigation: true

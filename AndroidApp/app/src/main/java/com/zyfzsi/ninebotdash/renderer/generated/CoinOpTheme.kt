@@ -29,6 +29,7 @@ import com.zyfzsi.ninebotdash.renderer.*
 // appearance: dark
 // brands: all
 // screens: all
+// tags: pixel
 // entry: drawCoinOpTheme
 // reactive: true
 // navigation: true

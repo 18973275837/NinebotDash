@@ -19,6 +19,7 @@ import Foundation
 // appearance: dark
 // brands: all
 // screens: all
+// tags: minimal, scifi
 // entry: drawMoonTheme
 // reactive: true
 // navigation: true

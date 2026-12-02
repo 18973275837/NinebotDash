@@ -19,6 +19,7 @@ import Foundation
 // appearance: dark
 // brands: all
 // screens: all
+// tags: racing
 // entry: drawTrackProTheme
 // reactive: true
 // navigation: true

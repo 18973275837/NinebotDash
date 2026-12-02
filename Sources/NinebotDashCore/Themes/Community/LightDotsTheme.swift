@@ -19,6 +19,7 @@ import Foundation
 // appearance: dark
 // brands: all
 // screens: all
+// tags: minimal, pixel
 // entry: drawLightDotsTheme
 // reactive: true
 // navigation: true

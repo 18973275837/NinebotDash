@@ -29,6 +29,7 @@ import com.zyfzsi.ninebotdash.renderer.*
 // appearance: dark
 // brands: all
 // screens: all
+// tags: scifi, racing
 // entry: drawCyberSportTheme
 // reactive: true
 // navigation: true

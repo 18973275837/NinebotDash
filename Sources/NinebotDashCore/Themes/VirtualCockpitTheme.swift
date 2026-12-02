@@ -19,6 +19,7 @@ import Foundation
 // appearance: dark
 // brands: all
 // screens: all
+// tags: mechanical, racing
 // entry: drawVirtualCockpitTheme
 // reactive: true
 // navigation: true

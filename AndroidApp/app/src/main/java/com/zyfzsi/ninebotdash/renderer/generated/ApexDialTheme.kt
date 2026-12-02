@@ -29,6 +29,7 @@ import com.zyfzsi.ninebotdash.renderer.*
 // appearance: dark
 // brands: all
 // screens: all
+// tags: mechanical, minimal
 // entry: drawApexDialTheme
 // reactive: true
 // navigation: true

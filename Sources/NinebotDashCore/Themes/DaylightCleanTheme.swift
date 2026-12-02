@@ -19,6 +19,7 @@ import Foundation
 // appearance: light
 // brands: all
 // screens: all
+// tags: minimal
 // entry: drawDaylightCleanTheme
 // reactive: true
 // navigation: true

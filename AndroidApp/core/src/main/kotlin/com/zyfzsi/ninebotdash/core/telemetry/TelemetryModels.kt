@@ -36,6 +36,16 @@ enum class ThemeTier(val rawValue: String, val displayName: String, val shortBad
     COMMUNITY("community", "社区主题", "社区")
 }
 
+/** Visual style or primary purpose tags declared by a [DashboardTheme] for gallery filtering. */
+enum class ThemeStyleTag(val rawValue: String, val displayName: String) {
+    RACING("racing", "竞速"),
+    MECHANICAL("mechanical", "机械"),
+    SCIFI("scifi", "科幻"),
+    MINIMAL("minimal", "极简"),
+    PIXEL("pixel", "像素"),
+    NAVIGATION("navigation", "导航")
+}
+
 /** Extensible vehicle dashboard brand identifiers for explicit theme compatibility declarations. */
 enum class DashboardBrand(
     val rawValue: String,

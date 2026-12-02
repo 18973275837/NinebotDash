@@ -29,6 +29,7 @@ import com.zyfzsi.ninebotdash.renderer.*
 // appearance: dark
 // brands: all
 // screens: all
+// tags: navigation, scifi
 // entry: drawNavHudTheme
 // reactive: true
 // navigation: true

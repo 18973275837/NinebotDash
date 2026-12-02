@@ -77,6 +77,28 @@ enum class DashboardTheme(
             COIN_OP -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
         }
 
+    val styleTags: List<ThemeStyleTag>
+        get() = when (this) {
+            CYBER_SPORT -> listOf(ThemeStyleTag.SCIFI, ThemeStyleTag.RACING)
+            TRACK_PRO -> listOf(ThemeStyleTag.RACING)
+            DAYLIGHT_CLEAN -> listOf(ThemeStyleTag.MINIMAL)
+            MOTO_SPORT -> listOf(ThemeStyleTag.RACING, ThemeStyleTag.MECHANICAL)
+            HYPERDRIVE -> listOf(ThemeStyleTag.SCIFI)
+            BLADE_SPORT -> listOf(ThemeStyleTag.RACING)
+            KINETIK_RACE -> listOf(ThemeStyleTag.RACING)
+            VIRTUAL_COCKPIT -> listOf(ThemeStyleTag.MECHANICAL, ThemeStyleTag.RACING)
+            NAV_HUD -> listOf(ThemeStyleTag.NAVIGATION, ThemeStyleTag.SCIFI)
+            WARP_TUNNEL -> listOf(ThemeStyleTag.SCIFI)
+            APEX_DIAL -> listOf(ThemeStyleTag.MECHANICAL, ThemeStyleTag.MINIMAL)
+            MOON -> listOf(ThemeStyleTag.MINIMAL, ThemeStyleTag.SCIFI)
+            POCKET_ARCADE -> listOf(ThemeStyleTag.PIXEL)
+            LIGHT_DOTS -> listOf(ThemeStyleTag.MINIMAL, ThemeStyleTag.PIXEL)
+            COIN_OP -> listOf(ThemeStyleTag.PIXEL)
+        }
+
+    val primaryStyleLabel: String
+        get() = styleTags.firstOrNull()?.displayName ?: shortTag
+
     val isContinuousDynamic: Boolean
         get() = capabilities.isContinuousDynamic
 

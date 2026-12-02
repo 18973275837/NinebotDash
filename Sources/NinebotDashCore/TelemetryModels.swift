@@ -45,6 +45,29 @@ public enum ThemeTier: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// Visual style or primary purpose tags declared by a `DashboardTheme` for gallery filtering.
+public enum ThemeStyleTag: String, CaseIterable, Codable, Sendable, Identifiable, Hashable {
+    case racing = "racing"
+    case mechanical = "mechanical"
+    case scifi = "scifi"
+    case minimal = "minimal"
+    case pixel = "pixel"
+    case navigation = "navigation"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .racing: return "竞速"
+        case .mechanical: return "机械"
+        case .scifi: return "科幻"
+        case .minimal: return "极简"
+        case .pixel: return "像素"
+        case .navigation: return "导航"
+        }
+    }
+}
+
 /// Extensible vehicle dashboard brand identifiers for explicit theme compatibility declarations.
 public enum DashboardBrand: String, CaseIterable, Codable, Sendable, Identifiable, Hashable {
     case ninebot = "ninebot"

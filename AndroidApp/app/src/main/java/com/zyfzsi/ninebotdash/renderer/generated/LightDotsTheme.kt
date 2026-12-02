@@ -29,6 +29,7 @@ import com.zyfzsi.ninebotdash.renderer.*
 // appearance: dark
 // brands: all
 // screens: all
+// tags: minimal, pixel
 // entry: drawLightDotsTheme
 // reactive: true
 // navigation: true

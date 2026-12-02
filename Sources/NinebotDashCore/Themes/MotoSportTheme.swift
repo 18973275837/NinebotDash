@@ -19,6 +19,7 @@ import Foundation
 // appearance: dark
 // brands: all
 // screens: all
+// tags: racing, mechanical
 // entry: drawMotoSportTheme
 // reactive: true
 // navigation: true

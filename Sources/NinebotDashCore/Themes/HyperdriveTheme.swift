@@ -19,6 +19,7 @@ import Foundation
 // appearance: dark
 // brands: all
 // screens: all
+// tags: scifi
 // entry: drawHyperdriveTheme
 // reactive: true
 // navigation: true

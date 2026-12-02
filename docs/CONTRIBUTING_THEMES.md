@@ -73,6 +73,7 @@ import Foundation
 // appearance: dark
 // brands: all
 // screens: all
+// tags: scifi, minimal
 // entry: drawNeonPulseTheme
 // reactive: true
 // navigation: true
@@ -97,6 +98,7 @@ import Foundation
 | `appearance` | 是 | `dark`（深色座舱，遮挡区纯黑 `R+G+B == 0`）或 `light`（浅色强光底，如日间白底主题） |
 | `brands` | 是 | 显式声明适配品牌：`all`（全品牌自适应，随项目扩展自动覆盖九号、极核等），或显式逗号分隔如 `ninebot` / `ninebot, zeeho` |
 | `screens` | 是 | 显式声明适配尺寸：`all`（全尺寸自适应），或显式逗号分隔如 `5inch` / `4.3inch, 5inch, 7inch` |
+| `tags` | 否 | 风格与用途标签（逗号分隔，最多 3 个，第 1 个作为缩略图卡片主风格显示）：可选 `racing`（竞速）、`mechanical`（机械）、`scifi`（科幻）、`minimal`（极简）、`pixel`（像素）、`navigation`（导航） |
 | `entry` | 是 | 顶层公开绘制函数名（必须匹配 `public func <entry>(canvas:powerFX:reactiveFX:s:)`） |
 | `reactive` | 是 | 声明 `brands: all`、`screens: all`、多尺寸或跨品牌时**强制为 `true`** |
 | `navigation` / `mapBackdrop` | 是 | 社区主题强制 `true`，支持高德无框导航热插拔 |

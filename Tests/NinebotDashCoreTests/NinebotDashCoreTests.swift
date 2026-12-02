@@ -3735,7 +3735,22 @@ final class NinebotDashCoreTests: XCTestCase {
             if theme.tier == .official {
                 XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel)
             }
+            XCTAssertLessThanOrEqual(theme.styleTags.count, 3, "\(theme.rawValue) may declare at most 3 style tags")
+            XCTAssertEqual(Set(theme.styleTags).count, theme.styleTags.count, "\(theme.rawValue) styleTags must be unique")
+            XCTAssertFalse(theme.primaryStyleLabel.isEmpty, "\(theme.rawValue) primaryStyleLabel must be non-empty")
         }
+        for styleTag in ThemeStyleTag.allCases {
+            XCTAssertTrue(
+                DashboardTheme.allCases.contains { $0.styleTags.contains(styleTag) },
+                "Every ThemeStyleTag (\(styleTag.rawValue)) must match at least one registered theme"
+            )
+        }
+        XCTAssertEqual(DashboardTheme.pocketArcade.primaryStyleLabel, "像素")
+        XCTAssertEqual(DashboardTheme.virtualCockpit.primaryStyleLabel, "机械")
+        XCTAssertEqual(DashboardTheme.moon.primaryStyleLabel, "极简")
+        XCTAssertEqual(DashboardTheme.navHud.primaryStyleLabel, "导航")
+        XCTAssertEqual(DashboardTheme.warpTunnel.primaryStyleLabel, "科幻")
+        XCTAssertEqual(DashboardTheme.trackPro.primaryStyleLabel, "竞速")
 
         // Verify explicit brand & screen compatibility matching matrix (future-proofing Ninebot / ZEEHO / X-inch)
         let ninebot5Only = ThemeCompatibility(brands: [.ninebot], screens: [.fiveInch], supportsAllBrands: false, supportsAllScreens: false)

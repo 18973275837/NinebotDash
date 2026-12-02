@@ -122,6 +122,32 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         }
     }
 
+    /// Visual style and primary purpose tags used for gallery filtering.
+    public var styleTags: [ThemeStyleTag] {
+        switch self {
+        case .cyberSport: return [.scifi, .racing]
+        case .trackPro: return [.racing]
+        case .daylightClean: return [.minimal]
+        case .motoSport: return [.racing, .mechanical]
+        case .hyperdrive: return [.scifi]
+        case .bladeSport: return [.racing]
+        case .kinetikRace: return [.racing]
+        case .virtualCockpit: return [.mechanical, .racing]
+        case .navHud: return [.navigation, .scifi]
+        case .warpTunnel: return [.scifi]
+        case .apexDial: return [.mechanical, .minimal]
+        case .moon: return [.minimal, .scifi]
+        case .pocketArcade: return [.pixel]
+        case .lightDots: return [.minimal, .pixel]
+        case .coinOp: return [.pixel]
+        }
+    }
+
+    /// Primary style label displayed on compact gallery cards (falls back to `shortTag` if untagged).
+    public var primaryStyleLabel: String {
+        styleTags.first?.displayName ?? shortTag
+    }
+
     public var isContinuousDynamic: Bool {
         capabilities.isContinuousDynamic
     }

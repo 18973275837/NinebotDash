@@ -4,6 +4,7 @@
 
 package com.zyfzsi.ninebotdash.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -89,6 +91,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -128,6 +131,11 @@ import com.zyfzsi.ninebotdash.stream.LinkMode
 import com.zyfzsi.ninebotdash.stream.NinebotP2pManager
 import java.util.Locale
 
+private enum class MainPrimaryTab(val label: String) {
+    DASHBOARD("仪表"),
+    THEMES("主题")
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
@@ -143,16 +151,20 @@ fun MainScreen(
     val context = LocalContext.current
     val state by runtime.uiState.collectAsState()
 
+    var primaryTab by rememberSaveable { mutableStateOf(MainPrimaryTab.DASHBOARD) }
     var showSettings by remember { mutableStateOf(false) }
     var showBleSettings by remember { mutableStateOf(false) }
     var showControllerSettings by remember { mutableStateOf(false) }
     var showBatterySettings by remember { mutableStateOf(false) }
     var showNavigationSheet by remember { mutableStateOf(false) }
-    var showThemeGallery by remember { mutableStateOf(false) }
     var showP2pScanner by remember { mutableStateOf(false) }
     var showLogs by remember { mutableStateOf(false) }
     var confirmResetTrip by remember { mutableStateOf(false) }
     val isZeeho = state.dashboardModel.brand == DashboardBrand.ZEEHO
+
+    BackHandler(enabled = primaryTab == MainPrimaryTab.THEMES) {
+        primaryTab = MainPrimaryTab.DASHBOARD
+    }
 
     LaunchedEffect(isZeeho) {
         if (isZeeho) {
@@ -185,93 +197,71 @@ fun MainScreen(
     Scaffold(
         containerColor = DashColors.BgObsidian,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("NinebotDash", fontWeight = FontWeight.Bold, color = DashColors.TextPrimary, fontSize = 20.sp)
-                        Text(
-                            "${state.dashboardModel.shortBadge} 仪表投屏",
-                            color = DashColors.TextSecondary,
-                            fontSize = 12.sp
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = DashColors.BgObsidian),
-                actions = {
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "设置", tint = DashColors.TextPrimary)
-                    }
-                }
+            MainPrimaryTopBar(
+                selectedTab = primaryTab,
+                onSelectTab = { primaryTab = it },
+                onOpenSettings = { showSettings = true }
             )
         },
         bottomBar = {
-            StreamActionBar(state = state, onToggleStream = onToggleStream)
+            if (primaryTab == MainPrimaryTab.DASHBOARD) {
+                StreamActionBar(state = state, onToggleStream = onToggleStream)
+            }
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            val latestUpdate = state.updateCheck.latestRelease
-            if (state.updateCheck.isUpdateAvailable && !state.updateCheck.bannerDismissed && latestUpdate != null) {
-                UpdateNotificationBanner(
-                    release = latestUpdate,
-                    onOpenReleasePage = {
-                        onOpenUrl(AppUpdateChecker.sanitizedReleaseUrl(latestUpdate.releaseUrl))
-                    },
-                    onDismiss = { runtime.dismissUpdateBanner() }
-                )
-            }
-
-            HeroCard(runtime = runtime, state = state)
-
-            StreamAlerts(
-                state = state,
-                onRetryPortRebind = { runtime.retryExclusivePortRebind() },
-                onSwitchSuggestedModel = { runtime.setDashboardModel(it) }
+        if (primaryTab == MainPrimaryTab.THEMES) {
+            ThemeGalleryPage(
+                selectedTheme = state.selectedTheme,
+                favoriteThemes = state.favoriteThemes,
+                currentDashboardModel = state.dashboardModel,
+                isActiveTab = true,
+                onApplyTheme = { runtime.selectTheme(it) },
+                onToggleFavorite = { runtime.toggleFavoriteTheme(it) },
+                onOpenUrl = onOpenUrl,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
             )
-
-            // Theme picker sits right under the live preview so both stay on one screen (Issue #20).
-            SectionHeader("仪表主题") {
-                Row(
-                    modifier = Modifier
-                        .clip(DashShapes.Pill)
-                        .background(DashColors.CardSurface)
-                        .border(1.dp, DashColors.CardBorder, DashShapes.Pill)
-                        .clickable { showThemeGallery = true }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Text(
-                        state.selectedTheme.displayName,
-                        color = DashColors.Cyan,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        "· 画廊",
-                        color = DashColors.TextSecondary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = "打开主题画廊",
-                        tint = DashColors.TextTertiary,
-                        modifier = Modifier.size(15.dp)
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                val latestUpdate = state.updateCheck.latestRelease
+                if (state.updateCheck.isUpdateAvailable && !state.updateCheck.bannerDismissed && latestUpdate != null) {
+                    UpdateNotificationBanner(
+                        release = latestUpdate,
+                        onOpenReleasePage = {
+                            onOpenUrl(AppUpdateChecker.sanitizedReleaseUrl(latestUpdate.releaseUrl))
+                        },
+                        onDismiss = { runtime.dismissUpdateBanner() }
                     )
                 }
-            }
-            ThemeStrip(
-                selected = state.selectedTheme,
-                favorites = state.favoriteThemes,
-                onSelect = { runtime.selectTheme(it) }
-            )
+
+                HeroCard(
+                    runtime = runtime,
+                    state = state,
+                    onOpenThemesTab = { primaryTab = MainPrimaryTab.THEMES }
+                )
+
+                StreamAlerts(
+                    state = state,
+                    onRetryPortRebind = { runtime.retryExclusivePortRebind() },
+                    onSwitchSuggestedModel = { runtime.setDashboardModel(it) }
+                )
+
+                if (state.favoriteThemes.isNotEmpty()) {
+                    FavoriteThemeQuickStrip(
+                        selected = state.selectedTheme,
+                        favorites = state.favoriteThemes,
+                        onSelect = { runtime.selectTheme(it) },
+                        onOpenGallery = { primaryTab = MainPrimaryTab.THEMES }
+                    )
+                }
 
             SectionHeader("仪表连接方式")
             DashboardLinkCard(
@@ -347,8 +337,12 @@ fun MainScreen(
             SectionHeader("工具")
             GroupCard {
                 SwitchRow(
-                    title = "模拟骑行",
-                    subtitle = if (state.isDemoMode) "正在用模拟数据驱动仪表，上车前请关闭" else "在家预览主题动态效果时开启",
+                    title = "模拟骑行（驱动投屏）",
+                    subtitle = if (state.isDemoMode) {
+                        "正在用模拟数据驱动实车投屏，上车前请关闭"
+                    } else {
+                        "无车桌面测试投屏或网页预览时开启；挑表盘可在顶部「主题」页试看"
+                    },
                     icon = Icons.Default.Speed,
                     iconTint = DashColors.Purple,
                     accent = DashColors.Purple,
@@ -393,6 +387,7 @@ fun MainScreen(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp)
             )
+            }
         }
     }
 
@@ -512,18 +507,6 @@ fun MainScreen(
     if (state.showWelcomeNotice) {
         WelcomeNoticeDialog(
             onConfirm = { runtime.dismissWelcomeNotice() }
-        )
-    }
-
-    if (showThemeGallery) {
-        ThemeGallerySheet(
-            selectedTheme = state.selectedTheme,
-            favoriteThemes = state.favoriteThemes,
-            currentDashboardModel = state.dashboardModel,
-            onApplyTheme = { runtime.selectTheme(it) },
-            onToggleFavorite = { runtime.toggleFavoriteTheme(it) },
-            onOpenUrl = onOpenUrl,
-            onDismiss = { showThemeGallery = false }
         )
     }
 
@@ -711,9 +694,64 @@ private fun streamStatusOf(state: DashboardUiState): StreamStatusUi {
     }
 }
 
+@Composable
+private fun MainPrimaryTopBar(
+    selectedTab: MainPrimaryTab,
+    onSelectTab: (MainPrimaryTab) -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(DashColors.BgObsidian)
+            .statusBarsPadding()
+            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(22.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MainPrimaryTab.entries.forEach { tab ->
+                val isSelected = tab == selectedTab
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onSelectTab(tab) }
+                        .padding(top = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        tab.label,
+                        color = if (isSelected) DashColors.TextPrimary else DashColors.TextTertiary,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                        fontSize = 22.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(24.dp)
+                            .height(3.5.dp)
+                            .clip(DashShapes.Pill)
+                            .background(if (isSelected) DashColors.Cyan else Color.Transparent)
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        IconButton(onClick = onOpenSettings) {
+            Icon(Icons.Default.Settings, contentDescription = "设置", tint = DashColors.TextPrimary)
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HeroCard(runtime: DashboardRuntime, state: DashboardUiState) {
+private fun HeroCard(
+    runtime: DashboardRuntime,
+    state: DashboardUiState,
+    onOpenThemesTab: () -> Unit
+) {
     // Only this composable subscribes to the live previewBitmap flow!
     val bmp by runtime.previewBitmap.collectAsState()
     val previewRatio = state.dashboardModel.width.toFloat() / state.dashboardModel.height.toFloat().coerceAtLeast(1f)
@@ -787,6 +825,29 @@ private fun HeroCard(runtime: DashboardRuntime, state: DashboardUiState) {
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(status.detail, color = DashColors.TextSecondary, fontSize = 12.5.sp, lineHeight = 17.sp, maxLines = 2)
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(DashShapes.Pill)
+                        .background(DashColors.CardSurfaceHigh)
+                        .clickable(onClick = onOpenThemesTab)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        state.selectedTheme.displayName,
+                        color = DashColors.Cyan,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "前往主题页",
+                        tint = DashColors.TextTertiary,
+                        modifier = Modifier.size(14.dp)
+                    )
                 }
             }
 
@@ -949,94 +1010,77 @@ private fun DashboardLinkCard(
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Theme picker                                                               */
+/*  Favorite theme quick strip                                                 */
 /* -------------------------------------------------------------------------- */
 
 @Composable
-private fun ThemeStrip(
+private fun FavoriteThemeQuickStrip(
     selected: DashboardTheme,
     favorites: Set<DashboardTheme>,
-    onSelect: (DashboardTheme) -> Unit
+    onSelect: (DashboardTheme) -> Unit,
+    onOpenGallery: () -> Unit
 ) {
-    // Starred themes are pinned to the front; numbering keeps the catalogue position.
-    val catalogue = DashboardTheme.entries
-    val themes = ThemeFavorites.pinnedFirst(favorites)
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (themes.indexOf(selected) - 1).coerceAtLeast(0))
+    val ordered = ThemeFavorites.ordered(favorites)
     LazyRow(
-        state = listState,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         contentPadding = PaddingValues(horizontal = 16.dp),
-        // Bleed the strip to the screen edges (parent column has 16dp side padding).
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.layout { measurable, constraints ->
             val bleed = 16.dp.roundToPx()
             val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + bleed * 2, minWidth = 0))
             layout(constraints.maxWidth, placeable.height) { placeable.place(-bleed, 0) }
         }
     ) {
-        items(themes, key = { it.name }) { theme ->
-            val idx = catalogue.indexOf(theme)
-            val isSel = theme == selected
-            val isFav = theme in favorites
-            val border by animateColorAsState(if (isSel) DashColors.Cyan else DashColors.CardBorder, label = "themeBorder")
-            Column(
-                modifier = Modifier
-                    .width(132.dp)
-                    .clip(DashShapes.Inner)
-                    .background(if (isSel) DashColors.Cyan.copy(alpha = 0.10f) else DashColors.CardSurface)
-                    .border(if (isSel) 1.5.dp else 1.dp, border, DashShapes.Inner)
-                    .clickable { onSelect(theme) }
-                    .padding(horizontal = 12.dp, vertical = 11.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+        item(key = "fav_header") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(start = 2.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (theme.isCommunity) {
-                            Text(
-                                "社区",
-                                color = DashColors.Purple,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .clip(DashShapes.Pill)
-                                    .background(DashColors.Purple.copy(alpha = 0.16f))
-                                    .padding(horizontal = 6.dp, vertical = 1.dp)
-                            )
-                        } else {
-                            Text(
-                                String.format(Locale.US, "%02d", idx + 1),
-                                color = if (isSel) DashColors.Cyan else DashColors.TextTertiary,
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                        if (isFav) {
-                            Icon(Icons.Filled.Star, contentDescription = "已收藏", tint = DashColors.Amber, modifier = Modifier.size(12.dp))
-                        }
-                    }
-                    if (isSel) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = "已选", tint = DashColors.Cyan, modifier = Modifier.size(16.dp))
-                    } else {
-                        Spacer(Modifier.size(16.dp))
-                    }
+                Icon(Icons.Filled.Star, contentDescription = null, tint = DashColors.Amber, modifier = Modifier.size(13.dp))
+                Text("收藏", color = DashColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        items(ordered, key = { it.name }) { theme ->
+            val isSel = theme == selected
+            val border by animateColorAsState(if (isSel) DashColors.Cyan else DashColors.CardBorder, label = "favPillBorder")
+            Row(
+                modifier = Modifier
+                    .clip(DashShapes.Pill)
+                    .background(if (isSel) DashColors.Cyan.copy(alpha = 0.12f) else DashColors.CardSurface)
+                    .border(if (isSel) 1.3.dp else 1.dp, border, DashShapes.Pill)
+                    .clickable { onSelect(theme) }
+                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (isSel) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(DashColors.Cyan))
                 }
                 Text(
                     theme.displayName,
                     color = if (isSel) DashColors.Cyan else DashColors.TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 12.sp,
+                    maxLines = 1
                 )
-                Text(
-                    theme.shortTag,
-                    color = DashColors.TextSecondary,
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            }
+        }
+        item(key = "fav_more") {
+            Row(
+                modifier = Modifier
+                    .clip(DashShapes.Pill)
+                    .clickable(onClick = onOpenGallery)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text("全部", color = DashColors.TextTertiary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = DashColors.TextTertiary,
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }

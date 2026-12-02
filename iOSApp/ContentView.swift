@@ -94,16 +94,32 @@ private struct PanelWindowAppearance: UIViewRepresentable {
 
 // MARK: - Home
 
+private enum HomePrimaryTab: String, CaseIterable, Identifiable {
+    case dashboard
+    case themes
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .dashboard: return "仪表"
+        case .themes: return "主题"
+        }
+    }
+}
+
 struct ContentView: View {
     @Environment(\.openURL) private var openURL
     @StateObject private var controller = DashboardController()
     @AppStorage("nd_panel_appearance") private var panelAppearance = PanelAppearance.system
+    @State private var primaryTab: HomePrimaryTab = .dashboard
+    @State private var hasVisitedThemesTab = false
+    @Namespace private var primaryTabNamespace
     @State private var showSettings = false
     @State private var showBLESettings = false
     @State private var showControllerSettings = false
     @State private var showBatterySettings = false
     @State private var showNavigationSheet = false
-    @State private var showThemeGallery = false
     @State private var showLogs = false
     @State private var confirmResetTrip = false
     @State private var copiedURLHint = false
@@ -111,171 +127,72 @@ struct ContentView: View {
     @State private var exportedShareItem: ShareableURL?
     @State private var homeViewportHeight: CGFloat = 0
 
+    private func switchPrimaryTab(_ tab: HomePrimaryTab) {
+        if tab == .themes {
+            hasVisitedThemesTab = true
+        }
+        withAnimation(.easeInOut(duration: 0.18)) {
+            primaryTab = tab
+        }
+    }
+
     var body: some View {
         ZStack {
-            NavigationStack {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if controller.isUpdateAvailable && !controller.updateBannerDismissed,
-                           let release = controller.latestReleaseInfo {
-                            updateNotificationBanner(release: release)
-                        }
-                        heroCard
-                        streamAlerts
+            VStack(spacing: 0) {
+                topPrimaryTabBar
 
-                        SectionHeader(title: "仪表主题") {
-                            Button {
-                                showThemeGallery = true
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Text(controller.selectedTheme.displayName)
-                                        .font(.footnote.weight(.semibold))
-                                        .foregroundStyle(DS.accentText)
-                                    Text("· 画廊")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(DS.textSecondary)
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(DS.textTertiary)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(DS.surface)
-                                .clipShape(Capsule())
-                                .overlay(Capsule().stroke(DS.border, lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        ThemeStrip(selected: controller.selectedTheme, favorites: controller.favoriteThemes) { controller.selectedTheme = $0 }
+                ZStack {
+                    dashboardPage
+                        .opacity(primaryTab == .dashboard ? 1 : 0)
+                        .allowsHitTesting(primaryTab == .dashboard)
+                        .accessibilityHidden(primaryTab != .dashboard)
 
-                        liveTelemetrySection
-
-                        SectionHeader(title: "车辆与导航")
-                        GroupCard {
-                            navigationRow
-                            if controller.dashboardModel.brand != .zeeho {
-                                RowDivider()
-                                bleRow
-                            }
-                            if controller.externalControllerConfig.enabled {
-                                RowDivider()
-                                externalControllerRow
-                            }
-                            RowDivider()
-                            batteryRow
-                        }
-
-                        SectionHeader(title: "工具")
-                        GroupCard {
-                            SwitchRow(
-                                title: "模拟骑行",
-                                subtitle: controller.isDemoMode ? "正在用模拟数据驱动仪表，上车前请关闭" : "在家预览主题动态效果时开启",
-                                icon: "gauge.with.dots.needle.67percent",
-                                tint: DS.purple,
-                                accent: DS.purple,
-                                isOn: $controller.isDemoMode
-                            )
-                            if controller.isDemoMode {
-                                RowDivider()
-                                SwitchRow(
-                                    title: "模拟胎压胎温",
-                                    subtitle: "预览仪表优先显示的 F / R 前后轮胎压与胎温组件",
-                                    icon: "tirepressure",
-                                    tint: DS.accent,
-                                    accent: DS.accent,
-                                    isOn: $controller.demoTirePressureEnabled
-                                )
-                            }
-                            RowDivider()
-                            webPreviewRows
-                            RowDivider()
-                            ListRow(
-                                title: "清零 App 行程统计",
-                                subtitle: "重置本机行程里程、极速与功率峰值",
-                                icon: "arrow.counterclockwise",
-                                tint: DS.amber,
-                                action: { confirmResetTrip = true }
-                            )
-                            RowDivider()
-                            logsRows
-                        }
-
-                        Text("NinebotDash v\(controller.currentAppShortVersion)　开源免费，谨防倒卖")
-                            .font(.caption)
-                            .foregroundStyle(DS.textTertiary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 8)
-                            .padding(.bottom, 4)
+                    if hasVisitedThemesTab || primaryTab == .themes {
+                        ThemeGalleryView(
+                            controller: controller,
+                            isActiveTab: primaryTab == .themes
+                        )
+                        .opacity(primaryTab == .themes ? 1 : 0)
+                        .allowsHitTesting(primaryTab == .themes)
+                        .accessibilityHidden(primaryTab != .themes)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 12)
                 }
-                .scrollIndicators(.hidden)
-                .background(
-                    GeometryReader { geo in
-                        Color.clear
-                            .onAppear { homeViewportHeight = geo.size.height }
-                            .onChange(of: geo.size.height) { homeViewportHeight = $0 }
-                    }
+            }
+            .background(DS.bg.ignoresSafeArea())
+            .confirmationDialog("清零本次里程？", isPresented: $confirmResetTrip, titleVisibility: .visible) {
+                Button("清零", role: .destructive) { controller.resetTrip() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将重置本次行程的里程、极速与功率峰值，此操作无法撤销。")
+            }
+            .sheet(isPresented: $showSettings) {
+                SettingsSheet(
+                    controller: controller,
+                    appearance: $panelAppearance,
+                    onOpenBLESettings: { presentAfterSettings { showBLESettings = true } },
+                    onOpenControllerSettings: { presentAfterSettings { showControllerSettings = true } },
+                    onOpenBatterySettings: { presentAfterSettings { showBatterySettings = true } },
+                    onOpenNavigationSettings: { presentAfterSettings { showNavigationSheet = true } },
+                    onOpenWelcomeNotice: { presentAfterSettings { controller.reopenWelcomeNotice() } }
                 )
-                .background(DS.bg.ignoresSafeArea())
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    streamActionBar
+            }
+            .sheet(isPresented: $showBLESettings) {
+                BLESettingsView(controller: controller)
+            }
+            .sheet(isPresented: $showControllerSettings) {
+                ExternalControllerSettingsView(controller: controller)
+            }
+            .sheet(isPresented: $showBatterySettings) {
+                BatterySettingsView(controller: controller)
+            }
+            .sheet(isPresented: $showNavigationSheet) {
+                NavigationSheetView(controller: controller)
+            }
+            .sheet(item: $exportedShareItem) { item in
+                ActivityShareSheet(items: [item.url]) {
+                    exportedShareItem = nil
                 }
-                .navigationTitle("NinebotDash")
-                .navigationBarTitleDisplayMode(.large)
-                .toolbarBackground(DS.bg, for: .navigationBar)
-                .toolbar {
-                    ToolbarItem(placement: .navigationBarTrailing) {
-                        Button {
-                            showSettings = true
-                        } label: {
-                            Image(systemName: "gearshape")
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(DS.textPrimary)
-                        }
-                        .accessibilityLabel("设置")
-                    }
-                }
-                .confirmationDialog("清零本次里程？", isPresented: $confirmResetTrip, titleVisibility: .visible) {
-                    Button("清零", role: .destructive) { controller.resetTrip() }
-                    Button("取消", role: .cancel) {}
-                } message: {
-                    Text("将重置本次行程的里程、极速与功率峰值，此操作无法撤销。")
-                }
-                .sheet(isPresented: $showSettings) {
-                    SettingsSheet(
-                        controller: controller,
-                        appearance: $panelAppearance,
-                        onOpenBLESettings: { presentAfterSettings { showBLESettings = true } },
-                        onOpenControllerSettings: { presentAfterSettings { showControllerSettings = true } },
-                        onOpenBatterySettings: { presentAfterSettings { showBatterySettings = true } },
-                        onOpenNavigationSettings: { presentAfterSettings { showNavigationSheet = true } },
-                        onOpenWelcomeNotice: { presentAfterSettings { controller.reopenWelcomeNotice() } }
-                    )
-                }
-                .sheet(isPresented: $showBLESettings) {
-                    BLESettingsView(controller: controller)
-                }
-                .sheet(isPresented: $showControllerSettings) {
-                    ExternalControllerSettingsView(controller: controller)
-                }
-                .sheet(isPresented: $showBatterySettings) {
-                    BatterySettingsView(controller: controller)
-                }
-                .sheet(isPresented: $showNavigationSheet) {
-                    NavigationSheetView(controller: controller)
-                }
-                .sheet(isPresented: $showThemeGallery) {
-                    ThemeGalleryView(controller: controller)
-                }
-                .sheet(item: $exportedShareItem) { item in
-                    ActivityShareSheet(items: [item.url]) {
-                        exportedShareItem = nil
-                    }
-                    .ignoresSafeArea()
-                }
+                .ignoresSafeArea()
             }
             .tint(DS.accent)
 
@@ -291,11 +208,163 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.2), value: controller.showWelcomeNotice)
         .onAppear {
             controller.onHomeAppear()
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-openThemesTab") {
+                switchPrimaryTab(.themes)
+            }
+            #endif
         }
         .onChange(of: controller.dashboardModel) { model in
             if model.brand == .zeeho {
                 showBLESettings = false
             }
+        }
+    }
+
+    private var topPrimaryTabBar: some View {
+        HStack(alignment: .center, spacing: 22) {
+            ForEach(HomePrimaryTab.allCases) { tab in
+                let isSelected = primaryTab == tab
+                Button {
+                    switchPrimaryTab(tab)
+                } label: {
+                    VStack(spacing: 4) {
+                        Text(tab.title)
+                            .font(.system(size: 22, weight: isSelected ? .bold : .semibold))
+                            .foregroundStyle(isSelected ? DS.textPrimary : DS.textTertiary)
+                        ZStack {
+                            Capsule()
+                                .fill(Color.clear)
+                                .frame(width: 24, height: 3.5)
+                            if isSelected {
+                                Capsule()
+                                    .fill(DS.accent)
+                                    .frame(width: 24, height: 3.5)
+                                    .matchedGeometryEffect(id: "primaryTabUnderline", in: primaryTabNamespace)
+                            }
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+
+            Spacer()
+
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(DS.textPrimary)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("设置")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 6)
+        .background(DS.bg)
+    }
+
+    private var dashboardPage: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if controller.isUpdateAvailable && !controller.updateBannerDismissed,
+                   let release = controller.latestReleaseInfo {
+                    updateNotificationBanner(release: release)
+                }
+                heroCard
+                streamAlerts
+
+                if !controller.favoriteThemes.isEmpty {
+                    FavoriteThemeStrip(
+                        selected: controller.selectedTheme,
+                        favorites: controller.favoriteThemes,
+                        onSelect: { controller.selectedTheme = $0 },
+                        onOpenGallery: { switchPrimaryTab(.themes) }
+                    )
+                }
+
+                liveTelemetrySection
+
+                SectionHeader(title: "车辆与导航")
+                GroupCard {
+                    navigationRow
+                    if controller.dashboardModel.brand != .zeeho {
+                        RowDivider()
+                        bleRow
+                    }
+                    if controller.externalControllerConfig.enabled {
+                        RowDivider()
+                        externalControllerRow
+                    }
+                    RowDivider()
+                    batteryRow
+                }
+
+                SectionHeader(title: "工具")
+                GroupCard {
+                    SwitchRow(
+                        title: "模拟骑行（驱动投屏）",
+                        subtitle: controller.isDemoMode
+                            ? "正在用模拟数据驱动实车投屏，上车前请关闭"
+                            : "无车桌面测试投屏或网页预览时开启；挑表盘可在顶部「主题」页试看",
+                        icon: "gauge.with.dots.needle.67percent",
+                        tint: DS.purple,
+                        accent: DS.purple,
+                        isOn: $controller.isDemoMode
+                    )
+                    if controller.isDemoMode {
+                        RowDivider()
+                        SwitchRow(
+                            title: "模拟胎压胎温",
+                            subtitle: "预览仪表优先显示的 F / R 前后轮胎压与胎温组件",
+                            icon: "tirepressure",
+                            tint: DS.accent,
+                            accent: DS.accent,
+                            isOn: $controller.demoTirePressureEnabled
+                        )
+                    }
+                    RowDivider()
+                    webPreviewRows
+                    RowDivider()
+                    ListRow(
+                        title: "清零 App 行程统计",
+                        subtitle: "重置本机行程里程、极速与功率峰值",
+                        icon: "arrow.counterclockwise",
+                        tint: DS.amber,
+                        action: { confirmResetTrip = true }
+                    )
+                    RowDivider()
+                    logsRows
+                }
+
+                Text("NinebotDash v\(controller.currentAppShortVersion)　开源免费，谨防倒卖")
+                    .font(.caption)
+                    .foregroundStyle(DS.textTertiary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 12)
+        }
+        .scrollIndicators(.hidden)
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { homeViewportHeight = geo.size.height }
+                    .onChange(of: geo.size.height) { homeViewportHeight = $0 }
+            }
+        )
+        .background(DS.bg.ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            streamActionBar
         }
     }
 
@@ -415,7 +484,26 @@ struct ContentView: View {
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
+                Button {
+                    switchPrimaryTab(.themes)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(controller.selectedTheme.displayName)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(DS.accentText)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(DS.textTertiary)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(DS.surfaceHigh)
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("当前主题：\(controller.selectedTheme.displayName)，点击前往主题页")
             }
             .padding(.horizontal, 6)
             .padding(.top, 12)
@@ -1363,99 +1451,73 @@ private struct AlertCard: View {
     }
 }
 
-// MARK: - Theme strip
+// MARK: - Favorite theme quick strip
 
-private struct ThemeStrip: View {
+private struct FavoriteThemeStrip: View {
     let selected: DashboardTheme
     let favorites: Set<DashboardTheme>
     let onSelect: (DashboardTheme) -> Void
+    let onOpenGallery: () -> Void
 
     var body: some View {
-        // Starred themes are pinned to the front; numbering keeps the catalogue position.
-        let catalogue = DashboardTheme.allCases
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(ThemeFavorites.pinnedFirst(favorites)) { theme in
-                        ThemeCard(
-                            index: (catalogue.firstIndex(of: theme) ?? 0) + 1,
-                            theme: theme,
-                            isSelected: theme == selected,
-                            isFavorite: favorites.contains(theme)
-                        ) {
-                            withAnimation(.easeInOut(duration: 0.18)) { onSelect(theme) }
-                        }
-                        .id(theme)
-                    }
-                }
-                .padding(.vertical, 1)
-                .padding(.horizontal, 16)
-            }
-            .padding(.horizontal, -16)
-            .onAppear {
-                proxy.scrollTo(selected, anchor: .center)
-            }
-        }
-    }
-}
-
-private struct ThemeCard: View {
-    let index: Int
-    let theme: DashboardTheme
-    let isSelected: Bool
-    let isFavorite: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 3) {
+        let ordered = ThemeFavorites.ordered(favorites)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
                 HStack(spacing: 4) {
-                    if theme.isCommunity {
-                        Text("社区")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(DS.purple)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(DS.purple.opacity(0.16))
-                            .clipShape(Capsule())
-                    } else {
-                        Text(String(format: "%02d", index))
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(isSelected ? DS.accentText : DS.textTertiary)
-                    }
-                    if isFavorite {
-                        Image(systemName: "star.fill")
-                            .font(.caption2)
-                            .foregroundStyle(DS.amber)
-                            .accessibilityLabel("已收藏")
-                    }
-                    Spacer()
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(DS.accent)
-                        .opacity(isSelected ? 1 : 0)
+                    Image(systemName: "star.fill")
+                        .font(.caption2)
+                        .foregroundStyle(DS.amber)
+                    Text("收藏")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DS.textSecondary)
                 }
-                Text(theme.displayName)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(isSelected ? DS.accentText : DS.textPrimary)
-                    .lineLimit(1)
-                Text(theme.shortTag)
-                    .font(.caption)
-                    .foregroundStyle(DS.textSecondary)
-                    .lineLimit(1)
+                .padding(.leading, 2)
+
+                ForEach(ordered) { theme in
+                    let isSelected = theme == selected
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) { onSelect(theme) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if isSelected {
+                                Circle()
+                                    .fill(DS.accent)
+                                    .frame(width: 6, height: 6)
+                            }
+                            Text(theme.displayName)
+                                .font(.caption.weight(isSelected ? .bold : .medium))
+                                .foregroundStyle(isSelected ? DS.accentText : DS.textPrimary)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(isSelected ? DS.accent.opacity(0.12) : DS.surface)
+                        .clipShape(Capsule())
+                        .overlay(
+                            Capsule()
+                                .stroke(isSelected ? DS.accent : DS.border, lineWidth: isSelected ? 1.3 : 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Button(action: onOpenGallery) {
+                    HStack(spacing: 3) {
+                        Text("全部")
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(DS.textTertiary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 11)
-            .frame(width: 132, alignment: .leading)
-            .background(isSelected ? DS.accent.opacity(0.10) : DS.surface)
-            .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous)
-                    .stroke(isSelected ? DS.accent : DS.border, lineWidth: isSelected ? 1.5 : 1)
-            )
+            .padding(.horizontal, 16)
+            .padding(.vertical, 1)
         }
-        .buttonStyle(PressableButtonStyle())
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .padding(.horizontal, -16)
     }
 }
 

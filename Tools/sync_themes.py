@@ -79,6 +79,16 @@ ALLOWED_SCREENS = {
     "6.2inch": ("sixTwoInch", "SIX_TWO_INCH"),
     "7inch": ("sevenInch", "SEVEN_INCH"),
 }
+ALLOWED_STYLE_TAGS = {
+    "racing": ("racing", "RACING"),
+    "mechanical": ("mechanical", "MECHANICAL"),
+    "scifi": ("scifi", "SCIFI"),
+    "minimal": ("minimal", "MINIMAL"),
+    "pixel": ("pixel", "PIXEL"),
+    "navigation": ("navigation", "NAVIGATION"),
+    "nav": ("navigation", "NAVIGATION"),
+}
+CANONICAL_STYLE_TAGS = ["racing", "mechanical", "scifi", "minimal", "pixel", "navigation"]
 BRAND_ORDER = ["ninebot", "zeeho"]
 SCREEN_ORDER = ["4.3inch", "5inch", "6.2inch", "7inch"]
 GITHUB_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9-]+(?:/[A-Za-z0-9._-]+)?$")
@@ -240,6 +250,25 @@ def parse_screens(raw: str | None, is_community: bool, label: str) -> tuple[list
     return ordered, False
 
 
+def parse_style_tags(raw: str | None, label: str) -> list[str]:
+    if raw is None or not raw.strip():
+        return []
+    tokens = [x.strip().lower() for x in raw.split(",") if x.strip()]
+    invalid = [x for x in tokens if x not in ALLOWED_STYLE_TAGS]
+    if invalid:
+        raise ValueError(
+            f"{label}: unsupported style tag(s) {invalid!r}; allowed values: {', '.join(CANONICAL_STYLE_TAGS)}"
+        )
+    deduped: list[str] = []
+    for tok in tokens:
+        canonical = ALLOWED_STYLE_TAGS[tok][0]
+        if canonical not in deduped:
+            deduped.append(canonical)
+    if len(deduped) > 3:
+        raise ValueError(f"{label}: `tags:` may declare at most 3 style tags (got {deduped!r})")
+    return deduped
+
+
 def validate_community_source(source: str, rel_path: str, meta: dict) -> None:
     code_lines = [ln.strip() for ln in source.splitlines() if ln.strip() and not ln.strip().startswith("//")]
     code_body = "\n".join(code_lines)
@@ -358,6 +387,7 @@ def parse_theme_metadata(source: str, filename: str, is_community_dir: bool = Fa
 
     brands, supports_all_brands = parse_brands(kv.get("brands"), is_community_dir, rel_label)
     screens, supports_all_screens = parse_screens(kv.get("screens"), is_community_dir, rel_label)
+    style_tags = parse_style_tags(kv.get("tags"), rel_label)
 
     reactive = parse_bool(kv.get("reactive", "true"), True)
     navigation = parse_bool(kv.get("navigation", "true"), True)
@@ -395,6 +425,7 @@ def parse_theme_metadata(source: str, filename: str, is_community_dir: bool = Fa
         "supportsAllBrands": supports_all_brands,
         "screens": screens,
         "supportsAllScreens": supports_all_screens,
+        "styleTags": style_tags,
         "entry": entry_fn,
         "reactive": reactive,
         "navigation": navigation,
@@ -488,6 +519,22 @@ def render_swift_theme_registry(themes: list[dict]) -> str:
         )
     lines.extend([
         "        }",
+        "    }",
+        "",
+        "    /// Visual style and primary purpose tags used for gallery filtering.",
+        "    public var styleTags: [ThemeStyleTag] {",
+        "        switch self {",
+    ])
+    for t in themes:
+        sw_tags = ", ".join(f".{ALLOWED_STYLE_TAGS[tag][0]}" for tag in t["styleTags"])
+        lines.append(f'        case .{t["swiftCase"]}: return [{sw_tags}]')
+    lines.extend([
+        "        }",
+        "    }",
+        "",
+        "    /// Primary style label displayed on compact gallery cards (falls back to `shortTag` if untagged).",
+        "    public var primaryStyleLabel: String {",
+        "        styleTags.first?.displayName ?? shortTag",
         "    }",
         "",
         "    public var isContinuousDynamic: Bool {",
@@ -653,6 +700,21 @@ def render_kotlin_core_registry(themes: list[dict]) -> str:
         )
     lines.extend([
         "        }",
+        "",
+        "    val styleTags: List<ThemeStyleTag>",
+        "        get() = when (this) {",
+    ])
+    for t in themes:
+        if t["styleTags"]:
+            kt_tags = ", ".join(f"ThemeStyleTag.{ALLOWED_STYLE_TAGS[tag][1]}" for tag in t["styleTags"])
+            lines.append(f'            {t["kotlinCase"]} -> listOf({kt_tags})')
+        else:
+            lines.append(f'            {t["kotlinCase"]} -> emptyList()')
+    lines.extend([
+        "        }",
+        "",
+        "    val primaryStyleLabel: String",
+        "        get() = styleTags.firstOrNull()?.displayName ?: shortTag",
         "",
         "    val isContinuousDynamic: Boolean",
         "        get() = capabilities.isContinuousDynamic",
