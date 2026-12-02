@@ -10,7 +10,7 @@ public enum WhatsNewCatalog {
     public static let current = WhatsNewRelease(
         version: "1.6.2",
         releaseKey: "1.6.2",
-        title: "NinebotDash 更新啦",
+        title: "版本更新",
         subtitle: "来看看这次的新作品和新功能",
         authorWorks: [
             WhatsNewAuthorWork(
