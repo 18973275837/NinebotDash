@@ -221,7 +221,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .warpTunnel: return "@Fancy"
         case .apexDial: return "@Fancy"
         case .moon: return "@shaun071212-cell"
-        case .pocketArcade: return "NineUp"
+        case .pocketArcade: return "cixiangtao"
         case .lightDots: return "@shaun071212-cell"
         }
     }

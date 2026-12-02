@@ -32,7 +32,7 @@ enum class DashboardTheme(
     WARP_TUNNEL("warp", "曲速穿梭", "动态3D曲速隧道 · 随速星流穿梭 · 等离子能量翼", "动态科幻穿梭", "动态科幻穿梭风格：内置 3D 透视八角曲速隧道、56 道随速拉长星流光束、跑道脉冲与转向视差，居中大车速配双侧瞄准弧与宽幅等离子功率/G 值推进带，静止待机时亦保持柔顺动态漂移。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
     APEX_DIAL("apex", "钛曜巨盘", "纯白巨型座拱表盘 · 极简线性功率 · 单轴无框底栏", "超大主表盘", "克制原厂风巨型单表盘座舱：采用纯白与钛灰单色主视觉配高区朱红警示，超大座拱主车速盘占据大幅画面，右翼集成时间与线性功率/纵向 G 共用推进槽，底部单轴无框排布紧凑胎压、内联电量条与里程。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
     MOON("moon", "月球", "矢量月面 · 随负荷变色光环 · 双向功率弧", "月面光环", "纯矢量月球居中承载大车速，月面外的光环在静止时偏冷蓝、输出功率时转暖橙红、动能回收时转绿，左侧弧线同步显示驱动与回收；下方整瓦功率/纵向 G 共用读数，底部无框排布时间、电压、里程、电量与续航，导航时地图自动让位。", ThemeTier.COMMUNITY, "@shaun071212-cell", "https://github.com/shaun071212-cell", false),
-    POCKET_ARCADE("pocketarcade", "掌上街机", "街机时速 · 本次极速 · 24 小时时钟", "口袋骑手", "橙色街机显示实时时速，底栏两侧常驻本次极速与当前时间。骑手上方显示整瓦功率或纵向 G，开启导航后骑手切换为路线并避开原车浮窗。", ThemeTier.COMMUNITY, "NineUp", "https://github.com/cixiangtao", false),
+    POCKET_ARCADE("pocketarcade", "掌上街机", "街机时速 · 本次极速 · 24 小时时钟", "口袋骑手", "橙色街机显示实时时速，底栏两侧常驻本次极速与当前时间。骑手上方显示整瓦功率或纵向 G，开启导航后骑手切换为路线并避开原车浮窗。", ThemeTier.COMMUNITY, "cixiangtao", "https://github.com/cixiangtao", false),
     LIGHT_DOTS("lightdots", "光点", "光点阵列 · 0.32 秒恒定脉冲 · 整瓦功率", "金色光点环", "黑底点阵画布上，居中的金色光点环以固定 0.32 秒节拍向外扩散冲击波，静止待命显示 READY，起步后切换为大车速；下方整瓦功率/纵向 G 共用读数，底部无框排布时间、电压、里程、电量与续航，导航时地图自动让位。", ThemeTier.COMMUNITY, "@shaun071212-cell", "https://github.com/shaun071212-cell", false);
 
     val isCommunity: Boolean
