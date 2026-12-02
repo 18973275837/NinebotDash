@@ -4580,5 +4580,306 @@ final class NinebotDashCoreTests: XCTestCase {
         }
         XCTAssertFalse(unexpectedBye, "Must not send 72-byte RTCP SR+BYE when 4.3-inch dashboard never acknowledged heartbeat")
     }
+
+    // MARK: - Dual-Mode Nitro Boost (`DIS 0x01:0x5E` + Cross-Power Algorithmic + Frameless Shuttle Overlay)
+
+    func testFactoryNosRegisterDecodingAndFreshness() {
+        XCTAssertEqual(NinebotVehicleProfile.defaultTwoWheeler.nosReg, NinebotRegisterSpec(board: 0x01, register: 0x5E))
+        XCTAssertEqual(NinebotVehicleProfile.scooterGT3.nosReg, NinebotRegisterSpec(board: 0x01, register: 0x5E))
+
+        var tel = VehicleBLETelemetry()
+        XCTAssertTrue(tel.applyDecodedPayload(Data([85, 1]), for: .nos, uptime: 100.0))
+        XCTAssertEqual(tel.nosPercent, 85)
+        XCTAssertEqual(tel.nosOpen, true)
+        XCTAssertEqual(tel.lastNosUpdatedUptime ?? -1, 100.0, accuracy: 1e-6)
+
+        // Fresh at +5.5s, stale beyond 6.0s
+        XCTAssertEqual(tel.freshReadings(at: 105.5).nosPercent, 85)
+        XCTAssertEqual(tel.freshReadings(at: 105.5).nosOpen, true)
+        XCTAssertNil(tel.freshReadings(at: 106.5).nosPercent)
+        XCTAssertNil(tel.freshReadings(at: 106.5).nosOpen)
+
+        // Non-NOS vehicle returning [0, 0]
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0, 0]), for: .nos, uptime: 108.0))
+        XCTAssertEqual(tel.nosPercent, 0)
+        XCTAssertEqual(tel.nosOpen, false)
+
+        // Invalid payloads rejected cleanly
+        XCTAssertFalse(tel.applyDecodedPayload(Data([0xFF, 0xFF]), for: .nos, uptime: 109.0))
+        XCTAssertFalse(tel.applyDecodedPayload(Data([101, 1]), for: .nos, uptime: 109.0))
+        XCTAssertFalse(tel.applyDecodedPayload(Data([80, 2]), for: .nos, uptime: 109.0))
+        XCTAssertFalse(tel.applyDecodedPayload(Data([80]), for: .nos, uptime: 109.0))
+    }
+
+    func testFactoryNitroOfficialEMADecayAndSafetyCutoffs() {
+        let cfg = NitroBoostConfig.default
+        XCTAssertTrue(cfg.enabled)
+        XCTAssertEqual(cfg.mode, .auto)
+        XCTAssertEqual(cfg.sensitivity, .standard)
+        XCTAssertTrue(cfg.algorithmCooldownEnabled)
+
+        let engine = NitroBoostEngine()
+
+        // 1. First valid factory sample seeds EMA without false-triggering
+        let seed = engine.step(
+            config: cfg, dt: 1.0 / 30.0, speedKmh: 38.0, vehiclePowerWatts: 1900, longitudinalG: 0.22,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 76.4, bleConnected: true,
+            factoryNosPercent: 100, factoryNosOpen: true, factoryNosUpdatedUptime: 10.0, isSimulated: false
+        )
+        XCTAssertTrue(seed.isFactorySource)
+        XCTAssertTrue(seed.hasTank)
+        XCTAssertTrue(seed.isOpen)
+        XCTAssertFalse(seed.isActive)
+        XCTAssertEqual(seed.levelPercent, 100.0, accuracy: 0.01)
+
+        // 2. Next BLE poll drops 100 -> 94: smoothed = 0.2*94 + 0.8*100 = 98.8 < 100 -> active!
+        let fire = engine.step(
+            config: cfg, dt: 1.0 / 30.0, speedKmh: 42.0, vehiclePowerWatts: 2450, longitudinalG: 0.30,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 75.8, bleConnected: true,
+            factoryNosPercent: 94, factoryNosOpen: true, factoryNosUpdatedUptime: 10.42, isSimulated: false
+        )
+        XCTAssertTrue(fire.isActive)
+        XCTAssertTrue(fire.isFactorySource)
+
+        // 3. Twelve 30-FPS render frames between BLE polls (same factoryNosUpdatedUptime) stay steady without flickering
+        for _ in 0..<12 {
+            let mid = engine.step(
+                config: cfg, dt: 1.0 / 30.0, speedKmh: 44.0, vehiclePowerWatts: 2500, longitudinalG: 0.28,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 75.6, bleConnected: true,
+                factoryNosPercent: 94, factoryNosOpen: true, factoryNosUpdatedUptime: 10.42, isSimulated: false
+            )
+            XCTAssertTrue(mid.isActive)
+        }
+
+        // 4. Tank recharging (94 -> 96) immediately exits boost
+        let rechg = engine.step(
+            config: cfg, dt: 1.0 / 30.0, speedKmh: 45.0, vehiclePowerWatts: 900, longitudinalG: 0.04,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 76.2, bleConnected: true,
+            factoryNosPercent: 96, factoryNosOpen: true, factoryNosUpdatedUptime: 10.84, isSimulated: false
+        )
+        XCTAssertFalse(rechg.isActive)
+
+        // 5. Drain again (96 -> 88 -> active), then 2 consecutive flat polls (88, 88) clear asymptotic tail
+        let fire2 = engine.step(
+            config: cfg, dt: 1.0 / 30.0, speedKmh: 48.0, vehiclePowerWatts: 2600, longitudinalG: 0.31,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 75.2, bleConnected: true,
+            factoryNosPercent: 88, factoryNosOpen: true, factoryNosUpdatedUptime: 11.26, isSimulated: false
+        )
+        XCTAssertTrue(fire2.isActive)
+        _ = engine.step(
+            config: cfg, dt: 1.0 / 30.0, speedKmh: 48.0, vehiclePowerWatts: 1100, longitudinalG: 0.02,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 75.9, bleConnected: true,
+            factoryNosPercent: 88, factoryNosOpen: true, factoryNosUpdatedUptime: 11.68, isSimulated: false
+        )
+        let flatCutoff = engine.step(
+            config: cfg, dt: 1.0 / 30.0, speedKmh: 48.0, vehiclePowerWatts: 1100, longitudinalG: 0.02,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 75.9, bleConnected: true,
+            factoryNosPercent: 88, factoryNosOpen: true, factoryNosUpdatedUptime: 12.10, isSimulated: false
+        )
+        XCTAssertFalse(flatCutoff.isActive)
+
+        // 6. Immediate single-frame safety cutoff on regen braking or standstill
+        let fire3 = engine.step(
+            config: cfg, dt: 1.0 / 30.0, speedKmh: 50.0, vehiclePowerWatts: 2700, longitudinalG: 0.34,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 75.0, bleConnected: true,
+            factoryNosPercent: 80, factoryNosOpen: true, factoryNosUpdatedUptime: 12.52, isSimulated: false
+        )
+        XCTAssertTrue(fire3.isActive)
+        let brakeCut = engine.step(
+            config: cfg, dt: 1.0 / 30.0, speedKmh: 46.0, vehiclePowerWatts: -220, longitudinalG: -0.28,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 76.5, bleConnected: true,
+            factoryNosPercent: 80, factoryNosOpen: true, factoryNosUpdatedUptime: 12.52, isSimulated: false
+        )
+        XCTAssertFalse(brakeCut.isActive)
+    }
+
+    func testCrossPowerAlgorithmicAdaptationAndOptionalCooldown() {
+        // A) 48V commuter e-bike (~680W full throttle) in .auto mode with non-NOS [0,0] BLE register
+        let e48 = NitroBoostEngine()
+        var r48 = NitroReading()
+        for i in 0..<10 {
+            r48 = e48.step(
+                config: .default, dt: 0.05, speedKmh: 14.0 + Double(i) * 0.9,
+                vehiclePowerWatts: 680.0, longitudinalG: 0.18,
+                batteryNominalVoltage: 48, batteryVoltageVolts: 51.0, bleConnected: true,
+                factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 10.0 + Double(i) * 0.05, isSimulated: false
+            )
+        }
+        XCTAssertTrue(r48.isActive, "48V e-bike full-throttle (~680W) must trigger algorithmic Nitro")
+        XCTAssertFalse(r48.isFactorySource)
+
+        // B) 72V e-motorcycle: 680W gentle cruise must NOT false-trigger, while 2200W pull triggers
+        let e72 = NitroBoostEngine()
+        for i in 0..<15 {
+            let gentle = e72.step(
+                config: .default, dt: 0.05, speedKmh: 24.0 + Double(i) * 0.05,
+                vehiclePowerWatts: 680.0, longitudinalG: 0.03,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 78.0, bleConnected: false,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+            XCTAssertFalse(gentle.isActive, "72V gentle 680W cruise must not false-trigger")
+        }
+        var r72 = NitroReading()
+        for i in 0..<10 {
+            r72 = e72.step(
+                config: .default, dt: 0.05, speedKmh: 26.0 + Double(i) * 1.4,
+                vehiclePowerWatts: 2200.0, longitudinalG: 0.28,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 76.0, bleConnected: false,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertTrue(r72.isActive, "72V 2200W pull must trigger cleanly")
+
+        // C) 12 kW high-power external controller adapts learnedPeakWatts so 2500W light cruise stays calm
+        let eHigh = NitroBoostEngine()
+        let noCooldownCfg = NitroBoostConfig(enabled: true, mode: .algorithmOnly, sensitivity: .standard, algorithmCooldownEnabled: false)
+        for i in 0..<30 {
+            _ = eHigh.step(
+                config: noCooldownCfg, dt: 0.05, speedKmh: 35.0 + Double(i) * 1.2,
+                vehiclePowerWatts: 12_000.0, longitudinalG: 0.55,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 80.0, bleConnected: false,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        // Settle at 2,500 W (~21% of 12 kW) steady cruise
+        var highCruise = NitroReading()
+        for _ in 0..<15 {
+            highCruise = eHigh.step(
+                config: noCooldownCfg, dt: 0.05, speedKmh: 62.0,
+                vehiclePowerWatts: 2_500.0, longitudinalG: 0.02,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 81.0, bleConnected: false,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertFalse(highCruise.isActive, "12kW controller cruising at 2500W (~21%) must exit boost cleanly")
+
+        // D) Pure GPS+IMU vehicle (no power telemetry) triggers on longitudinalG + speed climb
+        let eGPS = NitroBoostEngine()
+        var rGPS = NitroReading()
+        for i in 0..<10 {
+            rGPS = eGPS.step(
+                config: .default, dt: 0.05, speedKmh: 16.0 + Double(i) * 1.1,
+                vehiclePowerWatts: nil, longitudinalG: 0.24,
+                batteryNominalVoltage: nil, batteryVoltageVolts: nil, bleConnected: false,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertTrue(rGPS.isActive, "Pure GPS+IMU strong acceleration must trigger algorithmic Nitro")
+
+        // E) Cooldown ON (5s drain -> 0% lock -> <35% blocked -> regen fast unlock) vs Cooldown OFF (unlimited)
+        let eCool = NitroBoostEngine()
+        let coolCfg = NitroBoostConfig(enabled: true, mode: .algorithmOnly, sensitivity: .standard, algorithmCooldownEnabled: true)
+        var coolState = NitroReading()
+        for i in 0..<130 { // 6.5s sustained full pull -> drains 100% at 20%/s and locks at 0%
+            coolState = eCool.step(
+                config: coolCfg, dt: 0.05, speedKmh: 20.0 + min(55.0, Double(i) * 0.6),
+                vehiclePowerWatts: 2800.0, longitudinalG: 0.34,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 75.0, bleConnected: false,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertFalse(coolState.isActive, "Depleted virtual tank must stop active Nitro")
+        XCTAssertFalse(coolState.isOpen, "Depleted virtual tank must enter cooldown lock (<35%)")
+        XCTAssertLessThan(coolState.levelPercent, 35.0)
+
+        // Regen braking for 2.8s at 14%/s (+39.2%) unlocks cooldown (>35%)
+        for _ in 0..<56 {
+            coolState = eCool.step(
+                config: coolCfg, dt: 0.05, speedKmh: 38.0,
+                vehiclePowerWatts: -450.0, longitudinalG: -0.22,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 77.5, bleConnected: false,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertTrue(coolState.isOpen, "Regen recharge past 35% must unlock algorithmic Nitro")
+        XCTAssertGreaterThanOrEqual(coolState.levelPercent, 35.0)
+
+        // Zero-cooldown mode stays active across 10 full seconds without ever draining or locking
+        let eUnlimited = NitroBoostEngine()
+        var unlimState = NitroReading()
+        for i in 0..<200 {
+            unlimState = eUnlimited.step(
+                config: noCooldownCfg, dt: 0.05, speedKmh: 22.0 + min(60.0, Double(i) * 0.5),
+                vehiclePowerWatts: 2800.0, longitudinalG: 0.34,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 75.0, bleConnected: false,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertTrue(unlimState.isActive, "Zero-cooldown mode must stay active during sustained burst")
+        XCTAssertTrue(unlimState.isOpen)
+        XCTAssertEqual(unlimState.levelPercent, 100.0, accuracy: 0.01)
+    }
+
+    func testNitroWarpOverlayKeepoutZeroLeakAndFrameGate() throws {
+        let renderer = DashboardRenderer()
+        let baseSnap = TelemetrySnapshot(
+            speedKmh: 62.5, maxSpeedKmh: 74.0, avgSpeedKmh: 41.2, tripDistanceKm: 14.8,
+            tripDurationSec: 1280, hasGPSFix: true, longitudinalG: 0.38,
+            telemetrySource: .vehicleBLE, vehiclePowerWatts: 2850, peakPowerWatts: 3200,
+            vehicleBatteryPercent: 82, vehicleBatteryVoltage: 76.4,
+            batterySourceKind: .vehicleBLE, batteryNominalVoltage: 72,
+            vehicleRangeKm: 58.0, vehicleMainPowerOn: true, bleConnected: true,
+            timestamp: Date(timeIntervalSince1970: 1_700_000_200.0),
+            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+        )
+        var nitroSnap = baseSnap
+        nitroSnap.nitro = NitroReading(
+            isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+            levelPercent: 76.0, intensity: 1.0, isFactorySource: true
+        )
+
+        for theme in [DashboardTheme.cyberSport, DashboardTheme.trackPro, DashboardTheme.daylightClean] {
+            let pbPlain = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: baseSnap, theme: theme, screenProfile: .fiveInch, drawKeepoutGuides: false))
+            let pbNitro = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: nitroSnap, theme: theme, screenProfile: .fiveInch, drawKeepoutGuides: false))
+
+            CVPixelBufferLockBaseAddress(pbPlain, .readOnly)
+            CVPixelBufferLockBaseAddress(pbNitro, .readOnly)
+            defer {
+                CVPixelBufferUnlockBaseAddress(pbNitro, .readOnly)
+                CVPixelBufferUnlockBaseAddress(pbPlain, .readOnly)
+            }
+            let pPlain = CVPixelBufferGetBaseAddress(pbPlain)!.assumingMemoryBound(to: UInt8.self)
+            let pNitro = CVPixelBufferGetBaseAddress(pbNitro)!.assumingMemoryBound(to: UInt8.self)
+            let bpr = CVPixelBufferGetBytesPerRow(pbNitro)
+
+            var keepoutLeaks = 0
+            for y in 0..<48 {
+                for x in 0..<848 {
+                    let o = y * bpr + x * 4
+                    if pNitro[o] != pPlain[o] || pNitro[o + 1] != pPlain[o + 1] || pNitro[o + 2] != pPlain[o + 2] { keepoutLeaks += 1 }
+                }
+            }
+            for y in 48..<268 {
+                for x in 616..<844 {
+                    let o = y * bpr + x * 4
+                    if pNitro[o] != pPlain[o] || pNitro[o + 1] != pPlain[o + 1] || pNitro[o + 2] != pPlain[o + 2] { keepoutLeaks += 1 }
+                }
+            }
+            XCTAssertEqual(keepoutLeaks, 0, "Zero Nitro overlay pixels allowed in 5-inch native keepouts on \(theme.rawValue)")
+
+            // Verify left & right safe-zone pixels visibly change when Nitro overlay is active
+            var changedEdgePixels = 0
+            for y in 120..<440 {
+                for x in 0..<48 {
+                    let o = y * bpr + x * 4
+                    if pPlain[o] != pNitro[o] || pPlain[o + 1] != pNitro[o + 1] || pPlain[o + 2] != pNitro[o + 2] {
+                        changedEdgePixels += 1
+                    }
+                }
+            }
+            XCTAssertGreaterThan(changedEdgePixels, 500, "Left screen-edge strobe & shuttle lines must render visibly on \(theme.rawValue)")
+        }
+
+        // Verify DashboardFrameGate maintains full FPS during Nitro and its 0.65s fade-out tail
+        let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        var parkedNitro = TelemetrySnapshot(speedKmh: 0, longitudinalG: 0, vehiclePowerWatts: 0, isSimulated: false)
+        parkedNitro.nitro = NitroReading(isEnabled: true, hasTank: true, isOpen: true, isActive: true, levelPercent: 80, intensity: 1.0, isFactorySource: true)
+        XCTAssertTrue(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 50.0))
+        XCTAssertTrue(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 50.04))
+        parkedNitro.nitro.isActive = false
+        XCTAssertTrue(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 50.30), "Fade-out tail (<0.65s) must keep full FPS")
+        XCTAssertTrue(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 50.60), "Late fade-out tail (0.56s < 0.65s) still keeps full FPS")
+        XCTAssertFalse(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 50.80), "After fade-out completes (0.76s > 0.65s) and within 0.5s idle window, gate throttles")
+    }
 }
 #endif

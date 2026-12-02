@@ -41,6 +41,8 @@ struct BLESettingsView: View {
     @State private var tftBoardHex: String = "23"
     @State private var voltBoardHex: String = "01"
     @State private var voltRegHex: String = "33"
+    @State private var nosBoardHex: String = "01"
+    @State private var nosRegHex: String = "5E"
     @State private var autoProbeVoltage: Bool = true
 
     var body: some View {
@@ -342,6 +344,8 @@ struct BLESettingsView: View {
                 hexBoardRow(title: "屏幕模块参数（默认 23）", text: $tftBoardHex)
                 hexBoardRow(title: "电压模块参数（默认 01）", text: $voltBoardHex)
                 hexBoardRow(title: "电压读取项（默认 33，铅酸 B1）", text: $voltRegHex)
+                hexBoardRow(title: "氮气模块参数（默认 01）", text: $nosBoardHex)
+                hexBoardRow(title: "氮气读取项（默认 5E）", text: $nosRegHex)
                 Toggle("自动匹配车辆电压读取方式", isOn: $autoProbeVoltage)
                     .font(.caption)
                 if controller.bleTelemetry.activeVoltageSourceDesc != nil {
@@ -509,6 +513,8 @@ struct BLESettingsView: View {
         tftBoardHex = String(format: "%02X", profile.tftBoard)
         voltBoardHex = String(format: "%02X", profile.voltageReg.board)
         voltRegHex = String(format: "%02X", profile.voltageReg.register)
+        nosBoardHex = String(format: "%02X", profile.nosReg.board)
+        nosRegHex = String(format: "%02X", profile.nosReg.register)
         autoProbeVoltage = profile.autoProbeVoltageRegister
     }
 
@@ -537,8 +543,10 @@ struct BLESettingsView: View {
               let vcu = UInt8(vcuBoardHex.trimmingCharacters(in: .whitespaces), radix: 16),
               let tft = UInt8(tftBoardHex.trimmingCharacters(in: .whitespaces), radix: 16),
               let vBoard = UInt8(voltBoardHex.trimmingCharacters(in: .whitespaces), radix: 16),
-              let vReg = UInt8(voltRegHex.trimmingCharacters(in: .whitespaces), radix: 16) else {
-            parseFeedback = "请输入 2 位有效参数（如 01、33、B1）"
+              let vReg = UInt8(voltRegHex.trimmingCharacters(in: .whitespaces), radix: 16),
+              let nBoard = UInt8(nosBoardHex.trimmingCharacters(in: .whitespaces), radix: 16),
+              let nReg = UInt8(nosRegHex.trimmingCharacters(in: .whitespaces), radix: 16) else {
+            parseFeedback = "请输入 2 位有效参数（如 01、33、5E）"
             parseIsError = true
             return
         }
@@ -546,6 +554,7 @@ struct BLESettingsView: View {
         profile.preset = .custom
         profile.applyBoardOverrides(ble: ble, dis: dis, vcu: vcu, tft: tft)
         profile.voltageReg = NinebotRegisterSpec(board: vBoard, register: vReg, length: 2)
+        profile.nosReg = NinebotRegisterSpec(board: nBoard, register: nReg, length: 2)
         profile.autoProbeVoltageRegister = autoProbeVoltage
         controller.updateVehicleProfile(profile)
         syncBoardHexFields(from: profile)

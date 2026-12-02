@@ -363,6 +363,15 @@ struct ContentView: View {
                             accent: DS.accent,
                             isOn: $controller.demoTirePressureEnabled
                         )
+                        RowDivider()
+                        SwitchRow(
+                            title: "氮气加速穿梭特效",
+                            subtitle: "加速波段自动演示全屏紫色流光穿梭与双侧爆闪灯带",
+                            icon: "bolt.horizontal.fill",
+                            tint: DS.purple,
+                            accent: DS.purple,
+                            isOn: $controller.nitroEnabled
+                        )
                     }
                     RowDivider()
                     webPreviewRows
@@ -1906,6 +1915,54 @@ private struct SettingsSheet: View {
                     }
                     Toggle(isOn: $controller.weatherAlertEnabled) {
                         SettingsLabel(title: "下雨天气提醒", subtitle: "填了高德 Key 时，每 15 分钟用当前位置查一次高德天气，要下雨时仪表顶部弹提示", icon: "cloud.rain", tint: DS.accent)
+                    }
+                    Toggle(isOn: $controller.nitroEnabled) {
+                        SettingsLabel(
+                            title: "氮气加速特效",
+                            subtitle: "触发原厂氮气或满把爆发加速时，全表盘叠加紫色线条穿梭与双侧爆闪",
+                            icon: "bolt.horizontal.fill",
+                            tint: DS.purple
+                        )
+                    }
+                    if controller.nitroEnabled {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("氮气触发方式")
+                            Picker("氮气触发方式", selection: $controller.nitroMode) {
+                                ForEach(NitroTriggerMode.allCases) { mode in
+                                    Text(mode.shortLabel).tag(mode)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            Text(controller.nitroMode.displayName)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+
+                        if controller.nitroMode != .factoryOnly {
+                            Toggle(isOn: $controller.nitroAlgorithmCooldownEnabled) {
+                                SettingsLabel(
+                                    title: "算法氮气蓄力冷却",
+                                    subtitle: controller.nitroAlgorithmCooldownEnabled
+                                        ? "满管约喷 5 秒，巡航/回收自动回充（耗尽冷却）"
+                                        : "已关闭冷却：每次猛加速即刻无限触发紫色穿梭",
+                                    icon: "flame.fill",
+                                    tint: DS.purple
+                                )
+                            }
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("算法触发灵敏度")
+                                Picker("算法触发灵敏度", selection: $controller.nitroSensitivity) {
+                                    ForEach(NitroSensitivity.allCases) { sens in
+                                        Text(sens.shortLabel).tag(sens)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+                                .labelsHidden()
+                            }
+                            .padding(.vertical, 4)
+                        }
                     }
                     Toggle(isOn: $controller.imuFusionEnabled) {
                         SettingsLabel(title: "车速灵敏度优化", subtitle: "融合手机惯导，让起步、刹车时车速更跟手（推荐）", icon: "gyroscope", tint: DS.accent)

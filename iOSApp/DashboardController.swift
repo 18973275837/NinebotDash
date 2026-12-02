@@ -30,6 +30,7 @@ private final class RenderPipeline {
     private let renderer = DashboardRenderer()
     private let simulator = DemoRideSimulator()
     private let displayAnimator = DisplayTelemetryAnimator()
+    private let nitroEngine = NitroBoostEngine()
     private let frameGate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
     private let batteryResolver = BatteryTelemetryResolver()
     private let streamer: NinebotStreamer
@@ -68,6 +69,8 @@ private final class RenderPipeline {
     private var darkMapBackdropEnabled: Bool = true
     private var navSimpleModeEnabled: Bool = false
     private var weatherAlertEnabled: Bool = true
+    private var nitroConfig: NitroBoostConfig = .default
+    private var wasNitroActive: Bool = false
     private var bleSpeedHistory: [Double] = []
     private var lastBLEHistoryAt: Double = 0
 
@@ -143,7 +146,8 @@ private final class RenderPipeline {
         amapKey: String? = nil,
         darkMapBackdropEnabled: Bool? = nil,
         navSimpleModeEnabled: Bool? = nil,
-        weatherAlertEnabled: Bool? = nil
+        weatherAlertEnabled: Bool? = nil,
+        nitroConfig: NitroBoostConfig? = nil
     ) {
         lock.withLock {
             if let theme { self.theme = theme }
@@ -172,6 +176,7 @@ private final class RenderPipeline {
             if let darkMapBackdropEnabled { self.darkMapBackdropEnabled = darkMapBackdropEnabled }
             if let navSimpleModeEnabled { self.navSimpleModeEnabled = navSimpleModeEnabled }
             if let weatherAlertEnabled { self.weatherAlertEnabled = weatherAlertEnabled }
+            if let nitroConfig { self.nitroConfig = nitroConfig }
         }
         if weatherAlertEnabled == false {
             weatherService.clear()
@@ -188,6 +193,8 @@ private final class RenderPipeline {
         queue.async { [weak self] in
             self?.simulator.reset()
             self?.displayAnimator.reset()
+            self?.nitroEngine.reset()
+            self?.wasNitroActive = false
             self?.frameGate.reset()
             self?.bleSpeedHistory.removeAll()
         }
@@ -240,8 +247,10 @@ private final class RenderPipeline {
         lastTickUptime = now
 
         var curWeatherAlert = true
+        var curNitroCfg = NitroBoostConfig.default
         let (curTheme, curModel, curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curStreaming, curAntiPreempt, curForeground, curTarget, curBat, curChg, curBatCfg, curXiaoha, curAmapKey, curDarkMap, curSimpleNav) = lock.withLock {
             curWeatherAlert = weatherAlertEnabled
+            curNitroCfg = nitroConfig
             return (theme, dashboardModel, demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, streaming, antiPreemptKeepalive, appForeground, targetIP, batteryLevel, isCharging, batterySettings, xiaohaReading, amapKey, darkMapBackdropEnabled, navSimpleModeEnabled)
         }
         let hasHTTPStream = previewServer.hasActiveStreamClients
@@ -391,6 +400,30 @@ private final class RenderPipeline {
         snap.batterySourceKind = resolvedBat.sourceKind
         snap.batteryNominalVoltage = resolvedBat.nominalVoltage
         snap.batteryIsEstimated = resolvedBat.isEstimated
+
+        // Step dual-mode Nitro Boost engine (factory DIS 0x01:0x5E or cross-power algorithmic boost)
+        let nbConnForNitro = !curDemo && bleClient.state.isConnected
+        let freshNbForNitro = nbConnForNitro ? bleClient.telemetry.freshReadings(at: now) : VehicleBLETelemetry()
+        let nitroReading = nitroEngine.step(
+            config: curNitroCfg,
+            dt: dt,
+            speedKmh: snap.speedKmh,
+            vehiclePowerWatts: snap.vehiclePowerWatts,
+            longitudinalG: snap.longitudinalG,
+            batteryNominalVoltage: snap.batteryNominalVoltage,
+            batteryVoltageVolts: snap.vehicleBatteryVoltage,
+            bleConnected: nbConnForNitro,
+            factoryNosPercent: freshNbForNitro.nosPercent,
+            factoryNosOpen: freshNbForNitro.nosOpen,
+            factoryNosUpdatedUptime: freshNbForNitro.lastNosUpdatedUptime,
+            isSimulated: curDemo
+        )
+        snap.nitro = nitroReading
+        if nitroReading.isActive && !wasNitroActive {
+            let srcLabel = nitroReading.isFactorySource ? "原厂 0x5E 直读" : "算法自适应爆发"
+            onDiagnosticLog?("氮气加速已触发（\(srcLabel) · 余量 \(Int(nitroReading.levelPercent.rounded()))%）", "NOS")
+        }
+        wasNitroActive = nitroReading.isActive
 
         // Notify UI only when meaningful battery telemetry changes (ignore sub-second Xiaoha age churn)
         let batSignatureChanged: Bool
@@ -768,6 +801,57 @@ final class DashboardController: ObservableObject {
         }
     }
 
+    @Published var nitroEnabled: Bool = true {
+        didSet {
+            guard oldValue != nitroEnabled else { return }
+            UserDefaults.standard.set(nitroEnabled, forKey: "nd_nitro_enabled")
+            syncNitroConfigToPipeline()
+            appendLog("氮气加速特效已\(nitroEnabled ? "开启" : "关闭")", category: "NOS")
+        }
+    }
+
+    @Published var nitroMode: NitroTriggerMode = .auto {
+        didSet {
+            guard oldValue != nitroMode else { return }
+            UserDefaults.standard.set(nitroMode.rawValue, forKey: "nd_nitro_mode")
+            syncNitroConfigToPipeline()
+            appendLog("氮气触发方式切换为：\(nitroMode.displayName)", category: "NOS")
+        }
+    }
+
+    @Published var nitroSensitivity: NitroSensitivity = .standard {
+        didSet {
+            guard oldValue != nitroSensitivity else { return }
+            UserDefaults.standard.set(nitroSensitivity.rawValue, forKey: "nd_nitro_sensitivity")
+            syncNitroConfigToPipeline()
+            appendLog("算法氮气灵敏度切换为：\(nitroSensitivity.displayName)", category: "NOS")
+        }
+    }
+
+    @Published var nitroAlgorithmCooldownEnabled: Bool = true {
+        didSet {
+            guard oldValue != nitroAlgorithmCooldownEnabled else { return }
+            UserDefaults.standard.set(nitroAlgorithmCooldownEnabled, forKey: "nd_nitro_cooldown")
+            syncNitroConfigToPipeline()
+            appendLog("算法氮气蓄力冷却已\(nitroAlgorithmCooldownEnabled ? "开启（5秒消耗/巡航回收回充）" : "关闭（无限爆发无冷却）")", category: "NOS")
+        }
+    }
+
+    private func currentNitroConfig() -> NitroBoostConfig {
+        NitroBoostConfig(
+            enabled: nitroEnabled,
+            mode: nitroMode,
+            sensitivity: nitroSensitivity,
+            algorithmCooldownEnabled: nitroAlgorithmCooldownEnabled
+        )
+    }
+
+    private func syncNitroConfigToPipeline() {
+        let cfg = currentNitroConfig()
+        pipeline.update(nitroConfig: cfg)
+        bleClient.setNitroPollingEnabled(cfg.enabled && cfg.mode != .algorithmOnly)
+    }
+
     @Published var imuFusionEnabled: Bool = true {
         didSet {
             UserDefaults.standard.set(imuFusionEnabled, forKey: "nd_imu_fusion")
@@ -1092,6 +1176,18 @@ final class DashboardController: ObservableObject {
         if d.object(forKey: "nd_weather_alert") != nil {
             weatherAlertEnabled = d.bool(forKey: "nd_weather_alert")
         }
+        if d.object(forKey: "nd_nitro_enabled") != nil {
+            nitroEnabled = d.bool(forKey: "nd_nitro_enabled")
+        }
+        if let savedNitroMode = d.string(forKey: "nd_nitro_mode") {
+            nitroMode = NitroTriggerMode.fromRaw(savedNitroMode)
+        }
+        if let savedNitroSens = d.string(forKey: "nd_nitro_sensitivity") {
+            nitroSensitivity = NitroSensitivity.fromRaw(savedNitroSens)
+        }
+        if d.object(forKey: "nd_nitro_cooldown") != nil {
+            nitroAlgorithmCooldownEnabled = d.bool(forKey: "nd_nitro_cooldown")
+        }
         if d.object(forKey: "nd_gps_lag_comp") != nil {
             gpsLagCompensationSec = min(max(d.double(forKey: "nd_gps_lag_comp"), 0.4), 2.4)
         }
@@ -1152,7 +1248,8 @@ final class DashboardController: ObservableObject {
             amapKey: storedAmapKey,
             darkMapBackdropEnabled: navDarkMapBackdropEnabled,
             navSimpleModeEnabled: navSimpleModeEnabled,
-            weatherAlertEnabled: weatherAlertEnabled
+            weatherAlertEnabled: weatherAlertEnabled,
+            nitroConfig: currentNitroConfig()
         )
         activeTelemetrySource = isDemoMode ? .demo : .gpsIMU
         syncBatteryToPipeline()
@@ -1162,6 +1259,7 @@ final class DashboardController: ObservableObject {
         setupCallbacks()
         bleClient.configureTFTProjection(enabled: hasEverConnectedBLE && bleProjectionTriggerEnabled, mode: bleProjectionMode)
         syncTFTNaviThemeToBLEClient(forceSend: false)
+        bleClient.setNitroPollingEnabled(nitroEnabled && nitroMode != .algorithmOnly)
         applyXiaohaScannerConfig()
         bleTransport.setAppBackgroundState(inBackground: inBackground, pauseXiaoha: inBackground)
         startDashboardWiFiMonitor()

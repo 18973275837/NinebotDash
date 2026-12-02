@@ -29,7 +29,8 @@ enum class NinebotTelemetryField(val rawValue: String, val displayName: String) 
     TRIP_DURATION("tripDuration", "原车运行时长"),
     TIRE_PRESSURE("tirePressure", "原厂胎压与胎温"),
     DIS_STATUS("disStatus", "车辆状态"),
-    MAIN_POWER("mainPower", "主电源状态");
+    MAIN_POWER("mainPower", "主电源状态"),
+    NOS("nos", "原厂氮气状态");
 
     val isHighFrequency: Boolean get() = this == SPEED || this == POWER
 }
@@ -81,7 +82,8 @@ data class NinebotVehicleProfile(
     val tripDurationReg: NinebotRegisterSpec = NinebotRegisterSpec(disBoard, 0xBA, 2),
     val tirePressureReg: NinebotRegisterSpec = NinebotRegisterSpec(bleBoard, 0x8A, TirePressureReading.PAYLOAD_LENGTH),
     val disStatusReg: NinebotRegisterSpec = NinebotRegisterSpec(disBoard, 0xB2, 2),
-    val mainPowerReg: NinebotRegisterSpec = NinebotRegisterSpec(vcuBoard, 0x03, 2)
+    val mainPowerReg: NinebotRegisterSpec = NinebotRegisterSpec(vcuBoard, 0x03, 2),
+    val nosReg: NinebotRegisterSpec = NinebotRegisterSpec(disBoard, 0x5E, 2)
 ) {
     enum class Preset(val rawValue: String, val displayName: String) {
         MAINSTREAM_TWO_WHEELER("mainstream_2w", "主流电动二轮（Mz / Mmax2 / N3 等 · 默认）"),
@@ -107,6 +109,7 @@ data class NinebotVehicleProfile(
         NinebotTelemetryField.TIRE_PRESSURE -> tirePressureReg
         NinebotTelemetryField.DIS_STATUS -> disStatusReg
         NinebotTelemetryField.MAIN_POWER -> mainPowerReg
+        NinebotTelemetryField.NOS -> nosReg
     }
 
     /** Ordered read-only voltage register candidates (never probes DIS 0x01:0x1A which is firmware version). */
@@ -163,7 +166,8 @@ data class NinebotVehicleProfile(
             tripDurationReg = remapDis(tripDurationReg),
             tirePressureReg = remapBle(tirePressureReg),
             disStatusReg = remapDis(disStatusReg),
-            mainPowerReg = remapVcu(mainPowerReg)
+            mainPowerReg = remapVcu(mainPowerReg),
+            nosReg = remapDis(nosReg)
         )
     }
 
@@ -196,6 +200,8 @@ data class VehicleBLETelemetry(
     val tirePressure: TirePressureReading = TirePressureReading(),
     val disStatusRaw: Int? = null,
     val mainPowerRaw: Int? = null,
+    val nosPercent: Int? = null,
+    val nosOpen: Boolean? = null,
     val lastSpeedUpdatedMs: Long? = null,
     val lastSpeedUpdatedUptimeSec: Double? = null,
     val lastPowerUpdatedUptimeSec: Double? = null,
@@ -205,6 +211,7 @@ data class VehicleBLETelemetry(
     val lastTripDistanceUpdatedUptimeSec: Double? = null,
     val lastTripDurationUpdatedUptimeSec: Double? = null,
     val lastTireUpdatedUptimeSec: Double? = null,
+    val lastNosUpdatedUptimeSec: Double? = null,
     val lastUpdatedMs: Long? = null
 ) {
     fun preferredRangeKm(mode: NinebotRangeMode): Double? = when (mode) {
@@ -218,6 +225,7 @@ data class VehicleBLETelemetry(
         fun expired(ts: Double?, maxAge: Double): Boolean =
             ts != null && nowUptimeSec >= ts && (nowUptimeSec - ts) >= maxAge
 
+        val nosExp = expired(lastNosUpdatedUptimeSec, 6.0)
         return copy(
             speedKmh = if (expired(lastSpeedUpdatedUptimeSec, 6.0)) null else speedKmh,
             powerWatts = if (expired(lastPowerUpdatedUptimeSec, 3.0)) null else powerWatts,
@@ -227,7 +235,9 @@ data class VehicleBLETelemetry(
             estimatedRangeKm = if (expired(lastRangeUpdatedUptimeSec, 15.0)) null else estimatedRangeKm,
             tripDistanceKm = if (expired(lastTripDistanceUpdatedUptimeSec, 15.0)) null else tripDistanceKm,
             tripDurationSec = if (expired(lastTripDurationUpdatedUptimeSec, 15.0)) null else tripDurationSec,
-            tirePressure = if (expired(lastTireUpdatedUptimeSec, 75.0)) TirePressureReading() else tirePressure
+            tirePressure = if (expired(lastTireUpdatedUptimeSec, 75.0)) TirePressureReading() else tirePressure,
+            nosPercent = if (nosExp) null else nosPercent,
+            nosOpen = if (nosExp) null else nosOpen
         )
     }
 
@@ -252,6 +262,7 @@ data class VehicleBLETelemetry(
         NinebotTelemetryField.TIRE_PRESSURE -> copy(tirePressure = TirePressureReading(), lastTireUpdatedUptimeSec = null)
         NinebotTelemetryField.DIS_STATUS -> copy(disStatusRaw = null)
         NinebotTelemetryField.MAIN_POWER -> copy(mainPowerRaw = null)
+        NinebotTelemetryField.NOS -> copy(nosPercent = null, nosOpen = null, lastNosUpdatedUptimeSec = null)
     }
 
     fun clearLiveReadings(): VehicleBLETelemetry = copy(
@@ -269,6 +280,8 @@ data class VehicleBLETelemetry(
         tirePressure = TirePressureReading(),
         disStatusRaw = null,
         mainPowerRaw = null,
+        nosPercent = null,
+        nosOpen = null,
         lastSpeedUpdatedMs = null,
         lastSpeedUpdatedUptimeSec = null,
         lastPowerUpdatedUptimeSec = null,
@@ -277,7 +290,8 @@ data class VehicleBLETelemetry(
         lastRangeUpdatedUptimeSec = null,
         lastTripDistanceUpdatedUptimeSec = null,
         lastTripDurationUpdatedUptimeSec = null,
-        lastTireUpdatedUptimeSec = null
+        lastTireUpdatedUptimeSec = null,
+        lastNosUpdatedUptimeSec = null
     )
 
     fun clearPowerReadings(): VehicleBLETelemetry = copy(
@@ -315,7 +329,9 @@ data class VehicleBLETelemetry(
             )
         }
         if (payload.size < 2) return false to this
-        val u16 = (payload[0].toInt() and 0xFF) or ((payload[1].toInt() and 0xFF) shl 8)
+        val b0 = payload[0].toInt() and 0xFF
+        val b1 = payload[1].toInt() and 0xFF
+        val u16 = b0 or (b1 shl 8)
         val i16 = u16.toShort().toInt()
         val updated = when (field) {
             NinebotTelemetryField.SPEED -> {
@@ -379,6 +395,15 @@ data class VehicleBLETelemetry(
             }
             NinebotTelemetryField.DIS_STATUS -> copy(disStatusRaw = u16, lastUpdatedMs = nowMs)
             NinebotTelemetryField.MAIN_POWER -> copy(mainPowerRaw = u16, lastUpdatedMs = nowMs)
+            NinebotTelemetryField.NOS -> {
+                if (u16 == 0xFFFF || b0 > 100 || b1 > 1) return false to this
+                copy(
+                    nosPercent = b0,
+                    nosOpen = (b1 != 0),
+                    lastNosUpdatedUptimeSec = uptimeSec,
+                    lastUpdatedMs = nowMs
+                )
+            }
         }
         return true to updated
     }

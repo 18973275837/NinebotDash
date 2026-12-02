@@ -147,6 +147,7 @@ final class PreviewRunner {
     let renderer = DashboardRenderer()
     let simulator = DemoRideSimulator()
     let displayAnimator = DisplayTelemetryAnimator()
+    let nitroEngine = NitroBoostEngine()
     let previewServer = HTTPPreviewServer()
     let streamer = NinebotStreamer()
     let logStore = DiagnosticLogStore(maxEntries: 1500)
@@ -297,7 +298,22 @@ final class PreviewRunner {
             snap = idle
         }
 
-        let animatedSnap = displayAnimator.step(target: snap, dt: dt)
+        var snapWithNitro = snap
+        snapWithNitro.nitro = nitroEngine.step(
+            config: .default,
+            dt: dt,
+            speedKmh: snap.speedKmh,
+            vehiclePowerWatts: snap.vehiclePowerWatts,
+            longitudinalG: snap.longitudinalG,
+            batteryNominalVoltage: snap.batteryNominalVoltage,
+            batteryVoltageVolts: snap.vehicleBatteryVoltage,
+            bleConnected: false,
+            factoryNosPercent: nil,
+            factoryNosOpen: nil,
+            factoryNosUpdatedUptime: nil,
+            isSimulated: demo
+        )
+        let animatedSnap = displayAnimator.step(target: snapWithNitro, dt: dt)
         guard let pb = renderer.renderPixelBuffer(snapshot: animatedSnap, theme: theme, screenProfile: screen) else { return }
         if targetIP != nil {
             streamer.submitFrame(pb)
@@ -1124,7 +1140,87 @@ if CommandLine.arguments.contains("--self-test") {
             // 19. External controller multi-driver architecture (FarDriver dual-format + passive auto-params + dual-BLE arbiter)
             runExternalControllerSelfTest(check)
 
-            print("ALL 19 SELF-TESTS PASSED!")
+            // 20. Dual-mode Nitro Boost (factory DIS 0x01:0x5E EMA + cross-power algorithmic + optional cooldown + 0-pixel keepout overlay)
+            do {
+                var nosTel = VehicleBLETelemetry()
+                check(NinebotVehicleProfile.defaultTwoWheeler.nosReg == NinebotRegisterSpec(board: 0x01, register: 0x5E), "Default nosReg is DIS 0x01:0x5E")
+                check(nosTel.applyDecodedPayload(Data([86, 1]), for: .nos, uptime: 10.0), "Decode valid 0x01:0x5E [86, 1]")
+                check(nosTel.nosPercent == 86 && nosTel.nosOpen == true, "Decoded nosPercent=86, nosOpen=true")
+                check(!nosTel.applyDecodedPayload(Data([0xFF, 0xFF]), for: .nos, uptime: 10.5), "Reject 0xFFFF invalid rNos")
+                check(!nosTel.applyDecodedPayload(Data([120, 1]), for: .nos, uptime: 10.5), "Reject >100% rNos")
+
+                let fEngine = NitroBoostEngine()
+                let s0 = fEngine.step(
+                    config: .default, dt: 0.04, speedKmh: 42, vehiclePowerWatts: 2200, longitudinalG: 0.25,
+                    batteryNominalVoltage: 72, batteryVoltageVolts: 76.0, bleConnected: true,
+                    factoryNosPercent: 100, factoryNosOpen: true, factoryNosUpdatedUptime: 10.0, isSimulated: false
+                )
+                check(s0.isFactorySource && s0.hasTank && !s0.isActive, "Factory seed packet does not false-fire")
+                let s1 = fEngine.step(
+                    config: .default, dt: 0.04, speedKmh: 46, vehiclePowerWatts: 2600, longitudinalG: 0.32,
+                    batteryNominalVoltage: 72, batteryVoltageVolts: 75.4, bleConnected: true,
+                    factoryNosPercent: 92, factoryNosOpen: true, factoryNosUpdatedUptime: 10.42, isSimulated: false
+                )
+                check(s1.isFactorySource && s1.isActive && s1.levelPercent == 92.0, "Factory 0.2/0.8 EMA fires when nos_value drops")
+                let sBrake = fEngine.step(
+                    config: .default, dt: 0.04, speedKmh: 40, vehiclePowerWatts: -180, longitudinalG: -0.25,
+                    batteryNominalVoltage: 72, batteryVoltageVolts: 76.2, bleConnected: true,
+                    factoryNosPercent: 92, factoryNosOpen: true, factoryNosUpdatedUptime: 10.42, isSimulated: false
+                )
+                check(!sBrake.isActive, "Factory Nitro cuts off immediately on regen braking")
+
+                // Algorithmic mode with cooldown vs zero-cooldown on 48V commuter e-bike
+                let aEngine = NitroBoostEngine()
+                var lastRead = NitroReading()
+                for i in 0..<12 {
+                    lastRead = aEngine.step(
+                        config: NitroBoostConfig(enabled: true, mode: .auto, sensitivity: .standard, algorithmCooldownEnabled: true),
+                        dt: 0.05, speedKmh: 16.0 + Double(i) * 1.1, vehiclePowerWatts: 720, longitudinalG: 0.22,
+                        batteryNominalVoltage: 48, batteryVoltageVolts: 51.2, bleConnected: true,
+                        factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 20.0 + Double(i) * 0.05, isSimulated: false
+                    )
+                }
+                check(lastRead.isActive && !lastRead.isFactorySource, "Auto mode falls back to algorithm when 0x5E is [0,0] and fires on 48V 720W pull")
+
+                // Pixel-level 0-keepout-leak audit across dark & light themes with Nitro overlay active
+                for testTheme in [DashboardTheme.cyberSport, DashboardTheme.daylightClean] {
+                    var plainSnap = snap
+                    plainSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_100.0)
+                    var nitroSnap = plainSnap
+                    nitroSnap.nitro = NitroReading(
+                        isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+                        levelPercent: 74.0, intensity: 1.0, isFactorySource: true
+                    )
+                    let plainPB = renderer.renderPixelBuffer(snapshot: plainSnap, theme: testTheme, screenProfile: .fiveInch, drawKeepoutGuides: false)!
+                    let nitroPB = renderer.renderPixelBuffer(snapshot: nitroSnap, theme: testTheme, screenProfile: .fiveInch, drawKeepoutGuides: false)!
+                    CVPixelBufferLockBaseAddress(plainPB, .readOnly)
+                    CVPixelBufferLockBaseAddress(nitroPB, .readOnly)
+                    defer {
+                        CVPixelBufferUnlockBaseAddress(nitroPB, .readOnly)
+                        CVPixelBufferUnlockBaseAddress(plainPB, .readOnly)
+                    }
+                    let basePlain = CVPixelBufferGetBaseAddress(plainPB)!.assumingMemoryBound(to: UInt8.self)
+                    let base = CVPixelBufferGetBaseAddress(nitroPB)!.assumingMemoryBound(to: UInt8.self)
+                    let bpr = CVPixelBufferGetBytesPerRow(nitroPB)
+                    var leaks = 0
+                    for y in 0..<48 {
+                        for x in 0..<848 {
+                            let o = y * bpr + x * 4
+                            if base[o] != basePlain[o] || base[o + 1] != basePlain[o + 1] || base[o + 2] != basePlain[o + 2] { leaks += 1 }
+                        }
+                    }
+                    for y in 48..<268 {
+                        for x in 616..<844 {
+                            let o = y * bpr + x * 4
+                            if base[o] != basePlain[o] || base[o + 1] != basePlain[o + 1] || base[o + 2] != basePlain[o + 2] { leaks += 1 }
+                        }
+                    }
+                    check(leaks == 0, "NitroWarpOverlay keepout pixel leaks on \(testTheme.rawValue): \(leaks)")
+                }
+                print("[PASS] 20/20 Nitro Boost (0x01:0x5E EMA + cross-power algorithmic fallback + 0-pixel keepout purple shuttle overlay)")
+            }
+
+            print("ALL 20 SELF-TESTS PASSED!")
             exit(0)
         } catch {
             fputs("FAIL: \(error)\n", stderr)
@@ -1415,11 +1511,18 @@ if let screensDir = parseArg("--dump-screens") {
     let simulator = DemoRideSimulator()
     let theme = DashboardTheme.fromSaved(parseArg("--theme") ?? "navhud") ?? .navHud
     let showKeepout = CommandLine.arguments.contains("--keepout-overlay")
+    let forceNitro = CommandLine.arguments.contains("--nitro")
     try FileManager.default.createDirectory(atPath: screensDir, withIntermediateDirectories: true)
 
     var navSnap = TelemetrySnapshot()
     for _ in 0..<140 {
         navSnap = simulator.advance(dt: 0.04, dashboardConnected: true, batteryLevel: 0.86, includeNavigation: true)
+    }
+    if forceNitro {
+        navSnap.nitro = NitroReading(
+            isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+            levelPercent: 78.0, intensity: 1.0, isFactorySource: true
+        )
     }
     var cruiseSnap = navSnap
     cruiseSnap.navigation = nil
@@ -1661,6 +1764,24 @@ if let statesDir = parseArg("--dump-states") {
             batteryLevel: 0.92, isCharging: false,
             speedHistory: [15, 24, 33, 39, 43, 41.8], timestamp: now,
             isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+        )),
+        ("nitro_boost_68kmh", TelemetrySnapshot(
+            speedKmh: 68.4, maxSpeedKmh: 76.2, avgSpeedKmh: 46.5, tripDistanceKm: 18.42,
+            tripDurationSec: 1420, altitudeMeters: 52, headingDegrees: 108, gpsAccuracyMeters: 2.9,
+            hasGPSFix: true, leanAngleDeg: 0, maxLeftLeanDeg: 0, maxRightLeanDeg: 0,
+            longitudinalG: 0.46,
+            telemetrySource: .vehicleBLE, vehiclePowerWatts: 2980, peakPowerWatts: 3420,
+            peakRegenWatts: -720, vehicleBatteryPercent: 78, vehicleBatteryVoltage: 76.8,
+            batterySourceKind: .vehicleBLE, batteryNominalVoltage: 72, batteryIsEstimated: false,
+            vehicleRangeKm: 54.6, vehicleMainPowerOn: true, bleConnected: true,
+            batteryLevel: 0.85, isCharging: false,
+            speedHistory: [32, 40, 48, 55, 61, 65, 68.4], timestamp: now,
+            isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
+            tirePressure: .samplePreview,
+            nitro: NitroReading(
+                isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+                levelPercent: 72.0, intensity: 1.0, isFactorySource: true
+            )
         ))
     ]
 
@@ -1757,11 +1878,18 @@ if let dumpDir = parseArg("--dump-dir") {
     let simulator = DemoRideSimulator()
     let screen = DashScreenProfile.fromKey(parseArg("--screen")) ?? .fiveInch
     let showKeepout = CommandLine.arguments.contains("--keepout-overlay")
+    let forceNitro = CommandLine.arguments.contains("--nitro")
     try FileManager.default.createDirectory(atPath: dumpDir, withIntermediateDirectories: true)
 
     var snap = TelemetrySnapshot()
     for _ in 0..<180 {
         snap = simulator.advance(dt: 0.04, dashboardConnected: true, batteryLevel: 0.86, includeNavigation: true)
+    }
+    if forceNitro {
+        snap.nitro = NitroReading(
+            isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+            levelPercent: 76.0, intensity: 1.0, isFactorySource: true
+        )
     }
     var cruiseSnap = snap
     cruiseSnap.navigation = nil

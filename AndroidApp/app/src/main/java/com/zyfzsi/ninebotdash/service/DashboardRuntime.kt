@@ -68,6 +68,10 @@ import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.DemoRideSimulator
 import com.zyfzsi.ninebotdash.core.telemetry.DiagnosticLogStore
 import com.zyfzsi.ninebotdash.core.telemetry.DisplayTelemetryAnimator
+import com.zyfzsi.ninebotdash.core.telemetry.NitroBoostConfig
+import com.zyfzsi.ninebotdash.core.telemetry.NitroBoostEngine
+import com.zyfzsi.ninebotdash.core.telemetry.NitroSensitivity
+import com.zyfzsi.ninebotdash.core.telemetry.NitroTriggerMode
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.ThemeFavorites
@@ -141,6 +145,10 @@ data class DashboardUiState(
     val imuFusionEnabled: Boolean = true,
     /** Rain alert banner (Amap weather, Spec §5.2). Off = no weather requests at all. */
     val weatherAlertEnabled: Boolean = true,
+    val nitroEnabled: Boolean = true,
+    val nitroMode: NitroTriggerMode = NitroTriggerMode.AUTO,
+    val nitroSensitivity: NitroSensitivity = NitroSensitivity.STANDARD,
+    val nitroAlgorithmCooldownEnabled: Boolean = true,
     val gpsLagCompensationSec: Double = 1.4,
     val maxScaleKmh: Double = 80.0,
     val keepAliveEnabled: Boolean = true,
@@ -273,6 +281,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     private val renderer = AndroidDashboardRenderer(appContext)
     private val simulator = DemoRideSimulator()
     private val displayAnimator = DisplayTelemetryAnimator()
+    private val nitroEngine = NitroBoostEngine()
+    private var wasNitroActive = false
     private val frameGate = DashboardFrameGate(idleKeepaliveInterval = 0.5)
     private val batteryResolver = BatteryTelemetryResolver()
 
@@ -427,6 +437,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             mode = _uiState.value.bleProjectionMode
         )
         syncTFTNaviThemeToBleClient(forceSend = false)
+        bleClient.setNitroPollingEnabled(
+            enabled = _uiState.value.nitroEnabled && _uiState.value.nitroMode != NitroTriggerMode.ALGORITHM_ONLY
+        )
         applyXiaohaScannerConfig()
         linkManager.p2pManager.start()
         observeP2pState()
@@ -451,6 +464,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val fps = prefs.getInt("nd_fps", 15).coerceIn(12, maxSelectableFps)
         val imuFusion = prefs.getBoolean("nd_imu_fusion", true)
         val weatherAlert = prefs.getBoolean("nd_weather_alert", true)
+        val nitroEnabled = prefs.getBoolean("nd_nitro_enabled", true)
+        val nitroMode = NitroTriggerMode.fromRaw(prefs.getString("nd_nitro_mode", NitroTriggerMode.AUTO.rawValue))
+        val nitroSens = NitroSensitivity.fromRaw(prefs.getString("nd_nitro_sensitivity", NitroSensitivity.STANDARD.rawValue))
+        val nitroCooldown = prefs.getBoolean("nd_nitro_cooldown", true)
         val gpsLag = prefs.getFloat("nd_gps_lag_comp", 1.4f).toDouble().coerceIn(0.4, 2.4)
         val maxScale = prefs.getFloat("nd_max_scale", 80f).toDouble().coerceIn(40.0, 160.0)
         val keepAlive = prefs.getBoolean("nd_keep_alive", true)
@@ -492,6 +509,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             targetFps = fps,
             imuFusionEnabled = imuFusion,
             weatherAlertEnabled = weatherAlert,
+            nitroEnabled = nitroEnabled,
+            nitroMode = nitroMode,
+            nitroSensitivity = nitroSens,
+            nitroAlgorithmCooldownEnabled = nitroCooldown,
             gpsLagCompensationSec = gpsLag,
             maxScaleKmh = maxScale,
             keepAliveEnabled = keepAlive,
@@ -941,6 +962,33 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         appendLog("下雨天气提醒已${if (enabled) "开启（每 15 分钟用定位查一次高德天气）" else "关闭（不再请求天气）"}", "NAV")
     }
 
+    fun setNitroEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("nd_nitro_enabled", enabled).apply()
+        _uiState.update { it.copy(nitroEnabled = enabled) }
+        val curMode = _uiState.value.nitroMode
+        bleClient.setNitroPollingEnabled(enabled && curMode != NitroTriggerMode.ALGORITHM_ONLY)
+        appendLog("氮气加速特效已${if (enabled) "开启" else "关闭"}", "NOS")
+    }
+
+    fun setNitroMode(mode: NitroTriggerMode) {
+        prefs.edit().putString("nd_nitro_mode", mode.rawValue).apply()
+        _uiState.update { it.copy(nitroMode = mode) }
+        bleClient.setNitroPollingEnabled(_uiState.value.nitroEnabled && mode != NitroTriggerMode.ALGORITHM_ONLY)
+        appendLog("氮气触发方式切换为：${mode.displayName}", "NOS")
+    }
+
+    fun setNitroSensitivity(sensitivity: NitroSensitivity) {
+        prefs.edit().putString("nd_nitro_sensitivity", sensitivity.rawValue).apply()
+        _uiState.update { it.copy(nitroSensitivity = sensitivity) }
+        appendLog("算法氮气灵敏度切换为：${sensitivity.displayName}", "NOS")
+    }
+
+    fun setNitroAlgorithmCooldownEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("nd_nitro_cooldown", enabled).apply()
+        _uiState.update { it.copy(nitroAlgorithmCooldownEnabled = enabled) }
+        appendLog("算法氮气蓄力冷却已${if (enabled) "开启（5秒消耗/巡航回收回充）" else "关闭（无限爆发无冷却）"}", "NOS")
+    }
+
     fun setGpsLagCompensation(sec: Double) {
         val clamped = sec.coerceIn(0.4, 2.4)
         prefs.edit().putFloat("nd_gps_lag_comp", clamped.toFloat()).apply()
@@ -1276,6 +1324,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         renderExecutor.execute {
             simulator.reset()
             displayAnimator.reset()
+            nitroEngine.reset()
+            wasNitroActive = false
             frameGate.reset()
             bleSpeedHistory.clear()
         }
@@ -1983,6 +2033,35 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             batteryNominalVoltage = resolvedBat.nominalVoltage,
             batteryIsEstimated = resolvedBat.isEstimated
         )
+
+        val nbConnForNitro = !state.isDemoMode && bleClient.state.isConnected
+        val freshNbForNitro = if (nbConnForNitro) bleClient.telemetry.freshReadings(now) else VehicleBLETelemetry()
+        val nitroCfg = NitroBoostConfig(
+            enabled = state.nitroEnabled,
+            mode = state.nitroMode,
+            sensitivity = state.nitroSensitivity,
+            algorithmCooldownEnabled = state.nitroAlgorithmCooldownEnabled
+        )
+        val nitroReading = nitroEngine.step(
+            config = nitroCfg,
+            dt = dt,
+            speedKmh = snap.speedKmh,
+            vehiclePowerWatts = snap.vehiclePowerWatts,
+            longitudinalG = snap.longitudinalG,
+            batteryNominalVoltage = snap.batteryNominalVoltage,
+            batteryVoltageVolts = snap.vehicleBatteryVoltage,
+            bleConnected = nbConnForNitro,
+            factoryNosPercent = freshNbForNitro.nosPercent,
+            factoryNosOpen = freshNbForNitro.nosOpen,
+            factoryNosUpdatedUptime = freshNbForNitro.lastNosUpdatedUptimeSec,
+            isSimulated = state.isDemoMode
+        )
+        snap = snap.copy(nitro = nitroReading)
+        if (nitroReading.isActive && !wasNitroActive) {
+            val srcLabel = if (nitroReading.isFactorySource) "原厂 0x5E 直读" else "算法自适应爆发"
+            appendLog("氮气加速已触发（$srcLabel · 余量 ${nitroReading.levelPercent.roundToInt()}%）", "NOS")
+        }
+        wasNitroActive = nitroReading.isActive
 
         val prevBat = lastReportedBattery
         val batChanged = prevBat == null ||

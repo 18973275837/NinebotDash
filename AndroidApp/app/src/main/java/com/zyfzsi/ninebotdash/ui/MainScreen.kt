@@ -45,6 +45,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -358,6 +359,18 @@ fun MainScreen(
                         runtime.setDemoMode(enabled)
                     }
                 )
+                if (state.isDemoMode) {
+                    RowDivider()
+                    SwitchRow(
+                        title = "氮气加速穿梭特效",
+                        subtitle = "加速波段自动演示全屏紫色流光穿梭与双侧爆闪灯带",
+                        icon = Icons.Default.Bolt,
+                        iconTint = DashColors.Purple,
+                        accent = DashColors.Purple,
+                        checked = state.nitroEnabled,
+                        onCheckedChange = { runtime.setNitroEnabled(it) }
+                    )
+                }
                 RowDivider()
                 WebPreviewRows(
                     state = state,
@@ -496,6 +509,10 @@ fun MainScreen(
             onPreferBleChange = { runtime.setPreferBleTelemetry(it) },
             onKeepoutGuidesChange = { runtime.setDrawKeepoutGuides(it) },
             onWeatherAlertChange = { runtime.setWeatherAlertEnabled(it) },
+            onNitroEnabledChange = { runtime.setNitroEnabled(it) },
+            onNitroModeChange = { runtime.setNitroMode(it) },
+            onNitroSensitivityChange = { runtime.setNitroSensitivity(it) },
+            onNitroCooldownChange = { runtime.setNitroAlgorithmCooldownEnabled(it) },
             onHttpPortChange = { runtime.setHttpPort(it) },
             onRestartHttp = { runtime.startPreviewServer() },
             onRequestBackgroundLocation = onRequestBackgroundLocation,

@@ -228,11 +228,14 @@ public final class DashboardFrameGate {
         var navRoadKey: String
         var navSimpleMode: Bool
         var weatherKey: String
+        var nitroActive: Bool
+        var nitroBucket: Int
     }
 
     private var lastSentState: VisualState?
     private var lastSentUptime: Double = -.infinity
     private var lastPowerActiveUptime: Double = -.infinity
+    private var lastNitroActiveUptime: Double = -.infinity
     private var lastNavSessionActive: Bool? = nil
     private var lastNavTransitionUptime: Double = -.infinity
 
@@ -244,6 +247,7 @@ public final class DashboardFrameGate {
         lastSentState = nil
         lastSentUptime = -.infinity
         lastPowerActiveUptime = -.infinity
+        lastNitroActiveUptime = -.infinity
         lastNavSessionActive = nil
         lastNavTransitionUptime = -.infinity
     }
@@ -268,10 +272,15 @@ public final class DashboardFrameGate {
         if absWatts > 25.0 {
             lastPowerActiveUptime = now
         }
-        // Keep full FPS while moving, while PowerFX peak-hold decays (~1.8s), or while clock-driven strobes run.
+        let nitroActiveNow = s.nitro.isEnabled && s.nitro.isActive
+        if nitroActiveNow {
+            lastNitroActiveUptime = now
+        }
+        // Keep full FPS while moving, while PowerFX peak-hold decays (~1.8s), while Nitro fades out (~0.65s), or while strobes run.
         let redlineActive = speed >= maxScale * 0.875
         let maxPowerStrobe = watts >= powerScale * 0.84
         let powerDecayActive = (now - lastPowerActiveUptime) < 1.8
+        let nitroFXActive = nitroActiveNow || (now - lastNitroActiveUptime) < 0.65
         let significantG = abs(s.longitudinalG) >= 0.08
 
         let supportsNav = theme.capabilities.supportsNavigation
@@ -313,7 +322,9 @@ public final class DashboardFrameGate {
             navHeadingBucket: navSessionActive ? Int(((s.navigation?.mapHeadingDeg ?? 0.0) / 3.0).rounded()) : 0,
             navRoadKey: navSessionActive ? "\(s.navigation?.nextRoadName ?? "")|\(s.navigation?.destinationName ?? "")" : "",
             navSimpleMode: navSessionActive ? (s.navigation?.simpleMode ?? false) : false,
-            weatherKey: "\(s.weather.rainAlert)|\(s.weather.alertText)"
+            weatherKey: "\(s.weather.rainAlert)|\(s.weather.alertText)",
+            nitroActive: nitroActiveNow,
+            nitroBucket: s.nitro.isEnabled ? Int(s.nitro.levelPercent.rounded()) : -1
         )
         // Rain banner fade-in / hold / fade-out must not be throttled to 2 FPS at a standstill.
         let weatherBannerActive = s.weather.bannerActive(clockSec: s.timestamp.timeIntervalSinceReferenceDate)
@@ -322,6 +333,7 @@ public final class DashboardFrameGate {
             || speed >= 0.4
             || absWatts > 25.0
             || powerDecayActive
+            || nitroFXActive
             || navTransitionActive
             || redlineActive
             || maxPowerStrobe

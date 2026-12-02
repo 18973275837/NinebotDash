@@ -204,6 +204,19 @@ data class WeatherReading(
     }
 }
 
+/**
+ * Live Nitro Boost (`氮气模式`) state carried in `TelemetrySnapshot` (exact twin of Swift `NitroReading`).
+ */
+data class NitroReading(
+    val isEnabled: Boolean = false,
+    val hasTank: Boolean = false,
+    val isOpen: Boolean = false,
+    val isActive: Boolean = false,
+    val levelPercent: Double = 0.0,
+    val intensity: Double = 0.0,
+    val isFactorySource: Boolean = false
+)
+
 /** Immutable telemetry frame consumed by the offscreen renderer. */
 data class TelemetrySnapshot(
     val speedKmh: Double = 0.0,
@@ -242,7 +255,8 @@ data class TelemetrySnapshot(
     val tirePressure: TirePressureReading = TirePressureReading(),
     val vehicleTripDistanceKm: Double? = null,
     val vehicleRunningTimeSec: Double? = null,
-    val weather: WeatherReading = WeatherReading()
+    val weather: WeatherReading = WeatherReading(),
+    val nitro: NitroReading = NitroReading()
 ) {
     val displayedTripDistanceKm: Double
         get() = if (!isSimulated && vehicleTripDistanceKm != null) max(0.0, vehicleTripDistanceKm) else max(0.0, tripDistanceKm)

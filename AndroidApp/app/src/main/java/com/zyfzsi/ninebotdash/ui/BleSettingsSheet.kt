@@ -104,6 +104,8 @@ fun BleSettingsSheet(
     var tftHex by remember(state.vehicleProfile) { mutableStateOf(String.format(Locale.US, "%02X", state.vehicleProfile.tftBoard)) }
     var voltBoardHex by remember(state.vehicleProfile) { mutableStateOf(String.format(Locale.US, "%02X", state.vehicleProfile.voltageReg.board)) }
     var voltRegHex by remember(state.vehicleProfile) { mutableStateOf(String.format(Locale.US, "%02X", state.vehicleProfile.voltageReg.register)) }
+    var nosBoardHex by remember(state.vehicleProfile) { mutableStateOf(String.format(Locale.US, "%02X", state.vehicleProfile.nosReg.board)) }
+    var nosRegHex by remember(state.vehicleProfile) { mutableStateOf(String.format(Locale.US, "%02X", state.vehicleProfile.nosReg.register)) }
     var autoProbeVoltage by remember(state.vehicleProfile) { mutableStateOf(state.vehicleProfile.autoProbeVoltageRegister) }
 
     ModalBottomSheet(
@@ -505,6 +507,10 @@ fun BleSettingsSheet(
                             OutlinedTextField(value = voltBoardHex, onValueChange = { voltBoardHex = it.uppercase() }, label = { Text("电压模块 (01)") }, singleLine = true, modifier = Modifier.weight(1f))
                             OutlinedTextField(value = voltRegHex, onValueChange = { voltRegHex = it.uppercase() }, label = { Text("电压项 (33/B1)") }, singleLine = true, modifier = Modifier.weight(1f))
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(value = nosBoardHex, onValueChange = { nosBoardHex = it.uppercase() }, label = { Text("氮气模块 (01)") }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = nosRegHex, onValueChange = { nosRegHex = it.uppercase() }, label = { Text("氮气项 (5E)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text("自动匹配车辆电压读取方式", color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
                             Switch(checked = autoProbeVoltage, onCheckedChange = { autoProbeVoltage = it })
@@ -519,18 +525,21 @@ fun BleSettingsSheet(
                             val t = tftHex.trim().toIntOrNull(16)
                             val vb = voltBoardHex.trim().toIntOrNull(16)
                             val vr = voltRegHex.trim().toIntOrNull(16)
-                            if (b != null && d != null && v != null && t != null && vb != null && vr != null) {
+                            val nb = nosBoardHex.trim().toIntOrNull(16)
+                            val nr = nosRegHex.trim().toIntOrNull(16)
+                            if (b != null && d != null && v != null && t != null && vb != null && vr != null && nb != null && nr != null) {
                                 val nextProfile = state.vehicleProfile
                                     .withBoardOverrides(b, d, v, t)
                                     .copy(
                                         voltageReg = NinebotRegisterSpec(vb and 0xFF, vr and 0xFF, 2),
+                                        nosReg = NinebotRegisterSpec(nb and 0xFF, nr and 0xFF, 2),
                                         autoProbeVoltageRegister = autoProbeVoltage
                                     )
                                 onUpdateProfile(nextProfile)
                                 feedback = "自定义车型参数已保存"
                                 feedbackError = false
                             } else {
-                                feedback = "请输入 2 位有效参数（如 01、33、B1）"
+                                feedback = "请输入 2 位有效参数（如 01、33、5E）"
                                 feedbackError = true
                             }
                         }) {

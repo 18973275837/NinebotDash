@@ -160,6 +160,28 @@ class NinebotBLETelemetryClient(
     private var lowFreqIndex = 0
     private var pollsSinceLastLowFreq = 0
     private var externalControllerYieldMode = false
+    private var nitroPollingEnabled = false
+    private var lastNosPollUptime = 0.0
+    private var consecutiveZeroNosReads = 0
+    private var loggedFactoryNosDetected = false
+
+    /** Enables or disables read-only polling of factory NOS (`DIS 0x01:0x5E`). */
+    fun setNitroPollingEnabled(enabled: Boolean) {
+        executor.execute {
+            if (nitroPollingEnabled == enabled) return@execute
+            nitroPollingEnabled = enabled
+            lastNosPollUptime = 0.0
+            consecutiveZeroNosReads = 0
+            if (!enabled) {
+                loggedFactoryNosDetected = false
+                val updated = synchronized(stateLock) {
+                    _telemetry = _telemetry.clearField(NinebotTelemetryField.NOS)
+                    _telemetry
+                }
+                onTelemetryUpdated?.invoke(updated)
+            }
+        }
+    }
 
     fun setExternalControllerYieldMode(enabled: Boolean) {
         executor.execute {
@@ -295,6 +317,9 @@ class NinebotBLETelemetryClient(
             lastSpeedSuccessUptime = 0.0
             speedWindowStart = 0.0
             speedWindowCount = 0
+            lastNosPollUptime = 0.0
+            consecutiveZeroNosReads = 0
+            loggedFactoryNosDetected = false
 
             val cleared = synchronized(stateLock) {
                 _telemetry = _telemetry.clearLiveReadings()
@@ -345,6 +370,9 @@ class NinebotBLETelemetryClient(
             everSucceededFields.clear()
             voltageProbeIndex = 0
             lockedVoltageCandidateIndex = null
+            lastNosPollUptime = 0.0
+            consecutiveZeroNosReads = 0
+            loggedFactoryNosDetected = false
             val cleared = synchronized(stateLock) {
                 _telemetry = _telemetry.clearLiveReadings()
                 _measuredSpeedHz = 0.0
@@ -763,6 +791,24 @@ class NinebotBLETelemetryClient(
                             speedWindowStart = nowUptime
                             speedWindowCount = 0
                         }
+                    }
+                } else if (current.field == NinebotTelemetryField.NOS) {
+                    val (pct, open) = synchronized(stateLock) { _telemetry.nosPercent to _telemetry.nosOpen }
+                    if (open == true || (pct ?: 0) > 0) {
+                        consecutiveZeroNosReads = 0
+                        if (!loggedFactoryNosDetected) {
+                            loggedFactoryNosDetected = true
+                            emitLog(
+                                String.format(
+                                    Locale.US,
+                                    "原厂氮气状态 (0x%02X:0x%02X) 已识别：余量 %d%% · %s",
+                                    current.spec.board, current.spec.register, pct ?: 0,
+                                    if (open == true) "允许释放" else "未允许"
+                                )
+                            )
+                        }
+                    } else {
+                        consecutiveZeroNosReads = min(consecutiveZeroNosReads + 1, 100)
                     }
                 }
             } else if (current.field == NinebotTelemetryField.VOLTAGE) {
@@ -1281,6 +1327,10 @@ class NinebotBLETelemetryClient(
         }
 
         if (externalControllerYieldMode) {
+            if (nitroPollingEnabled && isReady(NinebotTelemetryField.NOS) && (lastNosPollUptime == 0.0 || now - lastNosPollUptime >= 1.2)) {
+                lastNosPollUptime = now
+                return NinebotTelemetryField.NOS
+            }
             for (offset in lowFreqOrder.indices) {
                 val idx = (lowFreqIndex + offset) % lowFreqOrder.size
                 val candidate = lowFreqOrder[idx]
@@ -1297,6 +1347,15 @@ class NinebotBLETelemetryClient(
             highFreqStep = 1
             pollsSinceLastLowFreq += 1
             return NinebotTelemetryField.SPEED
+        }
+
+        if (nitroPollingEnabled && isReady(NinebotTelemetryField.NOS)) {
+            val nosInterval = if (!loggedFactoryNosDetected && consecutiveZeroNosReads >= 6) 5.0 else 0.42
+            if (lastNosPollUptime == 0.0 || (now - lastNosPollUptime) >= nosInterval) {
+                lastNosPollUptime = now
+                pollsSinceLastLowFreq += 1
+                return NinebotTelemetryField.NOS
+            }
         }
 
         if (pollsSinceLastLowFreq >= 8) {
