@@ -68,6 +68,7 @@ import com.zyfzsi.ninebotdash.core.telemetry.DiagnosticLogStore
 import com.zyfzsi.ninebotdash.core.telemetry.DisplayTelemetryAnimator
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
+import com.zyfzsi.ninebotdash.core.telemetry.ThemeFavorites
 import com.zyfzsi.ninebotdash.core.telemetry.WeatherReading
 import com.zyfzsi.ninebotdash.core.weather.AmapWeatherService
 import com.zyfzsi.ninebotdash.core.update.AppReleaseInfo
@@ -124,6 +125,8 @@ data class UpdateCheckUiState(
 
 data class DashboardUiState(
     val selectedTheme: DashboardTheme = DashboardTheme.CYBER_SPORT,
+    /** User-starred themes (pinned on the home strip, filterable in the gallery). */
+    val favoriteThemes: Set<DashboardTheme> = emptySet(),
     val isDemoMode: Boolean = false,
     val demoNavigationEnabled: Boolean = false,
     val demoTirePressureEnabled: Boolean = true,
@@ -422,6 +425,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     private fun loadInitialUiState(): DashboardUiState {
         val theme = DashboardTheme.fromRaw(prefs.getString("nd_theme", DashboardTheme.CYBER_SPORT.rawValue) ?: DashboardTheme.CYBER_SPORT.rawValue)
             ?: DashboardTheme.CYBER_SPORT
+        val favoriteThemes = ThemeFavorites.decode(prefs.getString(ThemeFavorites.STORAGE_KEY, null))
         val demo = prefs.getBoolean("nd_demo", false)
         val showWelcome = !prefs.getBoolean("nd_has_seen_welcome_guide_v1", false)
         val linkMode = LinkMode.fromId(prefs.getString("nd_link_mode", LinkMode.WIFI_DIRECT_P2P.id))
@@ -458,6 +462,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val bmsCfg = loadStoredBmsConfig()
         return DashboardUiState(
             selectedTheme = theme,
+            favoriteThemes = favoriteThemes,
             isDemoMode = demo,
             linkMode = linkMode,
             dashboardModel = dashboardModel,
@@ -620,6 +625,12 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     fun selectTheme(theme: DashboardTheme) {
         prefs.edit().putString("nd_theme", theme.rawValue).apply()
         _uiState.update { it.copy(selectedTheme = theme) }
+    }
+
+    fun toggleFavoriteTheme(theme: DashboardTheme) {
+        val next = ThemeFavorites.toggling(theme, _uiState.value.favoriteThemes)
+        prefs.edit().putString(ThemeFavorites.STORAGE_KEY, ThemeFavorites.encode(next)).apply()
+        _uiState.update { it.copy(favoriteThemes = next) }
     }
 
     fun setDemoMode(enabled: Boolean) {

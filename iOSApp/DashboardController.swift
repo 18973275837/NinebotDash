@@ -665,6 +665,18 @@ final class DashboardController: ObservableObject {
         }
     }
 
+    /// User-starred themes (pinned to the front of the home strip, filterable in the gallery).
+    @Published private(set) var favoriteThemes: Set<DashboardTheme> = [] {
+        didSet {
+            guard oldValue != favoriteThemes else { return }
+            UserDefaults.standard.set(ThemeFavorites.encode(favoriteThemes), forKey: ThemeFavorites.storageKey)
+        }
+    }
+
+    func toggleFavorite(_ theme: DashboardTheme) {
+        favoriteThemes = ThemeFavorites.toggling(theme, in: favoriteThemes)
+    }
+
     @Published var isDemoMode: Bool = false {
         didSet {
             UserDefaults.standard.set(isDemoMode, forKey: "nd_demo")
@@ -1006,6 +1018,7 @@ final class DashboardController: ObservableObject {
         if let savedTheme = d.string(forKey: "nd_theme"), let t = DashboardTheme.fromSaved(savedTheme) {
             selectedTheme = t
         }
+        favoriteThemes = ThemeFavorites.decode(d.string(forKey: ThemeFavorites.storageKey))
         if d.object(forKey: "nd_demo") != nil {
             isDemoMode = d.bool(forKey: "nd_demo")
         }

@@ -12,6 +12,7 @@ import NinebotDashCore
 
 private enum GalleryCategory: String, CaseIterable, Identifiable {
     case all = "all"
+    case favorites = "favorites"
     case official = "official"
     case community = "community"
 
@@ -20,6 +21,7 @@ private enum GalleryCategory: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .all: return "全部"
+        case .favorites: return "收藏"
         case .official: return "官方"
         case .community: return "社区"
         }
@@ -212,6 +214,7 @@ struct ThemeGalleryView: View {
     private func themes(for category: GalleryCategory) -> [DashboardTheme] {
         switch category {
         case .all: return DashboardTheme.allCases
+        case .favorites: return ThemeFavorites.ordered(controller.favoriteThemes)
         case .official: return DashboardTheme.officialThemes
         case .community: return DashboardTheme.communityThemes
         }
@@ -249,6 +252,23 @@ struct ThemeGalleryView: View {
         let next = ((base + delta) % count + count) % count
         withAnimation(.easeInOut(duration: 0.16)) {
             inspectedTheme = list[next]
+        }
+    }
+
+    /// Stars / un-stars a theme. When un-starring the inspected theme inside the「收藏」tab,
+    /// move the inspection to its neighbour so the preview never points at a vanished card.
+    private func toggleFavorite(_ theme: DashboardTheme) {
+        let before = filteredThemes
+        withAnimation(.easeInOut(duration: 0.16)) {
+            controller.toggleFavorite(theme)
+            guard selectedCategory == .favorites,
+                  theme == inspectedTheme,
+                  !controller.favoriteThemes.contains(theme),
+                  let idx = before.firstIndex(of: theme) else { return }
+            let after = filteredThemes
+            if !after.isEmpty {
+                inspectedTheme = after[min(idx, after.count - 1)]
+            }
         }
     }
 
@@ -360,6 +380,12 @@ struct ThemeGalleryView: View {
                     GalleryBadge(text: "使用中", color: DS.green)
                 }
                 Spacer(minLength: 4)
+                GalleryFavoriteButton(
+                    isFavorite: controller.favoriteThemes.contains(inspectedTheme),
+                    themeName: inspectedTheme.displayName
+                ) {
+                    toggleFavorite(inspectedTheme)
+                }
                 Text(positionLabel)
                     .font(.caption.monospaced())
                     .foregroundStyle(DS.textTertiary)
@@ -526,19 +552,25 @@ struct ThemeGalleryView: View {
             ScrollView {
                 LazyVStack(spacing: 8) {
                     if filteredThemes.isEmpty {
-                        communityEmptyStateCard
+                        if selectedCategory == .favorites {
+                            favoritesEmptyStateCard
+                        } else {
+                            communityEmptyStateCard
+                        }
                     } else {
                         ForEach(filteredThemes) { theme in
                             GalleryThemeRowCard(
                                 theme: theme,
                                 isInspected: theme == inspectedTheme,
                                 isActive: theme == controller.selectedTheme,
+                                isFavorite: controller.favoriteThemes.contains(theme),
                                 currentModel: controller.dashboardModel,
                                 onTap: {
                                     withAnimation(.easeInOut(duration: 0.16)) {
                                         inspectedTheme = theme
                                     }
-                                }
+                                },
+                                onToggleFavorite: { toggleFavorite(theme) }
                             ) {
                                 themeDetail(for: theme)
                             }
@@ -692,6 +724,31 @@ struct ThemeGalleryView: View {
         )
     }
 
+    private var favoritesEmptyStateCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: "star.circle")
+                    .font(.title2)
+                    .foregroundStyle(DS.amber)
+                Text("还没有收藏的主题")
+                    .font(.headline)
+                    .foregroundStyle(DS.textPrimary)
+            }
+            Text("在「全部」里点主题卡片右侧的 ☆ 即可收藏。收藏的主题会集中显示在这里，并在首页主题栏置顶，方便快速切换。")
+                .font(.footnote)
+                .foregroundStyle(DS.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DS.surface)
+        .clipShape(RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
+                .stroke(DS.amber.opacity(0.35), lineWidth: 1)
+        )
+    }
+
     private var communityEmptyStateCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
@@ -773,60 +830,69 @@ private struct GalleryThemeRowCard<Detail: View>: View {
     let theme: DashboardTheme
     let isInspected: Bool
     let isActive: Bool
+    let isFavorite: Bool
     let currentModel: NinebotDashboardModel
     let onTap: () -> Void
+    let onToggleFavorite: () -> Void
     @ViewBuilder let detail: () -> Detail
 
     var body: some View {
         let compatible = theme.compatibility.supports(model: currentModel)
         VStack(alignment: .leading, spacing: 0) {
-            Button(action: onTap) {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 6) {
-                        Text(theme.displayName)
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(isInspected ? DS.accentText : DS.textPrimary)
-                            .lineLimit(1)
-                        GalleryBadge(
-                            text: theme.tier.shortBadge,
-                            color: theme.isCommunity ? DS.purple : DS.accentText
-                        )
-                        if theme.isLightAppearance {
-                            GalleryBadge(text: "浅色", color: DS.amber)
+            HStack(alignment: .top, spacing: 0) {
+                Button(action: onTap) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Text(theme.displayName)
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(isInspected ? DS.accentText : DS.textPrimary)
+                                .lineLimit(1)
+                            GalleryBadge(
+                                text: theme.tier.shortBadge,
+                                color: theme.isCommunity ? DS.purple : DS.accentText
+                            )
+                            if theme.isLightAppearance {
+                                GalleryBadge(text: "浅色", color: DS.amber)
+                            }
+                            if theme.isContinuousDynamic {
+                                GalleryBadge(text: "动态", color: DS.purple)
+                            }
+                            Spacer(minLength: 4)
+                            if isActive {
+                                Label("使用中", systemImage: "checkmark.circle.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(DS.green)
+                            } else if isInspected {
+                                Text("预览中")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(DS.accentText)
+                            }
                         }
-                        if theme.isContinuousDynamic {
-                            GalleryBadge(text: "动态", color: DS.purple)
-                        }
-                        Spacer(minLength: 4)
-                        if isActive {
-                            Label("使用中", systemImage: "checkmark.circle.fill")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(DS.green)
-                        } else if isInspected {
-                            Text("预览中")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(DS.accentText)
-                        }
-                    }
 
-                    HStack(spacing: 8) {
-                        Text(theme.shortTag)
-                            .font(.caption)
-                            .foregroundStyle(DS.textSecondary)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text(theme.compatibility.compactScreensSummary)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(compatible ? DS.textTertiary : DS.amber)
-                            .lineLimit(1)
+                        HStack(spacing: 8) {
+                            Text(theme.shortTag)
+                                .font(.caption)
+                                .foregroundStyle(DS.textSecondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(theme.compatibility.compactScreensSummary)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(compatible ? DS.textTertiary : DS.amber)
+                                .lineLimit(1)
+                        }
                     }
+                    .padding(.leading, 14)
+                    .padding(.trailing, 4)
+                    .padding(.vertical, 11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+
+                GalleryFavoriteButton(isFavorite: isFavorite, themeName: theme.displayName, action: onToggleFavorite)
+                    .padding(.top, 4)
+                    .padding(.trailing, 6)
             }
-            .buttonStyle(.plain)
 
             // Details expand inline under the card being previewed.
             if isInspected {
@@ -841,6 +907,24 @@ private struct GalleryThemeRowCard<Detail: View>: View {
             RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous)
                 .stroke(isInspected ? DS.accent : DS.border, lineWidth: isInspected ? 1.5 : 1)
         )
+    }
+}
+
+private struct GalleryFavoriteButton: View {
+    let isFavorite: Bool
+    let themeName: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: isFavorite ? "star.fill" : "star")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(isFavorite ? DS.amber : DS.textTertiary)
+                .frame(width: 34, height: 34)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isFavorite ? "取消收藏「\(themeName)」" : "收藏「\(themeName)」")
     }
 }
 

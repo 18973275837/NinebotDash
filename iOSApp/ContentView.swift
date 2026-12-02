@@ -146,7 +146,7 @@ struct ContentView: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        ThemeStrip(selected: controller.selectedTheme) { controller.selectedTheme = $0 }
+                        ThemeStrip(selected: controller.selectedTheme, favorites: controller.favoriteThemes) { controller.selectedTheme = $0 }
 
                         liveTelemetrySection
 
@@ -1367,14 +1367,22 @@ private struct AlertCard: View {
 
 private struct ThemeStrip: View {
     let selected: DashboardTheme
+    let favorites: Set<DashboardTheme>
     let onSelect: (DashboardTheme) -> Void
 
     var body: some View {
+        // Starred themes are pinned to the front; numbering keeps the catalogue position.
+        let catalogue = DashboardTheme.allCases
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    ForEach(Array(DashboardTheme.allCases.enumerated()), id: \.element) { idx, theme in
-                        ThemeCard(index: idx + 1, theme: theme, isSelected: theme == selected) {
+                    ForEach(ThemeFavorites.pinnedFirst(favorites)) { theme in
+                        ThemeCard(
+                            index: (catalogue.firstIndex(of: theme) ?? 0) + 1,
+                            theme: theme,
+                            isSelected: theme == selected,
+                            isFavorite: favorites.contains(theme)
+                        ) {
                             withAnimation(.easeInOut(duration: 0.18)) { onSelect(theme) }
                         }
                         .id(theme)
@@ -1395,12 +1403,13 @@ private struct ThemeCard: View {
     let index: Int
     let theme: DashboardTheme
     let isSelected: Bool
+    let isFavorite: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 3) {
-                HStack {
+                HStack(spacing: 4) {
                     if theme.isCommunity {
                         Text("社区")
                             .font(.caption2.weight(.semibold))
@@ -1413,6 +1422,12 @@ private struct ThemeCard: View {
                         Text(String(format: "%02d", index))
                             .font(.caption2.monospaced())
                             .foregroundStyle(isSelected ? DS.accentText : DS.textTertiary)
+                    }
+                    if isFavorite {
+                        Image(systemName: "star.fill")
+                            .font(.caption2)
+                            .foregroundStyle(DS.amber)
+                            .accessibilityLabel("已收藏")
                     }
                     Spacer()
                     Image(systemName: "checkmark.circle.fill")
