@@ -4810,7 +4810,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(unlimState.levelPercent, 100.0, accuracy: 0.01)
     }
 
-    func testNitroWarpOverlayKeepoutZeroLeakAndFrameGate() throws {
+    func testNitroPureTakeoverFullBleedEdgesAndFrameGate() throws {
         let renderer = DashboardRenderer()
         let baseSnap = TelemetrySnapshot(
             speedKmh: 62.5, maxSpeedKmh: 74.0, avgSpeedKmh: 41.2, tripDistanceKm: 14.8,
@@ -4828,47 +4828,52 @@ final class NinebotDashCoreTests: XCTestCase {
             levelPercent: 76.0, intensity: 1.0, isFactorySource: true
         )
 
-        for theme in [DashboardTheme.cyberSport, DashboardTheme.trackPro, DashboardTheme.daylightClean] {
-            let pbPlain = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: baseSnap, theme: theme, screenProfile: .fiveInch, drawKeepoutGuides: false))
-            let pbNitro = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: nitroSnap, theme: theme, screenProfile: .fiveInch, drawKeepoutGuides: false))
+        let pbCyber = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: nitroSnap, theme: .cyberSport, screenProfile: .fiveInch, drawKeepoutGuides: false))
+        let pbDaylight = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: nitroSnap, theme: .daylightClean, screenProfile: .fiveInch, drawKeepoutGuides: false))
 
-            CVPixelBufferLockBaseAddress(pbPlain, .readOnly)
-            CVPixelBufferLockBaseAddress(pbNitro, .readOnly)
-            defer {
-                CVPixelBufferUnlockBaseAddress(pbNitro, .readOnly)
-                CVPixelBufferUnlockBaseAddress(pbPlain, .readOnly)
-            }
-            let pPlain = CVPixelBufferGetBaseAddress(pbPlain)!.assumingMemoryBound(to: UInt8.self)
-            let pNitro = CVPixelBufferGetBaseAddress(pbNitro)!.assumingMemoryBound(to: UInt8.self)
-            let bpr = CVPixelBufferGetBytesPerRow(pbNitro)
-
-            var keepoutLeaks = 0
-            for y in 0..<48 {
-                for x in 0..<848 {
-                    let o = y * bpr + x * 4
-                    if pNitro[o] != pPlain[o] || pNitro[o + 1] != pPlain[o + 1] || pNitro[o + 2] != pPlain[o + 2] { keepoutLeaks += 1 }
-                }
-            }
-            for y in 48..<268 {
-                for x in 616..<844 {
-                    let o = y * bpr + x * 4
-                    if pNitro[o] != pPlain[o] || pNitro[o + 1] != pPlain[o + 1] || pNitro[o + 2] != pPlain[o + 2] { keepoutLeaks += 1 }
-                }
-            }
-            XCTAssertEqual(keepoutLeaks, 0, "Zero Nitro overlay pixels allowed in 5-inch native keepouts on \(theme.rawValue)")
-
-            // Verify left & right safe-zone pixels visibly change when Nitro overlay is active
-            var changedEdgePixels = 0
-            for y in 120..<440 {
-                for x in 0..<48 {
-                    let o = y * bpr + x * 4
-                    if pPlain[o] != pNitro[o] || pPlain[o + 1] != pNitro[o + 1] || pPlain[o + 2] != pNitro[o + 2] {
-                        changedEdgePixels += 1
-                    }
-                }
-            }
-            XCTAssertGreaterThan(changedEdgePixels, 500, "Left screen-edge strobe & shuttle lines must render visibly on \(theme.rawValue)")
+        CVPixelBufferLockBaseAddress(pbCyber, .readOnly)
+        CVPixelBufferLockBaseAddress(pbDaylight, .readOnly)
+        defer {
+            CVPixelBufferUnlockBaseAddress(pbDaylight, .readOnly)
+            CVPixelBufferUnlockBaseAddress(pbCyber, .readOnly)
         }
+        let pCyber = CVPixelBufferGetBaseAddress(pbCyber)!.assumingMemoryBound(to: UInt8.self)
+        let pDaylight = CVPixelBufferGetBaseAddress(pbDaylight)!.assumingMemoryBound(to: UInt8.self)
+        let bpr = CVPixelBufferGetBytesPerRow(pbCyber)
+
+        // 1. Leftmost (x=1) & rightmost (x=846) strobe strips span full 0..<480 height (ignoring keepouts!)
+        for sampleY in [4, 24, 140, 240, 475] {
+            let oL = sampleY * bpr + 1 * 4
+            let oR = sampleY * bpr + 846 * 4
+            XCTAssertGreaterThan(pCyber[oL], 120, "Leftmost edge must be lit at y=\(sampleY)")
+            XCTAssertGreaterThan(pCyber[oL + 2], 120, "Leftmost edge must be lit purple/lavender at y=\(sampleY)")
+            XCTAssertGreaterThan(pCyber[oR], 120, "Rightmost edge must be lit at y=\(sampleY)")
+            XCTAssertGreaterThan(pCyber[oR + 2], 120, "Rightmost edge must be lit purple/lavender at y=\(sampleY)")
+        }
+
+        // 2. Pure Nitro takeover completely replaces underlying theme (daylight white == cyberSport dark!)
+        var diffPixels = 0
+        for y in stride(from: 0, to: 480, by: 4) {
+            for x in stride(from: 0, to: 848, by: 4) {
+                let o = y * bpr + x * 4
+                if pCyber[o] != pDaylight[o] || pCyber[o + 1] != pDaylight[o + 1] || pCyber[o + 2] != pDaylight[o + 2] {
+                    diffPixels += 1
+                }
+            }
+        }
+        XCTAssertEqual(diffPixels, 0, "Active Nitro must forcibly switch to pure Nitro rendering regardless of theme")
+
+        // 3. Centered giant speed numeral renders bright white/lavender pixels near screen center
+        var brightCenterPixels = 0
+        for y in 160..<260 {
+            for x in 330..<518 {
+                let o = y * bpr + x * 4
+                if pCyber[o] > 220 && pCyber[o + 1] > 220 && pCyber[o + 2] > 220 {
+                    brightCenterPixels += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(brightCenterPixels, 800, "Centered giant speed numeral must render prominently")
 
         // Verify DashboardFrameGate maintains full FPS during Nitro and its 0.65s fade-out tail
         let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)

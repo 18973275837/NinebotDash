@@ -1211,42 +1211,42 @@ if CommandLine.arguments.contains("--self-test") {
                 }
                 check(lastRead.isActive && !lastRead.isFactorySource, "Auto mode falls back to algorithm when 0x5E is [0,0] and fires on 48V 720W pull")
 
-                // Pixel-level 0-keepout-leak audit across dark & light themes with Nitro overlay active
-                for testTheme in [DashboardTheme.cyberSport, DashboardTheme.daylightClean] {
-                    var plainSnap = snap
-                    plainSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_100.0)
-                    var nitroSnap = plainSnap
-                    nitroSnap.nitro = NitroReading(
-                        isEnabled: true, hasTank: true, isOpen: true, isActive: true,
-                        levelPercent: 74.0, intensity: 1.0, isFactorySource: true
-                    )
-                    let plainPB = renderer.renderPixelBuffer(snapshot: plainSnap, theme: testTheme, screenProfile: .fiveInch, drawKeepoutGuides: false)!
-                    let nitroPB = renderer.renderPixelBuffer(snapshot: nitroSnap, theme: testTheme, screenProfile: .fiveInch, drawKeepoutGuides: false)!
-                    CVPixelBufferLockBaseAddress(plainPB, .readOnly)
-                    CVPixelBufferLockBaseAddress(nitroPB, .readOnly)
-                    defer {
-                        CVPixelBufferUnlockBaseAddress(nitroPB, .readOnly)
-                        CVPixelBufferUnlockBaseAddress(plainPB, .readOnly)
-                    }
-                    let basePlain = CVPixelBufferGetBaseAddress(plainPB)!.assumingMemoryBound(to: UInt8.self)
-                    let base = CVPixelBufferGetBaseAddress(nitroPB)!.assumingMemoryBound(to: UInt8.self)
-                    let bpr = CVPixelBufferGetBytesPerRow(nitroPB)
-                    var leaks = 0
-                    for y in 0..<48 {
-                        for x in 0..<848 {
-                            let o = y * bpr + x * 4
-                            if base[o] != basePlain[o] || base[o + 1] != basePlain[o + 1] || base[o + 2] != basePlain[o + 2] { leaks += 1 }
-                        }
-                    }
-                    for y in 48..<268 {
-                        for x in 616..<844 {
-                            let o = y * bpr + x * 4
-                            if base[o] != basePlain[o] || base[o + 1] != basePlain[o + 1] || base[o + 2] != basePlain[o + 2] { leaks += 1 }
-                        }
-                    }
-                    check(leaks == 0, "NitroWarpOverlay keepout pixel leaks on \(testTheme.rawValue): \(leaks)")
+                // Full-bleed pure Nitro takeover audit: leftmost (x=0) & rightmost (x=847) lit top-to-bottom (0..<480),
+                // and dark & light themes produce the exact same pure Nitro takeover screen!
+                var nitroSnap = snap
+                nitroSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_100.0)
+                nitroSnap.nitro = NitroReading(
+                    isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+                    levelPercent: 74.0, intensity: 1.0, isFactorySource: true
+                )
+                let pbCyber = renderer.renderPixelBuffer(snapshot: nitroSnap, theme: .cyberSport, screenProfile: .fiveInch, drawKeepoutGuides: false)!
+                let pbDaylight = renderer.renderPixelBuffer(snapshot: nitroSnap, theme: .daylightClean, screenProfile: .fiveInch, drawKeepoutGuides: false)!
+                CVPixelBufferLockBaseAddress(pbCyber, .readOnly)
+                CVPixelBufferLockBaseAddress(pbDaylight, .readOnly)
+                defer {
+                    CVPixelBufferUnlockBaseAddress(pbDaylight, .readOnly)
+                    CVPixelBufferUnlockBaseAddress(pbCyber, .readOnly)
                 }
-                print("[PASS] 20/20 Nitro Boost (0x01:0x5E EMA + cross-power algorithmic fallback + 0-pixel keepout purple shuttle overlay)")
+                let baseC = CVPixelBufferGetBaseAddress(pbCyber)!.assumingMemoryBound(to: UInt8.self)
+                let baseD = CVPixelBufferGetBaseAddress(pbDaylight)!.assumingMemoryBound(to: UInt8.self)
+                let bpr = CVPixelBufferGetBytesPerRow(pbCyber)
+                // Verify top (y=4), middle (y=240), and bottom (y=475) on BOTH leftmost (x=1) and rightmost (x=846) are lit purple/lavender!
+                for sampleY in [4, 240, 475] {
+                    let oL = sampleY * bpr + 1 * 4
+                    let oR = sampleY * bpr + 846 * 4
+                    check(baseC[oL] > 120 && baseC[oL + 2] > 120, "Leftmost edge (x=1, y=\(sampleY)) full-height strobe lit")
+                    check(baseC[oR] > 120 && baseC[oR + 2] > 120, "Rightmost edge (x=846, y=\(sampleY)) full-height strobe lit")
+                }
+                // Verify pure takeover replaces underlying theme completely (daylight white theme produces identical pixels to cyberSport!)
+                var themeDiff = 0
+                for y in stride(from: 0, to: 480, by: 8) {
+                    for x in stride(from: 0, to: 848, by: 8) {
+                        let o = y * bpr + x * 4
+                        if baseC[o] != baseD[o] || baseC[o + 1] != baseD[o + 1] || baseC[o + 2] != baseD[o + 2] { themeDiff += 1 }
+                    }
+                }
+                check(themeDiff == 0, "Pure Nitro takeover replaces underlying theme 100% (diff=\(themeDiff))")
+                print("[PASS] 20/20 Nitro Boost (0x01:0x5E EMA + cross-power algorithmic + full-bleed pure Nitro takeover HUD)")
             }
 
             print("ALL 20 SELF-TESTS PASSED!")
