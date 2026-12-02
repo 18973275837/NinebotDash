@@ -63,6 +63,7 @@ import com.zyfzsi.ninebotdash.core.stream.NinebotStreamStats
 import com.zyfzsi.ninebotdash.core.stream.NinebotTransportCodec
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
+import com.zyfzsi.ninebotdash.core.telemetry.NitroReading
 import com.zyfzsi.ninebotdash.core.telemetry.DemoRideSimulator
 import com.zyfzsi.ninebotdash.core.telemetry.DiagnosticLogStore
 import com.zyfzsi.ninebotdash.core.telemetry.DisplayTelemetryAnimator
@@ -158,6 +159,7 @@ data class DashboardUiState(
     val tftProjectionState: NinebotTFTProjectionState = NinebotTFTProjectionState.Idle,
     val preferBleTelemetry: Boolean = true,
     val drawKeepoutGuides: Boolean = false,
+    val demoNitroState: String = "auto",
     val isStreamingToNinebot: Boolean = false,
     val isAutoConnectingP2p: Boolean = false,
     val isPreviewServerRunning: Boolean = false,
@@ -1951,7 +1953,22 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             factoryNosUpdatedUptime = freshNbForNitro.lastNosUpdatedUptimeSec,
             isSimulated = state.isDemoMode
         )
-        snap = snap.copy(nitro = nitroReading)
+        val finalNitro = if (state.isDemoMode && state.demoNitroState == "force") {
+            NitroReading(
+                isEnabled = true,
+                hasTank = true,
+                isOpen = true,
+                isActive = true,
+                levelPercent = 82.0,
+                intensity = 1.0,
+                isFactorySource = false
+            )
+        } else if (state.isDemoMode && state.demoNitroState == "off") {
+            NitroReading()
+        } else {
+            nitroReading
+        }
+        snap = snap.copy(nitro = finalNitro)
         if (nitroReading.isActive && !wasNitroActive) {
             val srcLabel = if (nitroReading.isFactorySource) "原厂 0x5E 直读" else "算法自适应爆发"
             appendLog("氮气加速已触发（$srcLabel · 余量 ${nitroReading.levelPercent.roundToInt()}%）", "NOS")
@@ -2157,6 +2174,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 demoMode = state.isDemoMode,
                 demoNavEnabled = state.demoNavigationEnabled,
                 demoTirePressureEnabled = state.demoTirePressureEnabled,
+                demoNitroState = state.demoNitroState,
+                nitroActive = snap.nitro.isActive,
                 speedKmh = snap.speedKmh,
                 maxSpeedKmh = snap.maxSpeedKmh,
                 tripDistanceKm = snap.tripDistanceKm,
@@ -2742,6 +2761,17 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                         setDemoMode(true)
                     }
                     setDemoTirePressureEnabled(!_uiState.value.demoTirePressureEnabled)
+                }
+                "toggle_demo_nitro" -> {
+                    if (!_uiState.value.isDemoMode) {
+                        setDemoMode(true)
+                    }
+                    val next = when (_uiState.value.demoNitroState) {
+                        "auto" -> "force"
+                        "force" -> "off"
+                        else -> "auto"
+                    }
+                    _uiState.update { it.copy(demoNitroState = next) }
                 }
             }
         }

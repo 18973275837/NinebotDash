@@ -26,6 +26,8 @@ data class PreviewStatusPayload(
     val demoMode: Boolean = false,
     val demoNavEnabled: Boolean = false,
     val demoTirePressureEnabled: Boolean = true,
+    val demoNitroState: String = "auto",
+    val nitroActive: Boolean = false,
     val speedKmh: Double = 0.0,
     val maxSpeedKmh: Double = 0.0,
     val tripDistanceKm: Double = 0.0,
@@ -67,6 +69,8 @@ data class PreviewStatusPayload(
             append("\"demoMode\":").append(demoMode).append(',')
             append("\"demoNavEnabled\":").append(demoNavEnabled).append(',')
             append("\"demoTirePressureEnabled\":").append(demoTirePressureEnabled).append(',')
+            append("\"demoNitroState\":\"").append(esc(demoNitroState)).append("\",")
+            append("\"nitroActive\":").append(nitroActive).append(',')
             append("\"speedKmh\":").append(String.format(Locale.US, "%.2f", speedKmh)).append(',')
             append("\"maxSpeedKmh\":").append(String.format(Locale.US, "%.2f", maxSpeedKmh)).append(',')
             append("\"tripDistanceKm\":").append(String.format(Locale.US, "%.3f", tripDistanceKm)).append(',')
@@ -445,6 +449,7 @@ class AndroidHttpPreviewServer {
     .group { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
     button,a.btn { appearance:none; border:1px solid var(--border); background:rgba(255,255,255,.05); color:var(--text); padding:8px 14px; border-radius:10px; font-size:13px; font-weight:600; cursor:pointer; text-decoration:none; }
     button.active { background:var(--accent); border-color:var(--accent); color:#031525; }
+    button.nitro-on { background:linear-gradient(135deg,#9333ea,#d946ef); border-color:#e879f9; color:#fff; box-shadow:0 0 14px rgba(217,70,239,.45); }
     .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
     .stat { padding:12px 14px; border-radius:14px; background:var(--panel); border:1px solid var(--border); }
     .stat .k { font-size:12px; color:var(--muted); }
@@ -468,6 +473,7 @@ class AndroidHttpPreviewServer {
     </div>
     <div class="group">
       <button id="btn-demo" onclick="toggleDemo()">模拟骑行：关</button>
+      <button id="btn-nitro" onclick="sendAction('toggle_demo_nitro')">氮气预览：自动</button>
       <button id="btn-nav" onclick="sendAction('toggle_demo_nav')">模拟导航：关</button>
       <button id="btn-tpms" onclick="sendAction('toggle_demo_tpms')">模拟胎压：开</button>
       <button onclick="sendAction('reset_trip')">里程清零</button>
@@ -498,7 +504,7 @@ class AndroidHttpPreviewServer {
     async function toggleDemo(){ await fetch('/api/demo?enabled='+(currentDemo?'0':'1'),{method:'POST'}); refreshStatus(); }
     async function sendAction(n){ await fetch('/api/action?name='+encodeURIComponent(n),{method:'POST'}); refreshStatus(); }
     async function refreshLogs(){ try{ const r=await fetch('/api/logs',{cache:'no-store'}); const t=await r.text(); const b=document.getElementById('logBox'); const atB=b.scrollHeight-b.scrollTop-b.clientHeight<40; b.textContent=t; if(atB)b.scrollTop=b.scrollHeight; }catch(e){} }
-    async function refreshStatus(){ try{ const r=await fetch('/api/status',{cache:'no-store'}); const d=await r.json(); currentDemo=!!d.demoMode; document.getElementById('statusText').textContent=d.ninebotStatus||'运行中'; document.getElementById('statusDot').classList.toggle('ok',!!d.ninebotConnected); [$themeIdsJs].forEach(t=>{const el=document.getElementById('btn-'+t);if(el)el.classList.toggle('active',d.theme===t);}); const db=document.getElementById('btn-demo'); db.textContent='模拟骑行：'+(currentDemo?'开':'关'); db.classList.toggle('active',currentDemo); const nb=document.getElementById('btn-nav'); if(nb){const non=!!d.demoNavEnabled; nb.textContent='模拟导航：'+(non?'开':'关'); nb.classList.toggle('active',non);} const tb=document.getElementById('btn-tpms'); if(tb){const ton=d.demoTirePressureEnabled!==false; tb.textContent='模拟胎压：'+(ton?'开':'关'); tb.classList.toggle('active',ton);} document.getElementById('v-speed').textContent=d.speedKmh.toFixed(1)+' km/h'; document.getElementById('v-power').textContent=typeof d.vehiclePowerWatts==='number'?(Math.round(d.vehiclePowerWatts)+' W'):'-- W'; const bp=d.batterySource==='xiaoha_ble'?'小哈 ':(d.batteryEstimated?'~':''); const bat=typeof d.vehicleBatteryPercent==='number'?bp+d.vehicleBatteryPercent+'%':'--'; const volt=typeof d.vehicleBatteryVoltage==='number'?d.vehicleBatteryVoltage.toFixed(1)+'V':''; const rng=typeof d.vehicleRangeKm==='number'?d.vehicleRangeKm.toFixed(1)+' km':''; const parts=[volt,bat,rng].filter(Boolean); document.getElementById('v-veh').textContent=parts.length?parts.join(' | '):'--'; const tpe=document.getElementById('v-tpms'); if(tpe){tpe.textContent=(typeof d.frontTireBar==='number'||typeof d.rearTireBar==='number')?((typeof d.frontTireBar==='number'?'F '+d.frontTireBar.toFixed(1)+'bar':'F --')+' · '+(typeof d.rearTireBar==='number'?'R '+d.rearTireBar.toFixed(1)+'bar':'R --')):'未接入（已拔出）';} document.getElementById('v-stream').textContent=d.ninebotRunning?(d.currentFps.toFixed(1)+' FPS | '+Math.round(d.currentKbps)+' kbps'):'仅预览中'; }catch(e){} }
+    async function refreshStatus(){ try{ const r=await fetch('/api/status',{cache:'no-store'}); const d=await r.json(); currentDemo=!!d.demoMode; document.getElementById('statusText').textContent=d.ninebotStatus||'运行中'; document.getElementById('statusDot').classList.toggle('ok',!!d.ninebotConnected); [$themeIdsJs].forEach(t=>{const el=document.getElementById('btn-'+t);if(el)el.classList.toggle('active',d.theme===t);}); const db=document.getElementById('btn-demo'); db.textContent='模拟骑行：'+(currentDemo?'开':'关'); db.classList.toggle('active',currentDemo); const ntb=document.getElementById('btn-nitro'); if(ntb){const ns=d.demoNitroState||'auto';const na=!!d.nitroActive; ntb.textContent=ns==='force'?'氮气预览：常开爆发 ⚡':(ns==='off'?'氮气预览：关':(na?'氮气预览：自动（爆发中⚡）':'氮气预览：自动')); ntb.classList.toggle('nitro-on',ns==='force'||na); ntb.classList.toggle('active',ns==='auto'&&!na);} const nb=document.getElementById('btn-nav'); if(nb){const non=!!d.demoNavEnabled; nb.textContent='模拟导航：'+(non?'开':'关'); nb.classList.toggle('active',non);} const tb=document.getElementById('btn-tpms'); if(tb){const ton=d.demoTirePressureEnabled!==false; tb.textContent='模拟胎压：'+(ton?'开':'关'); tb.classList.toggle('active',ton);} document.getElementById('v-speed').textContent=d.speedKmh.toFixed(1)+' km/h'; document.getElementById('v-power').textContent=typeof d.vehiclePowerWatts==='number'?(Math.round(d.vehiclePowerWatts)+' W'):'-- W'; const bp=d.batterySource==='xiaoha_ble'?'小哈 ':(d.batteryEstimated?'~':''); const bat=typeof d.vehicleBatteryPercent==='number'?bp+d.vehicleBatteryPercent+'%':'--'; const volt=typeof d.vehicleBatteryVoltage==='number'?d.vehicleBatteryVoltage.toFixed(1)+'V':''; const rng=typeof d.vehicleRangeKm==='number'?d.vehicleRangeKm.toFixed(1)+' km':''; const parts=[volt,bat,rng].filter(Boolean); document.getElementById('v-veh').textContent=parts.length?parts.join(' | '):'--'; const tpe=document.getElementById('v-tpms'); if(tpe){tpe.textContent=(typeof d.frontTireBar==='number'||typeof d.rearTireBar==='number')?((typeof d.frontTireBar==='number'?'F '+d.frontTireBar.toFixed(1)+'bar':'F --')+' · '+(typeof d.rearTireBar==='number'?'R '+d.rearTireBar.toFixed(1)+'bar':'R --')):'未接入（已拔出）';} document.getElementById('v-stream').textContent=d.ninebotRunning?(d.currentFps.toFixed(1)+' FPS | '+Math.round(d.currentKbps)+' kbps'):'仅预览中'; }catch(e){} }
     refreshStatus(); refreshLogs(); setInterval(refreshStatus,1000); setInterval(refreshLogs,2500);
   </script>
 </body>

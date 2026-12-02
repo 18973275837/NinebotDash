@@ -52,6 +52,7 @@ private final class RenderPipeline {
     private var demoMode: Bool = false
     private var demoNavigationEnabled: Bool = false
     private var demoTirePressureEnabled: Bool = true
+    private var demoNitroState: String = "auto"
     private var ninebotRangeMode: NinebotRangeMode = .standard
     private var preferBLE: Bool = true
     private var controllerConfig: ExternalControllerConfig = .default
@@ -129,6 +130,7 @@ private final class RenderPipeline {
         demoMode: Bool? = nil,
         demoNavigationEnabled: Bool? = nil,
         demoTirePressureEnabled: Bool? = nil,
+        demoNitroState: String? = nil,
         ninebotRangeMode: NinebotRangeMode? = nil,
         preferBLE: Bool? = nil,
         controllerConfig: ExternalControllerConfig? = nil,
@@ -155,6 +157,7 @@ private final class RenderPipeline {
             if let demoMode { self.demoMode = demoMode }
             if let demoNavigationEnabled { self.demoNavigationEnabled = demoNavigationEnabled }
             if let demoTirePressureEnabled { self.demoTirePressureEnabled = demoTirePressureEnabled }
+            if let demoNitroState { self.demoNitroState = demoNitroState }
             if let ninebotRangeMode { self.ninebotRangeMode = ninebotRangeMode }
             if let preferBLE { self.preferBLE = preferBLE }
             if let controllerConfig { self.controllerConfig = controllerConfig }
@@ -248,9 +251,11 @@ private final class RenderPipeline {
 
         var curWeatherAlert = true
         var curNitroCfg = NitroBoostConfig.default
+        var curDemoNitroState = "auto"
         let (curTheme, curModel, curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curStreaming, curAntiPreempt, curForeground, curTarget, curBat, curChg, curBatCfg, curXiaoha, curAmapKey, curDarkMap, curSimpleNav) = lock.withLock {
             curWeatherAlert = weatherAlertEnabled
             curNitroCfg = nitroConfig
+            curDemoNitroState = demoNitroState
             return (theme, dashboardModel, demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, streaming, antiPreemptKeepalive, appForeground, targetIP, batteryLevel, isCharging, batterySettings, xiaohaReading, amapKey, darkMapBackdropEnabled, navSimpleModeEnabled)
         }
         let hasHTTPStream = previewServer.hasActiveStreamClients
@@ -418,7 +423,21 @@ private final class RenderPipeline {
             factoryNosUpdatedUptime: freshNbForNitro.lastNosUpdatedUptime,
             isSimulated: curDemo
         )
-        snap.nitro = nitroReading
+        if curDemo && curDemoNitroState == "force" {
+            snap.nitro = NitroReading(
+                isEnabled: true,
+                hasTank: true,
+                isOpen: true,
+                isActive: true,
+                levelPercent: 82.0,
+                intensity: 1.0,
+                isFactorySource: false
+            )
+        } else if curDemo && curDemoNitroState == "off" {
+            snap.nitro = NitroReading()
+        } else {
+            snap.nitro = nitroReading
+        }
         if nitroReading.isActive && !wasNitroActive {
             let srcLabel = nitroReading.isFactorySource ? "原厂 0x5E 直读" : "算法自适应爆发"
             onDiagnosticLog?("氮气加速已触发（\(srcLabel) · 余量 \(Int(nitroReading.levelPercent.rounded()))%）", "NOS")
@@ -624,6 +643,8 @@ private final class RenderPipeline {
                 demoMode: curDemo,
                 demoNavEnabled: curDemoNav,
                 demoTirePressureEnabled: curDemoTire,
+                demoNitroState: curDemoNitroState,
+                nitroActive: snap.nitro.isActive,
                 speedKmh: snap.speedKmh,
                 maxSpeedKmh: snap.maxSpeedKmh,
                 tripDistanceKm: snap.tripDistanceKm,
@@ -834,6 +855,8 @@ final class DashboardController: ObservableObject {
             appendLog("算法氮气蓄力冷却已\(nitroAlgorithmCooldownEnabled ? "开启（5秒消耗/巡航回收回充）" : "关闭（无限爆发无冷却）")", category: "NOS")
         }
     }
+
+    private var demoNitroPreviewState: String = "auto"
 
     private func currentNitroConfig() -> NitroBoostConfig {
         NitroBoostConfig(
@@ -2591,6 +2614,16 @@ final class DashboardController: ObservableObject {
                         self.isDemoMode = true
                     }
                     self.demoTirePressureEnabled.toggle()
+                } else if action == "toggle_demo_nitro" {
+                    if !self.isDemoMode {
+                        self.isDemoMode = true
+                    }
+                    switch self.demoNitroPreviewState {
+                    case "auto": self.demoNitroPreviewState = "force"
+                    case "force": self.demoNitroPreviewState = "off"
+                    default: self.demoNitroPreviewState = "auto"
+                    }
+                    self.pipeline.update(demoNitroState: self.demoNitroPreviewState)
                 }
             }
         }

@@ -163,6 +163,7 @@ final class PreviewRunner {
     private var demoEnabled = true
     private var demoNavEnabled = false
     private var demoTpmsEnabled = true
+    private var demoNitroState: String
     private var lastTick = ProcessInfo.processInfo.systemUptime
     private var frozenSnapshot: TelemetrySnapshot
     private let renderQueue = DispatchQueue(label: "NinebotDashPreview.render")
@@ -174,7 +175,8 @@ final class PreviewRunner {
         targetIP: String?,
         initialTheme: DashboardTheme,
         dashboardModel: NinebotDashboardModel = .fiveInch,
-        screenOverride: DashScreenProfile? = nil
+        screenOverride: DashScreenProfile? = nil,
+        forceNitro: Bool = false
     ) {
         self.httpPort = httpPort
         self.fps = fps
@@ -182,6 +184,7 @@ final class PreviewRunner {
         self.activeTheme = initialTheme
         self.dashboardModel = dashboardModel
         self.activeScreen = screenOverride ?? dashboardModel.screenProfile
+        self.demoNitroState = forceNitro ? "force" : "auto"
         self.frozenSnapshot = simulator.advance(dt: 0.04, dashboardConnected: false, includeNavigation: false)
     }
 
@@ -219,6 +222,17 @@ final class PreviewRunner {
                     return self.demoTpmsEnabled
                 }
                 self.recordLog("模拟胎压热插拔 -> \(enabled ? "开（挂载优先胎压组件）" : "关（拔出收起胎压组件）")", category: "UI")
+            } else if action == "toggle_demo_nitro" {
+                let nextState = self.lock.withLock { () -> String in
+                    switch self.demoNitroState {
+                    case "auto": self.demoNitroState = "force"
+                    case "force": self.demoNitroState = "off"
+                    default: self.demoNitroState = "auto"
+                    }
+                    return self.demoNitroState
+                }
+                let label = nextState == "force" ? "常开爆发（穿梭流线+双侧爆闪持续演示）" : (nextState == "off" ? "关闭" : "自动跟随加减速")
+                self.recordLog("氮气预览模式 -> \(label)", category: "NOS")
             }
         }
         previewServer.onRequestLogs = { [weak self] in
@@ -266,8 +280,8 @@ final class PreviewRunner {
         let dt = now - lastTick
         lastTick = now
 
-        let (theme, screen, demo, demoNav, demoTpms) = lock.withLock {
-            (activeTheme, activeScreen, demoEnabled, demoNavEnabled, demoTpmsEnabled)
+        let (theme, screen, demo, demoNav, demoTpms, nitroPreview) = lock.withLock {
+            (activeTheme, activeScreen, demoEnabled, demoNavEnabled, demoTpmsEnabled, demoNitroState)
         }
         let stats = streamer.stats
 
@@ -299,8 +313,8 @@ final class PreviewRunner {
         }
 
         var snapWithNitro = snap
-        snapWithNitro.nitro = nitroEngine.step(
-            config: .default,
+        let autoNitro = nitroEngine.step(
+            config: NitroBoostConfig(enabled: nitroPreview != "off", mode: .auto, sensitivity: .standard, algorithmCooldownEnabled: true),
             dt: dt,
             speedKmh: snap.speedKmh,
             vehiclePowerWatts: snap.vehiclePowerWatts,
@@ -313,6 +327,19 @@ final class PreviewRunner {
             factoryNosUpdatedUptime: nil,
             isSimulated: demo
         )
+        if nitroPreview == "force" {
+            snapWithNitro.nitro = NitroReading(
+                isEnabled: true,
+                hasTank: true,
+                isOpen: true,
+                isActive: true,
+                levelPercent: 82.0,
+                intensity: 1.0,
+                isFactorySource: false
+            )
+        } else {
+            snapWithNitro.nitro = autoNitro
+        }
         let animatedSnap = displayAnimator.step(target: snapWithNitro, dt: dt)
         guard let pb = renderer.renderPixelBuffer(snapshot: animatedSnap, theme: theme, screenProfile: screen) else { return }
         if targetIP != nil {
@@ -325,6 +352,8 @@ final class PreviewRunner {
                 demoMode: demo,
                 demoNavEnabled: demoNav,
                 demoTirePressureEnabled: demoTpms,
+                demoNitroState: nitroPreview,
+                nitroActive: snapWithNitro.nitro.isActive,
                 speedKmh: snap.speedKmh,
                 maxSpeedKmh: snap.maxSpeedKmh,
                 tripDistanceKm: snap.tripDistanceKm,
@@ -1906,6 +1935,7 @@ let runner = PreviewRunner(
     targetIP: targetIP,
     initialTheme: activeTheme,
     dashboardModel: activeModel,
-    screenOverride: screenOverride
+    screenOverride: screenOverride,
+    forceNitro: CommandLine.arguments.contains("--nitro")
 )
 runner.run()

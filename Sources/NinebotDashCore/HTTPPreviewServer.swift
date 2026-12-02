@@ -10,6 +10,8 @@ public struct PreviewStatusPayload: Codable, Sendable {
     public var demoMode: Bool
     public var demoNavEnabled: Bool
     public var demoTirePressureEnabled: Bool
+    public var demoNitroState: String
+    public var nitroActive: Bool
     public var speedKmh: Double
     public var maxSpeedKmh: Double
     public var tripDistanceKm: Double
@@ -41,6 +43,8 @@ public struct PreviewStatusPayload: Codable, Sendable {
         demoMode: Bool,
         demoNavEnabled: Bool = false,
         demoTirePressureEnabled: Bool = true,
+        demoNitroState: String = "auto",
+        nitroActive: Bool = false,
         speedKmh: Double,
         maxSpeedKmh: Double,
         tripDistanceKm: Double,
@@ -71,6 +75,8 @@ public struct PreviewStatusPayload: Codable, Sendable {
         self.demoMode = demoMode
         self.demoNavEnabled = demoNavEnabled
         self.demoTirePressureEnabled = demoTirePressureEnabled
+        self.demoNitroState = demoNitroState
+        self.nitroActive = nitroActive
         self.speedKmh = speedKmh
         self.maxSpeedKmh = maxSpeedKmh
         self.tripDistanceKm = tripDistanceKm
@@ -611,6 +617,12 @@ public final class HTTPPreviewServer {
           border-color: var(--accent);
           color: #031525;
         }
+        button.nitro-on {
+          background: linear-gradient(135deg, #9333ea, #d946ef);
+          border-color: #e879f9;
+          color: #ffffff;
+          box-shadow: 0 0 14px rgba(217, 70, 239, 0.45);
+        }
         .stats {
           width: 100%;
           max-width: 900px;
@@ -682,6 +694,7 @@ public final class HTTPPreviewServer {
         </div>
         <div class="group">
           <button id="btn-demo" onclick="toggleDemo()">模拟骑行：关</button>
+          <button id="btn-nitro" onclick="sendAction('toggle_demo_nitro')">氮气预览：自动</button>
           <button id="btn-nav" onclick="sendAction('toggle_demo_nav')">模拟导航：关</button>
           <button id="btn-tpms" onclick="sendAction('toggle_demo_tpms')">模拟胎压：开</button>
           <button onclick="sendAction('reset_trip')">里程清零</button>
@@ -770,6 +783,20 @@ public final class HTTPPreviewServer {
               const tpmsOn = d.demoTirePressureEnabled !== false;
               tpmsBtn.textContent = '模拟胎压：' + (tpmsOn ? '开' : '关');
               tpmsBtn.classList.toggle('active', tpmsOn);
+            }
+            const nitroBtn = document.getElementById('btn-nitro');
+            if (nitroBtn) {
+              const ns = d.demoNitroState || 'auto';
+              const nAct = !!d.nitroActive;
+              if (ns === 'force') {
+                nitroBtn.textContent = '氮气预览：常开爆发 ⚡';
+              } else if (ns === 'off') {
+                nitroBtn.textContent = '氮气预览：关';
+              } else {
+                nitroBtn.textContent = nAct ? '氮气预览：自动（爆发中⚡）' : '氮气预览：自动';
+              }
+              nitroBtn.classList.toggle('nitro-on', ns === 'force' || nAct);
+              nitroBtn.classList.toggle('active', ns === 'auto' && !nAct);
             }
             document.getElementById('v-speed').textContent = d.speedKmh.toFixed(1) + ' km/h';
             if (typeof d.vehiclePowerWatts === 'number') {
