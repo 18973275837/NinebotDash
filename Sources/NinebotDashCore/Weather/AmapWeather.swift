@@ -139,6 +139,8 @@ public final class AmapWeatherService: @unchecked Sendable {
     private var lastAttemptUptime: Double = -1e9
     private var lastAttemptFailed: Bool = false
     private var lastKey: String = ""
+    /// Set by `markAttempt`, cleared when `refresh` ends: at most one request chain at a time.
+    private var inFlight: Bool = false
 
     /// - Parameter wallClockSec: the same clock `snapshotClockSec` uses on iOS
     ///   (`Date().timeIntervalSinceReferenceDate`).
@@ -165,13 +167,18 @@ public final class AmapWeatherService: @unchecked Sendable {
         let k = AmapWebServiceClient.normalizedKey(key)
         guard !k.isEmpty, let here = gcj02 else { return false }
         return lock.withLock {
+            if inFlight { return false }
             if k != lastKey { return true }
             guard !adcode.isEmpty, let anchor = adcodePoint else {
                 return lastAttemptUptime < 0.0 || uptimeSec - lastAttemptUptime >= AmapWeather.failureRetrySec
             }
-            if GeoCoordMath.haversineMeters(anchor, here) > AmapWeather.regeoMoveMeters { return true }
+            let sinceLast = uptimeSec - lastAttemptUptime
+            // Moving > 3 km re-resolves the district, but never more often than the failure-retry cooldown.
+            if GeoCoordMath.haversineMeters(anchor, here) > AmapWeather.regeoMoveMeters {
+                return sinceLast >= AmapWeather.failureRetrySec
+            }
             let interval = lastAttemptFailed ? AmapWeather.failureRetrySec : AmapWeather.refreshIntervalSec
-            return uptimeSec - lastAttemptUptime >= interval
+            return sinceLast >= interval
         }
     }
 
@@ -179,6 +186,7 @@ public final class AmapWeatherService: @unchecked Sendable {
     public func markAttempt(key: String, uptimeSec: Double) {
         let k = AmapWebServiceClient.normalizedKey(key)
         lock.withLock {
+            inFlight = true
             lastAttemptUptime = uptimeSec
             if k != lastKey {
                 lastKey = k
@@ -190,6 +198,7 @@ public final class AmapWeatherService: @unchecked Sendable {
 
     /// Network work; swallows all errors (weather is optional and must never disturb casting).
     public func refresh(key: String, gcj02: NavigationGeoPoint) async {
+        defer { lock.withLock { inFlight = false } }
         do {
             let (cachedCode, anchor) = lock.withLock { (adcode, adcodePoint) }
             var code = cachedCode

@@ -48,5 +48,28 @@ final class AmapWeatherTests: XCTestCase {
         s.timestamp = Date(timeIntervalSinceReferenceDate: 995 + 600 + 5)
         XCTAssertEqual(weatherAlertBannerAlpha(s: s), 1.0, accuracy: 1e-9)
     }
+
+    func testInFlightRequestBlocksDuplicatesEvenAfterMovingFar() async {
+        let regeo = Data(regeoJson.utf8)
+        let live = Data(liveJson.utf8)
+        let svc = AmapWeatherService(
+            fetch: { path, _ in path == "/v3/geocode/regeo" ? regeo : live },
+            wallClockSec: { 1.0 },
+            localHour: { 12 }
+        )
+        let key = "0123456789abcdef0123"
+        let here = NavigationGeoPoint(latitude: 39.9087, longitude: 116.3975)
+        svc.markAttempt(key: key, uptimeSec: 0.0)
+        await svc.refresh(key: key, gcj02: here)
+        svc.markAttempt(key: key, uptimeSec: 2000.0)
+        let far = NavigationGeoPoint(latitude: 40.2, longitude: 116.3975)
+        for frame in 0..<300 {
+            XCTAssertFalse(svc.needsRefresh(key: key, gcj02: far, uptimeSec: 2000.0 + Double(frame) * 10.0))
+        }
+        await svc.refresh(key: key, gcj02: far)
+        XCTAssertTrue(svc.needsRefresh(key: key, gcj02: NavigationGeoPoint(latitude: 40.5, longitude: 116.3975), uptimeSec: 5000.0))
+        // Fresh anchor + moved far again: cooldown applies.
+        XCTAssertFalse(svc.needsRefresh(key: key, gcj02: NavigationGeoPoint(latitude: 40.5, longitude: 116.3975), uptimeSec: 2060.0))
+    }
 }
 #endif

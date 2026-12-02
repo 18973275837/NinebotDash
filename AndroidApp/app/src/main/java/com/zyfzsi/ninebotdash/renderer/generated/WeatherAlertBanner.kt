@@ -52,7 +52,8 @@ private fun drawRainDrop(canvas: DashCanvas, cx: Double, cy: Double, r: Double, 
     canvas.fillCircle(cx = cx, cy = cy, radius = r, color = color)
 }
 
-/// Full-width-ish alert strip at the top of the work area, kept clear of the floating keep-out box.
+/// Full-width-ish alert strip at the top of the work area, kept clear of the floating keep-out box
+/// and, while navigating, of the navigation viewport (turn arrow + distance live there).
 /// No four-edge frame (Spec §3.1): dark translucent band + single left accent edge.
 fun drawWeatherAlertBanner(canvas: DashCanvas, s: TelemetrySnapshot) {
     val a = weatherAlertBannerAlpha(s = s)
@@ -75,6 +76,17 @@ fun drawWeatherAlertBanner(canvas: DashCanvas, s: TelemetrySnapshot) {
             }
         }
     }
+    // Navigation viewport docks on the left (mirrored to the right when the native card sits top-left);
+    // never cover the turn arrow, it matters more than the rain notice.
+    if (isNavigationSessionActive(s.navigation)) {
+        val workW = sp.width - sp.leftInset - sp.rightInset
+        val navReserve = workW * 0.30 + 12.0
+        if (sp.floatingAnchor == KeepoutAnchor.TOP_LEFT) {
+            right = dMin(right, sp.width - sp.rightInset - navReserve)
+        } else {
+            left = dMax(left, sp.leftInset + navReserve)
+        }
+    }
     val avail = right - left
     if (avail < h * 4.0) {
         return
@@ -83,6 +95,10 @@ fun drawWeatherAlertBanner(canvas: DashCanvas, s: TelemetrySnapshot) {
     val x = left + (avail - w) * 0.5
     val raining = s.weather.rainAlert >= 2
     val accent = if (raining) rgba(255.0, 150.0, 40.0) else rgba(80.0, 170.0, 255.0)
+
+    // Belt and braces: zero pixels inside any keep-out.
+    canvas.save()
+    canvas.clipOutKeepouts()
 
     canvas.fillRect(rect = DashRect(x = x, y = top, width = w, height = h), color = rgba(8.0, 12.0, 22.0, 0.88 * a))
     canvas.fillRect(rect = DashRect(x = x, y = top, width = dMax(4.0, h * 0.1), height = h), color = withAlpha(accent, a))
@@ -94,4 +110,5 @@ fun drawWeatherAlertBanner(canvas: DashCanvas, s: TelemetrySnapshot) {
     drawRainDrop(canvas = canvas, cx = iconX + dropR * 0.9, cy = iconY, r = dropR, color = withAlpha(accent, a))
 
     canvas.drawText( text = s.weather.alertText, x = x + h * 1.12, y = top + h * 0.5, size = dClamp(h * 0.46, 14.0, 24.0), weight = DashFontWeight.BOLD, color = rgba(255.0, 255.0, 255.0, a), align = DashTextAlign.LEFT )
+    canvas.restore()
 }

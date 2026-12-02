@@ -42,7 +42,8 @@ private func drawRainDrop(canvas: DashCanvas, cx: Double, cy: Double, r: Double,
     canvas.fillCircle(cx: cx, cy: cy, radius: r, color: color)
 }
 
-/// Full-width-ish alert strip at the top of the work area, kept clear of the floating keep-out box.
+/// Full-width-ish alert strip at the top of the work area, kept clear of the floating keep-out box
+/// and, while navigating, of the navigation viewport (turn arrow + distance live there).
 /// No four-edge frame (Spec §3.1): dark translucent band + single left accent edge.
 public func drawWeatherAlertBanner(canvas: DashCanvas, s: TelemetrySnapshot) {
     let a = weatherAlertBannerAlpha(s: s)
@@ -63,6 +64,17 @@ public func drawWeatherAlertBanner(canvas: DashCanvas, s: TelemetrySnapshot) {
             }
         }
     }
+    // Navigation viewport docks on the left (mirrored to the right when the native card sits top-left);
+    // never cover the turn arrow, it matters more than the rain notice.
+    if isNavigationSessionActive(s.navigation) {
+        let workW = sp.width - sp.leftInset - sp.rightInset
+        let navReserve = workW * 0.30 + 12.0
+        if sp.floatingAnchor == KeepoutAnchor.topLeft {
+            right = dMin(right, sp.width - sp.rightInset - navReserve)
+        } else {
+            left = dMax(left, sp.leftInset + navReserve)
+        }
+    }
     let avail = right - left
     if avail < h * 4.0 {
         return
@@ -71,6 +83,10 @@ public func drawWeatherAlertBanner(canvas: DashCanvas, s: TelemetrySnapshot) {
     let x = left + (avail - w) * 0.5
     let raining = s.weather.rainAlert >= 2
     let accent = raining ? rgba(255.0, 150.0, 40.0) : rgba(80.0, 170.0, 255.0)
+
+    // Belt and braces: zero pixels inside any keep-out.
+    canvas.save()
+    canvas.clipOutKeepouts()
 
     canvas.fillRect(rect: DashRect(x: x, y: top, width: w, height: h), color: rgba(8.0, 12.0, 22.0, 0.88 * a))
     canvas.fillRect(rect: DashRect(x: x, y: top, width: dMax(4.0, h * 0.1), height: h), color: withAlpha(accent, a))
@@ -88,4 +104,5 @@ public func drawWeatherAlertBanner(canvas: DashCanvas, s: TelemetrySnapshot) {
         color: rgba(255.0, 255.0, 255.0, a),
         align: DashTextAlign.left
     )
+    canvas.restore()
 }

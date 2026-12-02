@@ -212,6 +212,21 @@ class NinebotDashCoreTest {
     }
 
     @Test
+    fun testDashboardFrameGateKeepsRainBannerSmoothWhenParked() {
+        val gate = DashboardFrameGate(0.5)
+        val alert = WeatherReading(conditionText = "小雨", rainAlert = WeatherReading.ALERT_RAINING_NOW, alertText = "正在下小雨 · 注意路滑", alertSinceSec = 1000.0)
+        val parked = TelemetrySnapshot(speedKmh = 0.0, longitudinalG = 0.01, vehiclePowerWatts = 0.0, isSimulated = false, timestampMs = 1_000_000L, weather = alert)
+        assertTrue(gate.shouldSend(parked, DashboardTheme.HYPERDRIVE, 50.0))
+        // Banner window (0..12.5 s after alertSinceSec): every frame goes out, no 2 FPS throttle.
+        assertTrue(gate.shouldSend(parked.copy(timestampMs = 1_000_070L), DashboardTheme.HYPERDRIVE, 50.07))
+        assertTrue(gate.shouldSend(parked.copy(timestampMs = 1_011_800L), DashboardTheme.HYPERDRIVE, 50.14))
+        // Outside the window: back to idle throttling.
+        assertFalse(gate.shouldSend(parked.copy(timestampMs = 1_030_000L), DashboardTheme.HYPERDRIVE, 50.21))
+        // Next repeat 10 minutes later is smooth again.
+        assertTrue(gate.shouldSend(parked.copy(timestampMs = 1_600_200L), DashboardTheme.HYPERDRIVE, 50.28))
+    }
+
+    @Test
     fun testDashboardFrameGatePreservesMotionAndFXWhileThrottlingIdle() {
         val gate = DashboardFrameGate(0.5)
         var snap = TelemetrySnapshot(

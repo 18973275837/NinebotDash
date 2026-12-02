@@ -172,10 +172,25 @@ data class WeatherReading(
     val hasData: Boolean
         get() = conditionText.isNotEmpty() || temperatureC != null
 
+    /**
+     * True while the shared rain banner is on screen or fading (same window as
+     * `weatherAlertBannerAlpha` in `Themes/WeatherAlertBanner.swift`), so the frame gate keeps a
+     * smooth cadence at a standstill. [clockSec] is the snapshot clock (epoch seconds on Android).
+     */
+    fun bannerActive(clockSec: Double): Boolean {
+        if (rainAlert <= 0 || alertSinceSec <= 0.0 || alertText.isEmpty()) return false
+        val age = clockSec - alertSinceSec
+        if (age < 0.0) return false
+        return age % BANNER_REPEAT_SEC < BANNER_SHOW_SEC + 0.5
+    }
+
     companion object {
         const val ALERT_NONE = 0
         const val ALERT_RAIN_LATER = 1
         const val ALERT_RAINING_NOW = 2
+        /** Keep in sync with `weatherBannerShowSec` / `weatherBannerRepeatSec` (Spec §3.4). */
+        const val BANNER_SHOW_SEC = 12.0
+        const val BANNER_REPEAT_SEC = 600.0
     }
 }
 

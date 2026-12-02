@@ -123,20 +123,26 @@ class AmapWeatherService(
     @Volatile private var lastAttemptUptime: Double = -1e9
     @Volatile private var lastAttemptFailed: Boolean = false
     @Volatile private var lastKey: String = ""
+    /** Set by [markAttempt], cleared when [refreshBlocking] ends: at most one request chain at a time. */
+    @Volatile private var inFlight: Boolean = false
 
     fun needsRefresh(key: String, gcj02: NavigationGeoPoint?, uptimeSec: Double): Boolean {
         val k = AmapWebServiceClient.normalizedKey(key)
         if (k.isEmpty() || gcj02 == null) return false
+        if (inFlight) return false
         if (k != lastKey) return true
         val anchor = adcodePoint
         if (adcode.isEmpty() || anchor == null) return uptimeSec - lastAttemptUptime >= AmapWeather.FAILURE_RETRY_SEC || lastAttemptUptime < 0.0
-        if (GeoCoordMath.haversineMeters(anchor, gcj02) > AmapWeather.REGEO_MOVE_METERS) return true
+        val sinceLast = uptimeSec - lastAttemptUptime
+        // Moving > 3 km re-resolves the district, but never more often than the failure-retry cooldown.
+        if (GeoCoordMath.haversineMeters(anchor, gcj02) > AmapWeather.REGEO_MOVE_METERS) return sinceLast >= AmapWeather.FAILURE_RETRY_SEC
         val interval = if (lastAttemptFailed) AmapWeather.FAILURE_RETRY_SEC else AmapWeather.REFRESH_INTERVAL_SEC
-        return uptimeSec - lastAttemptUptime >= interval
+        return sinceLast >= interval
     }
 
     /** Call [markAttempt] on the render thread right before submitting this to avoid duplicate jobs. */
     fun markAttempt(key: String, uptimeSec: Double) {
+        inFlight = true
         lastAttemptUptime = uptimeSec
         val k = AmapWebServiceClient.normalizedKey(key)
         if (k != lastKey) {
@@ -169,6 +175,8 @@ class AmapWeatherService(
             lastAttemptFailed = false
         } catch (_: Throwable) {
             lastAttemptFailed = true
+        } finally {
+            inFlight = false
         }
     }
 

@@ -96,8 +96,33 @@ class AmapWeatherTest {
         assertEquals(WeatherReading.ALERT_RAINING_NOW, svc.current.rainAlert)
         assertEquals(2800.0, svc.current.alertSinceSec, 1e-9)
 
-        // Moving > 3 km forces a new reverse-geocode.
-        assertTrue(svc.needsRefresh("0123456789abcdef0123", NavigationGeoPoint(39.99, 116.3975), 1801.0))
+        // Moving > 3 km forces a new reverse-geocode, but only after the minimum cooldown.
+        val far = NavigationGeoPoint(39.99, 116.3975)
+        assertFalse(svc.needsRefresh("0123456789abcdef0123", far, 1801.0))
+        assertTrue(svc.needsRefresh("0123456789abcdef0123", far, 1921.0))
+    }
+
+    @Test
+    fun inFlightRequestBlocksDuplicatesEvenAfterMovingFar() {
+        val svc = AmapWeatherService(
+            fetchText = { path, _ -> if (path == "/v3/geocode/regeo") regeoJson else liveJson },
+            wallClockSec = { 1.0 },
+            localHour = { 12 }
+        )
+        val key = "0123456789abcdef0123"
+        val here = NavigationGeoPoint(39.9087, 116.3975)
+        svc.markAttempt(key, 0.0)
+        svc.refreshBlocking(key, here)
+        // A new attempt is submitted; until it finishes, every frame must say "no".
+        svc.markAttempt(key, 2000.0)
+        val far = NavigationGeoPoint(40.2, 116.3975)
+        var frame = 0
+        while (frame < 300) {
+            assertFalse(svc.needsRefresh(key, far, 2000.0 + frame * 10.0))
+            frame += 1
+        }
+        svc.refreshBlocking(key, far)
+        assertTrue(svc.needsRefresh(key, NavigationGeoPoint(40.5, 116.3975), 5000.0))
     }
 
     @Test

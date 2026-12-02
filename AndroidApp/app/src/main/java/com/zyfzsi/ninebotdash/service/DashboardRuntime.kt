@@ -133,6 +133,8 @@ data class DashboardUiState(
     val activeHttpPort: Int = 9888,
     val targetFps: Int = 15,
     val imuFusionEnabled: Boolean = true,
+    /** Rain alert banner (Amap weather, Spec §5.2). Off = no weather requests at all. */
+    val weatherAlertEnabled: Boolean = true,
     val gpsLagCompensationSec: Double = 1.4,
     val maxScaleKmh: Double = 80.0,
     val keepAliveEnabled: Boolean = true,
@@ -427,6 +429,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val maxSelectableFps = dashboardModel.availableFpsOptions.last()
         val fps = prefs.getInt("nd_fps", 15).coerceIn(12, maxSelectableFps)
         val imuFusion = prefs.getBoolean("nd_imu_fusion", true)
+        val weatherAlert = prefs.getBoolean("nd_weather_alert", true)
         val gpsLag = prefs.getFloat("nd_gps_lag_comp", 1.4f).toDouble().coerceIn(0.4, 2.4)
         val maxScale = prefs.getFloat("nd_max_scale", 80f).toDouble().coerceIn(40.0, 160.0)
         val keepAlive = prefs.getBoolean("nd_keep_alive", true)
@@ -461,6 +464,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             activeHttpPort = httpPort,
             targetFps = fps,
             imuFusionEnabled = imuFusion,
+            weatherAlertEnabled = weatherAlert,
             gpsLagCompensationSec = gpsLag,
             maxScaleKmh = maxScale,
             keepAliveEnabled = keepAlive,
@@ -844,6 +848,15 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         sensorProvider.imuFusionEnabled = enabled
         _uiState.update { it.copy(imuFusionEnabled = enabled) }
         appendLog("IMU 惯导加速融合已${if (enabled) "开启（50Hz Smith Predictor）" else "关闭（纯直通 GPS）"}", "GPS")
+    }
+
+    fun setWeatherAlertEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("nd_weather_alert", enabled).apply()
+        if (!enabled) {
+            weatherService.clear()
+        }
+        _uiState.update { it.copy(weatherAlertEnabled = enabled) }
+        appendLog("下雨天气提醒已${if (enabled) "开启（每 15 分钟用定位查一次高德天气）" else "关闭（不再请求天气）"}", "NAV")
     }
 
     fun setGpsLagCompensation(sec: Double) {
@@ -1884,7 +1897,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
             // Amap weather + rain alert (Spec §5.2): background refresh every 15 min, same Key as navigation.
             val weatherGcj = wgsPt?.let { GeoCoordMath.wgs84ToGcj02(it) }
-            if (curKey.isNotEmpty()) {
+            if (curKey.isNotEmpty() && _uiState.value.weatherAlertEnabled) {
                 if (weatherGcj != null && weatherService.needsRefresh(curKey, weatherGcj, now)) {
                     weatherService.markAttempt(curKey, now)
                     weatherExecutor.execute { weatherService.refreshBlocking(curKey, weatherGcj) }
@@ -1892,7 +1905,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 snap = snap.copy(weather = weatherService.current)
             }
             demoWeatherSinceSec = 0.0
-        } else {
+        } else if (_uiState.value.weatherAlertEnabled) {
+            // Simulated ride: sample banner only while the rain alert switch is on.
             renderer.setDynamicMapBackdrop(null)
             if (demoWeatherSinceSec <= 0.0) {
                 demoWeatherSinceSec = snap.timestampMs / 1000.0
@@ -1906,6 +1920,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     alertSinceSec = demoWeatherSinceSec
                 )
             )
+        } else {
+            renderer.setDynamicMapBackdrop(null)
+            demoWeatherSinceSec = 0.0
         }
 
         lastRenderedSnapshot = snap

@@ -282,6 +282,20 @@ public struct WeatherReading: Equatable, Sendable {
     public var hasData: Bool {
         !conditionText.isEmpty || temperatureC != nil
     }
+
+    /// Keep in sync with `weatherBannerShowSec` / `weatherBannerRepeatSec` (Spec §3.4).
+    public static let bannerShowSec: Double = 12.0
+    public static let bannerRepeatSec: Double = 600.0
+
+    /// True while the shared rain banner is on screen or fading (same window as
+    /// `weatherAlertBannerAlpha`), so the frame gate keeps a smooth cadence at a standstill.
+    /// `clockSec` is the snapshot clock (`timeIntervalSinceReferenceDate` on iOS).
+    public func bannerActive(clockSec: Double) -> Bool {
+        if rainAlert <= 0 || alertSinceSec <= 0 || alertText.isEmpty { return false }
+        let age = clockSec - alertSinceSec
+        if age < 0 { return false }
+        return age.truncatingRemainder(dividingBy: WeatherReading.bannerRepeatSec) < WeatherReading.bannerShowSec + 0.5
+    }
 }
 
 /// Immutable telemetry frame consumed by the offscreen renderer.
