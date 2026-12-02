@@ -184,6 +184,7 @@ data class DashboardUiState(
     val navErrorMessage: String? = null,
     val navInfoMessage: String? = null,
     val logs: List<String> = emptyList(),
+    val redactDiagnosticLogs: Boolean = true,
     val showWelcomeNotice: Boolean = false,
     val updateCheck: UpdateCheckUiState = UpdateCheckUiState(),
     val appVersionLabel: String = "${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})"
@@ -1621,7 +1622,18 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         _uiState.update { it.copy(localIp = ip) }
     }
 
-    fun exportDiagnosticText(): String = logStore.buildExportText(currentExportMetadata())
+    fun setRedactDiagnosticLogs(enabled: Boolean) {
+        logStore.isRedactionEnabled = enabled
+        _uiState.update {
+            it.copy(
+                redactDiagnosticLogs = enabled,
+                logs = logStore.allEntries(redacted = enabled)
+            )
+        }
+    }
+
+    fun exportDiagnosticText(): String =
+        logStore.buildExportText(currentExportMetadata(), redacted = _uiState.value.redactDiagnosticLogs)
 
     fun exportDiagnosticFile(): File? {
         return try {
@@ -1645,7 +1657,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     fun appendLog(message: String, category: String = "SYS") {
         logStore.append(message, category)
-        _uiState.update { it.copy(logs = logStore.allEntries()) }
+        _uiState.update { it.copy(logs = logStore.allEntries(redacted = it.redactDiagnosticLogs)) }
     }
 
     // MARK: - Render Loop

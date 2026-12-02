@@ -794,7 +794,7 @@ struct ContentView: View {
     private var logsRows: some View {
         ListRow(
             title: "诊断日志",
-            subtitle: "\(controller.logs.count) 条记录，遇到问题可导出反馈",
+            subtitle: "\(controller.logs.count) 条记录，\(controller.redactDiagnosticLogs ? "已默认脱敏，可直接导出提交" : "已关闭脱敏，请勿公开分享")",
             icon: "doc.text.magnifyingglass",
             tint: DS.textSecondary,
             showChevron: false,
@@ -807,6 +807,24 @@ struct ContentView: View {
         }
         if showLogs {
             VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("隐私脱敏（默认开启）")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(DS.textPrimary)
+                        Text(controller.redactDiagnosticLogs ? "自动隐藏 SN / MAC / 目的地 / IP，方便直接提交反馈" : "已关闭脱敏，请勿直接公开分享或提交")
+                            .font(.caption2)
+                            .foregroundStyle(controller.redactDiagnosticLogs ? DS.textSecondary : DS.amber)
+                    }
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: $controller.redactDiagnosticLogs)
+                        .labelsHidden()
+                        .tint(DS.cyan)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Color.white.opacity(0.04))
+                .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 HStack(spacing: 8) {
                     Button {
                         guard exportedShareItem == nil,

@@ -2659,4 +2659,63 @@ class NinebotDashCoreTest {
         assertEquals(320.0, expired.snapshot.displayedTripDurationSec, 0.01)
         assertFalse(expired.snapshot.tirePressure.hasSamples)
     }
+
+    @Test
+    fun testDiagnosticLogDefaultRedactionAndOptOut() {
+        val store = DiagnosticLogStore()
+        assertTrue(store.isRedactionEnabled)
+
+        store.append("正在连接九号 BLE：SN=N3GTC2345A1234 · 密钥=ab••cd · 协议=V2(0x5B/0x5D)", "BLE")
+        store.append("扫描命中目标车辆 N3GTC2345A1234 (RSSI=-62 dBm, AA:BB:CC:DD:EE:FF)，正在建链…", "BLE")
+        store.append("高德骑行规划成功：望京SOHO T1 | 总距=3200m | 耗时=620s | 分段=8", "NAV")
+        store.append("检测到偏航，自动重新规划至「我家小区东门」", "NAV")
+        store.append("已到达终点「我家小区东门」，已自动停止导航", "NAV")
+        store.append("暗黑街道底图加载降级（cell=15_26982_12415, code=timeout）", "NAV")
+        store.append("小哈锂电广播更新：HBB1000000001SOC046 -> 46% (RSSI=-65 dBm)", "BAT")
+        store.append("外设 UUID=550E8400-E29B-41D4-A716-446655440000 | NUS=6E400001-B5A3-F393-E0A9-E50E24DCCA9E | SIG=0000FFE0-0000-1000-8000-00805F9B34FB", "BLE")
+        store.append("极核仪表报告 HUName=ZEEHO_AE8_998877 | P2P=DIRECT-AB-Ninebot1234 | api_key=a1b2c3d4e5f6g7h8 | lat=39.904211, lon=116.407394", "SYS")
+
+        val report = store.buildExportText(
+            listOf(
+                "本机活跃网卡" to "wlan0=192.168.31.108, rmnet0=223.104.55.12",
+                "连接模式与目标" to "Wi-Fi Direct -> 192.168.49.1 (UDP 5012/5013)",
+                "蓝牙只读遥测" to "已连接 | SN=N3GTC2345A1234 | 读成功=10/失败=0"
+            )
+        )
+
+        assertTrue(report.contains("隐私脱敏: 已开启"))
+
+        assertFalse(report.contains("N3GTC2345A1234"))
+        assertFalse(report.contains("AA:BB:CC:DD:EE:FF"))
+        assertFalse(report.contains("望京SOHO"))
+        assertFalse(report.contains("我家小区东门"))
+        assertFalse(report.contains("15_26982_12415"))
+        assertFalse(report.contains("HBB1000000001SOC046"))
+        assertFalse(report.contains("550E8400-E29B-41D4-A716-446655440000"))
+        assertFalse(report.contains("ZEEHO_AE8_998877"))
+        assertFalse(report.contains("a1b2c3d4e5f6g7h8"))
+        assertFalse(report.contains("39.904211"))
+        assertFalse(report.contains("192.168.31.108"))
+        assertFalse(report.contains("223.104.55.12"))
+
+        assertTrue(report.contains("SN=N3G***34"))
+        assertTrue(report.contains("AA:BB:**:**:**:FF"))
+        assertTrue(report.contains("高德骑行规划成功：<已脱敏目的地> | 总距=3200m"))
+        assertTrue(report.contains("cell=15_*_*"))
+        assertTrue(report.contains("6E400001-B5A3-F393-E0A9-E50E24DCCA9E"))
+        assertTrue(report.contains("0000FFE0-0000-1000-8000-00805F9B34FB"))
+        assertTrue(report.contains("192.168.31.*"))
+        assertTrue(report.contains("223.*.*.*"))
+        assertTrue(report.contains("192.168.49.1"))
+
+        assertEquals(report, DiagnosticLogSanitizer.redact(report))
+
+        val rawReport = store.buildExportText(
+            listOf("蓝牙只读遥测" to "SN=N3GTC2345A1234"),
+            redacted = false
+        )
+        assertTrue(rawReport.contains("隐私脱敏: 未开启"))
+        assertTrue(rawReport.contains("N3GTC2345A1234"))
+        assertTrue(rawReport.contains("AA:BB:CC:DD:EE:FF"))
+    }
 }
