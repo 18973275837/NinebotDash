@@ -5,6 +5,7 @@
 #if canImport(XCTest)
 import CoreMedia
 import CoreVideo
+import Darwin
 import Foundation
 import VideoToolbox
 import XCTest
@@ -4063,6 +4064,192 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(rawReport.contains("隐私脱敏: 未开启"))
         XCTAssertTrue(rawReport.contains("N3GTC2345A1234"))
         XCTAssertTrue(rawReport.contains("AA:BB:CC:DD:EE:FF"))
+    }
+
+    func testFourThreeInchHeartbeatGatePolicy() {
+        // 1. Reply validation: requires matching unconsumed sentAt, monotonic order, and < 4.0s age
+        XCTAssertFalse(NinebotStreamer.isValidFourThreeHeartbeatReply(sentAt: nil, lastAcceptedSentAt: -.infinity, now: 10.0))
+        XCTAssertFalse(NinebotStreamer.isValidFourThreeHeartbeatReply(sentAt: .nan, lastAcceptedSentAt: -.infinity, now: 10.0))
+        XCTAssertTrue(NinebotStreamer.isValidFourThreeHeartbeatReply(sentAt: 10.0, lastAcceptedSentAt: -.infinity, now: 10.02))
+        // Stale reply (>= 4.0s old) must be rejected
+        XCTAssertFalse(NinebotStreamer.isValidFourThreeHeartbeatReply(sentAt: 10.0, lastAcceptedSentAt: -.infinity, now: 14.0))
+        XCTAssertFalse(NinebotStreamer.isValidFourThreeHeartbeatReply(sentAt: 10.0, lastAcceptedSentAt: -.infinity, now: 14.5))
+        // Out-of-order older probe reply must be rejected after a newer probe was accepted
+        XCTAssertFalse(NinebotStreamer.isValidFourThreeHeartbeatReply(sentAt: 10.0, lastAcceptedSentAt: 11.0, now: 11.05))
+        // Fresh newer probe accepted cleanly
+        XCTAssertTrue(NinebotStreamer.isValidFourThreeHeartbeatReply(sentAt: 12.0, lastAcceptedSentAt: 11.0, now: 12.03))
+
+        // 2. Video frame gate: blocks before first reply, allows within 4.0s, pauses at >= 4.0s or on model mismatch
+        XCTAssertFalse(NinebotStreamer.canSendFourThreeJpegFrame(lastHeartbeatReply: nil, now: 10.0, unsupportedDashboardDetected: false))
+        XCTAssertTrue(NinebotStreamer.canSendFourThreeJpegFrame(lastHeartbeatReply: 10.0, now: 10.5, unsupportedDashboardDetected: false))
+        XCTAssertTrue(NinebotStreamer.canSendFourThreeJpegFrame(lastHeartbeatReply: 10.0, now: 13.99, unsupportedDashboardDetected: false))
+        XCTAssertFalse(NinebotStreamer.canSendFourThreeJpegFrame(lastHeartbeatReply: 10.0, now: 14.0, unsupportedDashboardDetected: false))
+        XCTAssertFalse(NinebotStreamer.canSendFourThreeJpegFrame(lastHeartbeatReply: 10.0, now: 10.5, unsupportedDashboardDetected: true))
+
+        // 3. Conditional 72B BYE: only sent while heartbeat session is live
+        XCTAssertFalse(NinebotStreamer.shouldSendFourThreeBye(lastHeartbeatReply: nil, now: 10.0))
+        XCTAssertTrue(NinebotStreamer.shouldSendFourThreeBye(lastHeartbeatReply: 10.0, now: 12.5))
+        XCTAssertFalse(NinebotStreamer.shouldSendFourThreeBye(lastHeartbeatReply: 10.0, now: 14.0))
+    }
+
+    func testFourThreeInchLoopbackWaitsForValidHeartbeatBeforeSendingJPEG() throws {
+        func bindLoopbackUDP() throws -> (fd: Int32, port: UInt16) {
+            let fd = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
+            XCTAssertGreaterThanOrEqual(fd, 0)
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = 0
+            addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+            var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let rc = withUnsafeMutablePointer(to: &addr) { ptr -> Int32 in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                    guard Darwin.bind(fd, sa, len) == 0 else { return -1 }
+                    return Darwin.getsockname(fd, sa, &len)
+                }
+            }
+            XCTAssertEqual(rc, 0)
+            return (fd, UInt16(bigEndian: addr.sin_port))
+        }
+
+        func pollRecv(_ fd: Int32, timeoutMs: Int32) -> (Data, sockaddr_in)? {
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            guard Darwin.poll(&pfd, 1, timeoutMs) > 0, (pfd.revents & Int16(POLLIN)) != 0 else { return nil }
+            var buf = [UInt8](repeating: 0, count: 2048)
+            var peer = sockaddr_in()
+            var peerLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let n = withUnsafeMutablePointer(to: &peer) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                    Darwin.recvfrom(fd, &buf, buf.count, 0, sa, &peerLen)
+                }
+            }
+            guard n > 0 else { return nil }
+            return (Data(buf.prefix(n)), peer)
+        }
+
+        func replyTo(_ fd: Int32, peer: sockaddr_in, payload: Data) {
+            var target = peer
+            let len = socklen_t(MemoryLayout<sockaddr_in>.size)
+            _ = withUnsafePointer(to: &target) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                    payload.withUnsafeBytes { raw in
+                        Darwin.sendto(fd, raw.baseAddress, raw.count, 0, sa, len)
+                    }
+                }
+            }
+        }
+
+        let controlMock = try bindLoopbackUDP()
+        let videoMock = try bindLoopbackUDP()
+        defer {
+            Darwin.close(controlMock.fd)
+            Darwin.close(videoMock.fd)
+        }
+
+        let renderer = DashboardRenderer()
+        let pb = try XCTUnwrap(renderer.renderPixelBuffer(
+            snapshot: TelemetrySnapshot(speedKmh: 28.0),
+            theme: .cyberSport,
+            screenProfile: .fourThreeInch
+        ))
+
+        let streamer = NinebotStreamer()
+        defer { streamer.stop() }
+        streamer.start(
+            targetIP: "127.0.0.1",
+            localIP: "127.0.0.1",
+            model: .fourThreeInch,
+            fps: 10,
+            videoPort: videoMock.port,
+            controlPort: controlMock.port
+        )
+
+        // 1. Receive initial 16-byte 4.3-inch "mpv" heartbeat (counter=0)
+        let hbRecv = try XCTUnwrap(pollRecv(controlMock.fd, timeoutMs: 1500), "Expected initial 4.3-inch heartbeat")
+        XCTAssertEqual(hbRecv.0, NinebotJPEGPacketizer.makeHeartbeat(counter: 0))
+
+        // 2. Submit frames BEFORE any heartbeat reply -> MUST send 0 video datagrams
+        streamer.submitFrame(pb)
+        XCTAssertNil(pollRecv(videoMock.fd, timeoutMs: 250), "Must not transmit 4.3-inch JPEG frames before valid heartbeat reply")
+        XCTAssertEqual(streamer.stats.framesSent, 0)
+
+        // 3. Send an unmatched counter=99 reply -> MUST still stay gated and send 0 frames
+        var bogusPong = [UInt8](NinebotPacketizer.makeHeartbeat(counter: 99))
+        bogusPong[7] = 0x01
+        replyTo(controlMock.fd, peer: hbRecv.1, payload: Data(bogusPong))
+        usleep(80_000)
+        streamer.submitFrame(pb)
+        XCTAssertNil(pollRecv(videoMock.fd, timeoutMs: 200), "Unmatched heartbeat counter must not unlock 4.3-inch JPEG output")
+        XCTAssertEqual(streamer.stats.framesSent, 0)
+
+        // 4. Send valid 20-byte pong matching counter=0 -> gate unlocks and JPEG frame arrives cleanly
+        var validPong = [UInt8](NinebotPacketizer.makeHeartbeat(counter: 0))
+        validPong[7] = 0x01
+        replyTo(controlMock.fd, peer: hbRecv.1, payload: Data(validPong))
+
+        let connectDeadline = ProcessInfo.processInfo.systemUptime + 1.5
+        while !streamer.stats.isConnected && ProcessInfo.processInfo.systemUptime < connectDeadline {
+            usleep(15_000)
+        }
+        XCTAssertTrue(streamer.stats.isConnected, "Expected 4.3-inch streamer to become connected after valid counter=0 pong")
+
+        streamer.submitFrame(pb)
+        var reassembledJPEG = Data()
+        var packetCount = 0
+        let videoDeadline = ProcessInfo.processInfo.systemUptime + 1.5
+        while ProcessInfo.processInfo.systemUptime < videoDeadline {
+            guard let pkt = pollRecv(videoMock.fd, timeoutMs: 200)?.0 else {
+                if packetCount > 0 { break }
+                continue
+            }
+            XCTAssertGreaterThan(pkt.count, NinebotJPEGPacketizer.headerSize)
+            XCTAssertEqual(pkt[0], 0x90)
+            reassembledJPEG.append(pkt.dropFirst(NinebotJPEGPacketizer.headerSize))
+            packetCount += 1
+            if (pkt[1] & 0x80) != 0 { break }
+        }
+        XCTAssertGreaterThan(packetCount, 0, "Expected fragmented 4.3-inch JPEG packets after valid heartbeat reply")
+        XCTAssertGreaterThanOrEqual(reassembledJPEG.count, 4)
+        XCTAssertEqual(reassembledJPEG[0], 0xFF)
+        XCTAssertEqual(reassembledJPEG[1], 0xD8)
+        XCTAssertEqual(reassembledJPEG[reassembledJPEG.count - 2], 0xFF)
+        XCTAssertEqual(reassembledJPEG[reassembledJPEG.count - 1], 0xD9)
+
+        // Drain any periodic heartbeat on controlMock before stopping
+        while pollRecv(controlMock.fd, timeoutMs: 10) != nil {}
+
+        // 5. Clean stop while connected MUST send 72-byte RTCP SR+BYE
+        streamer.stop()
+        var receivedBye = false
+        let byeDeadline = ProcessInfo.processInfo.systemUptime + 1.5
+        while ProcessInfo.processInfo.systemUptime < byeDeadline {
+            if let pkt = pollRecv(controlMock.fd, timeoutMs: 200)?.0, pkt.count == 72, pkt[0] == 0x80, pkt[1] == 200 {
+                receivedBye = true
+                break
+            }
+        }
+        XCTAssertTrue(receivedBye, "Expected 72-byte RTCP SR+BYE when stopping a connected 4.3-inch session")
+
+        // 6. Second session stopped WITHOUT any heartbeat reply MUST NOT send 72-byte BYE
+        streamer.start(
+            targetIP: "127.0.0.1",
+            localIP: "127.0.0.1",
+            model: .fourThreeInch,
+            fps: 10,
+            videoPort: videoMock.port,
+            controlPort: controlMock.port
+        )
+        _ = try XCTUnwrap(pollRecv(controlMock.fd, timeoutMs: 1500))
+        streamer.stop()
+        var unexpectedBye = false
+        let silentDeadline = ProcessInfo.processInfo.systemUptime + 0.35
+        while ProcessInfo.processInfo.systemUptime < silentDeadline {
+            if let pkt = pollRecv(controlMock.fd, timeoutMs: 100)?.0, pkt.count == 72, pkt[0] == 0x80, pkt[1] == 200 {
+                unexpectedBye = true
+                break
+            }
+        }
+        XCTAssertFalse(unexpectedBye, "Must not send 72-byte RTCP SR+BYE when 4.3-inch dashboard never acknowledged heartbeat")
     }
 }
 #endif

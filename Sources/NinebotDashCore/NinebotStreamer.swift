@@ -75,6 +75,7 @@ public final class NinebotStreamer {
     private var heartbeatCounter: UInt32 = 0
     private var heartbeatSentAt: [UInt32: Double] = [:]
     private var lastHeartbeatReply: Double?
+    private var lastAcceptedJpegHeartbeatSentAt: Double = -.infinity
     private var smoothedRttMs: Double = 0
     private var windowPeakRttMs: Double = 0
     private var lastKeyframeTime: Double = -.infinity
@@ -150,6 +151,9 @@ public final class NinebotStreamer {
         return isZeeho ? zeehoStreamer.stats : lock.withLock { currentStats }
     }
 
+    /// 4.3-inch JPEG/RTP dashboard heartbeat validity window (aligned with CarWithin PR #78).
+    public static let jpegReplyTimeoutSec: Double = 4.0
+
     public static func recoveryCooldownSec(
         inStartupHandshake: Bool,
         consecutiveNoReplyRecoveries: Int
@@ -160,6 +164,38 @@ public final class NinebotStreamer {
         case 3: return 15.0
         default: return 30.0
         }
+    }
+
+    /// Validates that a 4.3-inch UDP 5013 reply matches a recent, unconsumed probe sent in the current
+    /// session and is not older than an already accepted reply (prevents duplicate/stale replays from
+    /// opening the video gate or prolonging a timed-out session).
+    public static func isValidFourThreeHeartbeatReply(
+        sentAt: Double?,
+        lastAcceptedSentAt: Double,
+        now: Double
+    ) -> Bool {
+        guard let sentAt, sentAt.isFinite else { return false }
+        return sentAt >= lastAcceptedSentAt && (now - sentAt) < jpegReplyTimeoutSec
+    }
+
+    /// Returns true only when the 4.3-inch dashboard has acknowledged a recent 5013 heartbeat within
+    /// `jpegReplyTimeoutSec` and no model mismatch has been detected.
+    public static func canSendFourThreeJpegFrame(
+        lastHeartbeatReply: Double?,
+        now: Double,
+        unsupportedDashboardDetected: Bool
+    ) -> Bool {
+        guard !unsupportedDashboardDetected, let lastHeartbeatReply else { return false }
+        return (now - lastHeartbeatReply) < jpegReplyTimeoutSec
+    }
+
+    /// Sends the 72-byte 4.3-inch RTCP SR+BYE teardown packet only when a live heartbeat session is active.
+    public static func shouldSendFourThreeBye(
+        lastHeartbeatReply: Double?,
+        now: Double
+    ) -> Bool {
+        guard let lastHeartbeatReply else { return false }
+        return (now - lastHeartbeatReply) < jpegReplyTimeoutSec
     }
 
     public func start(
@@ -438,6 +474,7 @@ public final class NinebotStreamer {
             heartbeatSentAt.removeAll(keepingCapacity: true)
             heartbeatPacer.reset()
             lastHeartbeatReply = nil
+            lastAcceptedJpegHeartbeatSentAt = -.infinity
             smoothedRttMs = 0
             windowPeakRttMs = 0
             lastKeyframeTime = -.infinity
@@ -557,6 +594,7 @@ public final class NinebotStreamer {
         consecutiveLinkErrors = 0
         consecutiveNoReplyRecoveries = 0
         lastHeartbeatReply = nil
+        lastAcceptedJpegHeartbeatSentAt = -.infinity
         heartbeatSentAt.removeAll(keepingCapacity: true)
         heartbeatPacer.reset()
 
@@ -681,17 +719,25 @@ public final class NinebotStreamer {
         kcpAcknowledged = false
 
         let finalSnap = lock.withLock { currentStats }
+        let stopNow = ProcessInfo.processInfo.systemUptime
         if let cSock = controlSocket {
             if activeModel.codec == .jpegUDP {
-                let unixMs = UInt64(Date().timeIntervalSince1970 * 1_000)
-                let bye = jpegPacketizer.makeBye(timestampMs: lastJpegTimestampMs, unixMilliseconds: unixMs)
-                try? cSock.send(bye)
-                emitLog("已发送 4.3 寸停止信号 (72B RTCP SR+BYE)，本次累计发送 \(finalSnap.framesSent) 帧 / \(finalSnap.packetsSent) 包 (\(finalSnap.bytesSent / 1024) KB)")
+                if Self.shouldSendFourThreeBye(lastHeartbeatReply: lastHeartbeatReply, now: stopNow) {
+                    let unixMs = UInt64(Date().timeIntervalSince1970 * 1_000)
+                    let bye = jpegPacketizer.makeBye(timestampMs: lastJpegTimestampMs, unixMilliseconds: unixMs)
+                    try? cSock.send(bye)
+                    emitLog("已发送 4.3 寸停止信号 (72B RTCP SR+BYE)，本次累计发送 \(finalSnap.framesSent) 帧 / \(finalSnap.packetsSent) 包 (\(finalSnap.bytesSent / 1024) KB)")
+                } else {
+                    emitLog("已停止 4.3 寸推流（未收到有效仪表心跳或已超时，未发送 BYE），本次累计发送 \(finalSnap.framesSent) 帧 / \(finalSnap.packetsSent) 包 (\(finalSnap.bytesSent / 1024) KB)")
+                }
             } else {
                 try? cSock.send(NinebotPacketizer.byePacket)
                 emitLog("已发送停止信号 (BYE 80 cb 00 00)，本次累计发送 \(finalSnap.framesSent) 帧 / \(finalSnap.packetsSent) 包 (\(finalSnap.bytesSent / 1024) KB)，拥塞跳过 \(finalSnap.skippedCongestionFrames) 帧，仪表丢包报告 \(finalSnap.dashboardLossReports) 次")
             }
         }
+        lastHeartbeatReply = nil
+        lastAcceptedJpegHeartbeatSentAt = -.infinity
+        heartbeatSentAt.removeAll(keepingCapacity: true)
         controlSocket?.close()
         videoSocket?.close()
         controlSocket = nil
@@ -912,6 +958,17 @@ public final class NinebotStreamer {
     @discardableResult
     private func acceptHeartbeatReplyOnQueue(echoed: UInt32, byteCount: Int, at now: Double, note: String = "") -> Bool {
         guard heartbeatCounter &- echoed < 16 || echoed == 0 else { return false }
+        let isFourThreeJpeg = (activeModel.codec == .jpegUDP)
+        let matchedSentAt = heartbeatSentAt.removeValue(forKey: echoed)
+        if isFourThreeJpeg {
+            guard Self.isValidFourThreeHeartbeatReply(
+                sentAt: matchedSentAt,
+                lastAcceptedSentAt: lastAcceptedJpegHeartbeatSentAt,
+                now: now
+            ) else {
+                return false
+            }
+        }
         consecutiveLinkErrors = 0
         consecutiveNoReplyRecoveries = 0
         awaitingWiFiLink = false
@@ -925,11 +982,16 @@ public final class NinebotStreamer {
                 currentStats.suggestedDashboardModel = nil
             }
         }
-        let wasConnected = (lastHeartbeatReply != nil && now - lastHeartbeatReply! < 4.0)
-        lastHeartbeatReply = now
+        let wasConnected = (lastHeartbeatReply != nil && now - lastHeartbeatReply! < Self.jpegReplyTimeoutSec)
+        if isFourThreeJpeg, let sentAt = matchedSentAt {
+            lastAcceptedJpegHeartbeatSentAt = sentAt
+            lastHeartbeatReply = sentAt
+        } else {
+            lastHeartbeatReply = now
+        }
         var measuredRttMs: Double?
         var replyDecision: NinebotHeartbeatPacer.ReplyDecision?
-        if let sentAt = heartbeatSentAt.removeValue(forKey: echoed) {
+        if let sentAt = matchedSentAt {
             let rttMs = max(0, (now - sentAt) * 1000.0)
             measuredRttMs = rttMs
             let decision = heartbeatPacer.recordReply(
@@ -954,8 +1016,13 @@ public final class NinebotStreamer {
         }
         if !wasConnected {
             let rttNote = measuredRttMs.map { String(format: "，RTT %.1fms", $0) } ?? ""
-            emitLog("收到\(activeModel.shortActionTitle)心跳回应 (counter=\(echoed), \(byteCount)B\(rttNote)\(note))，立即发送关键帧")
-            lastKeyframeTime = -.infinity
+            if isFourThreeJpeg {
+                lastJpegSendTime = -.infinity
+                emitLog("收到\(activeModel.shortActionTitle)心跳回应 (counter=\(echoed), \(byteCount)B\(rttNote)\(note))，开始发送 JPEG 画面")
+            } else {
+                emitLog("收到\(activeModel.shortActionTitle)心跳回应 (counter=\(echoed), \(byteCount)B\(rttNote)\(note))，立即发送关键帧")
+                lastKeyframeTime = -.infinity
+            }
         }
         if let rttMs = measuredRttMs,
            replyDecision?.feedCongestionGovernor != false,
@@ -1147,6 +1214,8 @@ public final class NinebotStreamer {
                     newStatus = "投屏通道被占用 · 可能黑屏或卡顿（请关闭九号出行）"
                 } else if activeModel.codec == .h264KCP && !kcpAcknowledged {
                     newStatus = currentStats.framesSent > 0 ? "7 寸已回应 · 正在同步画面…" : "7 寸已回应 · 准备画面…"
+                } else if activeModel.codec == .jpegUDP {
+                    newStatus = currentStats.framesSent > 0 ? "4.3 寸已回应 · 已发送画面（需仪表在投屏页）" : "4.3 寸已回应 · 准备画面"
                 } else {
                     newStatus = currentStats.framesSent > 0 ? "\(activeModel.shortBadge)仪表已回应 · 正在推流" : "\(activeModel.shortBadge)仪表已回应 · 准备画面"
                 }
@@ -1164,7 +1233,11 @@ public final class NinebotStreamer {
             }
         }
         if heartbeatJustLost && !unsupportedDashboardDetected {
-            emitLog("超过 4 秒未收到仪表心跳回应，8 秒无回应将自动重建 UDP Socket 重连…")
+            if activeModel.codec == .jpegUDP {
+                emitLog("超过 4 秒未收到 4.3 寸仪表心跳回应，已暂停发送 JPEG 画面（8 秒无回应将自动重建 UDP Socket 重连…）")
+            } else {
+                emitLog("超过 4 秒未收到仪表心跳回应，8 秒无回应将自动重建 UDP Socket 重连…")
+            }
         } else if !connected && !unsupportedDashboardDetected && !loggedNoReplyHint && now - startedAt > 5.0 {
             loggedNoReplyHint = true
             let s = lock.withLock { currentStats }
@@ -1299,6 +1372,15 @@ public final class NinebotStreamer {
     }
 
     private func processJPEGFrameOnQueue(_ pixelBuffer: CVPixelBuffer, videoSocket: NinebotUDPSocket, now: Double) {
+        // 4.3-inch JPEG dashboards (e.g. 2026 MZ130 / N385) require a live 5013 heartbeat reply
+        // before accepting UDP 5012 JPEG frames and must pause immediately on >=4s heartbeat loss.
+        guard Self.canSendFourThreeJpegFrame(
+            lastHeartbeatReply: lastHeartbeatReply,
+            now: now,
+            unsupportedDashboardDetected: unsupportedDashboardDetected
+        ) else {
+            return
+        }
         if now < lastJpegBackoffUntil {
             return
         }
