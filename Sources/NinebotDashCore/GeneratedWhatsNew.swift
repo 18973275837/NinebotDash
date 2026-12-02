@@ -8,26 +8,34 @@ import Foundation
 
 public enum WhatsNewCatalog {
     public static let current = WhatsNewRelease(
-        version: "1.6.2",
-        releaseKey: "1.6.2",
+        version: "1.6.3",
+        releaseKey: "1.6.3",
         title: "版本更新",
         subtitle: "来看看这次的新作品和新功能",
         authorWorks: [
             WhatsNewAuthorWork(
                 author: "cixiangtao",
                 authorURL: "https://github.com/cixiangtao",
-                thanks: "非常感谢 cixiangtao 带来两套新主题，还顺手帮修了纯手机测速问题！",
+                thanks: "非常感谢 cixiangtao 带来两套新主题，还贡献了主题页交互思路并修了纯手机测速问题！",
                 works: [
                     WhatsNewWorkItem(title: "风切线", summary: "弯线赛道风格，动感利落。", themeID: "windline"),
                     WhatsNewWorkItem(title: "星轨邮局", summary: "深夜星兔主题，治愈好看。", themeID: "orbitalpost")
                 ]
+            ),
+            WhatsNewAuthorWork(
+                author: "NineKi97",
+                authorURL: "https://github.com/NineKi97",
+                thanks: "感谢 NineKi97 实车测出 5 寸仪表日夜字色方案，白天黑夜都能看清！",
+                works: [
+                    WhatsNewWorkItem(title: "5 寸仪表日夜字色", summary: "支持跟随主题自动切换，也可手动选白字或黑字。", themeID: nil)
+                ]
             )
         ],
         features: [
-            WhatsNewFeatureItem(icon: .bolt, title: "氮气加速特效", summary: "触发氮气或猛加速时，仪表会亮起紫色穿梭特效。"),
-            WhatsNewFeatureItem(icon: .palette, title: "主题页与收藏", summary: "顶部直接切主题页，支持筛选风格和收藏常用主题。"),
+            WhatsNewFeatureItem(icon: .palette, title: "主题页与收藏", summary: "顶部直接切主题页，支持按风格筛选和收藏常用主题。"),
+            WhatsNewFeatureItem(icon: .bolt, title: "氮气加速特效", summary: "设置里可开启，触发氮气或猛加速时亮起紫色穿梭特效。"),
             WhatsNewFeatureItem(icon: .battery, title: "蓝宝计量板", summary: "支持蓝牙连接蓝宝计量模块，随时看电量和功率。"),
-            WhatsNewFeatureItem(icon: .sun, title: "5 寸仪表日夜字色", summary: "5 寸仪表支持按主题自动或手动切换顶栏字色。")
+            WhatsNewFeatureItem(icon: .sparkles, title: "版本更新提示", summary: "以后每次更新打开就能看到社区新作品和新功能。")
         ],
         bugfixSummary: "修复了若干 bug（笑），用起来更稳了。"
     )

@@ -383,8 +383,10 @@ def main() -> int:
 
     SWIFT_OUT.parent.mkdir(parents=True, exist_ok=True)
     KOTLIN_OUT.parent.mkdir(parents=True, exist_ok=True)
-    SWIFT_OUT.write_text(expected_swift, encoding="utf-8")
-    KOTLIN_OUT.write_text(expected_kotlin, encoding="utf-8")
+    if not SWIFT_OUT.is_file() or SWIFT_OUT.read_text(encoding="utf-8") != expected_swift:
+        SWIFT_OUT.write_text(expected_swift, encoding="utf-8")
+    if not KOTLIN_OUT.is_file() or KOTLIN_OUT.read_text(encoding="utf-8") != expected_kotlin:
+        KOTLIN_OUT.write_text(expected_kotlin, encoding="utf-8")
 
     if mismatched:
         detail = ", ".join(f"{k}={v}" for k, v in sorted(mismatched.items()))
