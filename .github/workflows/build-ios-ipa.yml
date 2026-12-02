@@ -150,14 +150,14 @@ jobs:
           mkdir -p dist-apk
           cp AndroidApp/app/build/outputs/apk/release/app-release.apk "dist-apk/${APK_NAME}"
           python3 - "dist-apk/${APK_NAME}" <<'PY'
-import sys, zipfile
-apk = sys.argv[1]
-with zipfile.ZipFile(apk) as zf:
-    names = set(zf.namelist())
-    for required in ("assets/LICENSE", "assets/NOTICE"):
-        if required not in names or zf.getinfo(required).file_size == 0:
-            raise SystemExit(f"::error::Missing bundled {required} inside {apk}")
-PY
+          import sys, zipfile
+          apk = sys.argv[1]
+          with zipfile.ZipFile(apk) as zf:
+              names = set(zf.namelist())
+              for required in ("assets/LICENSE", "assets/NOTICE"):
+                  if required not in names or zf.getinfo(required).file_size == 0:
+                      raise SystemExit(f"::error::Missing bundled {required} inside {apk}")
+          PY
           (cd dist-apk && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
           ls -lh dist-apk/
           cat "dist-apk/${APK_NAME}.sha256"
