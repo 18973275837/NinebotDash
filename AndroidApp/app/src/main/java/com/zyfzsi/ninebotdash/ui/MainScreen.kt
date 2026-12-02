@@ -76,6 +76,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -368,8 +370,10 @@ fun MainScreen(
                 RowDivider()
                 LogsRows(
                     logs = state.logs,
+                    redactLogs = state.redactDiagnosticLogs,
                     expanded = showLogs,
                     onToggleExpand = { showLogs = !showLogs },
+                    onToggleRedact = { runtime.setRedactDiagnosticLogs(it) },
                     onExportFile = onShareLogsFile,
                     onCopyAll = { onCopyText("完整诊断日志", runtime.exportDiagnosticText()) },
                     onClear = { runtime.clearLogs() }
@@ -1333,15 +1337,17 @@ private fun WebPreviewRows(
 @Composable
 private fun LogsRows(
     logs: List<String>,
+    redactLogs: Boolean,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
+    onToggleRedact: (Boolean) -> Unit,
     onExportFile: () -> Unit,
     onCopyAll: () -> Unit,
     onClear: () -> Unit
 ) {
     ListRow(
         title = "诊断日志",
-        subtitle = "${logs.size} 条记录，遇到问题可导出反馈",
+        subtitle = "${logs.size} 条记录，${if (redactLogs) "已默认脱敏，可直接导出提交" else "已关闭脱敏，请勿公开分享"}",
         icon = Icons.Default.Description,
         iconTint = DashColors.TextSecondary,
         onClick = onToggleExpand,
@@ -1358,6 +1364,39 @@ private fun LogsRows(
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(DashShapes.Small)
+                    .background(Color.White.copy(alpha = 0.04f))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "隐私脱敏（默认开启）",
+                        color = DashColors.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        if (redactLogs) "自动隐藏 SN / MAC / 目的地 / IP，方便直接提交反馈"
+                        else "已关闭脱敏，请勿直接公开分享或提交",
+                        color = if (redactLogs) DashColors.TextSecondary else DashColors.Amber,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp
+                    )
+                }
+                Switch(
+                    checked = redactLogs,
+                    onCheckedChange = onToggleRedact,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = DashColors.OnCyan,
+                        checkedTrackColor = DashColors.Cyan
+                    )
+                )
+            }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = onExportFile,

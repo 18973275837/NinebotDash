@@ -851,6 +851,13 @@ final class DashboardController: ObservableObject {
     @Published var streamStats = NinebotStreamStats()
     @Published var activeTelemetrySource: TelemetrySource = .gpsIMU
     @Published var logs: [String] = []
+    /// Privacy redaction for diagnostic log viewing & export (enabled by default so logs are safe to submit).
+    @Published var redactDiagnosticLogs: Bool = true {
+        didSet {
+            logStore.isRedactionEnabled = redactDiagnosticLogs
+            logs = logStore.allEntries(redacted: redactDiagnosticLogs)
+        }
+    }
     @Published var showWelcomeNotice: Bool = false
     @Published var isCheckingForUpdates: Bool = false
     @Published var latestReleaseInfo: AppReleaseInfo?
@@ -1766,13 +1773,13 @@ final class DashboardController: ObservableObject {
 
     /// Generates complete diagnostic text report (device/network header + all timestamped logs).
     func exportDiagnosticText() -> String {
-        logStore.buildExportText(metadata: currentExportMetadata())
+        logStore.buildExportText(metadata: currentExportMetadata(), redacted: redactDiagnosticLogs)
     }
 
     /// Writes complete diagnostic log report into a shareable temporary `.txt` file.
     func exportDiagnosticFileURL() -> URL? {
         do {
-            let url = try logStore.writeExportFile(metadata: currentExportMetadata())
+            let url = try logStore.writeExportFile(metadata: currentExportMetadata(), redacted: redactDiagnosticLogs)
             appendLog("已生成导出日志文件：\(url.lastPathComponent)", category: "LOG")
             return url
         } catch {
@@ -2492,7 +2499,8 @@ final class DashboardController: ObservableObject {
 
     func appendLog(_ message: String, category: String = "APP") {
         let line = logStore.append(message, category: category)
-        logs.append(line)
+        let displayLine = redactDiagnosticLogs ? DiagnosticLogSanitizer.redact(line) : line
+        logs.append(displayLine)
         if logs.count > 1500 {
             logs.removeFirst(logs.count - 1500)
         }

@@ -3935,5 +3935,67 @@ final class NinebotDashCoreTests: XCTestCase {
             }
         }
     }
+
+    func testDiagnosticLogDefaultRedactionAndOptOut() {
+        let store = DiagnosticLogStore()
+        XCTAssertTrue(store.isRedactionEnabled)
+
+        store.append("正在连接九号 BLE：SN=N3GTC2345A1234 · 密钥=ab••cd · 协议=V2(0x5B/0x5D)", category: "BLE")
+        store.append("扫描命中目标车辆 N3GTC2345A1234 (RSSI=-62 dBm, AA:BB:CC:DD:EE:FF)，正在建链…", category: "BLE")
+        store.append("高德骑行规划成功：望京SOHO T1 | 总距=3200m | 耗时=620s | 分段=8", category: "NAV")
+        store.append("检测到偏航，自动重新规划至「我家小区东门」", category: "NAV")
+        store.append("已到达终点「我家小区东门」，已自动停止导航", category: "NAV")
+        store.append("暗黑街道底图加载降级（cell=15_26982_12415, code=timeout）", category: "NAV")
+        store.append("小哈锂电广播更新：HBB1000000001SOC046 -> 46% (RSSI=-65 dBm)", category: "BAT")
+        store.append("外设 UUID=550E8400-E29B-41D4-A716-446655440000 | NUS=6E400001-B5A3-F393-E0A9-E50E24DCCA9E | SIG=0000FFE0-0000-1000-8000-00805F9B34FB", category: "BLE")
+        store.append("极核仪表报告 HUName=ZEEHO_AE8_998877 | P2P=DIRECT-AB-Ninebot1234 | api_key=a1b2c3d4e5f6g7h8 | lat=39.904211, lon=116.407394", category: "SYS")
+
+        let report = store.buildExportText(metadata: [
+            ("本机 Wi-Fi (en0)", "192.168.31.108"),
+            ("全部活跃 IPv4", "en0=192.168.31.108, pdp_ip0=223.104.55.12"),
+            ("九号目标 IP", "192.168.49.1 (UDP 5012/5013)"),
+            ("蓝牙只读遥测", "已连接 | SN=N3GTC2345A1234 | 读成功=10/失败=0")
+        ])
+
+        // Header declares default redaction enabled
+        XCTAssertTrue(report.contains("隐私脱敏: 已开启"))
+
+        // Sensitive values must NOT leak
+        XCTAssertFalse(report.contains("N3GTC2345A1234"))
+        XCTAssertFalse(report.contains("AA:BB:CC:DD:EE:FF"))
+        XCTAssertFalse(report.contains("望京SOHO"))
+        XCTAssertFalse(report.contains("我家小区东门"))
+        XCTAssertFalse(report.contains("15_26982_12415"))
+        XCTAssertFalse(report.contains("HBB1000000001SOC046"))
+        XCTAssertFalse(report.contains("550E8400-E29B-41D4-A716-446655440000"))
+        XCTAssertFalse(report.contains("ZEEHO_AE8_998877"))
+        XCTAssertFalse(report.contains("a1b2c3d4e5f6g7h8"))
+        XCTAssertFalse(report.contains("39.904211"))
+        XCTAssertFalse(report.contains("192.168.31.108"))
+        XCTAssertFalse(report.contains("223.104.55.12"))
+
+        // Diagnostic utility must remain intact
+        XCTAssertTrue(report.contains("SN=N3G***34"))
+        XCTAssertTrue(report.contains("AA:BB:**:**:**:FF"))
+        XCTAssertTrue(report.contains("高德骑行规划成功：<已脱敏目的地> | 总距=3200m"))
+        XCTAssertTrue(report.contains("cell=15_*_*"))
+        XCTAssertTrue(report.contains("6E400001-B5A3-F393-E0A9-E50E24DCCA9E"))
+        XCTAssertTrue(report.contains("0000FFE0-0000-1000-8000-00805F9B34FB"))
+        XCTAssertTrue(report.contains("192.168.31.*"))
+        XCTAssertTrue(report.contains("223.*.*.*"))
+        XCTAssertTrue(report.contains("192.168.49.1"))
+
+        // Idempotency
+        XCTAssertEqual(DiagnosticLogSanitizer.redact(report), report)
+
+        // Opt-out returns raw text when explicitly disabled
+        let rawReport = store.buildExportText(
+            metadata: [("蓝牙只读遥测", "SN=N3GTC2345A1234")],
+            redacted: false
+        )
+        XCTAssertTrue(rawReport.contains("隐私脱敏: 未开启"))
+        XCTAssertTrue(rawReport.contains("N3GTC2345A1234"))
+        XCTAssertTrue(rawReport.contains("AA:BB:CC:DD:EE:FF"))
+    }
 }
 #endif

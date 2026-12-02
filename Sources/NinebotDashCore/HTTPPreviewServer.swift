@@ -700,7 +700,7 @@ public final class HTTPPreviewServer {
 
       <div class="log-panel">
         <div class="log-head">
-          <strong style="font-size:14px;">诊断日志（支持完整导出排查）</strong>
+          <strong style="font-size:14px;">诊断日志（默认已脱敏，支持完整导出排查）</strong>
           <div class="group">
             <button onclick="refreshLogs()">刷新日志</button>
             <button onclick="copyLogs()">复制全部</button>
