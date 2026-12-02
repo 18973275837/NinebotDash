@@ -2752,4 +2752,39 @@ class NinebotDashCoreTest {
         assertTrue(rawReport.contains("N3GTC2345A1234"))
         assertTrue(rawReport.contains("AA:BB:CC:DD:EE:FF"))
     }
+
+    @Test
+    fun gpsOnlySpeedFollowsFixesWithoutMotionSamples() {
+        val fusion = SpeedFusionEngine()
+        fusion.fusionEnabled = false
+
+        listOf(54.0, 63.0, 0.0).forEachIndexed { index, kmh ->
+            fusion.ingestGPSSpeed(
+                gpsSpeedMps = kmh / 3.6,
+                speedAccuracyMps = 0.4,
+                fixAgeSeconds = 0.0,
+                uptime = 100.0 + index
+            )
+            assertEquals(kmh, fusion.speedKmh, 0.001)
+        }
+    }
+
+    @Test
+    fun gpsOnlySpeedDiscardsPendingCorrectionAfterMotionSamplesStop() {
+        val fusion = SpeedFusionEngine()
+        fusion.fusionEnabled = false
+
+        fusion.ingestGPSSpeed(gpsSpeedMps = 15.0, speedAccuracyMps = 0.4, fixAgeSeconds = 0.0, uptime = 100.0)
+        fusion.ingestHorizontalWorldAccel(axMps2 = 0.0, ayMps2 = 0.0, rotationRateMag = 0.0, uptime = 100.98)
+        fusion.ingestGPSSpeed(gpsSpeedMps = 20.0, speedAccuracyMps = 0.4, fixAgeSeconds = 0.0, uptime = 101.0)
+        assertEquals(54.0, fusion.speedKmh, 0.001)
+        fusion.ingestHorizontalWorldAccel(axMps2 = 0.0, ayMps2 = 0.0, rotationRateMag = 0.0, uptime = 101.02)
+        assertTrue(fusion.speedKmh > 54.0)
+        assertTrue(fusion.speedKmh < 72.0)
+
+        fusion.ingestGPSSpeed(gpsSpeedMps = 10.0, speedAccuracyMps = 0.4, fixAgeSeconds = 0.0, uptime = 102.0)
+        assertEquals(36.0, fusion.speedKmh, 0.001)
+        fusion.ingestHorizontalWorldAccel(axMps2 = 0.0, ayMps2 = 0.0, rotationRateMag = 0.0, uptime = 102.02)
+        assertEquals(36.0, fusion.speedKmh, 0.001)
+    }
 }

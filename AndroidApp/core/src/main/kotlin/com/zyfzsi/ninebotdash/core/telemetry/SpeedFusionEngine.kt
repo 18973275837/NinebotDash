@@ -300,9 +300,10 @@ class SpeedFusionEngine {
             999.0
         }
 
+        val imuIsUpdating = lastIMUTimestamp > 0.0 && (uptime - lastIMUTimestamp) < 0.25
         if (!fusionEnabled) {
             val target = if (clampedGPS < 0.28) 0.0 else clampedGPS
-            if (!hasValidGPS) {
+            if (!hasValidGPS || !imuIsUpdating) {
                 setVelocityMagnitude(target)
                 pendingCorrectionMps = 0.0
             } else {
@@ -463,7 +464,7 @@ class SpeedFusionEngine {
 
         val residual = (targetSpeed - alignedSpeed) * gain
 
-        if (lastIMUTimestamp > 0.0 && (uptime - lastIMUTimestamp) < 0.25) {
+        if (imuIsUpdating) {
             pendingCorrectionMps = residual
         } else {
             val fallbackSpeed = max(0.0, alignedSpeed + residual)
