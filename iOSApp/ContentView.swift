@@ -819,11 +819,11 @@ struct ContentView: View {
                     Spacer(minLength: 8)
                     Toggle("", isOn: $controller.redactDiagnosticLogs)
                         .labelsHidden()
-                        .tint(DS.cyan)
+                        .tint(DS.accent)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .background(Color.white.opacity(0.04))
+                .background(DS.bg)
                 .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 HStack(spacing: 8) {
                     Button {
