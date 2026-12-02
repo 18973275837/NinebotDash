@@ -97,10 +97,11 @@ public final class SmartBMSBLEClient {
             guard let self else { return }
             let normalized = config.normalized()
             let kindChanged = self.activeConfig.kind != normalized.kind
+            let matchCodeChanged = self.activeConfig.lanbaoMatchCode != normalized.lanbaoMatchCode
             let polarityChanged = self.activeConfig.invertCurrentDirection != normalized.invertCurrentDirection
             self.activeConfig = normalized
-            if kindChanged && !self.userWantsConnection {
-                self.driver = BMSDriverRegistry.makeDriver(for: normalized.kind)
+            if (kindChanged || matchCodeChanged) && !self.userWantsConnection {
+                self.driver = BMSDriverRegistry.makeDriver(for: normalized.kind, lanbaoMatchCode: normalized.lanbaoMatchCode)
             }
             if polarityChanged {
                 let updated: BMSTelemetry? = self.stateLock.withLock {
@@ -135,13 +136,13 @@ public final class SmartBMSBLEClient {
             guard let self else { return }
             let normalized = config.normalized()
             guard normalized.isDeviceConfigured else {
-                self.setState(.error(message: "请先扫描并选择蓝牙 BMS 保护板"))
+                self.setState(.error(message: "请先扫描并选择蓝牙 BMS / 计量模块"))
                 return
             }
 
             self.cancelTimers()
             self.activeConfig = normalized
-            self.driver = BMSDriverRegistry.makeDriver(for: normalized.kind)
+            self.driver = BMSDriverRegistry.makeDriver(for: normalized.kind, lanbaoMatchCode: normalized.lanbaoMatchCode)
             self.driver.reset()
             self.userWantsConnection = true
             self.isReconnectingDisconnect = false
@@ -169,11 +170,11 @@ public final class SmartBMSBLEClient {
             let label = normalized.deviceNameHint.isEmpty
                 ? (normalized.preferredDeviceID ?? normalized.kind.displayName)
                 : normalized.deviceNameHint
-            self.emitLog("正在连接蓝牙 BMS（\(normalized.kind.displayName) · 目标=\(label)）")
+            self.emitLog("正在连接蓝牙 BMS / 计量模块（\(normalized.kind.displayName) · 目标=\(label)）")
             self.transport.connect(
                 deviceID: normalized.preferredDeviceID,
                 nameHint: normalized.deviceNameHint,
-                profile: self.driver.bleProfile
+                profile: self.driver.bleProfile(forDeviceNameHint: normalized.deviceNameHint)
             )
         }
     }
@@ -439,7 +440,7 @@ public final class SmartBMSBLEClient {
             self.transport.connect(
                 deviceID: self.activeConfig.preferredDeviceID,
                 nameHint: self.activeConfig.deviceNameHint,
-                profile: self.driver.bleProfile
+                profile: self.driver.bleProfile(forDeviceNameHint: self.activeConfig.deviceNameHint)
             )
         }
         reconnectWorkItem = item

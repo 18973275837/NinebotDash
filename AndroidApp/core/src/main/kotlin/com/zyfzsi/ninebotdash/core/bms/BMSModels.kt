@@ -11,9 +11,9 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Supported smart BLE BMS protection board families (extensible read-only driver registry).
+ * Supported smart BLE BMS protection board & metering module families (extensible read-only driver registry).
  * Exact 1:1 Kotlin port of Swift `BMSModels.swift`.
- * Protocol specs reference Apache-2.0 `patman15/aiobmsble` & `syssi/esphome-*-bms`.
+ * Protocol specs reference open-source `patman15/aiobmsble`, `syssi/esphome-*-bms`, & `maibms`.
  */
 enum class BMSKind(
     val rawValue: String,
@@ -25,7 +25,7 @@ enum class BMSKind(
         "auto",
         "自动识别（推荐）",
         "自动",
-        "建链后自动探测极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳协议（改蓝牙名亦可识别）"
+        "建链后自动探测极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳 / 蓝宝协议（改蓝牙名亦可识别）"
     ),
     JIKONG(
         "jikong",
@@ -62,17 +62,23 @@ enum class BMSKind(
         "彦阳 BMS (YYBMS)",
         "彦阳",
         "支持武汉彦阳 YYBMS / Heltec 智能保护板（BLE Modbus RTU 只读协议）"
+    ),
+    LANBAO(
+        "lanbao",
+        "蓝宝计量板 (Lanbao)",
+        "蓝宝",
+        "支持蓝宝（BLUEBABE）FA50 双表蓝牙计量模块（兼容中继 BMS 单体/压差，支持自定义匹配码）"
     );
 
     companion object {
-        val concreteKinds: List<BMSKind> = listOf(JIKONG, JBD, ANT, DALY, TIANPOWER, YANYANG)
+        val concreteKinds: List<BMSKind> = listOf(JIKONG, JBD, ANT, DALY, TIANPOWER, YANYANG, LANBAO)
 
         fun fromRaw(raw: String?): BMSKind =
             entries.firstOrNull { it.rawValue == raw } ?: AUTO
     }
 }
 
-/** Persisted user configuration for independent Bluetooth Smart BMS telemetry. */
+/** Persisted user configuration for independent Bluetooth Smart BMS / metering module telemetry. */
 data class BMSConfig(
     val enabled: Boolean = false,
     val kind: BMSKind = BMSKind.AUTO,
@@ -81,7 +87,8 @@ data class BMSConfig(
     val pollIntervalSec: Double = 3.0,
     val autoConnectOnStream: Boolean = true,
     val usePowerFallbackWhenNoVehicleOrController: Boolean = true,
-    val invertCurrentDirection: Boolean = false
+    val invertCurrentDirection: Boolean = false,
+    val lanbaoMatchCode: String = ""
 ) {
     val isDeviceConfigured: Boolean
         get() = deviceNameHint.trim().isNotEmpty() || !preferredDeviceID.isNullOrBlank()
@@ -89,7 +96,8 @@ data class BMSConfig(
     fun normalized(): BMSConfig = copy(
         deviceNameHint = deviceNameHint.trim(),
         preferredDeviceID = preferredDeviceID?.trim()?.takeIf { it.isNotEmpty() },
-        pollIntervalSec = pollIntervalSec.coerceIn(1.5, 30.0)
+        pollIntervalSec = pollIntervalSec.coerceIn(1.5, 30.0),
+        lanbaoMatchCode = lanbaoMatchCode.trim()
     )
 
     companion object {
@@ -97,7 +105,7 @@ data class BMSConfig(
     }
 }
 
-/** Connection lifecycle state for an independent BLE BMS link. */
+/** Connection lifecycle state for an independent BLE BMS / metering module link. */
 sealed class BMSConnectionState {
     data object Disconnected : BMSConnectionState()
     data object Scanning : BMSConnectionState()
@@ -116,8 +124,8 @@ sealed class BMSConnectionState {
     val statusText: String
         get() = when (this) {
             Disconnected -> "未连接"
-            Scanning -> "正在搜索附近 BMS 保护板…"
-            Connecting -> "正在连接 BMS 保护板…"
+            Scanning -> "正在搜索附近 BMS / 计量模块…"
+            Connecting -> "正在连接 BMS / 计量模块…"
             is Connected -> if (deviceName.isEmpty()) "已连接" else "已连接（$deviceName）"
             is Reconnecting -> "重连中（第 $attempt 次：$reason）"
             is Error -> message
@@ -347,13 +355,20 @@ class MockBMSBLETransport : BMSBLETransport {
 
 /** Shared pure-Kotlin checksum & binary helpers for all BMS protocols. */
 object BMSChecksum {
-    fun crc16Modbus(bytes: ByteArray, fromIndex: Int = 0, toIndex: Int = bytes.size): Int {
+    /** Reflected LSB-first CRC-16 with configurable polynomial (init `0xFFFF`). */
+    fun crc16Reflected(
+        bytes: ByteArray,
+        polynomial: Int,
+        fromIndex: Int = 0,
+        toIndex: Int = bytes.size
+    ): Int {
         var crc = 0xFFFF
+        val poly = polynomial and 0xFFFF
         for (idx in fromIndex until toIndex) {
             crc = crc xor (bytes[idx].toInt() and 0xFF)
             repeat(8) {
                 crc = if ((crc and 0x0001) != 0) {
-                    (crc ushr 1) xor 0xA001
+                    (crc ushr 1) xor poly
                 } else {
                     crc ushr 1
                 }
@@ -361,6 +376,9 @@ object BMSChecksum {
         }
         return crc and 0xFFFF
     }
+
+    fun crc16Modbus(bytes: ByteArray, fromIndex: Int = 0, toIndex: Int = bytes.size): Int =
+        crc16Reflected(bytes, 0xA001, fromIndex, toIndex)
 
     fun sum8(bytes: ByteArray, fromIndex: Int = 0, toIndex: Int = bytes.size): Int {
         var acc = 0

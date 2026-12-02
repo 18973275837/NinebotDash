@@ -1397,9 +1397,9 @@ private fun BatteryRow(state: DashboardUiState, onOpen: () -> Unit) {
     val battery = state.resolvedBattery
     val (subtitle, color) = when {
         state.bmsConfig.enabled -> if (battery.sourceKind == BatterySourceKind.SMART_BMS) {
-            "蓝牙 BMS：${battery.summaryText}" to DashColors.Green
+            "蓝牙 BMS/计量：${battery.summaryText}" to DashColors.Green
         } else {
-            "蓝牙 BMS：${state.bmsState.statusText}" to if (state.bmsState.isConnected) DashColors.Green else DashColors.Amber
+            "蓝牙 BMS/计量：${state.bmsState.statusText}" to if (state.bmsState.isConnected) DashColors.Green else DashColors.Amber
         }
         state.batterySettings.xiaohaEnabled -> if (battery.sourceKind == BatterySourceKind.XIAOHA_BLE) {
             "小哈锂电：${battery.summaryText}" to DashColors.Green
@@ -1409,9 +1409,9 @@ private fun BatteryRow(state: DashboardUiState, onOpen: () -> Unit) {
         state.bleState.isConnected -> battery.summaryText to DashColors.Green
         battery.sourceKind == BatterySourceKind.NONE ->
             (if (state.dashboardModel.brand == DashboardBrand.ZEEHO) {
-                "未接入（可连蓝牙 BMS 或小哈锂电）"
+                "未接入（可连蓝牙 BMS/计量模块或小哈锂电）"
             } else {
-                "未接入（可连车辆蓝牙、蓝牙 BMS 或小哈锂电）"
+                "未接入（可连车辆蓝牙、BMS/计量模块或小哈锂电）"
             }) to DashColors.TextSecondary
         else -> battery.summaryText to DashColors.TextSecondary
     }

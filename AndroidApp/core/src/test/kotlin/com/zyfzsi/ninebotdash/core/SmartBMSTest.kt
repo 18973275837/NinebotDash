@@ -19,6 +19,7 @@ import com.zyfzsi.ninebotdash.core.bms.BMSTelemetry
 import com.zyfzsi.ninebotdash.core.bms.DalyBMSDriver
 import com.zyfzsi.ninebotdash.core.bms.JBDBMSDriver
 import com.zyfzsi.ninebotdash.core.bms.JikongBMSDriver
+import com.zyfzsi.ninebotdash.core.bms.LanbaoBMSDriver
 import com.zyfzsi.ninebotdash.core.bms.MockBMSBLETransport
 import com.zyfzsi.ninebotdash.core.bms.SmartBMSBLEClient
 import com.zyfzsi.ninebotdash.core.bms.TianPowerBMSDriver
@@ -807,6 +808,303 @@ class SmartBMSTest {
                 BMSChecksum.readUInt16BE(frame, 4) in 3..32 &&
                 BMSChecksum.crc16Modbus(frame, 0, 6) == BMSChecksum.readUInt16LE(frame, 6)
             assertTrue("Non-read-only frame emitted!", allowedStatic.any { it.contentEquals(frame) } || isDynamicCells)
+        }
+        client.shutdown()
+    }
+
+    private fun makeLanbaoFrame(payload: ByteArray, command: Int): ByteArray {
+        val frame = ByteArray(16 + payload.size + 3)
+        frame[0] = 0xFA.toByte()
+        frame[1] = 0x50
+        frame[2] = 0x28
+        frame[3] = 0xA0.toByte()
+        frame[4] = 0x15
+        frame[13] = command.toByte()
+        frame[15] = payload.size.toByte()
+        payload.copyInto(frame, destinationOffset = 16)
+        val crc = BMSChecksum.crc16Reflected(frame, LanbaoBMSDriver.CRC_POLYNOMIAL, 0, 16 + payload.size)
+        frame[16 + payload.size] = ((crc ushr 8) and 0xFF).toByte()
+        frame[16 + payload.size + 1] = (crc and 0xFF).toByte()
+        frame[16 + payload.size + 2] = 0xE5.toByte()
+        return frame
+    }
+
+    private fun makeLanbaoMainFrame(
+        voltageCentiV: Int,
+        currentCentiA: Int,
+        socDeciPct: Int,
+        tempC: Int,
+        remainingMicro10Ah: Long,
+        powerW: Int,
+        relayBrand: Int,
+        relayName: String,
+        maxCellMv: Int,
+        minCellMv: Int,
+        deltaMv: Int
+    ): ByteArray {
+        val d = ByteArray(LanbaoBMSDriver.MAIN_DATA_LENGTH)
+        putUInt16BE(d, 0, voltageCentiV)
+        putUInt32BE(d, 2, currentCentiA.toLong() and 0xFFFF_FFFFL)
+        putUInt16BE(d, 6, socDeciPct)
+        d[14] = tempC.toByte()
+        putUInt32BE(d, 15, remainingMicro10Ah)
+        putUInt32BE(d, 19, powerW.toLong() and 0xFFFF_FFFFL)
+        d[50] = relayBrand.toByte()
+        relayName.toByteArray().take(25).forEachIndexed { idx, b -> d[57 + idx] = b }
+        putUInt16BE(d, 82, maxCellMv)
+        putUInt16BE(d, 84, minCellMv)
+        putUInt16BE(d, 86, deltaMv)
+        return makeLanbaoFrame(d, LanbaoBMSDriver.MAIN_COMMAND_CODE)
+    }
+
+    private fun makeLanbaoAuxFrame(
+        serial: String,
+        hwVersion: String,
+        swVersion: String,
+        cellCount: Int,
+        designMilliAh: Long,
+        cycles: Int
+    ): ByteArray {
+        val d = ByteArray(LanbaoBMSDriver.AUX_DATA_LENGTH)
+        serial.toByteArray().take(16).forEachIndexed { idx, b -> d[idx] = b }
+        hwVersion.toByteArray().take(8).forEachIndexed { idx, b -> d[16 + idx] = b }
+        swVersion.toByteArray().take(8).forEachIndexed { idx, b -> d[24 + idx] = b }
+        d[47] = cellCount.toByte()
+        putUInt32BE(d, 48, designMilliAh)
+        putUInt16BE(d, 57, cycles)
+        return makeLanbaoFrame(d, LanbaoBMSDriver.AUX_COMMAND_CODE)
+    }
+
+    @Test
+    fun lanbaoDecodingPollingMatchCodeAndAutoDetect() {
+        // 1. Profile & advertisement inference
+        assertEquals(listOf("FFE0"), LanbaoBMSDriver.BLE_PROFILE.preferredServiceUUIDs)
+        assertEquals(listOf("FFE1"), LanbaoBMSDriver.BLE_PROFILE.preferredNotifyUUIDs)
+        assertEquals("FFE2", LanbaoBMSDriver.BLE_PROFILE.preferredWriteUUIDs.first())
+
+        val lbBrand = BLEDiscoveredDevice("11:22:33:44:55:01", "BLUEBABE-72V", -52, false, listOf("FFE0"))
+        assertEquals(BMSKind.LANBAO, BMSDriverRegistry.inferKind(lbBrand)?.first)
+        assertTrue((BMSDriverRegistry.inferKind(lbBrand)?.second ?: 0) >= 95)
+
+        val lbShort = BLEDiscoveredDevice("11:22:33:44:55:02", "LB-A1B2C3", -60, false, listOf("FFE0"))
+        assertEquals(BMSKind.LANBAO, BMSDriverRegistry.inferKind(lbShort)?.first)
+
+        val lbBlue = BLEDiscoveredDevice("11:22:33:44:55:03", "BLUE8899", -58, false, listOf("FFE0"))
+        assertEquals(BMSKind.LANBAO, BMSDriverRegistry.inferKind(lbBlue)?.first)
+
+        val btSpeaker = BLEDiscoveredDevice("11:22:33:44:55:04", "Bluetooth Speaker", -50, false, emptyList())
+        assertEquals(null, BMSDriverRegistry.inferKind(btSpeaker))
+
+        // 2. Match code parsing & validation
+        assertTrue(LanbaoBMSDriver.parseMatchCode("").contentEquals(byteArrayOf(6, 6, 6, 6, 6, 6)))
+        assertTrue(LanbaoBMSDriver.parseMatchCode("666666").contentEquals(byteArrayOf(6, 6, 6, 6, 6, 6)))
+        assertTrue(LanbaoBMSDriver.parseMatchCode("123456").contentEquals(byteArrayOf(1, 2, 3, 4, 5, 6)))
+        assertTrue(LanbaoBMSDriver.parseMatchCode("0A 1B 2C 3D 4E 5F").contentEquals(byteArrayOf(0x0A, 0x1B, 0x2C, 0x3D, 0x4E, 0x5F)))
+        assertTrue(LanbaoBMSDriver.parseMatchCode("bad").contentEquals(byteArrayOf(6, 6, 6, 6, 6, 6)))
+        assertTrue(LanbaoBMSDriver.isValidMatchCodeInput(""))
+        assertTrue(LanbaoBMSDriver.isValidMatchCodeInput("123456"))
+        assertTrue(LanbaoBMSDriver.isValidMatchCodeInput("060606060606"))
+        assertFalse(LanbaoBMSDriver.isValidMatchCodeInput("12345"))
+
+        // 3. Strictly read-only request builder + boundary whitelist
+        val reqMain = LanbaoBMSDriver.DEFAULT_MAIN_COMMAND
+        val reqAux = LanbaoBMSDriver.DEFAULT_AUX_COMMAND
+        assertEquals(19, reqMain.size)
+        assertEquals(19, reqAux.size)
+        assertTrue(LanbaoBMSDriver.isPermittedReadOnlyCommand(reqMain))
+        assertTrue(LanbaoBMSDriver.isPermittedReadOnlyCommand(reqAux))
+        val tampered = reqMain.copyOf().apply { this[13] = 0x03 }
+        assertFalse(LanbaoBMSDriver.isPermittedReadOnlyCommand(tampered))
+        val badCrc = reqMain.copyOf().apply { this[16] = (this[16].toInt() xor 0xFF).toByte() }
+        assertFalse(LanbaoBMSDriver.isPermittedReadOnlyCommand(badCrc))
+
+        // 4. Fragmented 20B BLE notifications: noise + 130B main frame + 153B aux frame
+        val driver = LanbaoBMSDriver()
+        var tel = BMSTelemetry()
+        assertTrue(driver.initialHandshakeFrames()[0].contentEquals(LanbaoBMSDriver.DEFAULT_MAIN_COMMAND))
+
+        val mainFrame = makeLanbaoMainFrame(
+            voltageCentiV = 7685,
+            currentCentiA = -1425,
+            socDeciPct = 864,
+            tempC = 27,
+            remainingMicro10Ah = 3_456_000L,
+            powerW = -1095,
+            relayBrand = 1,
+            relayName = "ANT-BLE20S",
+            maxCellMv = 3852,
+            minCellMv = 3838,
+            deltaMv = 14
+        )
+        assertEquals(130, mainFrame.size)
+        val noisyStream = byteArrayOf(0x00, 0x11, 0xFA.toByte(), 0x50, 0x00, 0x00, 0x15) + mainFrame
+        var mainValid = 0
+        var offset = 0
+        while (offset < noisyStream.size) {
+            val end = min(offset + 20, noisyStream.size)
+            val (tChunk, rChunk) = driver.ingestNotification(noisyStream.copyOfRange(offset, end), tel, 1000L, 1.0)
+            tel = tChunk
+            mainValid += rChunk.validFrames
+            offset = end
+        }
+        assertEquals(1, mainValid)
+        assertEquals(BMSKind.LANBAO, tel.detectedKind)
+        assertEquals("蓝宝 FA50（中继：ANT）", tel.detectedProtocolLabel)
+        assertEquals("ANT-BLE20S", tel.deviceModel)
+        assertEquals(76.85, tel.packVoltageVolts ?: 0.0, 0.005)
+        assertEquals(-14.25, tel.currentAmps ?: 0.0, 0.01)
+        assertEquals(76.85 * 14.25, tel.dischargePowerWatts ?: 0.0, 1.0)
+        assertEquals(86, tel.socPercent)
+        assertEquals(listOf(27.0), tel.temperaturesC)
+        assertEquals(34.56, tel.remainingCapacityAh ?: 0.0, 0.01)
+        assertEquals(3.852, tel.maxCellVolts ?: 0.0, 0.001)
+        assertEquals(3.838, tel.minCellVolts ?: 0.0, 0.001)
+        assertEquals(14, tel.deltaCellMillivolts)
+        assertTrue(tel.cellVoltagesVolts.isEmpty())
+
+        val auxPoll = driver.nextPollFrames(1.5, 0.0, 1.0, 0.0, 3.0)
+        assertEquals(1, auxPoll.size)
+        assertTrue(auxPoll[0].contentEquals(LanbaoBMSDriver.DEFAULT_AUX_COMMAND))
+
+        val auxFrame = makeLanbaoAuxFrame("LB20261202", "HW2.1", "SW3.4", 20, 40_000L, 128)
+        assertEquals(153, auxFrame.size)
+        var auxValid = 0
+        offset = 0
+        while (offset < auxFrame.size) {
+            val end = min(offset + 20, auxFrame.size)
+            val (tChunk, rChunk) = driver.ingestNotification(auxFrame.copyOfRange(offset, end), tel, 1700L, 1.7)
+            tel = tChunk
+            auxValid += rChunk.validFrames
+            offset = end
+        }
+        assertEquals(1, auxValid)
+        assertEquals(20, tel.cellCount)
+        assertEquals(40.0, tel.designCapacityAh ?: 0.0, 0.05)
+        assertEquals(128, tel.cycleCount)
+        assertEquals("SW3.4 / HW HW2.1", tel.firmwareVersion)
+
+        // Standalone shunt mode (no relay)
+        val standaloneMain = makeLanbaoMainFrame(7200, 500, 910, 24, 3_640_000L, 360, 0, "", 0, 0, 0)
+        val (tStand, rStand) = driver.ingestNotification(standaloneMain, tel, 4500L, 4.5)
+        tel = tStand
+        assertEquals(1, rStand.validFrames)
+        assertEquals("蓝宝 FA50", tel.detectedProtocolLabel)
+        assertEquals(5.0, tel.currentAmps ?: 0.0, 0.01)
+        assertEquals(-360.0, tel.dischargePowerWatts ?: 0.0, 1.0)
+        assertEquals(null, tel.minCellVolts)
+        assertEquals(null, tel.maxCellVolts)
+        assertEquals(null, tel.deltaCellMillivolts)
+
+        // 5. AutoDetect with named BLUEBABE prefers FFE2 write and locks immediately
+        val namedTransport = MockBMSBLETransport()
+        namedTransport.simulatedDeviceName = "BLUEBABE-888"
+        namedTransport.simulatedServiceUUID = "FFE0"
+        val namedClient = SmartBMSBLEClient(
+            transport = namedTransport,
+            timing = SmartBMSBLEClient.TimingConfig(0.05, 20.0, 5.0, 0.2, 1.0),
+            clockSec = { 10.0 }
+        )
+        namedTransport.onWriteHook = { frame, _ ->
+            if (frame.contentEquals(LanbaoBMSDriver.DEFAULT_MAIN_COMMAND)) {
+                namedTransport.simulateNotification(mainFrame)
+            }
+        }
+        namedClient.connect(BMSConfig(enabled = true, kind = BMSKind.AUTO, deviceNameHint = "BLUEBABE-888", pollIntervalSec = 3.0))
+        namedClient.syncBarrier()
+        namedClient.syncBarrier()
+        namedClient.syncBarrier()
+        assertEquals("FFE2", namedTransport.lastConnectedProfile?.preferredWriteUUIDs?.first())
+        assertEquals(BMSKind.LANBAO, namedClient.telemetry.detectedKind)
+        assertEquals(86, namedClient.telemetry.socPercent)
+        namedClient.shutdown()
+
+        // 6. AutoDetect on FFE0 with renamed Lanbao + custom match code "123456" + strict read-only audit
+        val customCode = "123456"
+        val customMainCmd = LanbaoBMSDriver.makeReadCommand(LanbaoBMSDriver.MAIN_COMMAND_CODE, byteArrayOf(1, 2, 3, 4, 5, 6))
+        val customAuxCmd = LanbaoBMSDriver.makeReadCommand(LanbaoBMSDriver.AUX_COMMAND_CODE, byteArrayOf(1, 2, 3, 4, 5, 6))
+        assertFalse(customMainCmd.contentEquals(LanbaoBMSDriver.DEFAULT_MAIN_COMMAND))
+
+        val transport = MockBMSBLETransport()
+        transport.simulatedDeviceName = "MyCustomMeter72V"
+        transport.simulatedServiceUUID = "FFE0"
+        val clockLock = Any()
+        var nowSec = 80.0
+        val client = SmartBMSBLEClient(
+            transport = transport,
+            timing = SmartBMSBLEClient.TimingConfig(0.05, 25.0, 5.0, 0.2, 1.0),
+            clockSec = { synchronized(clockLock) { nowSec } }
+        )
+        transport.onWriteHook = { frame, _ ->
+            if (frame.contentEquals(customMainCmd)) {
+                transport.simulateNotification(mainFrame)
+            } else if (frame.contentEquals(customAuxCmd)) {
+                transport.simulateNotification(auxFrame)
+            }
+        }
+        client.connect(
+            BMSConfig(
+                enabled = true,
+                kind = BMSKind.AUTO,
+                deviceNameHint = "MyCustomMeter72V",
+                pollIntervalSec = 3.0,
+                lanbaoMatchCode = customCode
+            )
+        )
+        client.syncBarrier()
+        client.syncBarrier()
+
+        fun advanceAndWait(delta: Double, ready: () -> Boolean) {
+            synchronized(clockLock) { nowSec += delta }
+            val deadlineMs = System.currentTimeMillis() + 2500L
+            while (System.currentTimeMillis() < deadlineMs) {
+                client.syncBarrier()
+                if (ready()) break
+                Thread.sleep(20)
+            }
+            client.syncBarrier()
+        }
+
+        advanceAndWait(2.1) { transport.writtenFrames.any { it.contentEquals(ANTBMSDriver.MODERN_STATUS_COMMAND) } }
+        advanceAndWait(2.1) { transport.writtenFrames.any { it.contentEquals(DalyBMSDriver.MODBUS_D2_COMMAND) } }
+        advanceAndWait(2.1) { transport.writtenFrames.any { it.contentEquals(YanyangBMSDriver.PACK_COMMAND) } }
+        advanceAndWait(2.1) { client.telemetry.detectedKind == BMSKind.LANBAO && client.telemetry.socPercent == 86 }
+        advanceAndWait(0.6) { client.telemetry.designCapacityAh != null }
+
+        assertEquals(BMSKind.LANBAO, client.telemetry.detectedKind)
+        assertEquals(86, client.telemetry.socPercent)
+        assertEquals(76.85, client.telemetry.packVoltageVolts ?: 0.0, 0.01)
+        assertEquals(40.0, client.telemetry.designCapacityAh ?: 0.0, 0.05)
+
+        client.updateConfig(
+            BMSConfig(
+                enabled = true,
+                kind = BMSKind.AUTO,
+                deviceNameHint = "MyCustomMeter72V",
+                pollIntervalSec = 3.0,
+                invertCurrentDirection = true,
+                lanbaoMatchCode = customCode
+            )
+        )
+        client.syncBarrier()
+        assertEquals(14.25, client.telemetry.currentAmps ?: 0.0, 0.01)
+        assertEquals(-(76.85 * 14.25), client.telemetry.dischargePowerWatts ?: 0.0, 1.0)
+
+        val allowedStatic = listOf(
+            JikongBMSDriver.DEVICE_INFO_COMMAND,
+            JikongBMSDriver.CELL_INFO_COMMAND,
+            ANTBMSDriver.MODERN_STATUS_COMMAND,
+            ANTBMSDriver.LEGACY_STATUS_COMMAND,
+            DalyBMSDriver.MODBUS_D2_COMMAND,
+            DalyBMSDriver.MODBUS_81_COMMAND,
+            DalyBMSDriver.CLASSIC_A5_COMMAND,
+            YanyangBMSDriver.PACK_COMMAND
+        )
+        assertTrue(transport.writtenFrames.isNotEmpty())
+        for (frame in transport.writtenFrames) {
+            assertTrue(
+                "Non-read-only frame emitted during Lanbao auto-detect!",
+                allowedStatic.any { it.contentEquals(frame) } || LanbaoBMSDriver.isPermittedReadOnlyCommand(frame)
+            )
         }
         client.shutdown()
     }

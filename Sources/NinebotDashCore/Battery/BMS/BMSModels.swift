@@ -4,9 +4,9 @@
 
 import Foundation
 
-/// Supported smart BLE BMS protection board families (extensible read-only driver registry).
-/// All protocol frame layouts reference open-source Apache-2.0 specs (`patman15/aiobmsble`,
-/// `syssi/esphome-*-bms`) and emit strictly read-only status/info query commands.
+/// Supported smart BLE BMS protection board & metering module families (extensible read-only driver registry).
+/// All protocol frame layouts reference open-source specs (`patman15/aiobmsble`,
+/// `syssi/esphome-*-bms`, `maibms`) and emit strictly read-only status/info query commands.
 public enum BMSKind: String, CaseIterable, Codable, Sendable, Identifiable {
     case auto = "auto"
     case jikong = "jikong"
@@ -15,6 +15,7 @@ public enum BMSKind: String, CaseIterable, Codable, Sendable, Identifiable {
     case daly = "daly"
     case tianpower = "tianpower"
     case yanyang = "yanyang"
+    case lanbao = "lanbao"
 
     public var id: String { rawValue }
 
@@ -27,6 +28,7 @@ public enum BMSKind: String, CaseIterable, Codable, Sendable, Identifiable {
         case .daly: return "达锂 / 百衡 (Daly)"
         case .tianpower: return "天邦达 (TianPower)"
         case .yanyang: return "彦阳 BMS (YYBMS)"
+        case .lanbao: return "蓝宝计量板 (Lanbao)"
         }
     }
 
@@ -39,27 +41,29 @@ public enum BMSKind: String, CaseIterable, Codable, Sendable, Identifiable {
         case .daly: return "达锂"
         case .tianpower: return "天邦达"
         case .yanyang: return "彦阳"
+        case .lanbao: return "蓝宝"
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .auto: return "建链后自动探测极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳协议（改蓝牙名亦可识别）"
+        case .auto: return "建链后自动探测极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳 / 蓝宝协议（改蓝牙名亦可识别）"
         case .jikong: return "支持极空 JK02 24S 与 32S 主动均衡板（自动识别固件版本偏移）"
         case .jbd: return "支持嘉佰达 / 小象 / LLT Power / Overkill 保护板（兼容 0.01A/0.1A 量纲）"
         case .ant: return "自动兼容新蚂蚁（7E A1）与老蚂蚁（AA 55 AA FF 140B）双代协议"
         case .daly: return "自动兼容达锂/百衡 Modbus（0xD2 / 0x81）与经典 0xA5 三代协议"
         case .tianpower: return "支持天邦达（TP_*）智能锂电保护板"
         case .yanyang: return "支持武汉彦阳 YYBMS / Heltec 智能保护板（BLE Modbus RTU 只读协议）"
+        case .lanbao: return "支持蓝宝（BLUEBABE）FA50 双表蓝牙计量模块（兼容中继 BMS 单体/压差，支持自定义匹配码）"
         }
     }
 
     public static var concreteKinds: [BMSKind] {
-        [.jikong, .jbd, .ant, .daly, .tianpower, .yanyang]
+        [.jikong, .jbd, .ant, .daly, .tianpower, .yanyang, .lanbao]
     }
 }
 
-/// Persisted user configuration for independent Bluetooth Smart BMS telemetry.
+/// Persisted user configuration for independent Bluetooth Smart BMS / metering module telemetry.
 public struct BMSConfig: Codable, Sendable, Equatable {
     public var enabled: Bool
     public var kind: BMSKind
@@ -69,6 +73,7 @@ public struct BMSConfig: Codable, Sendable, Equatable {
     public var autoConnectOnStream: Bool
     public var usePowerFallbackWhenNoVehicleOrController: Bool
     public var invertCurrentDirection: Bool
+    public var lanbaoMatchCode: String
 
     public static let `default` = BMSConfig()
 
@@ -80,7 +85,8 @@ public struct BMSConfig: Codable, Sendable, Equatable {
         pollIntervalSec: Double = 3.0,
         autoConnectOnStream: Bool = true,
         usePowerFallbackWhenNoVehicleOrController: Bool = true,
-        invertCurrentDirection: Bool = false
+        invertCurrentDirection: Bool = false,
+        lanbaoMatchCode: String = ""
     ) {
         self.enabled = enabled
         self.kind = kind
@@ -91,12 +97,13 @@ public struct BMSConfig: Codable, Sendable, Equatable {
         self.autoConnectOnStream = autoConnectOnStream
         self.usePowerFallbackWhenNoVehicleOrController = usePowerFallbackWhenNoVehicleOrController
         self.invertCurrentDirection = invertCurrentDirection
+        self.lanbaoMatchCode = lanbaoMatchCode.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private enum CodingKeys: String, CodingKey {
         case enabled, kind, deviceNameHint, preferredDeviceID,
              pollIntervalSec, autoConnectOnStream, usePowerFallbackWhenNoVehicleOrController,
-             invertCurrentDirection
+             invertCurrentDirection, lanbaoMatchCode
     }
 
     public init(from decoder: Decoder) throws {
@@ -109,7 +116,8 @@ public struct BMSConfig: Codable, Sendable, Equatable {
             pollIntervalSec: try c.decodeIfPresent(Double.self, forKey: .pollIntervalSec) ?? 3.0,
             autoConnectOnStream: try c.decodeIfPresent(Bool.self, forKey: .autoConnectOnStream) ?? true,
             usePowerFallbackWhenNoVehicleOrController: try c.decodeIfPresent(Bool.self, forKey: .usePowerFallbackWhenNoVehicleOrController) ?? true,
-            invertCurrentDirection: try c.decodeIfPresent(Bool.self, forKey: .invertCurrentDirection) ?? false
+            invertCurrentDirection: try c.decodeIfPresent(Bool.self, forKey: .invertCurrentDirection) ?? false,
+            lanbaoMatchCode: try c.decodeIfPresent(String.self, forKey: .lanbaoMatchCode) ?? ""
         )
     }
 
@@ -126,12 +134,13 @@ public struct BMSConfig: Codable, Sendable, Equatable {
             pollIntervalSec: pollIntervalSec,
             autoConnectOnStream: autoConnectOnStream,
             usePowerFallbackWhenNoVehicleOrController: usePowerFallbackWhenNoVehicleOrController,
-            invertCurrentDirection: invertCurrentDirection
+            invertCurrentDirection: invertCurrentDirection,
+            lanbaoMatchCode: lanbaoMatchCode
         )
     }
 }
 
-/// Connection lifecycle state for an independent BLE BMS link.
+/// Connection lifecycle state for an independent BLE BMS / metering module link.
 public enum BMSConnectionState: Equatable, Sendable {
     case disconnected
     case scanning
@@ -157,8 +166,8 @@ public enum BMSConnectionState: Equatable, Sendable {
     public var statusText: String {
         switch self {
         case .disconnected: return "未连接"
-        case .scanning: return "正在搜索附近 BMS 保护板…"
-        case .connecting: return "正在连接 BMS 保护板…"
+        case .scanning: return "正在搜索附近 BMS / 计量模块…"
+        case .connecting: return "正在连接 BMS / 计量模块…"
         case .connected(let name): return name.isEmpty ? "已连接" : "已连接（\(name)）"
         case .reconnecting(let attempt, let reason): return "重连中（第 \(attempt) 次：\(reason)）"
         case .error(let message): return message
@@ -400,20 +409,26 @@ public final class MockBMSBLETransport: BMSBLETransport {
 
 /// Shared pure-Swift checksum & binary helpers for all BMS protocols.
 public enum BMSChecksum {
-    /// CRC-16/MODBUS (poly 0xA001, init 0xFFFF).
-    public static func crc16Modbus(_ bytes: ArraySlice<UInt8>) -> UInt16 {
+    /// Reflected LSB-first CRC-16 with configurable polynomial (init `0xFFFF`).
+    /// Standard Modbus uses `0xA001`; Lanbao FA50 metering protocol uses `0xC328`.
+    public static func crc16Reflected(_ bytes: ArraySlice<UInt8>, polynomial: UInt16) -> UInt16 {
         var crc: UInt16 = 0xFFFF
         for b in bytes {
             crc ^= UInt16(b)
             for _ in 0..<8 {
                 if (crc & 0x0001) != 0 {
-                    crc = (crc >> 1) ^ 0xA001
+                    crc = (crc >> 1) ^ polynomial
                 } else {
                     crc >>= 1
                 }
             }
         }
         return crc
+    }
+
+    /// CRC-16/MODBUS (poly 0xA001, init 0xFFFF).
+    public static func crc16Modbus(_ bytes: ArraySlice<UInt8>) -> UInt16 {
+        crc16Reflected(bytes, polynomial: 0xA001)
     }
 
     public static func crc16Modbus(_ data: Data) -> UInt16 {

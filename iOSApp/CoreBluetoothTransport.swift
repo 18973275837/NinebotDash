@@ -56,7 +56,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
     private var _connectedControllerPeripheralID: String?
     private var controllerAdapter: CoreBluetoothControllerChannelAdapter?
 
-    // Independent tertiary peripheral slot for smart BLE BMS protection boards (JK / JBD / ANT / Daly / TianPower / Yanyang)
+    // Independent tertiary peripheral slot for smart BLE BMS & metering modules (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao)
     // running simultaneously alongside Ninebot NUS, external motor controller, and passive Xiaoha scanning.
     private var bmsPeripheral: CBPeripheral?
     private var bmsWriteCharacteristic: CBCharacteristic?
@@ -957,7 +957,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
 
         let device = BLEDiscoveredDevice(
             id: peripheral.identifier.uuidString,
-            name: trimmed.isEmpty ? (hasNUS ? "Ninebot BLE" : (hasBMSService || hasBMSMfg ? "BMS 保护板" : "外接控制器")) : trimmed,
+            name: trimmed.isEmpty ? (hasNUS ? "Ninebot BLE" : (hasBMSService || hasBMSMfg ? "BMS / 计量模块" : "外接控制器")) : trimmed,
             rssi: RSSI.intValue,
             advertisesNUS: hasNUS,
             advertisedServiceUUIDs: serviceUUIDStrings,
@@ -1486,7 +1486,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
             let rawName = (peripheral.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let device = BLEDiscoveredDevice(
                 id: peripheral.identifier.uuidString,
-                name: rawName.isEmpty ? "BMS 保护板 (系统已连)" : rawName,
+                name: rawName.isEmpty ? "BMS / 计量模块 (系统已连)" : rawName,
                 rssi: 0,
                 advertisesNUS: false,
                 advertisedServiceUUIDs: BMSDriverRegistry.allCandidateServiceUUIDs
@@ -1497,7 +1497,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
 
     private func attemptPendingBMSConnectOnQueue() {
         guard central.state == .poweredOn else {
-            bmsAdapter?.onLog?("蓝牙尚未就绪，等待开启后连接 BMS 保护板…")
+            bmsAdapter?.onLog?("蓝牙尚未就绪，等待开启后连接 BMS / 计量模块…")
             return
         }
         guard bmsProfile != nil else { return }
@@ -1508,7 +1508,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
            uuid != activePeripheral?.identifier,
            uuid != controllerPeripheral?.identifier,
            let known = central.retrievePeripherals(withIdentifiers: [uuid]).first {
-            bmsAdapter?.onLog?("正在尝试直连已记住的 BMS 设备 UUID…")
+            bmsAdapter?.onLog?("正在尝试直连已记住的 BMS / 计量模块 UUID…")
             initiateBMSPeripheralConnection(known, isSavedUUIDAttempt: true)
             return
         }
@@ -1523,10 +1523,10 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
                 initiateBMSPeripheralConnection(match, isSavedUUIDAttempt: false)
                 return
             }
-            bmsAdapter?.onLog?("正在按名称「\(nameHint)」扫描附近 BMS 保护板…")
+            bmsAdapter?.onLog?("正在按名称「\(nameHint)」扫描附近 BMS / 计量模块…")
             syncUnderlyingScanOnQueue()
         } else if bmsPendingDeviceID != nil {
-            bmsAdapter?.onLog?("正在扫描已绑定的 BMS 保护板…")
+            bmsAdapter?.onLog?("正在扫描已绑定的 BMS / 计量模块…")
             syncUnderlyingScanOnQueue()
         }
     }

@@ -996,7 +996,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                 name = localName.ifEmpty {
                     when {
                         hasNus || isPendingMac -> "Ninebot BLE"
-                        hasBmsService || hasBmsMfg || isPendingBmsMac -> "BMS 保护板"
+                        hasBmsService || hasBmsMfg || isPendingBmsMac -> "BMS / 计量模块"
                         else -> "Controller BLE"
                     }
                 },
@@ -1740,7 +1740,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             bmsChannelAdapter.onDiscoveredDevice?.invoke(
                 BLEDiscoveredDevice(
                     id = dev.address,
-                    name = name.ifEmpty { "BMS 保护板 (系统已连)" },
+                    name = name.ifEmpty { "BMS / 计量模块 (系统已连)" },
                     rssi = 0,
                     advertisesNUS = false,
                     advertisedServiceUUIDs = BMSDriverRegistry.allCandidateServiceUUIDs
@@ -1780,7 +1780,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             return
         }
         if (!hasPermissions(appContext)) {
-            bmsChannelAdapter.onLog?.invoke("未授予蓝牙扫描/连接权限，无法连接 BMS 保护板")
+            bmsChannelAdapter.onLog?.invoke("未授予蓝牙扫描/连接权限，无法连接 BMS / 计量模块")
             bmsChannelAdapter.onDisconnected?.invoke("未授予蓝牙权限")
             return
         }
@@ -1820,13 +1820,13 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                 initiateBmsGattConnection(cached, isSavedMacAttempt = false)
                 return
             }
-            bmsChannelAdapter.onLog?.invoke("正在扫描名称包含 $targetName 的 BMS 保护板…")
+            bmsChannelAdapter.onLog?.invoke("正在扫描名称包含 $targetName 的 BMS / 计量模块…")
             syncUnderlyingScanOnWorker()
         } else if (!savedMac.isNullOrEmpty()) {
-            bmsChannelAdapter.onLog?.invoke("正在扫描目标 BMS ($savedMac)…")
+            bmsChannelAdapter.onLog?.invoke("正在扫描目标 BMS / 计量模块 ($savedMac)…")
             syncUnderlyingScanOnWorker()
         } else {
-            bmsChannelAdapter.onDisconnected?.invoke("未指定 BMS 保护板设备")
+            bmsChannelAdapter.onDisconnected?.invoke("未指定 BMS / 计量模块设备")
         }
     }
 

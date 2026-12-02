@@ -80,10 +80,11 @@ class SmartBMSBLEClient(
         worker.execute {
             val normalized = config.normalized()
             val kindChanged = activeConfig.kind != normalized.kind
+            val matchCodeChanged = activeConfig.lanbaoMatchCode != normalized.lanbaoMatchCode
             val polarityChanged = activeConfig.invertCurrentDirection != normalized.invertCurrentDirection
             activeConfig = normalized
-            if (kindChanged && !userWantsConnection) {
-                driver = BMSDriverRegistry.makeDriver(normalized.kind)
+            if ((kindChanged || matchCodeChanged) && !userWantsConnection) {
+                driver = BMSDriverRegistry.makeDriver(normalized.kind, normalized.lanbaoMatchCode)
             }
             if (polarityChanged) {
                 val updated = synchronized(stateLock) {
@@ -113,13 +114,13 @@ class SmartBMSBLEClient(
         worker.execute {
             val normalized = config.normalized()
             if (!normalized.isDeviceConfigured) {
-                setState(BMSConnectionState.Error("请先扫描并选择蓝牙 BMS 保护板"))
+                setState(BMSConnectionState.Error("请先扫描并选择蓝牙 BMS / 计量模块"))
                 return@execute
             }
 
             cancelTimers()
             activeConfig = normalized
-            driver = BMSDriverRegistry.makeDriver(normalized.kind)
+            driver = BMSDriverRegistry.makeDriver(normalized.kind, normalized.lanbaoMatchCode)
             driver.reset()
             userWantsConnection = true
             isReconnectingDisconnect = false
@@ -148,11 +149,11 @@ class SmartBMSBLEClient(
             val label = normalized.deviceNameHint.ifEmpty {
                 normalized.preferredDeviceID ?: normalized.kind.displayName
             }
-            emitLog("正在连接蓝牙 BMS（${normalized.kind.displayName} · 目标=$label）")
+            emitLog("正在连接蓝牙 BMS / 计量模块（${normalized.kind.displayName} · 目标=$label）")
             transport.connect(
                 deviceID = normalized.preferredDeviceID,
                 nameHint = normalized.deviceNameHint,
-                profile = driver.bleProfile
+                profile = driver.bleProfileForDeviceNameHint(normalized.deviceNameHint)
             )
         }
     }
@@ -407,7 +408,7 @@ class SmartBMSBLEClient(
             transport.connect(
                 deviceID = activeConfig.preferredDeviceID,
                 nameHint = activeConfig.deviceNameHint,
-                profile = driver.bleProfile
+                profile = driver.bleProfileForDeviceNameHint(activeConfig.deviceNameHint)
             )
         }, (delaySec * 1000.0).roundToLong(), TimeUnit.MILLISECONDS)
     }
