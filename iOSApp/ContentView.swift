@@ -1718,6 +1718,9 @@ private struct SettingsSheet: View {
                             SettingsLabel(title: "优先使用车辆蓝牙数据", subtitle: "连上车辆蓝牙后，用车辆车速与电量替代手机测速", icon: "antenna.radiowaves.left.and.right", tint: Color(hex: 0x3B82F6))
                         }
                     }
+                    Toggle(isOn: $controller.weatherAlertEnabled) {
+                        SettingsLabel(title: "下雨天气提醒", subtitle: "填了高德 Key 时，每 15 分钟用当前位置查一次高德天气，要下雨时仪表顶部弹提示", icon: "cloud.rain", tint: Color(hex: 0x06B6D4))
+                    }
                     Toggle(isOn: $controller.imuFusionEnabled) {
                         SettingsLabel(title: "车速灵敏度优化", subtitle: "融合手机惯导，让起步、刹车时车速更跟手（推荐）", icon: "gyroscope", tint: Color(hex: 0x06B6D4))
                     }

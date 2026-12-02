@@ -159,6 +159,8 @@ public final class DashboardRenderer {
             reactiveFX: reactiveFX,
             snapshot: snapshot
         )
+        // Shared rain alert strip on top of every theme (Spec §3.4).
+        drawWeatherAlertBanner(canvas: canvas, s: snapshot)
 
         if needsZeehoViewport || needsLegacyViewport {
             canvas.restore()

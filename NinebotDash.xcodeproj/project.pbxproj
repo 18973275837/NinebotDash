@@ -71,6 +71,8 @@
 		FDF8A9C6E6B1FC880D3A3D00 /* TrackProTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48BF2D943C7CD07461ACD662 /* TrackProTheme.swift */; };
 		8B9D06BBA369DF883EFDBB99 /* VirtualCockpitTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2A5592F553A0C3D420FA073 /* VirtualCockpitTheme.swift */; };
 		91104F8BE7446188D4B199F3 /* WarpTunnelTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01718AF3E068ECF740D781EC /* WarpTunnelTheme.swift */; };
+		8DB278F1E423F5492FDB63D4 /* WeatherAlertBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD649CC81D6E1D7F9D949C1A /* WeatherAlertBanner.swift */; };
+		861567238D5E8A7C99D95EE7 /* AmapWeather.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EF656F78E7A08F99277EC43 /* AmapWeather.swift */; };
 		355B43DCF1D18E7CBE16EEE1 /* ZeehoPXCProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = E19446947D24DD771E25CD56 /* ZeehoPXCProtocol.swift */; };
 		5D6C4F698780C1AA8548D5E3 /* ZeehoPXCStreamer.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB8E9C5E727A6F9D0700721C /* ZeehoPXCStreamer.swift */; };
 		AB983DA949AEFDB71E10EDA4 /* BLESettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 767E2B707D2AAEE97C8C2E53 /* BLESettingsView.swift */; };
@@ -155,6 +157,8 @@
 		48BF2D943C7CD07461ACD662 /* TrackProTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TrackProTheme.swift"; path = "Sources/NinebotDashCore/Themes/TrackProTheme.swift"; sourceTree = "<group>"; };
 		F2A5592F553A0C3D420FA073 /* VirtualCockpitTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VirtualCockpitTheme.swift"; path = "Sources/NinebotDashCore/Themes/VirtualCockpitTheme.swift"; sourceTree = "<group>"; };
 		01718AF3E068ECF740D781EC /* WarpTunnelTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WarpTunnelTheme.swift"; path = "Sources/NinebotDashCore/Themes/WarpTunnelTheme.swift"; sourceTree = "<group>"; };
+		BD649CC81D6E1D7F9D949C1A /* WeatherAlertBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WeatherAlertBanner.swift"; path = "Sources/NinebotDashCore/Themes/WeatherAlertBanner.swift"; sourceTree = "<group>"; };
+		7EF656F78E7A08F99277EC43 /* AmapWeather.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AmapWeather.swift"; path = "Sources/NinebotDashCore/Weather/AmapWeather.swift"; sourceTree = "<group>"; };
 		E19446947D24DD771E25CD56 /* ZeehoPXCProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ZeehoPXCProtocol.swift"; path = "Sources/NinebotDashCore/ZeehoPXCProtocol.swift"; sourceTree = "<group>"; };
 		DB8E9C5E727A6F9D0700721C /* ZeehoPXCStreamer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ZeehoPXCStreamer.swift"; path = "Sources/NinebotDashCore/ZeehoPXCStreamer.swift"; sourceTree = "<group>"; };
 		767E2B707D2AAEE97C8C2E53 /* BLESettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BLESettingsView.swift"; path = "iOSApp/BLESettingsView.swift"; sourceTree = "<group>"; };
@@ -258,6 +262,8 @@
 				48BF2D943C7CD07461ACD662 /* TrackProTheme.swift */,
 				F2A5592F553A0C3D420FA073 /* VirtualCockpitTheme.swift */,
 				01718AF3E068ECF740D781EC /* WarpTunnelTheme.swift */,
+				BD649CC81D6E1D7F9D949C1A /* WeatherAlertBanner.swift */,
+				7EF656F78E7A08F99277EC43 /* AmapWeather.swift */,
 				E19446947D24DD771E25CD56 /* ZeehoPXCProtocol.swift */,
 				DB8E9C5E727A6F9D0700721C /* ZeehoPXCStreamer.swift */,
 			);
@@ -427,6 +433,8 @@
 				FDF8A9C6E6B1FC880D3A3D00 /* TrackProTheme.swift in Sources */,
 				8B9D06BBA369DF883EFDBB99 /* VirtualCockpitTheme.swift in Sources */,
 				91104F8BE7446188D4B199F3 /* WarpTunnelTheme.swift in Sources */,
+				8DB278F1E423F5492FDB63D4 /* WeatherAlertBanner.swift in Sources */,
+				861567238D5E8A7C99D95EE7 /* AmapWeather.swift in Sources */,
 				355B43DCF1D18E7CBE16EEE1 /* ZeehoPXCProtocol.swift in Sources */,
 				5D6C4F698780C1AA8548D5E3 /* ZeehoPXCStreamer.swift in Sources */,
 				AB983DA949AEFDB71E10EDA4 /* BLESettingsView.swift in Sources */,

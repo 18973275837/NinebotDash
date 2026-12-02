@@ -78,6 +78,7 @@ fun SettingsSheet(
     onMaxScaleChange: (Double) -> Unit,
     onPreferBleChange: (Boolean) -> Unit,
     onKeepoutGuidesChange: (Boolean) -> Unit,
+    onWeatherAlertChange: (Boolean) -> Unit,
     onHttpPortChange: (Int) -> Unit,
     onRestartHttp: () -> Unit,
     onOpenBatteryOptimization: () -> Unit,
@@ -302,6 +303,15 @@ fun SettingsSheet(
                         onSelect = onMaxScaleChange
                     )
                 }
+                RowDivider(startInset = 16.dp)
+                SwitchRow(
+                    title = "下雨天气提醒",
+                    subtitle = "填了高德 Key 时，每 15 分钟用当前位置查一次高德天气，要下雨时仪表顶部弹提示",
+                    icon = Icons.Default.Warning,
+                    iconTint = DashColors.Cyan,
+                    checked = state.weatherAlertEnabled,
+                    onCheckedChange = onWeatherAlertChange
+                )
                 RowDivider(startInset = 16.dp)
                 SwitchRow(
                     title = "显示遮挡区参考框",

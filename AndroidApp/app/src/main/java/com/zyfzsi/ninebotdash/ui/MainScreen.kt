@@ -484,6 +484,7 @@ fun MainScreen(
             onMaxScaleChange = { runtime.setMaxScaleKmh(it) },
             onPreferBleChange = { runtime.setPreferBleTelemetry(it) },
             onKeepoutGuidesChange = { runtime.setDrawKeepoutGuides(it) },
+            onWeatherAlertChange = { runtime.setWeatherAlertEnabled(it) },
             onHttpPortChange = { runtime.setHttpPort(it) },
             onRestartHttp = { runtime.startPreviewServer() },
             onOpenBatteryOptimization = onOpenBatteryOptimization,

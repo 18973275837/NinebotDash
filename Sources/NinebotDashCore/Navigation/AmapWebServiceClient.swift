@@ -468,7 +468,8 @@ public final class AmapWebServiceClient {
 
     // MARK: - Internal Helpers
 
-    private func getData(path: String, params: [(String, String)]) async throws -> Data {
+    /// Shared HTTPS GET used by navigation and the weather data source (`AmapWeatherService`).
+    func getData(path: String, params: [(String, String)]) async throws -> Data {
         guard let url = Self.buildQueryURL(path: path, params: params) else {
             throw AmapNavigationError.invalidResponse
         }
