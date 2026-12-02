@@ -371,9 +371,10 @@ public final class SpeedFusionEngine {
             courseStepDeg = 999.0
         }
 
+        let imuIsUpdating = lastIMUTimestamp > 0 && (uptime - lastIMUTimestamp) < 0.25
         if !fusionEnabled {
             let target = clampedGPS < 0.28 ? 0.0 : clampedGPS
-            if !hasValidGPS {
+            if !hasValidGPS || !imuIsUpdating {
                 setVelocityMagnitude(target)
                 pendingCorrectionMps = 0
             } else {
@@ -554,7 +555,7 @@ public final class SpeedFusionEngine {
 
         // Schedule residual for smooth 50 Hz slew (NO single-frame jump!)
         // If IMU hasn't ticked recently (e.g. device without IMU), fall back to gentle immediate step.
-        if lastIMUTimestamp > 0 && (uptime - lastIMUTimestamp) < 0.25 {
+        if imuIsUpdating {
             pendingCorrectionMps = residual
         } else {
             let fallbackSpeed = max(0, alignedSpeed + residual)

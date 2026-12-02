@@ -82,6 +82,35 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(AnnexBConverter.containsNALType(8, in: first.annexB))
     }
 
+    func testGPSOnlySpeedFollowsFixesWithoutMotionSamples() {
+        let fusion = SpeedFusionEngine()
+        fusion.fusionEnabled = false
+
+        for (index, kmh) in [54.0, 63.0, 0.0].enumerated() {
+            fusion.ingestGPSSpeed(gpsSpeedMps: kmh / 3.6, speedAccuracyMps: 0.4,
+                                  fixAgeSeconds: 0, uptime: 100 + Double(index))
+            XCTAssertEqual(fusion.speedKmh, kmh, accuracy: 0.001)
+        }
+    }
+
+    func testGPSOnlySpeedDiscardsPendingCorrectionAfterMotionSamplesStop() {
+        let fusion = SpeedFusionEngine()
+        fusion.fusionEnabled = false
+
+        fusion.ingestGPSSpeed(gpsSpeedMps: 15, speedAccuracyMps: 0.4, fixAgeSeconds: 0, uptime: 100)
+        fusion.ingestHorizontalWorldAccel(axMps2: 0, ayMps2: 0, rotationRateMag: 0, uptime: 100.98)
+        fusion.ingestGPSSpeed(gpsSpeedMps: 20, speedAccuracyMps: 0.4, fixAgeSeconds: 0, uptime: 101)
+        XCTAssertEqual(fusion.speedKmh, 54, accuracy: 0.001)
+        fusion.ingestHorizontalWorldAccel(axMps2: 0, ayMps2: 0, rotationRateMag: 0, uptime: 101.02)
+        XCTAssertGreaterThan(fusion.speedKmh, 54)
+        XCTAssertLessThan(fusion.speedKmh, 72)
+
+        fusion.ingestGPSSpeed(gpsSpeedMps: 10, speedAccuracyMps: 0.4, fixAgeSeconds: 0, uptime: 102)
+        XCTAssertEqual(fusion.speedKmh, 36, accuracy: 0.001)
+        fusion.ingestHorizontalWorldAccel(axMps2: 0, ayMps2: 0, rotationRateMag: 0, uptime: 102.02)
+        XCTAssertEqual(fusion.speedKmh, 36, accuracy: 0.001)
+    }
+
     func testSpeedFusionSmithPredictorBeatsLaggedGPSAndZUPTStopsCleanly() {
         let fusion = SpeedFusionEngine()
         fusion.gpsInternalLagSeconds = 1.4
