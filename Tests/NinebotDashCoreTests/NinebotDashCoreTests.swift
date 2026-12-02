@@ -481,12 +481,15 @@ final class NinebotDashCoreTests: XCTestCase {
     func testMockTransportSerialPollingReadOnlyAuditAndSingleRegisterDegradation() throws {
         let transport = MockBLETransport()
         let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        let profile = NinebotVehicleProfile.defaultTwoWheeler
         vehicle.splitAuthIntoChunks = 3
         vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 432) // 43.2 km/h
         vehicle.setRegister(board: 0x01, register: 0xBD, int16LE: -540) // -540 W regen
         vehicle.setRegister(board: 0x01, register: 0xB5, uint16LE: 84)  // 84 %
         vehicle.setRegister(board: 0x01, register: 0x25, uint16LE: 615) // 61.5 km
-        vehicle.dropRegister(board: 0x09, register: 0x03)               // unsupported register
+        vehicle.setRegister(board: profile.voltageReg.board, register: profile.voltageReg.register, uint16LE: 6000) // 60 V
+        let mainPower = profile.mainPowerReg
+        vehicle.setRegister(board: mainPower.board, register: mainPower.register, uint16LE: 1)
         vehicle.attach(to: transport)
 
         let timing = NinebotBLETelemetryClient.TimingConfig(
@@ -500,24 +503,30 @@ final class NinebotDashCoreTests: XCTestCase {
             reconnectMaxDelaySec: 0.12
         )
         let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
-        client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
-
-        let deadline = Date().addingTimeInterval(2.5)
-        while Date() < deadline {
-            let tel = client.telemetry
-            if tel.speedKmh != nil && tel.powerWatts != nil && tel.batteryPercent != nil && tel.remainingRangeKm != nil && client.readStats.ok >= 12 {
-                break
+        let degraded = expectation(description: "A missing main-power reading clears while range stays available")
+        var droppingMainPower = false
+        client.onTelemetryUpdated = { [weak client] snapshot in
+            if !droppingMainPower, snapshot.mainPowerRaw == 1 {
+                droppingMainPower = true
+                vehicle.dropRegister(board: mainPower.board, register: mainPower.register)
+            } else if droppingMainPower, snapshot.mainPowerRaw == nil, snapshot.remainingRangeKm != nil {
+                client?.onTelemetryUpdated = nil
+                degraded.fulfill()
             }
-            Thread.sleep(forTimeInterval: 0.02)
         }
+        client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: profile)
+        wait(for: [degraded], timeout: 20)
 
         XCTAssertTrue(client.state.isConnected)
+        XCTAssertGreaterThanOrEqual(client.readStats.ok, 12)
         XCTAssertEqual(client.telemetry.speedKmh ?? -1, 43.2, accuracy: 0.01)
         XCTAssertEqual(client.telemetry.powerWatts, -540.0)
         XCTAssertEqual(client.telemetry.batteryPercent, 84)
         XCTAssertEqual(client.telemetry.remainingRangeKm ?? -1, 61.5, accuracy: 0.01)
         XCTAssertNil(client.telemetry.mainPowerRaw)
 
+        client.disconnect()
+        client.syncBarrier()
         XCTAssertFalse(vehicle.auditedRequests.isEmpty)
         for req in vehicle.auditedRequests {
             XCTAssertNotEqual(req.command, 0x5C, "SET_PWD (0x5C) must NEVER be transmitted")
@@ -531,9 +540,6 @@ final class NinebotDashCoreTests: XCTestCase {
         for i in 1..<ctrs.count {
             XCTAssertEqual(ctrs[i], ctrs[i - 1] + 1)
         }
-
-        client.disconnect()
-        client.syncBarrier()
     }
 
     func testMockTransportReconnectCounterResetAndKeyInvalidStopsLoop() throws {
