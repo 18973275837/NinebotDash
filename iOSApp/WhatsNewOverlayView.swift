@@ -80,6 +80,8 @@ struct WhatsNewOverlayView: View {
                     Text(release.title)
                         .font(.headline.weight(.bold))
                         .foregroundStyle(DS.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
                     Text(release.versionBadge)
                         .font(.caption.weight(.bold).monospacedDigit())
                         .foregroundStyle(DS.accentText)
@@ -87,6 +89,7 @@ struct WhatsNewOverlayView: View {
                         .padding(.vertical, 3)
                         .background(DS.accent.opacity(0.14))
                         .clipShape(Capsule())
+                        .fixedSize()
                 }
                 Text(release.subtitle)
                     .font(.footnote)
