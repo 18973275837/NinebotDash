@@ -1429,7 +1429,7 @@ class NinebotDashCoreTest {
             client.shutdown()
         }
 
-        // B. Synchronous revocation inside onStateChanged(Connected) must emit ZERO 0x06 frames
+        // B. Synchronous revocation inside onStateChanged(Connected) must execute and emit ZERO 0x06 frames
         run {
             val transport = MockBLETransport()
             val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16)
@@ -1443,18 +1443,24 @@ class NinebotDashCoreTest {
             )
             val client = NinebotBLETelemetryClient(transport = transport, timing = timing)
             client.configureTFTNaviTheme(NinebotTFTNaviThemeAppearance.NIGHT_WHITE)
+            val revocationTriggered = java.util.concurrent.atomic.AtomicBoolean(false)
             client.onStateChanged = { st ->
                 if (st.isConnected) {
                     client.configureTFTNaviTheme(null)
                     client.disconnect()
+                    revocationTriggered.set(true)
                 }
             }
             client.connect(NinebotBLECredentials(sn = VEC_SN, bleKeyHex = VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
-            val deadline = System.currentTimeMillis() + 1500L
-            while (System.currentTimeMillis() < deadline && client.state != NinebotBLEConnectionState.Disconnected) {
+            val deadline = System.currentTimeMillis() + 2000L
+            while (System.currentTimeMillis() < deadline &&
+                !(revocationTriggered.get() && client.state == NinebotBLEConnectionState.Disconnected)
+            ) {
                 Thread.sleep(10)
             }
             client.syncBarrier()
+            assertTrue("Connected callback must actually fire before asserting revocation", revocationTriggered.get())
+            assertEquals(NinebotBLEConnectionState.Disconnected, client.state)
             assertEquals(0L, client.tftNaviThemeStats.sentCount)
             assertTrue("Revoked session must emit zero 0x06 frames", vehicle.auditedRequests.none { it.command == 0x06 })
             client.shutdown()
@@ -1540,6 +1546,17 @@ class NinebotDashCoreTest {
                 Thread.sleep(15)
             }
             assertTrue("Telemetry polling must continue after 0xFF clears in-flight start", client.readStats.first > readsAfterExit + 1L)
+
+            // Back-to-back same-appearance update must NOT swallow the first pending transition
+            val beforeRapid = client.tftNaviThemeStats.sentCount
+            client.configureTFTNaviTheme(NinebotTFTNaviThemeAppearance.DAY_BLACK, forceSend = false)
+            client.configureTFTNaviTheme(NinebotTFTNaviThemeAppearance.DAY_BLACK, forceSend = false)
+            val waitRapid = System.currentTimeMillis() + 1500L
+            while (System.currentTimeMillis() < waitRapid && client.tftNaviThemeStats.sentCount <= beforeRapid) {
+                Thread.sleep(10)
+            }
+            assertEquals(beforeRapid + 1L, client.tftNaviThemeStats.sentCount)
+            assertEquals(NinebotTFTNaviThemeAppearance.DAY_BLACK, client.tftNaviThemeStats.lastSentAppearance)
             client.shutdown()
         }
     }

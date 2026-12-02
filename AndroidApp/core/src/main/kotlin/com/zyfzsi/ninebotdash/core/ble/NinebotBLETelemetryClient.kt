@@ -113,6 +113,11 @@ class NinebotBLETelemetryClient(
         val maxAttempts: Int
     )
 
+    private data class PendingTFTNaviTheme(
+        val appearance: NinebotTFTNaviThemeAppearance,
+        val isPostOpenRefresh: Boolean
+    )
+
     private val executor = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "NinebotDash-BLE-Client").apply { isDaemon = true }
     }
@@ -143,7 +148,8 @@ class NinebotBLETelemetryClient(
     private var _naviThemeEpoch: Long = 0L
     private var _connectionGeneration: Long = 0L
     private var _isConnectionRequested: Boolean = false
-    private var pendingTFTNaviTheme: NinebotTFTNaviThemeAppearance? = null
+    private var activeConnectionGeneration: Long = 0L
+    private var pendingTFTNaviTheme: PendingTFTNaviTheme? = null
     private var lastFireAndForgetTxUptime: Double = Double.NEGATIVE_INFINITY
 
     private var consecutiveTimeouts = 0
@@ -261,13 +267,14 @@ class NinebotBLETelemetryClient(
                 _connectionGeneration == targetGeneration && _isConnectionRequested
             }
             if (!stillValid) return@execute
+            activeConnectionGeneration = targetGeneration
             if (!credentials.protocolKind.isImplemented) {
-                synchronized(stateLock) { _isConnectionRequested = false }
+                clearConnectionRequestIfCurrentGeneration()
                 setState(NinebotBLEConnectionState.Error("当前连接模式暂未开放，请使用标准模式"))
                 return@execute
             }
             if (!credentials.isConfigured) {
-                synchronized(stateLock) { _isConnectionRequested = false }
+                clearConnectionRequestIfCurrentGeneration()
                 setState(NinebotBLEConnectionState.Error("请先配置有效的车辆 SN 和 32 位或 64 位十六进制离线凭证"))
                 return@execute
             }
@@ -300,7 +307,7 @@ class NinebotBLETelemetryClient(
                 session = sessionFactory(credentials)
             } catch (e: Exception) {
                 userWantsConnection = false
-                synchronized(stateLock) { _isConnectionRequested = false }
+                clearConnectionRequestIfCurrentGeneration()
                 setState(NinebotBLEConnectionState.Error("蓝牙会话初始化失败，请检查离线凭证"))
                 emitLog("创建 BLE 会话失败：${e.message}")
                 return@execute
@@ -418,27 +425,31 @@ class NinebotBLETelemetryClient(
     /**
      * Configures the opt-in whitelisted 5-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`, default null / OFF).
      * Updates desired state synchronously under `stateLock` so disabling (`null`) immediately blocks any concurrent
-     * in-flight auth completion from emitting stale frames.
+     * in-flight auth completion from emitting stale frames. Same-value non-forced updates return early without bumping
+     * `_naviThemeEpoch` so an already-queued theme transition is never swallowed.
      */
     fun configureTFTNaviTheme(appearance: NinebotTFTNaviThemeAppearance?, forceSend: Boolean = false) {
-        val changedAndEpoch = synchronized(stateLock) {
+        val dispatchAndEpoch = synchronized(stateLock) {
             val didChange = _desiredTFTNaviTheme != appearance
+            if (appearance != null && !forceSend && !didChange) {
+                return@synchronized false to _naviThemeEpoch
+            }
             _desiredTFTNaviTheme = appearance
             _naviThemeEpoch += 1L
-            didChange to _naviThemeEpoch
+            true to _naviThemeEpoch
         }
-        val (changed, epoch) = changedAndEpoch
+        val (shouldDispatch, epoch) = dispatchAndEpoch
+        if (!shouldDispatch) return
         executor.execute {
             if (appearance == null) {
                 pendingTFTNaviTheme = null
                 return@execute
             }
-            if (!forceSend && !changed) return@execute
             val stillValid = synchronized(stateLock) {
                 _naviThemeEpoch == epoch && _desiredTFTNaviTheme == appearance && _isConnectionRequested
             }
             if (!stillValid || !userWantsConnection || session?.isAuthenticated != true) return@execute
-            pendingTFTNaviTheme = appearance
+            pendingTFTNaviTheme = PendingTFTNaviTheme(appearance, isPostOpenRefresh = false)
             sendNextPollIfIdle()
         }
     }
@@ -446,8 +457,9 @@ class NinebotBLETelemetryClient(
     /** Enqueues a single whitelisted `0x23:0x06 idx=0xF7` refresh using the currently configured appearance. */
     fun resendTFTNaviThemeIfConfigured(reason: String? = null) {
         executor.execute {
+            val gen = activeConnectionGeneration
             val (stillWanted, appearance) = synchronized(stateLock) {
-                _isConnectionRequested to _desiredTFTNaviTheme
+                (_isConnectionRequested && _connectionGeneration == gen) to _desiredTFTNaviTheme
             }
             if (!stillWanted || appearance == null || !userWantsConnection || session?.isAuthenticated != true) {
                 return@execute
@@ -455,8 +467,24 @@ class NinebotBLETelemetryClient(
             if (!reason.isNullOrBlank()) {
                 emitLog("排队补发 TFT 仪表字体颜色（${appearance.displayName} · $reason）")
             }
-            pendingTFTNaviTheme = appearance
+            pendingTFTNaviTheme = PendingTFTNaviTheme(appearance, isPostOpenRefresh = false)
             sendNextPollIfIdle()
+        }
+    }
+
+    private fun clearConnectionRequestIfCurrentGeneration() {
+        val gen = activeConnectionGeneration
+        synchronized(stateLock) {
+            if (_connectionGeneration == gen) {
+                _isConnectionRequested = false
+            }
+        }
+    }
+
+    private fun isCurrentGenerationConnected(): Boolean {
+        val gen = activeConnectionGeneration
+        return synchronized(stateLock) {
+            _isConnectionRequested && _connectionGeneration == gen
         }
     }
 
@@ -512,7 +540,7 @@ class NinebotBLETelemetryClient(
         } catch (e: Exception) {
             emitLog("构造 V2 0x5B 预通信帧失败：${e.message}")
             userWantsConnection = false
-            synchronized(stateLock) { _isConnectionRequested = false }
+            clearConnectionRequestIfCurrentGeneration()
             handshakePhase = HandshakePhase.IDLE
             setState(NinebotBLEConnectionState.Error("连接验证启动失败，请检查离线凭证"))
             transport.disconnect()
@@ -579,7 +607,7 @@ class NinebotBLETelemetryClient(
             // Vehicle reports no V2 key paired (`idx == 0`); never send 0x5C and never loop retries.
             val diagSuffix = s.lastAuthDiagnosticSummary?.let { " | 0x5B摘要：$it" } ?: ""
             userWantsConnection = false
-            synchronized(stateLock) { _isConnectionRequested = false }
+            clearConnectionRequestIfCurrentGeneration()
             handshakePhase = HandshakePhase.IDLE
             cancelTimers()
             val msg = "车辆尚未完成蓝牙配对，无法进行只读验证"
@@ -602,7 +630,7 @@ class NinebotBLETelemetryClient(
         cancelTimeoutTimer()
 
         try {
-            if (!synchronized(stateLock) { _isConnectionRequested }) return
+            if (!isCurrentGenerationConnected()) return
             val info = s.handleAuthResponse(frame, activeProfile.bleBoard)
             handshakePhase = HandshakePhase.AUTHENTICATED
             reconnectAttempt = 0
@@ -613,16 +641,17 @@ class NinebotBLETelemetryClient(
             setState(NinebotBLEConnectionState.Connected(snDisplay, ""))
             val diagSuffix = if (info.diagnosticSummary.isNotEmpty()) " | ${info.diagnosticSummary}" else ""
             emitLog("V2 0x5D 认证通过！SN=${info.sn}，已切换加密只读会话$diagSuffix")
+            val gen = activeConnectionGeneration
             val (stillWanted, liveAppearance) = synchronized(stateLock) {
-                _isConnectionRequested to _desiredTFTNaviTheme
+                (_isConnectionRequested && _connectionGeneration == gen) to _desiredTFTNaviTheme
             }
             if (!stillWanted) return
-            liveAppearance?.let { pendingTFTNaviTheme = it }
+            liveAppearance?.let { pendingTFTNaviTheme = PendingTFTNaviTheme(it, isPostOpenRefresh = false) }
             sendNextPollIfIdle()
         } catch (e: NinebotV2CryptoException.AuthRejected) {
             val diagSuffix = s.lastAuthDiagnosticSummary?.let { " | 0x5D摘要：$it" } ?: ""
             userWantsConnection = false
-            synchronized(stateLock) { _isConnectionRequested = false }
+            clearConnectionRequestIfCurrentGeneration()
             handshakePhase = HandshakePhase.IDLE
             cancelTimers()
             val msg = "离线蓝牙凭证与车辆不匹配，请核对后重新导入"
@@ -634,7 +663,7 @@ class NinebotBLETelemetryClient(
             consecutiveAuthMACErrors += 1
             if (consecutiveAuthMACErrors >= 2) {
                 userWantsConnection = false
-                synchronized(stateLock) { _isConnectionRequested = false }
+                clearConnectionRequestIfCurrentGeneration()
                 handshakePhase = HandshakePhase.IDLE
                 cancelTimers()
                 val msg = "离线蓝牙凭证与车辆不匹配，请核对后重新导入"
@@ -771,7 +800,7 @@ class NinebotBLETelemetryClient(
 
     private fun scheduleNextPoll(delayOverrideSec: Double? = null) {
         nextPollFuture?.cancel(false)
-        if (!userWantsConnection || !synchronized(stateLock) { _isConnectionRequested } || session?.isAuthenticated != true) return
+        if (!userWantsConnection || !isCurrentGenerationConnected() || session?.isAuthenticated != true) return
         val intervalSec = if (delayOverrideSec != null) {
             delayOverrideSec.coerceAtLeast(0.001)
         } else {
@@ -789,7 +818,7 @@ class NinebotBLETelemetryClient(
     private fun sendNextPollIfIdle() {
         val s = session ?: return
         if (!userWantsConnection ||
-            !synchronized(stateLock) { _isConnectionRequested } ||
+            !isCurrentGenerationConnected() ||
             !s.isAuthenticated ||
             inFlight != null ||
             handshakePhase != HandshakePhase.AUTHENTICATED
@@ -812,9 +841,9 @@ class NinebotBLETelemetryClient(
         }
 
         // Priority 2: Whitelisted 5-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`).
-        pendingTFTNaviTheme?.let { appearance ->
+        pendingTFTNaviTheme?.let { pending ->
             pendingTFTNaviTheme = null
-            sendTFTNaviTheme(appearance, s)
+            sendTFTNaviTheme(pending.appearance, s)
             return
         }
 
@@ -972,9 +1001,10 @@ class NinebotBLETelemetryClient(
         appearance: NinebotTFTNaviThemeAppearance,
         session: NinebotReadOnlySessionProtocol
     ) {
-        // Re-check synchronous revocation & connection state immediately before encrypting or consuming txCounter.
+        val gen = activeConnectionGeneration
+        // Check authorization before encrypting or consuming txCounter (no callbacks between check and write).
         val stillAuthorized = synchronized(stateLock) {
-            _isConnectionRequested && _desiredTFTNaviTheme == appearance
+            _isConnectionRequested && _connectionGeneration == gen && _desiredTFTNaviTheme == appearance
         }
         if (!stillAuthorized || !userWantsConnection || !session.isAuthenticated) {
             scheduleNextPoll()
@@ -988,14 +1018,14 @@ class NinebotBLETelemetryClient(
         }
         try {
             val enc = session.makeTFTNaviThemeFrame(tftBoard, appearance)
-            val dataDesc = formatHex(appearance.payloadBytes)
-            emitLog(
-                String.format(
-                    Locale.US,
-                    "TX TFT 0x06 %s：3E -> 0x%02X cmd=0x06 idx=0xF7 data=%s (ctr=%d)",
-                    appearance.logDescription, tftBoard, dataDesc, enc.counter
-                )
-            )
+            // Final lock check immediately prior to transport handoff (emitLog runs strictly AFTER write).
+            val stillAuthorizedBeforeWrite = synchronized(stateLock) {
+                _isConnectionRequested && _connectionGeneration == gen && _desiredTFTNaviTheme == appearance
+            }
+            if (!stillAuthorizedBeforeWrite) {
+                scheduleNextPoll()
+                return
+            }
             transport.writeWithoutResponse(enc.wire)
             lastFireAndForgetTxUptime = uptimeSec()
             synchronized(stateLock) {
@@ -1006,6 +1036,14 @@ class NinebotBLETelemetryClient(
                     lastEventSummary = "已提交${appearance.displayName}（累计 $nextCount 次）"
                 )
             }
+            val dataDesc = formatHex(appearance.payloadBytes)
+            emitLog(
+                String.format(
+                    Locale.US,
+                    "TX TFT 0x06 %s：3E -> 0x%02X cmd=0x06 idx=0xF7 data=%s (ctr=%d)",
+                    appearance.logDescription, tftBoard, dataDesc, enc.counter
+                )
+            )
         } catch (e: Exception) {
             emitLog("发送 TFT 0x06/0xF7 昼夜字色指令被拦截或失败：${e.message}")
         }
@@ -1047,7 +1085,7 @@ class NinebotBLETelemetryClient(
                             setTFTProjectionState(NinebotTFTProjectionState.Active(cmd.mode, 0))
                             emitLog(String.format(Locale.US, "✅ TFT 开屏成功（%s，%.0f ms 收到 0x23 加密应答 data=%s）", cmd.mode.shortName, rttMs, hexStr))
                             synchronized(stateLock) { _desiredTFTNaviTheme }?.let { appearance ->
-                                pendingTFTNaviTheme = appearance
+                                pendingTFTNaviTheme = PendingTFTNaviTheme(appearance, isPostOpenRefresh = true)
                                 emitLog("0x71 开屏成功，已排队补发 TFT 仪表字体颜色（${appearance.displayName}）")
                             }
                         }
@@ -1070,13 +1108,14 @@ class NinebotBLETelemetryClient(
                     val curState = synchronized(stateLock) { _tftProjectionState }
                     if (curState is NinebotTFTProjectionState.Starting || curState is NinebotTFTProjectionState.NoAckFallback) {
                         tftRetryFuture?.cancel(false); tftRetryFuture = null
-                        pendingProjectionCommands.removeAll { it.command is NinebotTFTProjectionCommand.Start }
+                        // Cancel retries (`attempt > 1`) WITHOUT deleting a newer user-requested `attempt == 1` start.
+                        pendingProjectionCommands.removeAll { it.command is NinebotTFTProjectionCommand.Start && it.attempt > 1 }
                         val mode = activeProjectionMode ?: tftProjectionDefaultMode
                         activeProjectionMode = mode
                         setTFTProjectionState(NinebotTFTProjectionState.Active(mode, activeSessionKeepaliveReplies))
                         emitLog("✅ 收到延迟到达的 0x23:0x71 开屏应答，TFT 投屏状态已更新为激活")
                         synchronized(stateLock) { _desiredTFTNaviTheme }?.let { appearance ->
-                            pendingTFTNaviTheme = appearance
+                            pendingTFTNaviTheme = PendingTFTNaviTheme(appearance, isPostOpenRefresh = true)
                             emitLog("0x71 延迟开屏应答生效，已排队补发 TFT 仪表字体颜色（${appearance.displayName}）")
                             if (inFlight == null) {
                                 scheduleNextPoll()
@@ -1121,8 +1160,10 @@ class NinebotBLETelemetryClient(
                     tftRetryFuture?.cancel(false); tftRetryFuture = null
                     pendingProjectionCommands.removeAll { it.command is NinebotTFTProjectionCommand.Start }
                     // Drop any queued post-open font color refresh belonging to the exited projection session
-                    // while retaining `_desiredTFTNaviTheme` for the next projection session.
-                    pendingTFTNaviTheme = null
+                    // while preserving an explicit/manual user sync and retaining `_desiredTFTNaviTheme` for the next session.
+                    if (pendingTFTNaviTheme?.isPostOpenRefresh == true) {
+                        pendingTFTNaviTheme = null
+                    }
                     var clearedInFlight = false
                     val curTask = inFlight as? InFlightTask.ProjectionCommand
                     if (curTask != null && curTask.cmd.command is NinebotTFTProjectionCommand.Start) {
@@ -1194,7 +1235,7 @@ class NinebotBLETelemetryClient(
                     setTFTProjectionState(NinebotTFTProjectionState.NoAckFallback(uiMsg))
                     emitLog("⚠️ 0x23:0x71 无应答（可能锁车未开机或固件不支持，已继续纯 UDP 推流）")
                     synchronized(stateLock) { _desiredTFTNaviTheme }?.let { appearance ->
-                        pendingTFTNaviTheme = appearance
+                        pendingTFTNaviTheme = PendingTFTNaviTheme(appearance, isPostOpenRefresh = true)
                     }
                 }
             }

@@ -1497,6 +1497,12 @@ final class DashboardController: ObservableObject {
     func saveBLECredentials(_ credentials: NinebotBLECredentials) {
         let previousSN = bleCredentials?.sn
         let switchedVehicle = (previousSN != nil && !previousSN!.isEmpty && previousSN != credentials.sn)
+        if switchedVehicle {
+            // Invalidate any in-flight connection to the previous vehicle so its stale callbacks
+            // cannot write the old peripheral UUID into the new vehicle's credentials.
+            bleClient.configureTFTNaviTheme(nil)
+            bleClient.disconnect()
+        }
         do {
             try credentialStore.saveCredentials(credentials)
             bleCredentials = credentials
@@ -1504,7 +1510,9 @@ final class DashboardController: ObservableObject {
                 bleTFTNaviThemeMode = .off
                 UserDefaults.standard.set(NinebotTFTNaviThemeMode.off.rawValue, forKey: "nd_ble_tft_navi_theme_mode")
                 bleClient.configureTFTNaviTheme(nil)
-                appendLog("检测到更换车辆 SN（\(previousSN!) -> \(credentials.sn)），已自动关闭 5 寸仪表字体颜色同步，连上新车后请按需重新开启", category: "BLE")
+                appendLog("检测到更换车辆凭证，已断开旧连接并自动关闭 5 寸仪表字体颜色同步，连上新车后请按需重新开启", category: "BLE")
+            } else if switchedVehicle {
+                appendLog("检测到更换车辆凭证，已断开旧车辆蓝牙连接", category: "BLE")
             }
             if case .keyInvalid = bleState {
                 bleState = .disconnected
@@ -2109,7 +2117,7 @@ final class DashboardController: ObservableObject {
             ("外接控制器", ctrlMeta),
             ("蓝牙 BMS 保护板", bmsMeta),
             ("BLE 0x23:0x71 开屏", "开关=\(bleProjectionTriggerEnabled ? "开(\(bleProjectionMode.shortName))" : "关") | 状态=\(tftProjectionState.statusText) | 探活应答=\(bleClient.tftProjectionStats.keepaliveRepliesSent) 次 | 退屏ACK=\(bleClient.tftProjectionStats.exitAcksSent) 次 | 仪表WiFi自动联动=\(autoConnectAndCastOnDashboardWiFi ? "开" : "关")"),
-            ("5寸TFT字体颜色", "模式=\(bleTFTNaviThemeMode.shortName) | 当前目标=\(effectiveTFTNaviThemeAppearance?.displayName ?? "不控制") | 已下发=\(bleClient.tftNaviThemeStats.sentCount) 次 | 最近=\(bleClient.tftNaviThemeStats.lastEventSummary ?? "无")"),
+            ("5寸TFT字体颜色", "模式=\(bleTFTNaviThemeMode.shortName) | 当前目标=\(effectiveTFTNaviThemeAppearance?.displayName ?? "不控制") | 已提交=\(bleClient.tftNaviThemeStats.sentCount) 次 | 最近=\(bleClient.tftNaviThemeStats.lastEventSummary ?? "无")"),
             ("电量来源与电压", "\(resolvedBattery.summaryText) | 电压寄存器=\(bleTelemetry.activeVoltageSourceDesc ?? String(format: "0x%02X:0x%02X", vehicleProfile.voltageReg.board, vehicleProfile.voltageReg.register)) | 小哈=\(batterySettings.xiaohaEnabled ? "开" : "关") | 容量=\(Int(batterySettings.batteryCapacityAh))Ah"),
             ("主题与模式", "\(selectedTheme.displayName) (\(selectedTheme.rawValue)) · 模拟骑行=\(isDemoMode) · BLE优先=\(preferBLETelemetry) · IMU融合=\(imuFusionEnabled) · 帧率=\(targetFps) FPS"),
             ("HTTP 预览", isPreviewServerRunning ? "http://\(localIP):\(activeHttpPort)" : "已关闭")
@@ -2186,9 +2194,14 @@ final class DashboardController: ObservableObject {
                 let wasConnected = self.bleState.isConnected
                 self.bleState = newState
                 if newState.isConnected && !wasConnected {
+                    let connectedSN: String = {
+                        if case .connected(let sn, _) = newState { return sn.uppercased() }
+                        return ""
+                    }()
                     if let connectedID = self.bleTransport.connectedPeripheralID,
                        !connectedID.isEmpty,
                        var creds = self.bleCredentials,
+                       (connectedSN.isEmpty || creds.sn == connectedSN),
                        creds.preferredPeripheralID != connectedID {
                         creds.preferredPeripheralID = connectedID
                         self.bleCredentials = creds

@@ -1593,20 +1593,27 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     fun saveBleCredentials(credentials: NinebotBLECredentials) {
         try {
-            var resetNaviThemeFromSN: String? = null
+            var switchedVehicle = false
+            var resetNaviTheme = false
             synchronized(bleCredentialLock) {
                 val previousSN = _uiState.value.bleCredentials?.normalizedSN
-                val switchedVehicle = !previousSN.isNullOrEmpty() && previousSN != credentials.normalizedSN
+                switchedVehicle = !previousSN.isNullOrEmpty() && previousSN != credentials.normalizedSN
+                if (switchedVehicle) {
+                    // Invalidate any in-flight connection to the previous vehicle so its stale callbacks
+                    // cannot write the old MAC into the new vehicle's credentials.
+                    bleClient.configureTFTNaviTheme(null)
+                    bleClient.disconnect()
+                }
                 credentialStore.saveCredentials(credentials)
                 if (switchedVehicle && _uiState.value.bleTFTNaviThemeMode.isEnabled) {
                     prefs.edit().putString("nd_ble_tft_navi_theme_mode", NinebotTFTNaviThemeMode.OFF.rawValue).apply()
                     bleClient.configureTFTNaviTheme(null)
-                    resetNaviThemeFromSN = previousSN
+                    resetNaviTheme = true
                 }
                 _uiState.update { cur ->
                     cur.copy(
                         bleCredentials = credentials,
-                        bleTFTNaviThemeMode = if (resetNaviThemeFromSN != null) NinebotTFTNaviThemeMode.OFF else cur.bleTFTNaviThemeMode,
+                        bleTFTNaviThemeMode = if (resetNaviTheme) NinebotTFTNaviThemeMode.OFF else cur.bleTFTNaviThemeMode,
                         bleState = if (cur.bleState is NinebotBLEConnectionState.KeyInvalid) {
                             NinebotBLEConnectionState.Disconnected
                         } else {
@@ -1615,8 +1622,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     )
                 }
             }
-            resetNaviThemeFromSN?.let { prev ->
-                appendLog("检测到更换车辆 SN（$prev -> ${credentials.normalizedSN}），已自动关闭 5 寸仪表字体颜色同步，连上新车后请按需重新开启", "BLE")
+            if (resetNaviTheme) {
+                appendLog("检测到更换车辆凭证，已断开旧连接并自动关闭 5 寸仪表字体颜色同步，连上新车后请按需重新开启", "BLE")
+            } else if (switchedVehicle) {
+                appendLog("检测到更换车辆凭证，已断开旧车辆蓝牙连接", "BLE")
             }
             appendLog("已保存车辆离线蓝牙凭证到 Android Keystore：SN=${credentials.normalizedSN} | 状态=${credentials.authorizationStatusSummary()}", "BLE")
             linkManager.p2pManager.setKnownVehicleBleMac(credentials.preferredDeviceAddress)
@@ -2475,11 +2484,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 autoBleConnectInFlight = false
                 val connectedMac = bleTransport.connectedDeviceAddress
                 var stillValidAfterLock = false
+                val connectedSN = (st as? NinebotBLEConnectionState.Connected)?.sn?.uppercase(Locale.US).orEmpty()
                 synchronized(bleCredentialLock) {
                     val currentCreds = _uiState.value.bleCredentials
                     if (currentCreds != null && bleClient.isConnectionRequested) {
                         stillValidAfterLock = true
                         if (!connectedMac.isNullOrBlank() &&
+                            (connectedSN.isEmpty() || currentCreds.normalizedSN == connectedSN) &&
                             currentCreds.preferredDeviceAddress != connectedMac
                         ) {
                             val updatedCreds = currentCreds.copy(preferredDeviceAddress = connectedMac)
@@ -2878,7 +2889,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             "外接控制器" to ctrlMeta,
             "蓝牙 BMS 保护板" to bmsMeta,
             "BLE 0x23:0x71 开屏" to "开关=${if (s.bleProjectionTriggerEnabled) "开(${s.bleProjectionMode.shortName})" else "关"} | 状态=${s.tftProjectionState.statusText} | 探活应答=${bleClient.tftProjectionStats.keepaliveRepliesSent} 次 | 退屏ACK=${bleClient.tftProjectionStats.exitAcksSent} 次 | P2P自动联动=${if (s.autoConnectAndCastOnP2p) "开" else "关"}",
-            "5寸TFT字体颜色" to "模式=${s.bleTFTNaviThemeMode.shortName} | 当前目标=${resolvedEffectiveTFTNaviTheme(s)?.displayName ?: "不控制"} | 已下发=${bleClient.tftNaviThemeStats.sentCount} 次 | 最近=${bleClient.tftNaviThemeStats.lastEventSummary ?: "无"}",
+            "5寸TFT字体颜色" to "模式=${s.bleTFTNaviThemeMode.shortName} | 当前目标=${resolvedEffectiveTFTNaviTheme(s)?.displayName ?: "不控制"} | 已提交=${bleClient.tftNaviThemeStats.sentCount} 次 | 最近=${bleClient.tftNaviThemeStats.lastEventSummary ?: "无"}",
             "电量来源与电压" to "${s.resolvedBattery.summaryText} | 电压寄存器=${s.bleTelemetry.activeVoltageSourceDesc ?: String.format(Locale.US, "0x%02X:0x%02X", s.vehicleProfile.voltageReg.board, s.vehicleProfile.voltageReg.register)} | 小哈=${if (s.batterySettings.xiaohaEnabled) "开" else "关"} | 容量=${s.batterySettings.batteryCapacityAh.toInt()}Ah",
             "定位权限" to "精确定位=${if (s.hasFineLocationPermission) "已授予" else "未授予"} | 后台始终允许=${if (s.hasBackgroundLocationPermission) "已授予" else "未授予"}",
             "主题与模式" to "${s.selectedTheme.displayName} (${s.selectedTheme.rawValue}) · 模拟骑行=${s.isDemoMode} · BLE优先=${s.preferBleTelemetry} · IMU融合=${s.imuFusionEnabled} · 帧率=${s.targetFps} FPS",

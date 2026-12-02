@@ -2259,7 +2259,7 @@ final class NinebotDashCoreTests: XCTestCase {
             client.syncBarrier()
         }
 
-        // B. Synchronous revocation inside onStateChanged(.connected) must emit ZERO 0x06 frames
+        // B. Synchronous revocation inside onStateChanged(.connected) must execute and emit ZERO 0x06 frames
         do {
             let transport = MockBLETransport()
             let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
@@ -2273,18 +2273,23 @@ final class NinebotDashCoreTests: XCTestCase {
             )
             let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
             client.configureTFTNaviTheme(.nightWhite)
+            let revLock = NSLock()
+            var revocationTriggered = false
             client.onStateChanged = { st in
                 if st.isConnected {
                     client.configureTFTNaviTheme(nil)
                     client.disconnect()
+                    revLock.withLock { revocationTriggered = true }
                 }
             }
             client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
-            let deadline = Date().addingTimeInterval(1.5)
-            while Date() < deadline && client.state != .disconnected {
+            let deadline = Date().addingTimeInterval(2.0)
+            while Date() < deadline && !(revLock.withLock({ revocationTriggered }) && client.state == .disconnected) {
                 Thread.sleep(forTimeInterval: 0.01)
             }
             client.syncBarrier()
+            XCTAssertTrue(revLock.withLock { revocationTriggered }, "Connected callback must actually fire before asserting revocation")
+            XCTAssertEqual(client.state, .disconnected)
             XCTAssertEqual(client.tftNaviThemeStats.sentCount, 0)
             XCTAssertTrue(vehicle.auditedRequests.filter { $0.command == 0x06 }.isEmpty, "Revoked session must emit zero 0x06 frames")
         }
@@ -2368,6 +2373,17 @@ final class NinebotDashCoreTests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.015)
             }
             XCTAssertGreaterThan(client.readStats.ok, readsAfterExit + 1, "Telemetry polling must keep running after 0xFF clears in-flight start with projection disabled")
+
+            // Back-to-back theme switch (dayBlack followed immediately by another dayBlack without forceSend) must NOT swallow the transition
+            let beforeRapid = client.tftNaviThemeStats.sentCount
+            client.configureTFTNaviTheme(.dayBlack, forceSend: false)
+            client.configureTFTNaviTheme(.dayBlack, forceSend: false)
+            let waitRapid = Date().addingTimeInterval(1.5)
+            while Date() < waitRapid && client.tftNaviThemeStats.sentCount <= beforeRapid {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            XCTAssertEqual(client.tftNaviThemeStats.sentCount, beforeRapid + 1, "Second same-appearance update must not invalidate first queued transition")
+            XCTAssertEqual(client.tftNaviThemeStats.lastSentAppearance, .dayBlack)
 
             client.disconnect()
             client.syncBarrier()
