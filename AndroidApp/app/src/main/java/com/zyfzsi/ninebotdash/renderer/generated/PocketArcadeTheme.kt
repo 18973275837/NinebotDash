@@ -339,6 +339,25 @@ private fun pocketSideSlot(work: DashRect, footer: DashRect, screen: DashScreenP
     return DashRect(x = column.x, y = top, width = column.width, height = dMax(0.0, bottom - top))
 }
 
+private fun pocketLoadReadout(canvas: DashCanvas, bounds: DashRect, ctx: DashThemeContext) {
+    drawSharedLoadReadoutWidget(canvas = canvas, slot = SlotPlacement(rect = bounds, alpha = 1.0, scale = 0.75), ctx = ctx, pal = pocketPalette, skew = 0.0, showSubtitle = false)
+    // Both data sources share a zero point: drive / acceleration right, regen / braking left.
+    val bar = pocketBox(bounds, 0.18, 0.86, 0.64, 0.07)
+    val pitch = bar.width / 16.0
+    val drive = ctx.fx.loadOutFrac
+    val regen = ctx.fx.loadRegenFrac
+    for (i in 0 until 8) {
+        val threshold = (toDouble(i) + 0.5) / 8.0
+        val outColor = if (drive >= regen && drive >= threshold) pocketPalette.accentSecondary else pocketPalette.trackFill
+        val regenColor = if (regen > drive && regen >= threshold) pocketPalette.accentRegen else pocketPalette.trackFill
+        val offset = (toDouble(i) + 0.5) * pitch
+        canvas.fillRect(rect = DashRect(x = bar.midX + offset - pitch * 0.35, y = bar.y, width = pitch * 0.7, height = bar.height), color = outColor)
+        canvas.fillRect(rect = DashRect(x = bar.midX - offset - pitch * 0.35, y = bar.y, width = pitch * 0.7, height = bar.height), color = regenColor)
+    }
+    val tick = dMax(1.0, pitch * 0.15)
+    canvas.fillRect(rect = DashRect(x = bar.midX - tick * 0.5, y = bar.y - tick, width = tick, height = bar.height + 2.0 * tick), color = pocketCream)
+}
+
 private fun pocketFooterReading(canvas: DashCanvas, box: DashRect, title: String, value: String) {
     canvas.drawText(text = title, x = box.midX, y = box.y + box.height * 0.21, size = box.height * 0.20, weight = DashFontWeight.BOLD, color = pocketPalette.textSecondary, align = DashTextAlign.CENTER)
     pocketLabel(canvas, value, pocketBox(box, 0.035, 0.39, 0.93, 0.51), pocketCream)
@@ -397,7 +416,7 @@ fun drawPocketArcadeTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX:
     // Use the open space above the rider for the motor / phone load reading.
     // The layout solver mirrors this complete column around a top-left native window.
     val load = DashRect(x = rider.x, y = work.y + work.height * 0.10, width = rider.width, height = work.height * 0.21)
-    drawSharedLoadReadoutWidget(canvas = canvas, slot = SlotPlacement(rect = load, alpha = 1.0, scale = 0.75), ctx = ctx, pal = pocketPalette, skew = 0.0, showSubtitle = false)
+    pocketLoadReadout(canvas, load, ctx)
     if (ctx.fx.navMix < 0.5) {
         pocketArcadeRider(canvas, pocketBox(rider, 0.10, 0.08, 0.79, 0.83))
     }
