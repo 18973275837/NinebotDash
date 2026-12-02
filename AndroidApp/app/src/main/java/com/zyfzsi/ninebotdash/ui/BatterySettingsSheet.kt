@@ -58,6 +58,7 @@ import com.zyfzsi.ninebotdash.core.bms.BMSConfig
 import com.zyfzsi.ninebotdash.core.bms.BMSConnectionState
 import com.zyfzsi.ninebotdash.core.bms.BMSDriverRegistry
 import com.zyfzsi.ninebotdash.core.bms.BMSKind
+import com.zyfzsi.ninebotdash.core.bms.LanbaoBMSDriver
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.service.DashboardUiState
 import java.util.Locale
@@ -91,6 +92,12 @@ fun BatterySettingsSheet(
             else String.format(Locale.US, "%.1f", cfg.batteryCapacityAh)
         )
     }
+    var lanbaoMatchDraft by remember(bmsCfg.lanbaoMatchCode) {
+        mutableStateOf(bmsCfg.lanbaoMatchCode)
+    }
+    val shouldShowLanbaoMatchCode = bmsCfg.kind == BMSKind.LANBAO ||
+        state.bmsTelemetry.detectedKind == BMSKind.LANBAO ||
+        LanbaoBMSDriver.looksLikeLanbaoDeviceName(bmsCfg.deviceNameHint)
     var showBmsPicker by remember { mutableStateOf(false) }
     var showAllBmsDevices by remember { mutableStateOf(false) }
     var showXiaohaPicker by remember { mutableStateOf(false) }
@@ -110,7 +117,7 @@ fun BatterySettingsSheet(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("电量源与 BMS 保护板设置", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("电量源与 BMS / 计量模块设置", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
 
             // Live resolved battery summary
             DashCard {
@@ -126,13 +133,13 @@ fun BatterySettingsSheet(
                 Spacer(Modifier.height(4.dp))
                 val subtitle = when {
                     state.resolvedBattery.sourceKind == BatterySourceKind.SMART_BMS ->
-                        "蓝牙 BMS 直连真电量（${state.resolvedBattery.bmsProtocolLabel ?: bmsCfg.kind.displayName}）"
+                        "蓝牙 BMS / 计量模块直连真电量（${state.resolvedBattery.bmsProtocolLabel ?: bmsCfg.kind.displayName}）"
                     state.bleTelemetry.activeVoltageSourceDesc != null ->
                         "已读取车机实时电压"
                     state.bleState.isConnected ->
                         "车机已连接，正在等待电压数据…"
                     bmsCfg.enabled ->
-                        "蓝牙 BMS 状态：${state.bmsState.statusText}"
+                        "蓝牙 BMS / 计量模块状态：${state.bmsState.statusText}"
                     cfg.xiaohaEnabled ->
                         "未连车机蓝牙，正按每 ${cfg.xiaohaScanIntervalSec.toInt()} 秒扫描小哈电量"
                     else ->
@@ -149,14 +156,14 @@ fun BatterySettingsSheet(
                 }
             }
 
-            // Bluetooth Smart BMS section (JK / JBD / ANT / Daly / TianPower / Yanyang)
+            // Bluetooth Smart BMS & metering module section (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao)
             DashCard {
-                Text("蓝牙 BMS 保护板（独立通道 · 仅只读）", color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text("蓝牙 BMS / 计量模块（独立通道 · 仅只读）", color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("启用蓝牙 BMS 保护板直连", color = Color.White, fontSize = 14.sp)
-                        Text("极空 / 嘉佰达(小象) / 蚂蚁 / 达锂(百衡) / 天邦达 / 彦阳", color = DashColors.TextSecondary, fontSize = 11.5.sp)
+                        Text("启用蓝牙 BMS / 计量模块直连", color = Color.White, fontSize = 14.sp)
+                        Text("极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳 / 蓝宝计量板", color = DashColors.TextSecondary, fontSize = 11.5.sp)
                     }
                     Switch(
                         checked = bmsCfg.enabled,
@@ -166,7 +173,7 @@ fun BatterySettingsSheet(
 
                 if (bmsCfg.enabled) {
                     Spacer(Modifier.height(10.dp))
-                    Text("保护板协议", color = Color.White, fontSize = 12.5.sp)
+                    Text("BMS / 计量模块协议", color = Color.White, fontSize = 12.5.sp)
                     Spacer(Modifier.height(4.dp))
                     BatteryChipRow(
                         options = listOf(
@@ -183,13 +190,53 @@ fun BatterySettingsSheet(
                         options = listOf(
                             BMSKind.DALY to "达锂",
                             BMSKind.TIANPOWER to "天邦达",
-                            BMSKind.YANYANG to "彦阳"
+                            BMSKind.YANYANG to "彦阳",
+                            BMSKind.LANBAO to "蓝宝"
                         ),
                         selected = bmsCfg.kind,
                         onSelect = { onUpdateBmsConfig(bmsCfg.copy(kind = it)) }
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(bmsCfg.kind.subtitle, color = DashColors.TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+
+                    if (shouldShowLanbaoMatchCode) {
+                        val isMatchCodeValid = LanbaoBMSDriver.isValidMatchCodeInput(lanbaoMatchDraft)
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = lanbaoMatchDraft,
+                                onValueChange = { lanbaoMatchDraft = it.take(18) },
+                                label = { Text("蓝宝匹配码（默认 666666）") },
+                                isError = !isMatchCodeValid,
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    val cleaned = lanbaoMatchDraft.trim()
+                                    if (LanbaoBMSDriver.isValidMatchCodeInput(cleaned)) {
+                                        val stored = if (cleaned == "666666") "" else cleaned
+                                        lanbaoMatchDraft = stored
+                                        onUpdateBmsConfig(bmsCfg.copy(lanbaoMatchCode = stored))
+                                    }
+                                },
+                                enabled = isMatchCodeValid,
+                                colors = ButtonDefaults.buttonColors(containerColor = DashColors.Cyan, contentColor = Color.Black)
+                            ) {
+                                Text("应用", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            "留空或填 666666 使用出厂默认匹配码；改过匹配码可输入 6 位数字或 12 位十六进制。",
+                            color = if (isMatchCodeValid) DashColors.TextSecondary else DashColors.Red,
+                            fontSize = 10.5.sp,
+                            lineHeight = 14.sp
+                        )
+                    }
 
                     Spacer(Modifier.height(10.dp))
                     val bmsDotColor = when (state.bmsState) {
@@ -222,7 +269,7 @@ fun BatterySettingsSheet(
                                 contentColor = if (state.isBmsActive) Color.White else Color.Black
                             )
                         ) {
-                            Text(if (state.isBmsActive) "断开" else "连接 BMS", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(if (state.isBmsActive) "断开" else "连接", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
                     }
 
@@ -237,7 +284,7 @@ fun BatterySettingsSheet(
                             colors = ButtonDefaults.buttonColors(containerColor = DashColors.Cyan, contentColor = Color.Black)
                         ) {
                             Text(
-                                if (bmsCfg.isDeviceConfigured) "重新扫描 BMS" else "扫描并选择 BMS",
+                                if (bmsCfg.isDeviceConfigured) "重新扫描 BMS / 计量模块" else "扫描并选择 BMS / 计量模块",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.5.sp
                             )
@@ -264,7 +311,7 @@ fun BatterySettingsSheet(
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("投屏时自动连接 BMS", color = Color.White, fontSize = 13.sp)
+                            Text("投屏时自动连接 BMS / 计量模块", color = Color.White, fontSize = 13.sp)
                             Text("与九号车机及远驱控制器蓝牙独立共存", color = DashColors.TextSecondary, fontSize = 11.sp)
                         }
                         Switch(
@@ -276,7 +323,7 @@ fun BatterySettingsSheet(
                     Spacer(Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("无车机/控制器时用 BMS 电流算功率", color = Color.White, fontSize = 13.sp)
+                            Text("无车机/控制器时用 BMS / 计量电流算功率", color = Color.White, fontSize = 13.sp)
                             Text("已连远驱或九号车机时保持原高帧率功率", color = DashColors.TextSecondary, fontSize = 11.sp)
                         }
                         Switch(
@@ -344,15 +391,24 @@ fun BatterySettingsSheet(
                                     )
                                 }
                                 val extra = buildList {
-                                    t.temperaturesC.maxOrNull()?.let { add(String.format(Locale.US, "电芯 %.1f°C", it)) }
+                                    t.temperaturesC.maxOrNull()?.let {
+                                        val label = if (t.detectedKind == BMSKind.LANBAO) "温度" else "电芯"
+                                        add(String.format(Locale.US, "%s %.1f°C", label, it))
+                                    }
                                     t.mosfetTempC?.let { add(String.format(Locale.US, "MOS %.1f°C", it)) }
-                                    add(t.faultSummary?.let { "告警：$it" } ?: "保护状态正常")
+                                    if (t.faultSummary != null) {
+                                        add("告警：${t.faultSummary}")
+                                    } else if (t.detectedKind != BMSKind.LANBAO) {
+                                        add("保护状态正常")
+                                    }
                                 }
-                                Text(
-                                    extra.joinToString(" · "),
-                                    color = if (t.faultSummary == null) DashColors.TextSecondary else DashColors.Amber,
-                                    fontSize = 11.sp
-                                )
+                                if (extra.isNotEmpty()) {
+                                    Text(
+                                        extra.joinToString(" · "),
+                                        color = if (t.faultSummary == null) DashColors.TextSecondary else DashColors.Amber,
+                                        fontSize = 11.sp
+                                    )
+                                }
                             }
                         }
                     }
@@ -511,18 +567,18 @@ fun BatterySettingsSheet(
                 onStopBmsScan()
                 showBmsPicker = false
             },
-            title = { Text("扫描并选择蓝牙 BMS", fontWeight = FontWeight.Bold) },
+            title = { Text("扫描并选择蓝牙 BMS / 计量模块", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Text("显示全部 BLE 设备（改名 BMS 开启）", fontSize = 11.5.sp, modifier = Modifier.weight(1f))
+                        Text("显示全部 BLE 设备（改名设备开启）", fontSize = 11.5.sp, modifier = Modifier.weight(1f))
                         Switch(checked = showAllBmsDevices, onCheckedChange = { showAllBmsDevices = it })
                     }
                     if (visibleDevices.isEmpty()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(10.dp))
-                            Text("正在搜索附近蓝牙 BMS 保护板…", fontSize = 12.5.sp)
+                            Text("正在搜索附近蓝牙 BMS / 计量模块…", fontSize = 12.5.sp)
                         }
                     } else {
                         Column(

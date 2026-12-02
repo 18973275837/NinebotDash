@@ -21,6 +21,7 @@
 		24059C13880983858E4C1119 /* DalyBMSDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = C697171F28DED3C5003C4207 /* DalyBMSDriver.swift */; };
 		3876DDF3ACEF883B4D11C907 /* JBDBMSDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72C0778CBD6145838E97C8D4 /* JBDBMSDriver.swift */; };
 		80F4E4D56E65CAAB8CB15CD9 /* JikongBMSDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06CB0DA1CB9E5C0B8B65C78F /* JikongBMSDriver.swift */; };
+		2574136D20DF45B0361961FA /* LanbaoBMSDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7869AC547318A4C835D54DF /* LanbaoBMSDriver.swift */; };
 		28D7ABCD061E6833518C9E38 /* SmartBMSBLEClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D064CCF2B94598B083905B00 /* SmartBMSBLEClient.swift */; };
 		51FBD450A18E2A4E7C0341A5 /* TianPowerBMSDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9913EBD28AA0F258E12032B /* TianPowerBMSDriver.swift */; };
 		5AECD715A3473AB5B58453DD /* YanyangBMSDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98605A165626B3F586C6259D /* YanyangBMSDriver.swift */; };
@@ -112,6 +113,7 @@
 		C697171F28DED3C5003C4207 /* DalyBMSDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DalyBMSDriver.swift"; path = "Sources/NinebotDashCore/Battery/BMS/DalyBMSDriver.swift"; sourceTree = "<group>"; };
 		72C0778CBD6145838E97C8D4 /* JBDBMSDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "JBDBMSDriver.swift"; path = "Sources/NinebotDashCore/Battery/BMS/JBDBMSDriver.swift"; sourceTree = "<group>"; };
 		06CB0DA1CB9E5C0B8B65C78F /* JikongBMSDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "JikongBMSDriver.swift"; path = "Sources/NinebotDashCore/Battery/BMS/JikongBMSDriver.swift"; sourceTree = "<group>"; };
+		D7869AC547318A4C835D54DF /* LanbaoBMSDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LanbaoBMSDriver.swift"; path = "Sources/NinebotDashCore/Battery/BMS/LanbaoBMSDriver.swift"; sourceTree = "<group>"; };
 		D064CCF2B94598B083905B00 /* SmartBMSBLEClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SmartBMSBLEClient.swift"; path = "Sources/NinebotDashCore/Battery/BMS/SmartBMSBLEClient.swift"; sourceTree = "<group>"; };
 		A9913EBD28AA0F258E12032B /* TianPowerBMSDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TianPowerBMSDriver.swift"; path = "Sources/NinebotDashCore/Battery/BMS/TianPowerBMSDriver.swift"; sourceTree = "<group>"; };
 		98605A165626B3F586C6259D /* YanyangBMSDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YanyangBMSDriver.swift"; path = "Sources/NinebotDashCore/Battery/BMS/YanyangBMSDriver.swift"; sourceTree = "<group>"; };
@@ -222,6 +224,7 @@
 				C697171F28DED3C5003C4207 /* DalyBMSDriver.swift */,
 				72C0778CBD6145838E97C8D4 /* JBDBMSDriver.swift */,
 				06CB0DA1CB9E5C0B8B65C78F /* JikongBMSDriver.swift */,
+				D7869AC547318A4C835D54DF /* LanbaoBMSDriver.swift */,
 				D064CCF2B94598B083905B00 /* SmartBMSBLEClient.swift */,
 				A9913EBD28AA0F258E12032B /* TianPowerBMSDriver.swift */,
 				98605A165626B3F586C6259D /* YanyangBMSDriver.swift */,
@@ -398,6 +401,7 @@
 				24059C13880983858E4C1119 /* DalyBMSDriver.swift in Sources */,
 				3876DDF3ACEF883B4D11C907 /* JBDBMSDriver.swift in Sources */,
 				80F4E4D56E65CAAB8CB15CD9 /* JikongBMSDriver.swift in Sources */,
+				2574136D20DF45B0361961FA /* LanbaoBMSDriver.swift in Sources */,
 				28D7ABCD061E6833518C9E38 /* SmartBMSBLEClient.swift in Sources */,
 				51FBD450A18E2A4E7C0341A5 /* TianPowerBMSDriver.swift in Sources */,
 				5AECD715A3473AB5B58453DD /* YanyangBMSDriver.swift in Sources */,

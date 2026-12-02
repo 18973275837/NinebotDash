@@ -899,7 +899,7 @@ final class DashboardController: ObservableObject {
     @Published var controllerTelemetry = ExternalControllerTelemetry()
     @Published var discoveredControllerDevices: [BLEDiscoveredDevice] = []
 
-    // Independent Bluetooth Smart BMS (JK / JBD / ANT / Daly / TianPower / Yanyang)
+    // Independent Bluetooth Smart BMS / metering module (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao)
     @Published var bmsConfig: BMSConfig = .default
     @Published var bmsState: BMSConnectionState = .disconnected
     @Published var bmsTelemetry = BMSTelemetry()
@@ -1603,7 +1603,7 @@ final class DashboardController: ObservableObject {
         }
     }
 
-    // MARK: - Bluetooth Smart BMS (JK / JBD / ANT / Daly / TianPower / Yanyang)
+    // MARK: - Bluetooth Smart BMS / Metering Module (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao)
 
     var isBMSActive: Bool {
         bmsState.isActive
@@ -1619,11 +1619,11 @@ final class DashboardController: ObservableObject {
 
     func connectBMS() {
         guard bmsConfig.enabled else {
-            appendLog("尚未启用蓝牙 BMS，请在「电量设置」中开启", category: "BMS")
+            appendLog("尚未启用蓝牙 BMS / 计量模块，请在「电量设置」中开启", category: "BMS")
             return
         }
         guard bmsConfig.isDeviceConfigured else {
-            appendLog("尚未选择目标 BMS 保护板，请先扫描并选择设备", category: "BMS")
+            appendLog("尚未选择目标 BMS / 计量模块，请先扫描并选择设备", category: "BMS")
             return
         }
         smartBMSClient.connect(config: bmsConfig)
@@ -1642,8 +1642,8 @@ final class DashboardController: ObservableObject {
         smartBMSClient.updateConfig(normalized)
         if prev.enabled && !normalized.enabled {
             smartBMSClient.disconnect()
-            appendLog("已关闭蓝牙 BMS 连接并断开链路", category: "BMS")
-        } else if prev.kind != normalized.kind && isBMSActive {
+            appendLog("已关闭蓝牙 BMS / 计量模块连接并断开链路", category: "BMS")
+        } else if (prev.kind != normalized.kind || prev.lanbaoMatchCode != normalized.lanbaoMatchCode) && isBMSActive {
             smartBMSClient.connect(config: normalized)
         }
     }
@@ -1657,13 +1657,13 @@ final class DashboardController: ObservableObject {
             next.kind = inferred.kind
         }
         updateBMSConfig(next)
-        appendLog("已选择蓝牙 BMS：\(device.name)（协议：\(next.kind.displayName)）", category: "BMS")
+        appendLog("已选择蓝牙 BMS / 计量模块：\(device.name)（协议：\(next.kind.displayName)）", category: "BMS")
     }
 
     func startBMSScan() {
         discoveredBMSDevices.removeAll()
         bleTransport.bmsChannel.startScan()
-        appendLog("开始扫描附近蓝牙 BMS 保护板…", category: "BMS")
+        appendLog("开始扫描附近蓝牙 BMS / 计量模块…", category: "BMS")
     }
 
     func stopBMSScan() {
@@ -2043,7 +2043,7 @@ final class DashboardController: ObservableObject {
                                 stats.currentFps, stats.currentKbps, stats.framesSent, stats.packetsSent, stats.bytesSent / 1024)),
             ("蓝牙只读遥测", bleMeta),
             ("外接控制器", ctrlMeta),
-            ("蓝牙 BMS 保护板", bmsMeta),
+            ("蓝牙 BMS / 计量模块", bmsMeta),
             ("BLE 0x23:0x71 开屏", "开关=\(bleProjectionTriggerEnabled ? "开(\(bleProjectionMode.shortName))" : "关") | 状态=\(tftProjectionState.statusText) | 探活应答=\(bleClient.tftProjectionStats.keepaliveRepliesSent) 次 | 退屏ACK=\(bleClient.tftProjectionStats.exitAcksSent) 次 | 仪表WiFi自动联动=\(autoConnectAndCastOnDashboardWiFi ? "开" : "关")"),
             ("电量来源与电压", "\(resolvedBattery.summaryText) | 电压寄存器=\(bleTelemetry.activeVoltageSourceDesc ?? String(format: "0x%02X:0x%02X", vehicleProfile.voltageReg.board, vehicleProfile.voltageReg.register)) | 小哈=\(batterySettings.xiaohaEnabled ? "开" : "关") | 容量=\(Int(batterySettings.batteryCapacityAh))Ah"),
             ("主题与模式", "\(selectedTheme.displayName) (\(selectedTheme.rawValue)) · 模拟骑行=\(isDemoMode) · BLE优先=\(preferBLETelemetry) · IMU融合=\(imuFusionEnabled) · 帧率=\(targetFps) FPS"),

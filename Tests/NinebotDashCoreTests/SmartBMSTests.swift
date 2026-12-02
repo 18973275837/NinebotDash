@@ -1092,6 +1092,321 @@ final class SmartBMSTests: XCTestCase {
         client.syncBarrier()
     }
 
+    private static func makeLanbaoFrame(payload: [UInt8], command: UInt8) -> Data {
+        var frame = [UInt8](repeating: 0, count: 16 + payload.count + 3)
+        frame[0] = 0xFA
+        frame[1] = 0x50
+        frame[2] = 0x28
+        frame[3] = 0xA0
+        frame[4] = 0x15
+        frame[13] = command
+        frame[15] = UInt8(payload.count)
+        for (idx, b) in payload.enumerated() {
+            frame[16 + idx] = b
+        }
+        let crc = BMSChecksum.crc16Reflected(frame[0..<(16 + payload.count)], polynomial: LanbaoBMSDriver.crcPolynomial)
+        frame[16 + payload.count] = UInt8((crc >> 8) & 0xFF)
+        frame[16 + payload.count + 1] = UInt8(crc & 0xFF)
+        frame[16 + payload.count + 2] = 0xE5
+        return Data(frame)
+    }
+
+    private static func makeLanbaoMainFrame(
+        voltageCentiV: UInt16,
+        currentCentiA: Int32,
+        socDeciPct: UInt16,
+        tempC: Int8,
+        remainingMicro10Ah: UInt32,
+        powerW: Int32,
+        relayBrand: UInt8,
+        relayName: String,
+        maxCellMv: UInt16,
+        minCellMv: UInt16,
+        deltaMv: UInt16
+    ) -> Data {
+        var d = [UInt8](repeating: 0, count: Int(LanbaoBMSDriver.mainDataLength))
+        putUInt16BE(&d, at: 0, voltageCentiV)
+        putInt32BE(&d, at: 2, currentCentiA)
+        putUInt16BE(&d, at: 6, socDeciPct)
+        d[14] = UInt8(bitPattern: tempC)
+        putUInt32BE(&d, at: 15, remainingMicro10Ah)
+        putInt32BE(&d, at: 19, powerW)
+        d[50] = relayBrand
+        for (i, b) in relayName.utf8.enumerated() where i < 25 { d[57 + i] = b }
+        putUInt16BE(&d, at: 82, maxCellMv)
+        putUInt16BE(&d, at: 84, minCellMv)
+        putUInt16BE(&d, at: 86, deltaMv)
+        return makeLanbaoFrame(payload: d, command: LanbaoBMSDriver.mainCommandCode)
+    }
+
+    private static func makeLanbaoAuxFrame(
+        serial: String,
+        hwVersion: String,
+        swVersion: String,
+        cellCount: UInt8,
+        designMilliAh: UInt32,
+        cycles: UInt16
+    ) -> Data {
+        var d = [UInt8](repeating: 0, count: Int(LanbaoBMSDriver.auxDataLength))
+        for (i, b) in serial.utf8.enumerated() where i < 16 { d[i] = b }
+        for (i, b) in hwVersion.utf8.enumerated() where i < 8 { d[16 + i] = b }
+        for (i, b) in swVersion.utf8.enumerated() where i < 8 { d[24 + i] = b }
+        d[47] = cellCount
+        putUInt32BE(&d, at: 48, designMilliAh)
+        putUInt16BE(&d, at: 57, cycles)
+        return makeLanbaoFrame(payload: d, command: LanbaoBMSDriver.auxCommandCode)
+    }
+
+    func testLanbaoDecodingPollingMatchCodeAndAutoDetect() throws {
+        // 1. Profile, advertisement inference & non-collision checks
+        XCTAssertEqual(LanbaoBMSDriver.bleProfileStatic.preferredServiceUUIDs, ["FFE0"])
+        XCTAssertEqual(LanbaoBMSDriver.bleProfileStatic.preferredNotifyUUIDs, ["FFE1"])
+        XCTAssertEqual(LanbaoBMSDriver.bleProfileStatic.preferredWriteUUIDs.first, "FFE2")
+
+        let lbBrand = BLEDiscoveredDevice(id: "UUID-LB-1", name: "BLUEBABE-72V", rssi: -52, advertisesNUS: false, advertisedServiceUUIDs: ["FFE0"])
+        XCTAssertEqual(BMSDriverRegistry.inferKind(for: lbBrand)?.kind, .lanbao)
+        XCTAssertGreaterThanOrEqual(BMSDriverRegistry.inferKind(for: lbBrand)?.score ?? 0, 95)
+
+        let lbShort = BLEDiscoveredDevice(id: "UUID-LB-2", name: "LB-A1B2C3", rssi: -60, advertisesNUS: false, advertisedServiceUUIDs: ["FFE0"])
+        XCTAssertEqual(BMSDriverRegistry.inferKind(for: lbShort)?.kind, .lanbao)
+
+        let lbBlue = BLEDiscoveredDevice(id: "UUID-LB-3", name: "BLUE8899", rssi: -58, advertisesNUS: false, advertisedServiceUUIDs: ["FFE0"])
+        XCTAssertEqual(BMSDriverRegistry.inferKind(for: lbBlue)?.kind, .lanbao)
+
+        let btSpeaker = BLEDiscoveredDevice(id: "UUID-SPK", name: "Bluetooth Speaker", rssi: -50, advertisesNUS: false, advertisedServiceUUIDs: [])
+        XCTAssertNil(BMSDriverRegistry.inferKind(for: btSpeaker))
+
+        // 2. Match code parsing, validation, and backward-compatible BMSConfig Codable decoding
+        XCTAssertEqual(LanbaoBMSDriver.parseMatchCode(""), [6, 6, 6, 6, 6, 6])
+        XCTAssertEqual(LanbaoBMSDriver.parseMatchCode("666666"), [6, 6, 6, 6, 6, 6])
+        XCTAssertEqual(LanbaoBMSDriver.parseMatchCode("123456"), [1, 2, 3, 4, 5, 6])
+        XCTAssertEqual(LanbaoBMSDriver.parseMatchCode("0A 1B 2C 3D 4E 5F"), [0x0A, 0x1B, 0x2C, 0x3D, 0x4E, 0x5F])
+        XCTAssertEqual(LanbaoBMSDriver.parseMatchCode("bad"), [6, 6, 6, 6, 6, 6])
+        XCTAssertTrue(LanbaoBMSDriver.isValidMatchCodeInput(""))
+        XCTAssertTrue(LanbaoBMSDriver.isValidMatchCodeInput("123456"))
+        XCTAssertTrue(LanbaoBMSDriver.isValidMatchCodeInput("060606060606"))
+        XCTAssertFalse(LanbaoBMSDriver.isValidMatchCodeInput("12345"))
+
+        let legacyJson = #"{"enabled":true,"kind":"lanbao","deviceNameHint":"BLUEBABE-01"}"#.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(BMSConfig.self, from: legacyJson)
+        XCTAssertEqual(decodedLegacy.kind, .lanbao)
+        XCTAssertEqual(decodedLegacy.lanbaoMatchCode, "")
+
+        // 3. Strictly read-only request builder + boundary validator
+        let reqMain = LanbaoBMSDriver.defaultMainCommand
+        let reqAux = LanbaoBMSDriver.defaultAuxCommand
+        XCTAssertEqual(reqMain.count, 19)
+        XCTAssertEqual(reqAux.count, 19)
+        XCTAssertTrue(LanbaoBMSDriver.isPermittedReadOnlyCommand(reqMain))
+        XCTAssertTrue(LanbaoBMSDriver.isPermittedReadOnlyCommand(reqAux))
+        var tampered = [UInt8](reqMain)
+        tampered[13] = 0x03 // illegal write/control command
+        XCTAssertFalse(LanbaoBMSDriver.isPermittedReadOnlyCommand(Data(tampered)))
+        var badCrc = [UInt8](reqMain)
+        badCrc[16] ^= 0xFF
+        XCTAssertFalse(LanbaoBMSDriver.isPermittedReadOnlyCommand(Data(badCrc)))
+
+        // 4. Direct decoding: leading noise + corrupt CRC + fragmented 20B main (130B) + fragmented 20B aux (153B)
+        let driver = LanbaoBMSDriver()
+        var tel = BMSTelemetry()
+        XCTAssertEqual(driver.initialHandshakeFrames(), [LanbaoBMSDriver.defaultMainCommand])
+
+        var stream = Data([0x00, 0x11, 0xFA, 0x50, 0x00, 0x00, 0x15]) // garbage + fake FA50 prefix
+        let mainFrame = Self.makeLanbaoMainFrame(
+            voltageCentiV: 7685,        // 76.85V
+            currentCentiA: -1425,       // -14.25A (discharging)
+            socDeciPct: 864,            // 86.4% -> 86%
+            tempC: 27,                  // 27°C
+            remainingMicro10Ah: 3_456_000, // 34.56Ah
+            powerW: -1095,
+            relayBrand: 1,              // ANT
+            relayName: "ANT-BLE20S",
+            maxCellMv: 3852,
+            minCellMv: 3838,
+            deltaMv: 14
+        )
+        XCTAssertEqual(mainFrame.count, 130)
+        stream.append(mainFrame)
+
+        var mainValid = 0
+        var offset = 0
+        while offset < stream.count {
+            let end = min(offset + 20, stream.count)
+            let r = driver.ingestNotification(stream.subdata(in: offset..<end), into: &tel, now: Date(), uptime: 1.0)
+            mainValid += r.validFrames
+            offset = end
+        }
+        XCTAssertEqual(mainValid, 1)
+        XCTAssertEqual(tel.detectedKind, .lanbao)
+        XCTAssertEqual(tel.detectedProtocolLabel, "蓝宝 FA50（中继：ANT）")
+        XCTAssertEqual(tel.deviceModel, "ANT-BLE20S")
+        XCTAssertEqual(tel.packVoltageVolts ?? 0, 76.85, accuracy: 0.005)
+        XCTAssertEqual(tel.currentAmps ?? 0, -14.25, accuracy: 0.01)
+        XCTAssertEqual(tel.dischargePowerWatts ?? 0, 76.85 * 14.25, accuracy: 1.0)
+        XCTAssertEqual(tel.socPercent, 86)
+        XCTAssertEqual(tel.temperaturesC, [27.0])
+        XCTAssertEqual(tel.remainingCapacityAh ?? 0, 34.56, accuracy: 0.01)
+        XCTAssertEqual(tel.maxCellVolts ?? 0, 3.852, accuracy: 0.001)
+        XCTAssertEqual(tel.minCellVolts ?? 0, 3.838, accuracy: 0.001)
+        XCTAssertEqual(tel.deltaCellMillivolts, 14)
+        XCTAssertTrue(tel.cellVoltagesVolts.isEmpty)
+
+        // Follow-up poll emits aux request (cmd=2) shortly after first main frame
+        let auxPoll = driver.nextPollFrames(uptime: 1.5, connectedAtUptime: 0.0, lastValidFrameUptime: 1.0, lastPollUptime: 0.0, pollIntervalSec: 3.0)
+        XCTAssertEqual(auxPoll, [LanbaoBMSDriver.defaultAuxCommand])
+
+        let auxFrame = Self.makeLanbaoAuxFrame(
+            serial: "LB20261202",
+            hwVersion: "HW2.1",
+            swVersion: "SW3.4",
+            cellCount: 20,
+            designMilliAh: 40_000, // 40.0Ah
+            cycles: 128
+        )
+        XCTAssertEqual(auxFrame.count, 153)
+        var auxValid = 0
+        offset = 0
+        while offset < auxFrame.count {
+            let end = min(offset + 20, auxFrame.count)
+            let r = driver.ingestNotification(auxFrame.subdata(in: offset..<end), into: &tel, now: Date(), uptime: 1.7)
+            auxValid += r.validFrames
+            offset = end
+        }
+        XCTAssertEqual(auxValid, 1)
+        XCTAssertEqual(tel.cellCount, 20)
+        XCTAssertEqual(tel.designCapacityAh ?? 0, 40.0, accuracy: 0.05)
+        XCTAssertEqual(tel.cycleCount, 128)
+        XCTAssertEqual(tel.firmwareVersion, "SW3.4 / HW HW2.1")
+
+        // Standalone shunt mode (no relayed BMS -> min/max/delta nil, label "蓝宝 FA50")
+        let standaloneMain = Self.makeLanbaoMainFrame(
+            voltageCentiV: 7200,
+            currentCentiA: 500, // +5.0A charging
+            socDeciPct: 910,
+            tempC: 24,
+            remainingMicro10Ah: 3_640_000,
+            powerW: 360,
+            relayBrand: 0,
+            relayName: "",
+            maxCellMv: 0,
+            minCellMv: 0,
+            deltaMv: 0
+        )
+        let rStand = driver.ingestNotification(standaloneMain, into: &tel, now: Date(), uptime: 4.5)
+        XCTAssertEqual(rStand.validFrames, 1)
+        XCTAssertEqual(tel.detectedProtocolLabel, "蓝宝 FA50")
+        XCTAssertEqual(tel.currentAmps ?? 0, 5.0, accuracy: 0.01)
+        XCTAssertEqual(tel.dischargePowerWatts ?? 0, -360.0, accuracy: 1.0)
+        XCTAssertNil(tel.minCellVolts)
+        XCTAssertNil(tel.maxCellVolts)
+        XCTAssertNil(tel.deltaCellMillivolts)
+
+        // 5. AutoDetect with named BLUEBABE prefers FFE2 write and locks on first request
+        let namedTransport = MockBMSBLETransport()
+        namedTransport.simulatedDeviceName = "BLUEBABE-888"
+        namedTransport.simulatedServiceUUID = "FFE0"
+        let namedClient = SmartBMSBLEClient(
+            transport: namedTransport,
+            timing: .init(watchdogTickSec: 0.05, staleFrameMinTimeoutSec: 20.0, writeModeFlipTimeoutSec: 5.0, reconnectBaseDelaySec: 0.2, reconnectMaxDelaySec: 1.0),
+            uptimeProvider: { 10.0 }
+        )
+        namedTransport.onWriteHook = { frame, _ in
+            if frame == LanbaoBMSDriver.defaultMainCommand {
+                namedTransport.simulateNotification(mainFrame)
+            }
+        }
+        namedClient.connect(config: BMSConfig(enabled: true, kind: .auto, deviceNameHint: "BLUEBABE-888", pollIntervalSec: 3.0))
+        namedClient.syncBarrier()
+        namedClient.syncBarrier()
+        namedClient.syncBarrier()
+        XCTAssertEqual(namedTransport.lastConnectedProfile?.preferredWriteUUIDs.first, "FFE2")
+        XCTAssertEqual(namedClient.telemetry.detectedKind, .lanbao)
+        XCTAssertEqual(namedClient.telemetry.socPercent, 86)
+        namedClient.disconnect()
+        namedClient.syncBarrier()
+
+        // 6. End-to-end AutoDetect on FFE0 with renamed Lanbao + custom match code "123456" + strict read-only audit
+        let customCode = "123456"
+        let customMainCmd = LanbaoBMSDriver.makeReadCommand(command: LanbaoBMSDriver.mainCommandCode, matchCodeBytes: [1, 2, 3, 4, 5, 6])
+        let customAuxCmd = LanbaoBMSDriver.makeReadCommand(command: LanbaoBMSDriver.auxCommandCode, matchCodeBytes: [1, 2, 3, 4, 5, 6])
+        XCTAssertNotEqual(customMainCmd, LanbaoBMSDriver.defaultMainCommand)
+
+        let transport = MockBMSBLETransport()
+        transport.simulatedDeviceName = "MyCustomMeter72V"
+        transport.simulatedServiceUUID = "FFE0"
+
+        let clockLock = NSLock()
+        var nowSec: TimeInterval = 80.0
+        let seenLock = NSLock()
+        var seenFrames: Set<Data> = []
+        let client = SmartBMSBLEClient(
+            transport: transport,
+            timing: .init(watchdogTickSec: 0.05, staleFrameMinTimeoutSec: 25.0, writeModeFlipTimeoutSec: 5.0, reconnectBaseDelaySec: 0.2, reconnectMaxDelaySec: 1.0),
+            uptimeProvider: { clockLock.withLock { nowSec } }
+        )
+        transport.onWriteHook = { frame, _ in
+            seenLock.withLock { _ = seenFrames.insert(frame) }
+            if frame == customMainCmd {
+                transport.simulateNotification(mainFrame)
+            } else if frame == customAuxCmd {
+                transport.simulateNotification(auxFrame)
+            }
+        }
+        client.connect(config: BMSConfig(enabled: true, kind: .auto, deviceNameHint: "MyCustomMeter72V", pollIntervalSec: 3.0, lanbaoMatchCode: customCode))
+        client.syncBarrier()
+        client.syncBarrier()
+
+        func advanceAndWait(_ delta: TimeInterval, until ready: () -> Bool) {
+            clockLock.withLock { nowSec += delta }
+            let deadline = Date().addingTimeInterval(2.5)
+            while Date() < deadline {
+                client.syncBarrier()
+                if ready() { break }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            client.syncBarrier()
+        }
+
+        // Probe order on generic FFE0: JK (0s) -> ANT (2.1s) -> Daly (4.2s) -> Yanyang (6.3s) -> Lanbao (8.4s) -> aux (8.9s)
+        advanceAndWait(2.1) { seenLock.withLock { seenFrames.contains(ANTBMSDriver.modernStatusCommand) } }
+        advanceAndWait(2.1) { seenLock.withLock { seenFrames.contains(DalyBMSDriver.modbusD2Command) } }
+        advanceAndWait(2.1) { seenLock.withLock { seenFrames.contains(YanyangBMSDriver.packCommand) } }
+        advanceAndWait(2.1) { client.telemetry.detectedKind == .lanbao && client.telemetry.socPercent == 86 }
+        advanceAndWait(0.6) { client.telemetry.designCapacityAh != nil }
+
+        XCTAssertEqual(client.telemetry.detectedKind, .lanbao)
+        XCTAssertEqual(client.telemetry.socPercent, 86)
+        XCTAssertEqual(client.telemetry.packVoltageVolts ?? 0, 76.85, accuracy: 0.01)
+        XCTAssertEqual(client.telemetry.designCapacityAh ?? 0, 40.0, accuracy: 0.05)
+
+        // Polarity inversion toggle works cleanly for Lanbao
+        client.updateConfig(BMSConfig(enabled: true, kind: .auto, deviceNameHint: "MyCustomMeter72V", pollIntervalSec: 3.0, invertCurrentDirection: true, lanbaoMatchCode: customCode))
+        client.syncBarrier()
+        XCTAssertEqual(client.telemetry.currentAmps ?? 0, 14.25, accuracy: 0.01)
+        XCTAssertEqual(client.telemetry.dischargePowerWatts ?? 0, -(76.85 * 14.25), accuracy: 1.0)
+
+        let allowedStatic: Set<Data> = [
+            JikongBMSDriver.deviceInfoCommand,
+            JikongBMSDriver.cellInfoCommand,
+            ANTBMSDriver.modernStatusCommand,
+            ANTBMSDriver.legacyStatusCommand,
+            DalyBMSDriver.modbusD2Command,
+            DalyBMSDriver.modbus81Command,
+            DalyBMSDriver.classicA5Command,
+            YanyangBMSDriver.packCommand
+        ]
+        XCTAssertFalse(transport.writtenFrames.isEmpty)
+        for frame in transport.writtenFrames {
+            XCTAssertTrue(
+                allowedStatic.contains(frame) || LanbaoBMSDriver.isPermittedReadOnlyCommand(frame),
+                "Forbidden non-read-only frame emitted during Lanbao auto-detect!"
+            )
+        }
+
+        client.disconnect()
+        client.syncBarrier()
+    }
+
     func testAdaptivePowerCeilingFloatsMonotonicallyAcrossPowerClasses() {
         XCTAssertEqual(adaptivePowerOutputScale(0.0), 500.0, accuracy: 0.01)
         XCTAssertEqual(adaptivePowerOutputScale(420.0), 500.0, accuracy: 0.01)

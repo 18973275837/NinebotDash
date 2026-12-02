@@ -42,6 +42,10 @@ public protocol BMSDriver: AnyObject {
     /// can prioritize probing by discovered service UUID and device name.
     func onConnected(deviceName: String, activeServiceUUID: String?)
 
+    /// Allows auto-probing drivers to tailor characteristic write preference (e.g. `FFE2` vs `FFE1`)
+    /// based on the user's selected device name before GATT service discovery.
+    func bleProfile(forDeviceNameHint nameHint: String) -> BMSBLEProfile
+
     /// Returns confidence score (> 0 means likely match) for sorting/badging in the scanner sheet.
     func matchConfidence(for device: BLEDiscoveredDevice) -> Int
 
@@ -68,19 +72,26 @@ public protocol BMSDriver: AnyObject {
 
 public extension BMSDriver {
     func onConnected(deviceName: String, activeServiceUUID: String?) {}
+
+    /// Allows auto-probing drivers to tailor characteristic write preference (e.g. `FFE2` vs `FFE1`)
+    /// based on the user's selected device name before GATT service discovery.
+    func bleProfile(forDeviceNameHint nameHint: String) -> BMSBLEProfile {
+        bleProfile
+    }
 }
 
-/// Central extensible registry for all supported smart BMS drivers.
+/// Central extensible registry for all supported smart BMS & metering module drivers.
 public enum BMSDriverRegistry {
-    public static func makeDriver(for kind: BMSKind) -> BMSDriver {
+    public static func makeDriver(for kind: BMSKind, lanbaoMatchCode: String = "") -> BMSDriver {
         switch kind {
-        case .auto: return AutoDetectBMSDriver()
+        case .auto: return AutoDetectBMSDriver(lanbaoMatchCode: lanbaoMatchCode)
         case .jikong: return JikongBMSDriver()
         case .jbd: return JBDBMSDriver()
         case .ant: return ANTBMSDriver()
         case .daly: return DalyBMSDriver()
         case .tianpower: return TianPowerBMSDriver()
         case .yanyang: return YanyangBMSDriver()
+        case .lanbao: return LanbaoBMSDriver(matchCode: lanbaoMatchCode)
         }
     }
 
@@ -93,6 +104,7 @@ public enum BMSDriverRegistry {
         case .daly: return DalyBMSDriver.bleProfileStatic
         case .tianpower: return TianPowerBMSDriver.bleProfileStatic
         case .yanyang: return YanyangBMSDriver.bleProfileStatic
+        case .lanbao: return LanbaoBMSDriver.bleProfileStatic
         }
     }
 
@@ -136,8 +148,19 @@ public final class AutoDetectBMSDriver: BMSDriver {
         fallbackServiceUUIDs: [],
         preferredNotifyUUIDs: ["FFE1", "FF01", "FFF1"],
         preferredWriteUUIDs: ["FFE1", "FF02", "FFF2", "FFE2"],
-        nameHintPrefixes: ["JK-", "JK_", "JKBMS", "JBD-", "ANT-BLE", "ANT_BLE", "DL-", "TP_", "YY-", "YY_", "YYBMS", "YANYANG", "彦阳", "NIU_"],
+        nameHintPrefixes: ["JK-", "JK_", "JKBMS", "JBD-", "ANT-BLE", "ANT_BLE", "DL-", "TP_", "YY-", "YY_", "YYBMS", "YANYANG", "彦阳", "NIU_", "BLUEBABE", "BLUE", "LB", "蓝宝"],
         manufacturerIDs: [0x0B65, 0x4B4A, 0x0102, 0x0104, 0x0107, 0x0302, 0x0303, 0x0402],
+        skipMtuRequest: true,
+        allowAnyNotifyCharacteristicFallback: true
+    )
+
+    private static let bleProfilePreferFFE2Write = BMSBLEProfile(
+        preferredServiceUUIDs: ["FFE0", "FF00", "FFF0"],
+        fallbackServiceUUIDs: [],
+        preferredNotifyUUIDs: ["FFE1", "FF01", "FFF1"],
+        preferredWriteUUIDs: ["FFE2", "FFE1", "FF02", "FFF2"],
+        nameHintPrefixes: bleProfileStatic.nameHintPrefixes,
+        manufacturerIDs: bleProfileStatic.manufacturerIDs,
         skipMtuRequest: true,
         allowAnyNotifyCharacteristicFallback: true
     )
@@ -145,13 +168,28 @@ public final class AutoDetectBMSDriver: BMSDriver {
     public var kind: BMSKind { .auto }
     public var bleProfile: BMSBLEProfile { Self.bleProfileStatic }
 
+    private let lanbaoMatchCode: String
     private var candidates: [BMSDriver] = []
     private var lockedDriver: BMSDriver?
     private var probeIndex: Int = 0
     private var lastProbeSwitchUptime: TimeInterval = 0
 
-    public init() {
+    public init(lanbaoMatchCode: String = "") {
+        self.lanbaoMatchCode = lanbaoMatchCode
         reset()
+    }
+
+    public func bleProfile(forDeviceNameHint nameHint: String) -> BMSBLEProfile {
+        let rawName = nameHint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let upperName = rawName.uppercased()
+        let looksYanyang = upperName.hasPrefix("YY-") || upperName.hasPrefix("YY_")
+            || upperName.contains("YYBMS") || upperName.contains("YANYANG")
+            || upperName.contains("YYBCU") || rawName.contains("彦阳")
+            || upperName.hasPrefix("NIU_") || upperName.contains("HELTEC")
+        if LanbaoBMSDriver.looksLikeLanbaoDeviceName(rawName) || looksYanyang {
+            return Self.bleProfilePreferFFE2Write
+        }
+        return Self.bleProfileStatic
     }
 
     public func reset() {
@@ -164,7 +202,8 @@ public final class AutoDetectBMSDriver: BMSDriver {
             ANTBMSDriver(),
             DalyBMSDriver(),
             TianPowerBMSDriver(),
-            YanyangBMSDriver()
+            YanyangBMSDriver(),
+            LanbaoBMSDriver(matchCode: lanbaoMatchCode)
         ]
     }
 
@@ -176,6 +215,7 @@ public final class AutoDetectBMSDriver: BMSDriver {
         let rawName = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
         let upperName = rawName.uppercased()
         let normSvc = activeServiceUUID.map { BMSChecksum.normalizeUUID($0) } ?? ""
+        let looksLanbao = LanbaoBMSDriver.looksLikeLanbaoDeviceName(rawName)
         let looksYanyang = upperName.hasPrefix("YY-") || upperName.hasPrefix("YY_")
             || upperName.contains("YYBMS") || upperName.contains("YANYANG")
             || upperName.contains("YYBCU") || rawName.contains("彦阳")
@@ -193,33 +233,37 @@ public final class AutoDetectBMSDriver: BMSDriver {
         } else if BMSChecksum.uuidMatches(normSvc, expected: "FFF0") {
             orderedKinds = looksYanyang ? [.yanyang, .daly, .jbd] : [.daly, .jbd, .yanyang]
         } else if BMSChecksum.uuidMatches(normSvc, expected: "FFE0") {
-            if looksYanyang {
-                orderedKinds = [.yanyang, .jikong, .ant, .daly]
+            if looksLanbao {
+                orderedKinds = [.lanbao, .yanyang, .jikong, .ant, .daly]
+            } else if looksYanyang {
+                orderedKinds = [.yanyang, .jikong, .ant, .daly, .lanbao]
             } else if upperName.hasPrefix("ANT") {
-                orderedKinds = [.ant, .jikong, .daly, .yanyang]
+                orderedKinds = [.ant, .jikong, .daly, .yanyang, .lanbao]
             } else if upperName.hasPrefix("DL-") {
-                orderedKinds = [.daly, .jikong, .ant, .yanyang]
+                orderedKinds = [.daly, .jikong, .ant, .yanyang, .lanbao]
             } else {
-                orderedKinds = [.jikong, .ant, .daly, .yanyang]
+                orderedKinds = [.jikong, .ant, .daly, .yanyang, .lanbao]
             }
         } else {
-            if looksYanyang {
-                orderedKinds = [.yanyang, .jikong, .jbd, .ant, .daly, .tianpower]
+            if looksLanbao {
+                orderedKinds = [.lanbao, .jikong, .jbd, .ant, .daly, .tianpower, .yanyang]
+            } else if looksYanyang {
+                orderedKinds = [.yanyang, .jikong, .jbd, .ant, .daly, .tianpower, .lanbao]
             } else if upperName.hasPrefix("ANT") {
-                orderedKinds = [.ant, .jikong, .jbd, .daly, .tianpower, .yanyang]
+                orderedKinds = [.ant, .jikong, .jbd, .daly, .tianpower, .yanyang, .lanbao]
             } else if upperName.hasPrefix("JBD") || upperName.contains("XIAOXIANG") {
-                orderedKinds = [.jbd, .tianpower, .jikong, .ant, .daly, .yanyang]
+                orderedKinds = [.jbd, .tianpower, .jikong, .ant, .daly, .yanyang, .lanbao]
             } else if upperName.hasPrefix("DL-") {
-                orderedKinds = [.daly, .jikong, .jbd, .ant, .tianpower, .yanyang]
+                orderedKinds = [.daly, .jikong, .jbd, .ant, .tianpower, .yanyang, .lanbao]
             } else if upperName.hasPrefix("TP_") {
-                orderedKinds = [.tianpower, .jbd, .jikong, .ant, .daly, .yanyang]
+                orderedKinds = [.tianpower, .jbd, .jikong, .ant, .daly, .yanyang, .lanbao]
             } else {
-                orderedKinds = [.jikong, .jbd, .ant, .daly, .tianpower, .yanyang]
+                orderedKinds = [.jikong, .jbd, .ant, .daly, .tianpower, .yanyang, .lanbao]
             }
         }
 
         candidates = orderedKinds.map { kind in
-            let d = BMSDriverRegistry.makeDriver(for: kind)
+            let d = BMSDriverRegistry.makeDriver(for: kind, lanbaoMatchCode: lanbaoMatchCode)
             d.onConnected(deviceName: deviceName, activeServiceUUID: activeServiceUUID)
             return d
         }
@@ -317,7 +361,7 @@ public final class AutoDetectBMSDriver: BMSDriver {
                 probeIndex = idx
                 res.detectedKind = candidate.kind
                 if res.diagnosticMessage == nil {
-                    res.diagnosticMessage = "自动识别 BMS 协议成功：\(res.protocolLabel ?? candidate.kind.displayName)"
+                    res.diagnosticMessage = "自动识别 BMS / 计量模块协议成功：\(res.protocolLabel ?? candidate.kind.displayName)"
                 }
                 return res
             }

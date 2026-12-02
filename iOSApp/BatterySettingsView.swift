@@ -11,7 +11,7 @@ import NinebotDashCore
 
 /// Dedicated battery source & voltage-simulation configuration sheet:
 /// - Live resolved battery status (no phone-battery fallback when disconnected)
-/// - Bluetooth Smart BMS protection board (JK / JBD / ANT / Daly / TianPower / Yanyang, strictly read-only)
+/// - Bluetooth Smart BMS & metering module (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao, strictly read-only)
 /// - Xiaoha lithium battery periodic BLE broadcast scanner (`HBB...SOCxxx`) + optional binding
 /// - Voltage-based SOC simulation for vehicles without a metering module (auto 48V/72V + Ah input)
 struct BatterySettingsView: View {
@@ -19,6 +19,7 @@ struct BatterySettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var capacityDraft: String = ""
+    @State private var lanbaoMatchCodeDraft: String = ""
     @State private var showBMSScanner = false
     @State private var showXiaohaScanner = false
 
@@ -26,6 +27,12 @@ struct BatterySettingsView: View {
 
     private var bmsCfg: BMSConfig {
         controller.bmsConfig
+    }
+
+    private var shouldShowLanbaoMatchCode: Bool {
+        bmsCfg.kind == .lanbao
+            || controller.bmsTelemetry.detectedKind == .lanbao
+            || LanbaoBMSDriver.looksLikeLanbaoDeviceName(bmsCfg.deviceNameHint)
     }
 
     var body: some View {
@@ -36,18 +43,20 @@ struct BatterySettingsView: View {
                 xiaohaSection
                 voltageSimulationSection
             }
-            .navigationTitle("电量源与 BMS 设置")
+            .navigationTitle("电量源与 BMS / 计量模块")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") {
                         commitCapacityDraftIfValid()
+                        commitLanbaoMatchCodeIfChanged()
                         dismiss()
                     }
                 }
             }
             .onAppear {
                 capacityDraft = formatCapacity(controller.batterySettings.batteryCapacityAh)
+                lanbaoMatchCodeDraft = controller.bmsConfig.lanbaoMatchCode
             }
             .sheet(isPresented: $showBMSScanner) {
                 BMSScannerSheet(controller: controller) { device in
@@ -74,7 +83,7 @@ struct BatterySettingsView: View {
                         .foregroundStyle(bat.hasAnyData ? DS.accentText : .secondary)
                     if bat.sourceKind == .smartBMS {
                         let proto = bat.bmsProtocolLabel ?? bmsCfg.kind.displayName
-                        Text("蓝牙 BMS 直连真电量（\(proto)）")
+                        Text("蓝牙 BMS / 计量模块直连真电量（\(proto)）")
                             .font(.caption)
                             .foregroundStyle(DS.green)
                     } else if controller.bleTelemetry.activeVoltageSourceDesc != nil {
@@ -86,7 +95,7 @@ struct BatterySettingsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else if bmsCfg.enabled {
-                        Text("蓝牙 BMS 状态：\(controller.bmsState.statusText)")
+                        Text("蓝牙 BMS / 计量模块状态：\(controller.bmsState.statusText)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else if controller.batterySettings.xiaohaEnabled {
@@ -130,7 +139,7 @@ struct BatterySettingsView: View {
     private var smartBMSSection: some View {
         Section {
             Toggle(
-                "启用蓝牙 BMS 保护板直连",
+                "启用蓝牙 BMS / 计量模块直连",
                 isOn: Binding(
                     get: { bmsCfg.enabled },
                     set: { enabled in
@@ -143,7 +152,7 @@ struct BatterySettingsView: View {
 
             if bmsCfg.enabled {
                 Picker(
-                    "保护板协议",
+                    "BMS / 计量模块协议",
                     selection: Binding(
                         get: { bmsCfg.kind },
                         set: { kind in
@@ -161,6 +170,35 @@ struct BatterySettingsView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
 
+                if shouldShowLanbaoMatchCode {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("蓝宝匹配码")
+                            Spacer()
+                            TextField("默认 666666", text: $lanbaoMatchCodeDraft)
+                                .multilineTextAlignment(.trailing)
+                                .textInputAutocapitalization(.characters)
+                                .autocorrectionDisabled()
+                                .frame(width: 132)
+                                .font(.body.monospaced())
+                            Button("应用") {
+                                commitLanbaoMatchCodeIfChanged()
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(DS.accentText)
+                            .font(.caption.weight(.bold))
+                            .disabled(!LanbaoBMSDriver.isValidMatchCodeInput(lanbaoMatchCodeDraft))
+                        }
+                        Text("留空或填 666666 使用出厂默认匹配码；改过匹配码可输入 6 位数字或 12 位十六进制。")
+                            .font(.caption2)
+                            .foregroundStyle(
+                                LanbaoBMSDriver.isValidMatchCodeInput(lanbaoMatchCodeDraft)
+                                    ? Color.secondary
+                                    : DS.red
+                            )
+                    }
+                }
+
                 HStack(spacing: 10) {
                     Circle()
                         .fill(bmsStatusColor)
@@ -175,7 +213,7 @@ struct BatterySettingsView: View {
                         }
                     }
                     Spacer()
-                    Button(controller.isBMSActive ? "断开" : "连接 BMS") {
+                    Button(controller.isBMSActive ? "断开" : "连接") {
                         controller.toggleBMSConnection()
                     }
                     .buttonStyle(.borderedProminent)
@@ -189,7 +227,7 @@ struct BatterySettingsView: View {
                         showBMSScanner = true
                     } label: {
                         Label(
-                            bmsCfg.isDeviceConfigured ? "重新扫描 BMS" : "扫描并选择 BMS",
+                            bmsCfg.isDeviceConfigured ? "重新扫描 BMS / 计量模块" : "扫描并选择 BMS / 计量模块",
                             systemImage: "dot.radiowaves.left.and.right"
                         )
                     }
@@ -229,7 +267,7 @@ struct BatterySettingsView: View {
                 }
 
                 Toggle(
-                    "投屏时自动连接 BMS",
+                    "投屏时自动连接 BMS / 计量模块",
                     isOn: Binding(
                         get: { bmsCfg.autoConnectOnStream },
                         set: { v in
@@ -241,7 +279,7 @@ struct BatterySettingsView: View {
                 )
 
                 Toggle(
-                    "无车机/控制器时用 BMS 电流计算功率",
+                    "无车机/控制器时用 BMS / 计量电流算功率",
                     isOn: Binding(
                         get: { bmsCfg.usePowerFallbackWhenNoVehicleOrController },
                         set: { v in
@@ -269,9 +307,9 @@ struct BatterySettingsView: View {
                 }
             }
         } header: {
-            Text("蓝牙 BMS 保护板（独立通道 · 仅只读）")
+            Text("蓝牙 BMS / 计量模块（独立通道 · 仅只读）")
         } footer: {
-            Text("支持极空 (JK)、嘉佰达/小象 (JBD)、蚂蚁 (ANT 新旧双代)、达锂/百衡 (Daly 三代)、天邦达、彦阳 (YYBMS) 保护板；与九号车机及远驱控制器蓝牙完全独立可同时在线，锁屏后台可持续刷新真实电量。全程仅发送只读状态查询帧，绝不修改保护板参数。")
+            Text("支持极空 (JK)、嘉佰达/小象 (JBD)、蚂蚁 (ANT 新旧双代)、达锂/百衡 (Daly 三代)、天邦达、彦阳 (YYBMS) 保护板及蓝宝 (Lanbao FA50) 计量模块；与九号车机及远驱控制器蓝牙完全独立可同时在线，锁屏后台可持续刷新真实电量。全程仅发送只读状态查询帧，绝不修改保护板或计量模块参数。")
         }
     }
 
@@ -335,14 +373,15 @@ struct BatterySettingsView: View {
         guard !t.temperaturesC.isEmpty || t.mosfetTempC != nil || t.faultSummary != nil else { return "" }
         var extra: [String] = []
         if let maxT = t.temperaturesC.max() {
-            extra.append(String(format: "电芯 %.1f°C", maxT))
+            let label = (t.detectedKind == .lanbao) ? "温度" : "电芯"
+            extra.append(String(format: "%@ %.1f°C", label, maxT))
         }
         if let mos = t.mosfetTempC {
             extra.append(String(format: "MOS %.1f°C", mos))
         }
         if let fault = t.faultSummary {
             extra.append("告警：\(fault)")
-        } else {
+        } else if t.detectedKind != .lanbao {
             extra.append("保护状态正常")
         }
         return extra.joined(separator: " · ")
@@ -517,6 +556,20 @@ struct BatterySettingsView: View {
         }
     }
 
+    private func commitLanbaoMatchCodeIfChanged() {
+        let cleaned = lanbaoMatchCodeDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard LanbaoBMSDriver.isValidMatchCodeInput(cleaned) else {
+            lanbaoMatchCodeDraft = controller.bmsConfig.lanbaoMatchCode
+            return
+        }
+        let stored = (cleaned == "666666") ? "" : cleaned
+        lanbaoMatchCodeDraft = stored
+        guard stored != controller.bmsConfig.lanbaoMatchCode else { return }
+        var next = controller.bmsConfig
+        next.lanbaoMatchCode = stored
+        controller.updateBMSConfig(next)
+    }
+
     private func commitCapacityDraftIfValid() {
         let cleaned = capacityDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         if let val = Double(cleaned), val >= 5.0, val <= 300.0 {
@@ -557,7 +610,7 @@ private struct BMSScannerSheet: View {
         NavigationStack {
             List {
                 Section {
-                    Toggle("显示附近全部蓝牙设备（已改名 BMS 请开启）", isOn: $showAllDevices)
+                    Toggle("显示附近全部蓝牙设备（已改名设备请开启）", isOn: $showAllDevices)
                         .font(.caption)
                 }
 
@@ -565,7 +618,7 @@ private struct BMSScannerSheet: View {
                     if visibleDevices.isEmpty {
                         HStack(spacing: 10) {
                             ProgressView()
-                            Text("正在搜索附近蓝牙 BMS 保护板…")
+                            Text("正在搜索附近蓝牙 BMS / 计量模块…")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -610,7 +663,7 @@ private struct BMSScannerSheet: View {
                     Text("发现的设备")
                 }
             }
-            .navigationTitle("选择蓝牙 BMS 保护板")
+            .navigationTitle("选择蓝牙 BMS / 计量模块")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {

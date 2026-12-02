@@ -554,7 +554,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 pollIntervalSec = j.optDouble("pollIntervalSec", 3.0),
                 autoConnectOnStream = j.optBoolean("autoConnectOnStream", true),
                 usePowerFallbackWhenNoVehicleOrController = j.optBoolean("usePowerFallbackWhenNoVehicleOrController", true),
-                invertCurrentDirection = j.optBoolean("invertCurrentDirection", false)
+                invertCurrentDirection = j.optBoolean("invertCurrentDirection", false),
+                lanbaoMatchCode = j.optString("lanbaoMatchCode", "")
             ).normalized()
         }.getOrElse { BMSConfig.DEFAULT }
     }
@@ -569,6 +570,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             put("autoConnectOnStream", cfg.autoConnectOnStream)
             put("usePowerFallbackWhenNoVehicleOrController", cfg.usePowerFallbackWhenNoVehicleOrController)
             put("invertCurrentDirection", cfg.invertCurrentDirection)
+            put("lanbaoMatchCode", cfg.lanbaoMatchCode)
         }
         prefs.edit().putString("nd_smart_bms_config", j.toString()).apply()
     }
@@ -1302,8 +1304,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         smartBMSClient.updateConfig(next)
         if (prev.enabled && !next.enabled && _uiState.value.isBmsActive) {
             smartBMSClient.disconnect()
-            appendLog("已关闭蓝牙 BMS 连接并断开链路", "BMS")
-        } else if (prev.kind != next.kind && _uiState.value.isBmsActive) {
+            appendLog("已关闭蓝牙 BMS / 计量模块连接并断开链路", "BMS")
+        } else if ((prev.kind != next.kind || prev.lanbaoMatchCode != next.lanbaoMatchCode) && _uiState.value.isBmsActive) {
             smartBMSClient.connect(next)
         }
     }
@@ -1323,7 +1325,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             preferredDeviceID = device.id
         ).normalized()
         updateBmsConfig(next)
-        appendLog("已选择蓝牙 BMS：${device.name} (${device.id} · ${next.kind.displayName})", "BMS")
+        appendLog("已选择蓝牙 BMS / 计量模块：${device.name} (${device.id} · ${next.kind.displayName})", "BMS")
     }
 
     fun toggleBmsConnection() {
@@ -1337,15 +1339,15 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     fun connectBms() {
         val cfg = _uiState.value.bmsConfig.normalized()
         if (!cfg.enabled) {
-            appendLog("请先在「电量电压」启用蓝牙 BMS 保护板连接", "BMS")
+            appendLog("请先在「电量电压」启用蓝牙 BMS / 计量模块连接", "BMS")
             return
         }
         if (!cfg.isDeviceConfigured) {
-            appendLog("尚未选择目标 BMS 保护板，请先扫描并选择设备", "BMS")
+            appendLog("尚未选择目标 BMS / 计量模块，请先扫描并选择设备", "BMS")
             return
         }
         if (!AndroidBleTransport.hasPermissions(appContext)) {
-            appendLog("缺少蓝牙权限，无法连接蓝牙 BMS", "BMS")
+            appendLog("缺少蓝牙权限，无法连接蓝牙 BMS / 计量模块", "BMS")
             return
         }
         smartBMSClient.connect(cfg)
@@ -1358,7 +1360,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     fun startBmsScan() {
         _uiState.update { it.copy(discoveredBmsDevices = emptyList()) }
         bleTransport.bmsChannel.startScan()
-        appendLog("开始扫描附近蓝牙 BMS 保护板…", "BMS")
+        appendLog("开始扫描附近蓝牙 BMS / 计量模块…", "BMS")
     }
 
     fun stopBmsScan() {
@@ -2721,7 +2723,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             ),
             "蓝牙只读遥测" to bleMeta,
             "外接控制器" to ctrlMeta,
-            "蓝牙 BMS 保护板" to bmsMeta,
+            "蓝牙 BMS / 计量模块" to bmsMeta,
             "BLE 0x23:0x71 开屏" to "开关=${if (s.bleProjectionTriggerEnabled) "开(${s.bleProjectionMode.shortName})" else "关"} | 状态=${s.tftProjectionState.statusText} | 探活应答=${bleClient.tftProjectionStats.keepaliveRepliesSent} 次 | 退屏ACK=${bleClient.tftProjectionStats.exitAcksSent} 次 | P2P自动联动=${if (s.autoConnectAndCastOnP2p) "开" else "关"}",
             "电量来源与电压" to "${s.resolvedBattery.summaryText} | 电压寄存器=${s.bleTelemetry.activeVoltageSourceDesc ?: String.format(Locale.US, "0x%02X:0x%02X", s.vehicleProfile.voltageReg.board, s.vehicleProfile.voltageReg.register)} | 小哈=${if (s.batterySettings.xiaohaEnabled) "开" else "关"} | 容量=${s.batterySettings.batteryCapacityAh.toInt()}Ah",
             "主题与模式" to "${s.selectedTheme.displayName} (${s.selectedTheme.rawValue}) · 模拟骑行=${s.isDemoMode} · BLE优先=${s.preferBleTelemetry} · IMU融合=${s.imuFusionEnabled} · 帧率=${s.targetFps} FPS",

@@ -29,6 +29,8 @@ interface BMSDriver {
 
     fun onConnected(deviceName: String, activeServiceUUID: String?) {}
 
+    fun bleProfileForDeviceNameHint(nameHint: String): BMSBLEProfile = bleProfile
+
     fun matchConfidence(device: BLEDiscoveredDevice): Int
 
     fun initialHandshakeFrames(): List<ByteArray>
@@ -49,16 +51,17 @@ interface BMSDriver {
     ): Pair<BMSTelemetry, BMSDecodeResult>
 }
 
-/** Central extensible registry for all supported smart BMS drivers. */
+/** Central extensible registry for all supported smart BMS & metering module drivers. */
 object BMSDriverRegistry {
-    fun makeDriver(kind: BMSKind): BMSDriver = when (kind) {
-        BMSKind.AUTO -> AutoDetectBMSDriver()
+    fun makeDriver(kind: BMSKind, lanbaoMatchCode: String = ""): BMSDriver = when (kind) {
+        BMSKind.AUTO -> AutoDetectBMSDriver(lanbaoMatchCode)
         BMSKind.JIKONG -> JikongBMSDriver()
         BMSKind.JBD -> JBDBMSDriver()
         BMSKind.ANT -> ANTBMSDriver()
         BMSKind.DALY -> DalyBMSDriver()
         BMSKind.TIANPOWER -> TianPowerBMSDriver()
         BMSKind.YANYANG -> YanyangBMSDriver()
+        BMSKind.LANBAO -> LanbaoBMSDriver(lanbaoMatchCode)
     }
 
     fun profile(kind: BMSKind): BMSBLEProfile = when (kind) {
@@ -69,6 +72,7 @@ object BMSDriverRegistry {
         BMSKind.DALY -> DalyBMSDriver.BLE_PROFILE
         BMSKind.TIANPOWER -> TianPowerBMSDriver.BLE_PROFILE
         BMSKind.YANYANG -> YanyangBMSDriver.BLE_PROFILE
+        BMSKind.LANBAO -> LanbaoBMSDriver.BLE_PROFILE
     }
 
     fun inferKind(device: BLEDiscoveredDevice): Pair<BMSKind, Int>? {
@@ -99,17 +103,23 @@ object BMSDriverRegistry {
  * Protocol auto-prober for [BMSKind.AUTO].
  * Exact 1:1 Kotlin port of Swift `AutoDetectBMSDriver`.
  */
-class AutoDetectBMSDriver : BMSDriver {
+class AutoDetectBMSDriver(
+    private val lanbaoMatchCode: String = ""
+) : BMSDriver {
     companion object {
         val BLE_PROFILE = BMSBLEProfile(
             preferredServiceUUIDs = listOf("FFE0", "FF00", "FFF0"),
             fallbackServiceUUIDs = emptyList(),
             preferredNotifyUUIDs = listOf("FFE1", "FF01", "FFF1"),
             preferredWriteUUIDs = listOf("FFE1", "FF02", "FFF2", "FFE2"),
-            nameHintPrefixes = listOf("JK-", "JK_", "JKBMS", "JBD-", "ANT-BLE", "ANT_BLE", "DL-", "TP_", "YY-", "YY_", "YYBMS", "YANYANG", "彦阳", "NIU_"),
+            nameHintPrefixes = listOf("JK-", "JK_", "JKBMS", "JBD-", "ANT-BLE", "ANT_BLE", "DL-", "TP_", "YY-", "YY_", "YYBMS", "YANYANG", "彦阳", "NIU_", "BLUEBABE", "BLUE", "LB", "蓝宝"),
             manufacturerIds = listOf(0x0B65, 0x4B4A, 0x0102, 0x0104, 0x0107, 0x0302, 0x0303, 0x0402),
             skipMtuRequest = true,
             allowAnyNotifyCharacteristicFallback = true
+        )
+
+        private val BLE_PROFILE_PREFER_FFE2_WRITE = BLE_PROFILE.copy(
+            preferredWriteUUIDs = listOf("FFE2", "FFE1", "FF02", "FFF2")
         )
     }
 
@@ -125,6 +135,20 @@ class AutoDetectBMSDriver : BMSDriver {
         reset()
     }
 
+    override fun bleProfileForDeviceNameHint(nameHint: String): BMSBLEProfile {
+        val rawName = nameHint.trim()
+        val upperName = rawName.uppercase()
+        val looksYanyang = upperName.startsWith("YY-") || upperName.startsWith("YY_") ||
+            upperName.contains("YYBMS") || upperName.contains("YANYANG") ||
+            upperName.contains("YYBCU") || rawName.contains("彦阳") ||
+            upperName.startsWith("NIU_") || upperName.contains("HELTEC")
+        return if (LanbaoBMSDriver.looksLikeLanbaoDeviceName(rawName) || looksYanyang) {
+            BLE_PROFILE_PREFER_FFE2_WRITE
+        } else {
+            BLE_PROFILE
+        }
+    }
+
     override fun reset() {
         lockedDriver = null
         probeIndex = 0
@@ -135,7 +159,8 @@ class AutoDetectBMSDriver : BMSDriver {
             ANTBMSDriver(),
             DalyBMSDriver(),
             TianPowerBMSDriver(),
-            YanyangBMSDriver()
+            YanyangBMSDriver(),
+            LanbaoBMSDriver(lanbaoMatchCode)
         )
     }
 
@@ -147,6 +172,7 @@ class AutoDetectBMSDriver : BMSDriver {
         val rawName = deviceName.trim()
         val upperName = rawName.uppercase()
         val normSvc = activeServiceUUID?.let { BMSChecksum.normalizeUUID(it) }.orEmpty()
+        val looksLanbao = LanbaoBMSDriver.looksLikeLanbaoDeviceName(rawName)
         val looksYanyang = upperName.startsWith("YY-") || upperName.startsWith("YY_") ||
             upperName.contains("YYBMS") || upperName.contains("YANYANG") ||
             upperName.contains("YYBCU") || rawName.contains("彦阳") ||
@@ -162,24 +188,26 @@ class AutoDetectBMSDriver : BMSDriver {
                 if (looksYanyang) listOf(BMSKind.YANYANG, BMSKind.DALY, BMSKind.JBD)
                 else listOf(BMSKind.DALY, BMSKind.JBD, BMSKind.YANYANG)
             BMSChecksum.uuidMatches(normSvc, "FFE0") -> when {
-                looksYanyang -> listOf(BMSKind.YANYANG, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY)
-                upperName.startsWith("ANT") -> listOf(BMSKind.ANT, BMSKind.JIKONG, BMSKind.DALY, BMSKind.YANYANG)
-                upperName.startsWith("DL-") -> listOf(BMSKind.DALY, BMSKind.JIKONG, BMSKind.ANT, BMSKind.YANYANG)
-                else -> listOf(BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.YANYANG)
+                looksLanbao -> listOf(BMSKind.LANBAO, BMSKind.YANYANG, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY)
+                looksYanyang -> listOf(BMSKind.YANYANG, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.LANBAO)
+                upperName.startsWith("ANT") -> listOf(BMSKind.ANT, BMSKind.JIKONG, BMSKind.DALY, BMSKind.YANYANG, BMSKind.LANBAO)
+                upperName.startsWith("DL-") -> listOf(BMSKind.DALY, BMSKind.JIKONG, BMSKind.ANT, BMSKind.YANYANG, BMSKind.LANBAO)
+                else -> listOf(BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.YANYANG, BMSKind.LANBAO)
             }
             else -> when {
-                looksYanyang -> listOf(BMSKind.YANYANG, BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.DALY, BMSKind.TIANPOWER)
-                upperName.startsWith("ANT") -> listOf(BMSKind.ANT, BMSKind.JIKONG, BMSKind.JBD, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.YANYANG)
+                looksLanbao -> listOf(BMSKind.LANBAO, BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.YANYANG)
+                looksYanyang -> listOf(BMSKind.YANYANG, BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.LANBAO)
+                upperName.startsWith("ANT") -> listOf(BMSKind.ANT, BMSKind.JIKONG, BMSKind.JBD, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.YANYANG, BMSKind.LANBAO)
                 upperName.startsWith("JBD") || upperName.contains("XIAOXIANG") ->
-                    listOf(BMSKind.JBD, BMSKind.TIANPOWER, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.YANYANG)
-                upperName.startsWith("DL-") -> listOf(BMSKind.DALY, BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.TIANPOWER, BMSKind.YANYANG)
-                upperName.startsWith("TP_") -> listOf(BMSKind.TIANPOWER, BMSKind.JBD, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.YANYANG)
-                else -> listOf(BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.YANYANG)
+                    listOf(BMSKind.JBD, BMSKind.TIANPOWER, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.YANYANG, BMSKind.LANBAO)
+                upperName.startsWith("DL-") -> listOf(BMSKind.DALY, BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.TIANPOWER, BMSKind.YANYANG, BMSKind.LANBAO)
+                upperName.startsWith("TP_") -> listOf(BMSKind.TIANPOWER, BMSKind.JBD, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.YANYANG, BMSKind.LANBAO)
+                else -> listOf(BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.YANYANG, BMSKind.LANBAO)
             }
         }
 
         candidates = orderedKinds.map { k ->
-            BMSDriverRegistry.makeDriver(k).also { it.onConnected(deviceName, activeServiceUUID) }
+            BMSDriverRegistry.makeDriver(k, lanbaoMatchCode).also { it.onConnected(deviceName, activeServiceUUID) }
         }
     }
 
@@ -247,7 +275,7 @@ class AutoDetectBMSDriver : BMSDriver {
                 val enriched = res.copy(
                     detectedKind = candidate.kind,
                     diagnosticMessage = res.diagnosticMessage
-                        ?: "自动识别 BMS 协议成功：${res.protocolLabel ?: candidate.kind.displayName}"
+                        ?: "自动识别 BMS / 计量模块协议成功：${res.protocolLabel ?: candidate.kind.displayName}"
                 )
                 return nextTelemetry to enriched
             }

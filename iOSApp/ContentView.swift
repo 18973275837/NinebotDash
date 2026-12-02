@@ -710,8 +710,8 @@ struct ContentView: View {
         let b = controller.resolvedBattery
         let info: (String, Color) = {
             if controller.bmsConfig.enabled {
-                if b.sourceKind == .smartBMS { return ("蓝牙 BMS：\(b.summaryText)", DS.green) }
-                return ("蓝牙 BMS：\(controller.bmsState.statusText)", controller.bmsState.isConnected ? DS.green : DS.amber)
+                if b.sourceKind == .smartBMS { return ("蓝牙 BMS/计量：\(b.summaryText)", DS.green) }
+                return ("蓝牙 BMS/计量：\(controller.bmsState.statusText)", controller.bmsState.isConnected ? DS.green : DS.amber)
             }
             if controller.batterySettings.xiaohaEnabled {
                 if b.sourceKind == .xiaohaBLE { return ("小哈锂电：\(b.summaryText)", DS.green) }
@@ -720,8 +720,8 @@ struct ContentView: View {
             if controller.bleState.isConnected { return (b.summaryText, DS.green) }
             if b.sourceKind == .none {
                 let emptyHint = controller.dashboardModel.brand == .zeeho
-                    ? "未接入（可连蓝牙 BMS 或小哈锂电）"
-                    : "未接入（可连车辆蓝牙、蓝牙 BMS 或小哈锂电）"
+                    ? "未接入（可连蓝牙 BMS/计量模块或小哈锂电）"
+                    : "未接入（可连车辆蓝牙、BMS/计量模块或小哈锂电）"
                 return (emptyHint, DS.textSecondary)
             }
             return (b.summaryText, DS.textSecondary)
