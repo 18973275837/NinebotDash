@@ -19,6 +19,7 @@ public final class NinebotCongestionGovernor {
     }
 
     private static let bitrateRatios: [Double] = [1.0, 0.82, 0.65, 0.50]
+    private static let jpegQualityLevels: [Double] = [0.60, 0.50, 0.42, 0.34]
     private static let minBitrateBps = 450_000
 
     public private(set) var baseBitrate: Int
@@ -41,6 +42,15 @@ public final class NinebotCongestionGovernor {
             return max(Self.minBitrateBps, min(governed, cap))
         }
         return governed
+    }
+
+    /// Adaptive JPEG compression quality for 4.3-inch MJPEG/UDP dashboards (0.60 -> 0.50 -> 0.42 -> 0.34).
+    public var effectiveJpegQuality: Double {
+        Self.jpegQualityLevels[min(level, Self.jpegQualityLevels.count - 1)]
+    }
+
+    public var effectiveJpegQualityPercent: Int {
+        Int((effectiveJpegQuality * 100.0).rounded())
     }
 
     public var isDrainingQueue: Bool {
@@ -240,12 +250,14 @@ public final class DashboardFrameGate {
 
     /// Returns true if this frame should be encoded and sent to the Ninebot dashboard.
     /// When `antiPreempt` is true (e.g. official Ninebot app session coexists in background),
-    /// standstill keepalive tightens to 0.2s (5 FPS) so the dashboard never reverts to the official map.
+    /// standstill keepalive tightens to `antiPreemptInterval` (default 0.2s = 5 FPS, or 0.3s = ~3.3 FPS
+    /// for bandwidth-sensitive 4.3-inch JPEG dashboards) so the dashboard never reverts to the official map.
     public func shouldSend(
         snapshot s: TelemetrySnapshot,
         theme: DashboardTheme,
         uptime now: Double,
-        antiPreempt: Bool = false
+        antiPreempt: Bool = false,
+        antiPreemptInterval: Double = 0.2
     ) -> Bool {
         let speed = max(0.0, s.speedKmh)
         let watts = s.vehiclePowerWatts ?? 0.0
@@ -321,7 +333,7 @@ public final class DashboardFrameGate {
             effectiveIdleInterval = min(effectiveIdleInterval, 0.08)
         }
         if antiPreempt {
-            effectiveIdleInterval = min(effectiveIdleInterval, 0.2)
+            effectiveIdleInterval = min(effectiveIdleInterval, max(0.2, antiPreemptInterval))
         }
         let dueKeepalive = (now - lastSentUptime) >= effectiveIdleInterval
         let stateChanged = (lastSentState != current)

@@ -911,6 +911,52 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(antiGate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 200.0, antiPreempt: true))
         XCTAssertFalse(antiGate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 200.10, antiPreempt: true))
         XCTAssertTrue(antiGate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 200.21, antiPreempt: true))
+
+        // 4.3-inch JPEG anti-preempt uses gentler 0.30s (~3.3 FPS) standstill interval to avoid flooding weak Wi-Fi
+        let jpegAntiGate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        XCTAssertTrue(jpegAntiGate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 300.0, antiPreempt: true, antiPreemptInterval: 0.30))
+        XCTAssertFalse(jpegAntiGate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 300.22, antiPreempt: true, antiPreemptInterval: 0.30))
+        XCTAssertTrue(jpegAntiGate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 300.31, antiPreempt: true, antiPreemptInterval: 0.30))
+    }
+
+    func testFourThreeJpegCongestionQualityLadderAndSteppedRecoveryCooldown() {
+        let gov = NinebotCongestionGovernor(baseBitrate: 900_000)
+        XCTAssertEqual(gov.effectiveJpegQualityPercent, 60)
+        XCTAssertEqual(gov.effectiveJpegQuality, 0.60, accuracy: 0.001)
+        XCTAssertFalse(gov.shouldSkipFrameForDrain(isKeyframe: false))
+
+        // L0 -> L1 on high RTT (e.g. 4.3-inch JPEG buildup)
+        let adj1 = gov.recordRtt(240.0, at: 10.0)
+        XCTAssertEqual(adj1?.level, 1)
+        XCTAssertEqual(gov.effectiveJpegQualityPercent, 50)
+        XCTAssertFalse(gov.isDrainingQueue)
+
+        // L1 -> L2 on ENOBUFS send congestion -> quality q42 + alternate-frame drain enabled
+        let adj2 = gov.recordLossReport(at: 12.0, detail: "发送缓冲拥塞")
+        XCTAssertEqual(adj2?.level, 2)
+        XCTAssertEqual(gov.effectiveJpegQualityPercent, 42)
+        XCTAssertTrue(gov.isDrainingQueue)
+        XCTAssertTrue(gov.shouldSkipFrameForDrain(isKeyframe: false))
+        XCTAssertFalse(gov.shouldSkipFrameForDrain(isKeyframe: false))
+
+        // L2 -> L3 on sustained severe RTT -> quality q34
+        let adj3 = gov.recordRtt(420.0, at: 15.0)
+        XCTAssertEqual(adj3?.level, 3)
+        XCTAssertEqual(gov.effectiveJpegQualityPercent, 34)
+
+        // Clean RTT steps back down smoothly
+        XCTAssertNil(gov.recordRtt(25.0, at: 16.0))
+        let down2 = gov.recordRtt(25.0, at: 20.0)
+        XCTAssertEqual(down2?.level, 2)
+        XCTAssertEqual(gov.effectiveJpegQualityPercent, 42)
+
+        // iOS stepped socket-recovery cooldown mirrors Android (prevents 112x rebuild storms)
+        XCTAssertEqual(NinebotStreamer.recoveryCooldownSec(inStartupHandshake: true, consecutiveNoReplyRecoveries: 0), 2.0, accuracy: 0.001)
+        XCTAssertEqual(NinebotStreamer.recoveryCooldownSec(inStartupHandshake: false, consecutiveNoReplyRecoveries: 0), 6.0, accuracy: 0.001)
+        XCTAssertEqual(NinebotStreamer.recoveryCooldownSec(inStartupHandshake: false, consecutiveNoReplyRecoveries: 2), 6.0, accuracy: 0.001)
+        XCTAssertEqual(NinebotStreamer.recoveryCooldownSec(inStartupHandshake: false, consecutiveNoReplyRecoveries: 3), 15.0, accuracy: 0.001)
+        XCTAssertEqual(NinebotStreamer.recoveryCooldownSec(inStartupHandshake: false, consecutiveNoReplyRecoveries: 4), 30.0, accuracy: 0.001)
+        XCTAssertEqual(NinebotStreamer.recoveryCooldownSec(inStartupHandshake: false, consecutiveNoReplyRecoveries: 50), 30.0, accuracy: 0.001)
     }
 
     func testUDPSocketConflictDetectionEphemeralFallbackAndEventDrivenReceive() throws {

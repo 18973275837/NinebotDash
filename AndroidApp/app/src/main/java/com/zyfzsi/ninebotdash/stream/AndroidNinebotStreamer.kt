@@ -122,6 +122,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
     private var framesSinceLastKeyframe: Int = 0
     private var pendingLossRecoveryIDR: Boolean = false
     private var lastJpegSendTime: Double = Double.NEGATIVE_INFINITY
+    private var lastJpegBackoffUntil: Double = Double.NEGATIVE_INFINITY
     private var lastJpegTimestampMs: Long = 0L
     private var lastEncoderErrorTime: Double = Double.NEGATIVE_INFINITY
     private var lastEncoderErrorLogTime: Double = Double.NEGATIVE_INFINITY
@@ -521,7 +522,8 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 context = appContext,
                 preferredInterfaceName = preferredInterfaceName,
                 targetIp = targetIP,
-                preferP2p = preferP2pInterface
+                preferP2p = preferP2pInterface,
+                resolvedLocalIp = resolvedLocal
             )
         } else {
             null
@@ -613,8 +615,8 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         activePreferredInterfaceName = preferredInterfaceName
         activeVideoPort = videoPort
         activeControlPort = controlPort
+        congestionGovernor.reset(newBase = bitrate.coerceAtLeast(450_000))
         if (model.codec != NinebotTransportCodec.JPEG_UDP) {
-            congestionGovernor.reset(newBase = bitrate.coerceAtLeast(450_000))
             activeBitrate = congestionGovernor.effectiveBitrate
         } else {
             activeBitrate = 0
@@ -652,6 +654,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             framesSinceLastKeyframe = 0
             pendingLossRecoveryIDR = false
             lastJpegSendTime = Double.NEGATIVE_INFINITY
+            lastJpegBackoffUntil = Double.NEGATIVE_INFINITY
             lastJpegTimestampMs = 0L
             lastEncoderErrorTime = Double.NEGATIVE_INFINITY
             lastEncoderErrorLogTime = Double.NEGATIVE_INFINITY
@@ -710,12 +713,13 @@ class AndroidNinebotStreamer(private val appContext: Context) {
 
             rescheduleHeartbeatTaskOnWorker(initialDelayMs = 0L)
 
-            val allIPs = AndroidNetworkAddress.allIPv4Summary().joinToString(", ")
+            val allIfaces = AndroidNetworkAddress.allInterfaceIPv4()
+            val allIPs = allIfaces.joinToString(", ") { "${it.name}=${it.ip}" }
             val linkTag = if (preferP2pInterface) "Wi-Fi Direct" else "Wi-Fi AP"
             val pinTag = if (opened.pinnedNetwork) "已绑定系统Network" else "直绑本地IP"
             val codecTag = when (model.codec) {
                 NinebotTransportCodec.H264_UDP -> "H.264 Baseline · ${activeBitrate / 1000} kbps"
-                NinebotTransportCodec.JPEG_UDP -> "JPEG q80 · 最高 $targetFps FPS"
+                NinebotTransportCodec.JPEG_UDP -> "JPEG q${congestionGovernor.effectiveJpegQuality} · 最高 $targetFps FPS"
                 NinebotTransportCodec.H264_KCP -> "H.264 Baseline 3.1 / KCP · ${activeBitrate / 1000} kbps"
                 NinebotTransportCodec.H264_ZEEHO_TCP -> "H.264 Baseline / PXC TCP · ${activeBitrate / 1000} kbps"
             }
@@ -723,6 +727,9 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 "${model.displayName}推流已启动 [$linkTag/${preferredInterfaceName ?: "auto"}·$pinTag]：本地 ${opened.resolvedLocalIp ?: "auto"}:${opened.videoSocket.boundPort}/${opened.controlSocket.boundPort}" +
                     " -> 仪表 $targetIP (UDP $videoPort/$controlPort, ${model.width}×${model.height} @ $targetFps FPS, $codecTag; 全部网卡: ${allIPs.ifEmpty { "无" }})"
             )
+            AndroidNetworkAddress.detectSameSubnetConflict(allIfaces, targetIP, preferP2pInterface)?.let {
+                emitLog("⚠️ $it")
+            }
             if (opened.conflictMessage != null) emitLog("⚠️ ${opened.conflictMessage}")
             publishStats()
         } catch (t: Throwable) {
@@ -1226,7 +1233,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             emitLog("收到${activeModel.shortActionTitle}心跳回应 (counter=$echoed, ${byteCount}B$rttNote$note)，立即发送关键帧")
             lastKeyframeTime = Double.NEGATIVE_INFINITY
         }
-        if (activeModel.codec != NinebotTransportCodec.JPEG_UDP && replyDecision?.feedCongestionGovernor != false) {
+        if (replyDecision?.feedCongestionGovernor != false) {
             measuredRttMs?.let { rtt ->
                 congestionGovernor.recordRtt(rtt, now)?.let { applyCongestionAdjustmentOnWorker(it) }
             }
@@ -1367,6 +1374,15 @@ class AndroidNinebotStreamer(private val appContext: Context) {
     }
 
     private fun applyCongestionAdjustmentOnWorker(adj: NinebotCongestionGovernor.Adjustment) {
+        val drainNote = if (adj.drainingQueue) "，开启隔帧排空仪表缓冲" else ""
+        if (activeModel.codec == NinebotTransportCodec.JPEG_UDP) {
+            synchronized(lock) {
+                currentStats = currentStats.copy(congestionLevel = adj.level)
+            }
+            emitLog("自适应流控调整：档位 ${adj.level} -> JPEG q${congestionGovernor.effectiveJpegQuality}$drainNote（${adj.reason}）")
+            publishStats()
+            return
+        }
         val prevLevel = synchronized(lock) { currentStats.congestionLevel }
         val prevKbps = synchronized(lock) { currentStats.currentKbps }
         val prevBitrate = activeBitrate
@@ -1413,7 +1429,6 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 activeBitrateKbps = adj.targetBitrate / 1000
             )
         }
-        val drainNote = if (adj.drainingQueue) "，开启隔帧排空仪表缓冲" else ""
         val rebuildNote = if (mtkRebuiltForBitrate) "，已重建天玑硬编以落稳码率" else ""
         emitLog("自适应流控调整：档位 ${adj.level} -> ${adj.targetBitrate / 1000} kbps$drainNote$rebuildNote（${adj.reason}）")
         publishStats()
@@ -1609,9 +1624,18 @@ class AndroidNinebotStreamer(private val appContext: Context) {
     }
 
     private fun processJpegFrameOnWorker(bitmap: Bitmap, vSock: NinebotUdpSocket, now: Double) {
+        if (now < lastJpegBackoffUntil) return
         val capFps = max(1, min(targetFps, activeModel.maxFps))
         val minInterval = 1.0 / capFps.toDouble()
         if ((now - lastJpegSendTime) < (minInterval * 0.92)) return
+        if (congestionGovernor.shouldSkipFrameForDrain(isKeyframe = false)) {
+            lastJpegSendTime = now
+            skippedCongestionFrames += 1
+            synchronized(lock) {
+                currentStats = currentStats.copy(skippedCongestionFrames = skippedCongestionFrames)
+            }
+            return
+        }
 
         val tw = activeModel.width
         val th = activeModel.height
@@ -1627,18 +1651,25 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         jpegDstRectF.set(fit.x, fit.y, fit.x + fit.width, fit.y + fit.height)
         canvas.drawBitmap(bitmap, jpegSrcRect, jpegDstRectF, jpegScalePaint)
 
+        val jpegQuality = congestionGovernor.effectiveJpegQuality
         jpegOutStream.reset()
-        if (!dst.compress(Bitmap.CompressFormat.JPEG, 80, jpegOutStream)) return
+        if (!dst.compress(Bitmap.CompressFormat.JPEG, jpegQuality, jpegOutStream)) return
         val jpegBytes = jpegOutStream.toByteArray()
         val tsMs = System.currentTimeMillis() and 0xFFFF_FFFFL
         val packets = runCatching { jpegPacketizer.makeVideoPackets(jpegBytes, tsMs) }.getOrNull() ?: return
 
         var frameBytes = 0L
         try {
-            for (pkt in packets) {
+            for (index in packets.indices) {
                 if (!synchronized(lock) { active }) return
+                val pkt = packets[index]
                 vSock.send(pkt)
                 frameBytes += pkt.size
+                // Pace multi-packet JPEG frames (~10-16 packets) gently so weak 4.3-inch embedded Wi-Fi
+                // FIFOs and phone send buffers don't overflow with ENOBUFS.
+                if (packets.size > 4 && index + 1 < packets.size && (index + 1) % 2 == 0) {
+                    LockSupport.parkNanos(350_000L)
+                }
             }
             consecutiveLinkErrors = 0
             lastJpegSendTime = now
@@ -1648,8 +1679,8 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 emitLog(
                     String.format(
                         Locale.US,
-                        "首帧 4.3 寸 JPEG 已发出：%d×%d，%d 字节，%d 个 UDP 包 (SSRC=0x%08X)",
-                        tw, th, jpegBytes.size, packets.size, jpegPacketizer.ssrc
+                        "首帧 4.3 寸 JPEG 已发出：%d×%d，q%d，%d 字节，%d 个 UDP 包 (SSRC=0x%08X)",
+                        tw, th, jpegQuality, jpegBytes.size, packets.size, jpegPacketizer.ssrc
                     )
                 )
             }
@@ -1668,6 +1699,9 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                     )
                 }
             } else if (NinebotUdpSocket.isTransientError(t)) {
+                lastJpegBackoffUntil = now + 0.25
+                congestionGovernor.recordLossReport(now, "发送缓冲拥塞")
+                    ?.let { applyCongestionAdjustmentOnWorker(it) }
                 if (now - lastTransientErrorLogTime >= 5.0) {
                     lastTransientErrorLogTime = now
                     emitLog("4.3 寸 JPEG UDP 暂时发送受阻：${t.message}")
@@ -1697,7 +1731,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 droppedStaleFrames = droppedStaleFrames,
                 skippedCongestionFrames = skippedCongestionFrames,
                 dashboardLossReports = dashboardLossReports,
-                congestionLevel = if (activeModel.codec == NinebotTransportCodec.JPEG_UDP) 0 else congestionGovernor.level,
+                congestionLevel = congestionGovernor.level,
                 activeBitrateKbps = activeBitrate / 1000
             )
             if (shouldRefreshMetrics) {

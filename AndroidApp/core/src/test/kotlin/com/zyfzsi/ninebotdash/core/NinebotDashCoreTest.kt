@@ -267,11 +267,45 @@ class NinebotDashCoreTest {
         assertFalse(antiGate.shouldSend(parked, DashboardTheme.CYBER_SPORT, 200.10, antiPreempt = true))
         assertTrue(antiGate.shouldSend(parked, DashboardTheme.CYBER_SPORT, 200.21, antiPreempt = true))
 
+        // 4.3-inch JPEG anti-preempt uses gentler 0.30s (~3.3 FPS) standstill interval
+        val jpegAntiGate = DashboardFrameGate(0.5)
+        assertTrue(jpegAntiGate.shouldSend(parked, DashboardTheme.CYBER_SPORT, 250.0, antiPreempt = true, antiPreemptInterval = 0.30))
+        assertFalse(jpegAntiGate.shouldSend(parked, DashboardTheme.CYBER_SPORT, 250.22, antiPreempt = true, antiPreemptInterval = 0.30))
+        assertTrue(jpegAntiGate.shouldSend(parked, DashboardTheme.CYBER_SPORT, 250.31, antiPreempt = true, antiPreemptInterval = 0.30))
+
         // Continuous dynamic theme keeps smooth ~12.5 FPS idle cadence when parked
         val dynamicGate = DashboardFrameGate(0.5)
         assertTrue(dynamicGate.shouldSend(parked, DashboardTheme.WARP_TUNNEL, 300.0))
         assertFalse(dynamicGate.shouldSend(parked, DashboardTheme.WARP_TUNNEL, 300.04))
         assertTrue(dynamicGate.shouldSend(parked, DashboardTheme.WARP_TUNNEL, 300.09))
+    }
+
+    @Test
+    fun testFourThreeJpegCongestionQualityLadder() {
+        val gov = NinebotCongestionGovernor(900_000)
+        assertEquals(60, gov.effectiveJpegQuality)
+        assertFalse(gov.shouldSkipFrameForDrain(isKeyframe = false))
+
+        val adj1 = gov.recordRtt(240.0, 10.0)
+        assertEquals(1, adj1?.level)
+        assertEquals(50, gov.effectiveJpegQuality)
+        assertFalse(gov.isDrainingQueue)
+
+        val adj2 = gov.recordLossReport(12.0, "发送缓冲拥塞")
+        assertEquals(2, adj2?.level)
+        assertEquals(42, gov.effectiveJpegQuality)
+        assertTrue(gov.isDrainingQueue)
+        assertTrue(gov.shouldSkipFrameForDrain(isKeyframe = false))
+        assertFalse(gov.shouldSkipFrameForDrain(isKeyframe = false))
+
+        val adj3 = gov.recordRtt(420.0, 15.0)
+        assertEquals(3, adj3?.level)
+        assertEquals(34, gov.effectiveJpegQuality)
+
+        assertNull(gov.recordRtt(25.0, 16.0))
+        val down2 = gov.recordRtt(25.0, 20.0)
+        assertEquals(2, down2?.level)
+        assertEquals(42, gov.effectiveJpegQuality)
     }
 
     @Test

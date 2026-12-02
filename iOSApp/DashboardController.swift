@@ -557,7 +557,8 @@ private final class RenderPipeline {
             snapshot: snap,
             theme: curTheme,
             uptime: now,
-            antiPreempt: curAntiPreempt || stats.portConflictDetected
+            antiPreempt: curAntiPreempt || stats.portConflictDetected,
+            antiPreemptInterval: curModel.codec == .jpegUDP ? 0.30 : 0.20
         )
 
         if (needHTTPJPEG || needHTTPStatus) && (now - lastLocalIPRefreshUptime >= 5.0) {

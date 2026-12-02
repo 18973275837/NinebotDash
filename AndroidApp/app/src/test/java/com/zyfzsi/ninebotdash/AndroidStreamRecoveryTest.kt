@@ -6,11 +6,13 @@ package com.zyfzsi.ninebotdash
 
 import com.zyfzsi.ninebotdash.stream.AndroidNetworkAddress
 import com.zyfzsi.ninebotdash.stream.AndroidNetworkAddress.InterfaceIPv4
+import com.zyfzsi.ninebotdash.stream.AndroidNetworkAddress.NetworkCandidate
 import com.zyfzsi.ninebotdash.stream.AndroidNinebotStreamer
 import com.zyfzsi.ninebotdash.stream.NinebotUdpSocket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -185,5 +187,108 @@ class AndroidStreamRecoveryTest {
             conflictSock.close()
             holder.close()
         }
+    }
+
+    @Test
+    fun testSelectNetworkCandidateNeverPinsP2pToSameSubnetWlan() {
+        // Exact Xiaomi/HyperOS ZM25 scenario: ROM hides p2p0 from ConnectivityManager, while home router
+        // wlan0=192.168.1.127 shares 192.168.1.x with Ninebot GO 192.168.1.1.
+        val xiaomiCandidates = listOf(
+            NetworkCandidate("wlan0", listOf("192.168.1.127"), isWifiTransport = true),
+            NetworkCandidate("rmnet_data1", listOf("10.3.35.208"), isWifiTransport = false)
+        )
+        assertNull(
+            AndroidNetworkAddress.selectNetworkCandidateIndex(
+                candidates = xiaomiCandidates,
+                preferredInterfaceName = "p2p0",
+                targetIp = "192.168.1.1",
+                preferP2p = true,
+                resolvedLocalIp = "192.168.1.5"
+            )
+        )
+        assertNull(
+            AndroidNetworkAddress.selectNetworkCandidateIndex(
+                candidates = xiaomiCandidates,
+                preferredInterfaceName = null,
+                targetIp = "192.168.1.1",
+                preferP2p = true,
+                resolvedLocalIp = "192.168.1.5"
+            )
+        )
+
+        // S5 preservation: user left P2P mode enabled while connected directly to dashboard Wi-Fi hotspot
+        // (wlan0=192.168.1.2, no p2p0). Since wlan0 owns resolvedLocalIp=192.168.1.2, it MUST still pin wlan0.
+        val dashHotspotOnWlan = listOf(
+            NetworkCandidate("wlan0", listOf("192.168.1.2"), isWifiTransport = true),
+            NetworkCandidate("rmnet_data1", listOf("10.3.35.208"), isWifiTransport = false)
+        )
+        assertEquals(
+            0,
+            AndroidNetworkAddress.selectNetworkCandidateIndex(
+                candidates = dashHotspotOnWlan,
+                preferredInterfaceName = null,
+                targetIp = "192.168.1.1",
+                preferP2p = true,
+                resolvedLocalIp = "192.168.1.2"
+            )
+        )
+
+        // When ROM exposes p2p0 alongside same-subnet wlan0, preferP2p picks p2p0 while manual mode picks wlan0
+        val bothExposed = listOf(
+            NetworkCandidate("wlan0", listOf("192.168.1.127"), isWifiTransport = true),
+            NetworkCandidate("p2p0", listOf("192.168.1.5"), isWifiTransport = true)
+        )
+        assertEquals(
+            1,
+            AndroidNetworkAddress.selectNetworkCandidateIndex(bothExposed, "p2p0", "192.168.1.1", preferP2p = true)
+        )
+        assertEquals(
+            1,
+            AndroidNetworkAddress.selectNetworkCandidateIndex(bothExposed, null, "192.168.1.1", preferP2p = true)
+        )
+        assertEquals(
+            0,
+            AndroidNetworkAddress.selectNetworkCandidateIndex(bothExposed, null, "192.168.1.1", preferP2p = false)
+        )
+
+        // Quirky ROM using non-wlan P2P interface name (e.g. swlan0 on 192.168.49.x) still matches
+        val quirkyRom = listOf(
+            NetworkCandidate("wlan0", listOf("192.168.0.130"), isWifiTransport = true),
+            NetworkCandidate("swlan0", listOf("192.168.49.12"), isWifiTransport = true)
+        )
+        assertEquals(
+            1,
+            AndroidNetworkAddress.selectNetworkCandidateIndex(quirkyRom, null, "192.168.49.1", preferP2p = true)
+        )
+
+        // Loopback never pins to a ConnectivityManager network
+        assertNull(
+            AndroidNetworkAddress.selectNetworkCandidateIndex(bothExposed, "p2p0", "127.0.0.1", preferP2p = true)
+        )
+    }
+
+    @Test
+    fun testDetectSameSubnetConflictWarnings() {
+        val conflictIfaces = listOf(
+            InterfaceIPv4("p2p0", "192.168.1.5"),
+            InterfaceIPv4("wlan0", "192.168.1.127"),
+            InterfaceIPv4("rmnet_data1", "10.3.35.208")
+        )
+        val p2pWarn = AndroidNetworkAddress.detectSameSubnetConflict(conflictIfaces, "192.168.1.1", preferP2p = true)
+        assertNotNull(p2pWarn)
+        assertTrue(p2pWarn!!.contains("wlan0=192.168.1.127"))
+        assertTrue(p2pWarn.contains("p2p0=192.168.1.5"))
+
+        val manualWarn = AndroidNetworkAddress.detectSameSubnetConflict(conflictIfaces, "192.168.1.1", preferP2p = false)
+        assertNotNull(manualWarn)
+        assertTrue(manualWarn!!.contains("仪表直连"))
+
+        // No conflict when wlan0 is on a different /24 subnet
+        val cleanIfaces = listOf(
+            InterfaceIPv4("p2p0", "192.168.1.5"),
+            InterfaceIPv4("wlan0", "192.168.0.130")
+        )
+        assertNull(AndroidNetworkAddress.detectSameSubnetConflict(cleanIfaces, "192.168.1.1", preferP2p = true))
+        assertNull(AndroidNetworkAddress.detectSameSubnetConflict(cleanIfaces, "192.168.1.1", preferP2p = false))
     }
 }

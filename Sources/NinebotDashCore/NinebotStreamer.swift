@@ -82,6 +82,7 @@ public final class NinebotStreamer {
     private var lastEncodedFrameTime: Double = -.infinity
     private var pendingLossRecoveryIDR: Bool = false
     private var lastJpegSendTime: Double = -.infinity
+    private var lastJpegBackoffUntil: Double = -.infinity
     private var lastJpegTimestampMs: UInt32 = 0
     private var lastEncoderErrorTime: Double = -.infinity
     private var consecutiveEncoderErrors: Int = 0
@@ -114,6 +115,8 @@ public final class NinebotStreamer {
     private var socketRecoveryCount: Int = 0
     private var lastSocketRecoveryTime: Double = -.infinity
     private var consecutiveLinkErrors: Int = 0
+    private var consecutiveNoReplyRecoveries: Int = 0
+    private var awaitingWiFiLink: Bool = false
     private var currentStats = NinebotStreamStats()
     private let zeehoStreamer = ZeehoPXCStreamer()
     private var usingZeeho: Bool = false
@@ -145,6 +148,18 @@ public final class NinebotStreamer {
     public var stats: NinebotStreamStats {
         let isZeeho = lock.withLock { usingZeeho }
         return isZeeho ? zeehoStreamer.stats : lock.withLock { currentStats }
+    }
+
+    public static func recoveryCooldownSec(
+        inStartupHandshake: Bool,
+        consecutiveNoReplyRecoveries: Int
+    ) -> Double {
+        if inStartupHandshake { return 2.0 }
+        switch consecutiveNoReplyRecoveries {
+        case ...2: return 6.0
+        case 3: return 15.0
+        default: return 30.0
+        }
     }
 
     public func start(
@@ -392,8 +407,8 @@ public final class NinebotStreamer {
         self.explicitLocalIP = localIP
         self.activeVideoPort = videoPort
         self.activeControlPort = controlPort
+        self.congestionGovernor.reset(baseBitrate: max(450_000, bitrate))
         if model.codec != .jpegUDP {
-            self.congestionGovernor.reset(baseBitrate: max(450_000, bitrate))
             self.activeBitrate = self.congestionGovernor.effectiveBitrate
         } else {
             self.activeBitrate = 0
@@ -430,6 +445,7 @@ public final class NinebotStreamer {
             lastEncodedFrameTime = -.infinity
             pendingLossRecoveryIDR = false
             lastJpegSendTime = -.infinity
+            lastJpegBackoffUntil = -.infinity
             lastJpegTimestampMs = 0
             consecutiveEncoderErrors = 0
             droppedStaleFrames = 0
@@ -453,6 +469,8 @@ public final class NinebotStreamer {
             // while keeping the 6.0s cooldown between subsequent rebuilds.
             lastSocketRecoveryTime = now - 5.5
             consecutiveLinkErrors = 0
+            consecutiveNoReplyRecoveries = 0
+            awaitingWiFiLink = false
             windowFrames = 0
             windowBytes = 0
 
@@ -482,7 +500,7 @@ public final class NinebotStreamer {
             let codecLabel: String
             switch model.codec {
             case .h264UDP: codecLabel = "H.264 Baseline · \(self.activeBitrate / 1000) kbps"
-            case .jpegUDP: codecLabel = "JPEG q80 · 最高 \(self.targetFps) FPS"
+            case .jpegUDP: codecLabel = "JPEG q\(self.congestionGovernor.effectiveJpegQualityPercent) · 最高 \(self.targetFps) FPS"
             case .h264KCP: codecLabel = "H.264 Baseline 3.1 / KCP · \(self.activeBitrate / 1000) kbps"
             case .h264ZeehoTCP: codecLabel = "H.264 Baseline / PXC TCP · \(self.activeBitrate / 1000) kbps"
             }
@@ -519,19 +537,79 @@ public final class NinebotStreamer {
         hbTimer.resume()
     }
 
+    private static func isSameSubnet24(_ ipA: String, _ ipB: String) -> Bool {
+        let a = ipA.split(separator: ".")
+        let b = ipB.split(separator: ".")
+        guard a.count == 4, b.count == 4 else { return false }
+        return a[0] == b[0] && a[1] == b[1] && a[2] == b[2]
+    }
+
+    private func currentReachableDashboardLocalIPv4() -> String? {
+        if let explicitLocalIP { return explicitLocalIP }
+        if activeTargetIP.hasPrefix("127.") { return "127.0.0.1" }
+        if let wifi = LocalNetworkAddress.wifiIPv4() { return wifi }
+        return LocalNetworkAddress.allIPv4().first(where: { Self.isSameSubnet24($0, activeTargetIP) })
+    }
+
+    private func enterAwaitingWiFiLinkOnQueue(reason: String, at now: Double) {
+        let newlyEntered = !awaitingWiFiLink
+        awaitingWiFiLink = true
+        consecutiveLinkErrors = 0
+        consecutiveNoReplyRecoveries = 0
+        lastHeartbeatReply = nil
+        heartbeatSentAt.removeAll(keepingCapacity: true)
+        heartbeatPacer.reset()
+
+        kcpTimer?.cancel()
+        kcpTimer = nil
+        kcpSession = nil
+        kcpAcknowledged = false
+
+        controlSocket?.close()
+        videoSocket?.close()
+        controlSocket = nil
+        videoSocket = nil
+
+        lock.withLock {
+            currentStats.isConnected = false
+            currentStats.localIP = "auto"
+            currentStats.currentFps = 0
+            currentStats.currentKbps = 0
+            currentStats.statusText = "仪表 Wi-Fi 已断开，等待 Wi-Fi 重连…"
+        }
+        if newlyEntered {
+            emitLog("⚠️ \(reason)（en0 已断开），已暂停视频发包并等待仪表 Wi-Fi 重连…")
+        }
+        publishStats()
+    }
+
     private func attemptSocketRecoveryOnQueue(reason: String, at now: Double, force: Bool = false, bypassDebounce: Bool = false) {
         guard lock.withLock({ active }) else { return }
+        let inStartupHandshake = (lastHeartbeatReply == nil && (now - startedAt) < 15.0)
         if force {
             if !bypassDebounce && (now - lastSocketRecoveryTime) < 1.5 {
                 return
             }
         } else {
-            let inStartupHandshake = (lastHeartbeatReply == nil && (now - startedAt) < 15.0)
-            let cooldown: Double = inStartupHandshake ? 2.0 : 6.0
+            let cooldown = Self.recoveryCooldownSec(
+                inStartupHandshake: inStartupHandshake,
+                consecutiveNoReplyRecoveries: consecutiveNoReplyRecoveries
+            )
             guard !unsupportedDashboardDetected, (now - lastSocketRecoveryTime) >= cooldown else { return }
+        }
+        if !force &&
+            explicitLocalIP == nil &&
+            !activeTargetIP.hasPrefix("127.") &&
+            currentReachableDashboardLocalIPv4() == nil {
+            enterAwaitingWiFiLinkOnQueue(reason: reason, at: now)
+            return
         }
         lastSocketRecoveryTime = now
         consecutiveLinkErrors = 0
+        if !force {
+            consecutiveNoReplyRecoveries += 1
+        }
+        awaitingWiFiLink = false
 
         // Reset KCP on socket rebuild so next 24B heartbeat re-establishes cleanly
         kcpTimer?.cancel()
@@ -595,6 +673,8 @@ public final class NinebotStreamer {
         heartbeatTimer?.cancel()
         heartbeatTimer = nil
         heartbeatPacer.reset()
+        awaitingWiFiLink = false
+        consecutiveNoReplyRecoveries = 0
         kcpTimer?.cancel()
         kcpTimer = nil
         kcpSession = nil
@@ -646,6 +726,20 @@ public final class NinebotStreamer {
 
     private func sendHeartbeatAndRefreshOnQueue(now: Double) {
         guard lock.withLock({ active }) else { return }
+        if awaitingWiFiLink {
+            if let candidateWifi = currentReachableDashboardLocalIPv4() {
+                emitLog("检测到本机 Wi-Fi 已恢复 (\(candidateWifi))，立即重建 UDP 通道恢复推流…")
+                awaitingWiFiLink = false
+                consecutiveNoReplyRecoveries = 0
+                attemptSocketRecoveryOnQueue(
+                    reason: "检测到本机 Wi-Fi 已恢复 (\(candidateWifi))",
+                    at: now,
+                    force: true,
+                    bypassDebounce: true
+                )
+            }
+            return
+        }
         if controlSocket == nil {
             attemptSocketRecoveryOnQueue(reason: "控制通道 Socket 为空", at: now)
         }
@@ -774,19 +868,44 @@ public final class NinebotStreamer {
     }
 
     private func evaluateProactiveRecoveryOnQueue(now: Double) {
-        guard !unsupportedDashboardDetected, (now - lastSocketRecoveryTime) >= 6.0 else { return }
+        guard !unsupportedDashboardDetected && !awaitingWiFiLink else { return }
+        let latestWifi = currentReachableDashboardLocalIPv4()
+        let (curLocal, hasConflict) = lock.withLock { (currentStats.localIP, currentStats.portConflictDetected) }
+        let disconnected4s = (lastHeartbeatReply != nil && (now - lastHeartbeatReply!) >= 4.0)
+        let disconnected8s = (lastHeartbeatReply != nil && (now - lastHeartbeatReply!) >= 8.0) ||
+            (lastHeartbeatReply == nil && (now - startedAt) >= 8.0)
+
+        // Immediately bypass stepped cooldown when Wi-Fi/target-subnet IP comes back or changes while disconnected.
+        if let latestWifi, latestWifi != curLocal, (disconnected4s || lastHeartbeatReply == nil), (now - lastSocketRecoveryTime) >= 2.0 {
+            consecutiveNoReplyRecoveries = 0
+            attemptSocketRecoveryOnQueue(
+                reason: "检测到本机 Wi-Fi IP 变化 (\(curLocal) -> \(latestWifi))",
+                at: now,
+                force: true
+            )
+            return
+        }
+
+        // Pause blind video transmission & socket rebuild loops whenever Wi-Fi & target-subnet interfaces disappear completely.
+        if explicitLocalIP == nil && !activeTargetIP.hasPrefix("127.") && latestWifi == nil && (disconnected4s || disconnected8s) {
+            enterAwaitingWiFiLinkOnQueue(reason: "仪表 Wi-Fi 已断开", at: now)
+            return
+        }
+
+        guard disconnected8s else { return }
+        let inStartupHandshake = (lastHeartbeatReply == nil && (now - startedAt) < 15.0)
+        let cooldown = Self.recoveryCooldownSec(
+            inStartupHandshake: inStartupHandshake,
+            consecutiveNoReplyRecoveries: consecutiveNoReplyRecoveries
+        )
+        guard (now - lastSocketRecoveryTime) >= cooldown else { return }
+
         if let lastReply = lastHeartbeatReply, (now - lastReply) >= 8.0 {
             attemptSocketRecoveryOnQueue(reason: "心跳失联已满 \(Int(now - lastReply))s", at: now)
             return
         }
-        if lastHeartbeatReply == nil, (now - startedAt) >= 8.0 {
-            let latestWifi = explicitLocalIP ?? LocalNetworkAddress.wifiIPv4()
-            let (curLocal, hasConflict) = lock.withLock { (currentStats.localIP, currentStats.portConflictDetected) }
-            if hasConflict {
-                attemptSocketRecoveryOnQueue(reason: "端口冲突且 8s 无回应，重试抢回 5012/5013", at: now)
-            } else if let latestWifi, latestWifi != curLocal {
-                attemptSocketRecoveryOnQueue(reason: "检测到本机 Wi-Fi IP 变化 (\(curLocal) -> \(latestWifi))", at: now)
-            }
+        if lastHeartbeatReply == nil, (now - startedAt) >= 8.0, hasConflict {
+            attemptSocketRecoveryOnQueue(reason: "端口冲突且 8s 无回应，重试抢回 5012/5013", at: now)
         }
     }
 
@@ -794,6 +913,8 @@ public final class NinebotStreamer {
     private func acceptHeartbeatReplyOnQueue(echoed: UInt32, byteCount: Int, at now: Double, note: String = "") -> Bool {
         guard heartbeatCounter &- echoed < 16 || echoed == 0 else { return false }
         consecutiveLinkErrors = 0
+        consecutiveNoReplyRecoveries = 0
+        awaitingWiFiLink = false
         if unsupportedDashboardDetected {
             unsupportedDashboardDetected = false
             unsupportedDashboardMessage = nil
@@ -836,8 +957,7 @@ public final class NinebotStreamer {
             emitLog("收到\(activeModel.shortActionTitle)心跳回应 (counter=\(echoed), \(byteCount)B\(rttNote)\(note))，立即发送关键帧")
             lastKeyframeTime = -.infinity
         }
-        if activeModel.codec != .jpegUDP,
-           let rttMs = measuredRttMs,
+        if let rttMs = measuredRttMs,
            replyDecision?.feedCongestionGovernor != false,
            let adjustment = congestionGovernor.recordRtt(rttMs, at: now) {
             applyCongestionAdjustmentOnQueue(adjustment)
@@ -964,6 +1084,15 @@ public final class NinebotStreamer {
     }
 
     private func applyCongestionAdjustmentOnQueue(_ adj: NinebotCongestionGovernor.Adjustment) {
+        let drainNote = adj.drainingQueue ? "，开启隔帧排空仪表缓冲" : ""
+        if activeModel.codec == .jpegUDP {
+            lock.withLock {
+                currentStats.congestionLevel = adj.level
+            }
+            emitLog("自适应流控调整：档位 \(adj.level) -> JPEG q\(congestionGovernor.effectiveJpegQualityPercent)\(drainNote)（\(adj.reason)）")
+            publishStats()
+            return
+        }
         let prevBitrate = activeBitrate
         activeBitrate = adj.targetBitrate
         _ = encoder?.updateBitrate(adj.targetBitrate)
@@ -977,7 +1106,6 @@ public final class NinebotStreamer {
             currentStats.congestionLevel = adj.level
             currentStats.activeBitrateKbps = adj.targetBitrate / 1000
         }
-        let drainNote = adj.drainingQueue ? "，开启隔帧排空仪表缓冲" : ""
         emitLog("自适应流控调整：档位 \(adj.level) -> \(adj.targetBitrate / 1000) kbps\(drainNote)（\(adj.reason)）")
         publishStats()
     }
@@ -1046,6 +1174,7 @@ public final class NinebotStreamer {
     }
 
     private func processFrameOnQueue(_ pixelBuffer: CVPixelBuffer) {
+        guard !awaitingWiFiLink else { return }
         guard lock.withLock({ active }), let videoSocket else { return }
         let now = ProcessInfo.processInfo.systemUptime
 
@@ -1170,16 +1299,26 @@ public final class NinebotStreamer {
     }
 
     private func processJPEGFrameOnQueue(_ pixelBuffer: CVPixelBuffer, videoSocket: NinebotUDPSocket, now: Double) {
+        if now < lastJpegBackoffUntil {
+            return
+        }
         let capFps = max(1, min(targetFps, activeModel.maxFps))
         let minInterval = 1.0 / Double(capFps)
         if (now - lastJpegSendTime) < (minInterval * 0.92) {
             return
         }
+        if congestionGovernor.shouldSkipFrameForDrain(isKeyframe: false) {
+            lastJpegSendTime = now
+            skippedCongestionFrames += 1
+            lock.withLock { currentStats.skippedCongestionFrames = skippedCongestionFrames }
+            return
+        }
+        let jpegQuality = congestionGovernor.effectiveJpegQuality
         guard let jpeg = frameScaler.encodeScaledJPEG(
             from: pixelBuffer,
             width: activeModel.width,
             height: activeModel.height,
-            quality: 0.80
+            quality: jpegQuality
         ) else {
             return
         }
@@ -1194,17 +1333,22 @@ public final class NinebotStreamer {
 
         var frameBytes: UInt64 = 0
         do {
-            for packet in packets {
+            for (index, packet) in packets.enumerated() {
                 guard lock.withLock({ active }) else { return }
                 try videoSocket.send(packet)
                 frameBytes += UInt64(packet.count)
+                // Pace multi-packet JPEG frames (~10-16 packets) gently so weak 4.3-inch embedded Wi-Fi
+                // FIFOs and iOS send buffers don't overflow with ENOBUFS (errno 55).
+                if packets.count > 4, index + 1 < packets.count, (index + 1).isMultiple(of: 2) {
+                    usleep(350)
+                }
             }
             consecutiveLinkErrors = 0
             lastJpegSendTime = now
             lastJpegTimestampMs = tsMs
             if !loggedFirstFrame {
                 loggedFirstFrame = true
-                emitLog("首帧 4.3 寸 JPEG 已发出：\(activeModel.width)×\(activeModel.height)，\(jpeg.count) 字节，\(packets.count) 个 UDP 包 (SSRC=0x\(String(format: "%08X", jpegPacketizer.ssrc)))")
+                emitLog("首帧 4.3 寸 JPEG 已发出：\(activeModel.width)×\(activeModel.height)，q\(Int((jpegQuality * 100.0).rounded()))，\(jpeg.count) 字节，\(packets.count) 个 UDP 包 (SSRC=0x\(String(format: "%08X", jpegPacketizer.ssrc)))")
             }
             recordSentFrameMetricsOnQueue(packetCount: packets.count, frameBytes: frameBytes, now: now)
         } catch let err as NinebotUDPError where err.isLinkBroken {
@@ -1217,6 +1361,10 @@ public final class NinebotStreamer {
                 attemptSocketRecoveryOnQueue(reason: "4.3 寸视频通道连续 \(consecutiveLinkErrors) 次网卡/路由异常", at: now)
             }
         } catch let err as NinebotUDPError where err.isTransient {
+            lastJpegBackoffUntil = now + 0.25
+            if let adj = congestionGovernor.recordLossReport(at: now, detail: "发送缓冲拥塞") {
+                applyCongestionAdjustmentOnQueue(adj)
+            }
             if now - lastTransientErrorLogTime >= 5.0 {
                 lastTransientErrorLogTime = now
                 emitLog("4.3 寸 JPEG UDP 暂时发送受阻：\(err.localizedDescription)")
@@ -1243,7 +1391,7 @@ public final class NinebotStreamer {
             currentStats.droppedStaleFrames = droppedStaleFrames
             currentStats.skippedCongestionFrames = skippedCongestionFrames
             currentStats.dashboardLossReports = dashboardLossReports
-            currentStats.congestionLevel = activeModel.codec == .jpegUDP ? 0 : congestionGovernor.level
+            currentStats.congestionLevel = congestionGovernor.level
             currentStats.activeBitrateKbps = activeBitrate / 1000
             if shouldRefreshMetrics {
                 currentStats.currentFps = Double(windowFrames) / elapsed

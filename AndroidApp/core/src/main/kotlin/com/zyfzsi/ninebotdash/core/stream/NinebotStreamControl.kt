@@ -48,6 +48,10 @@ class NinebotCongestionGovernor(baseBitrate: Int) {
             return if (cap != null) max(MIN_BITRATE_BPS, min(governed, cap)) else governed
         }
 
+    /** Adaptive JPEG compression quality (1..100) for 4.3-inch MJPEG/UDP dashboards (60 -> 50 -> 42 -> 34). */
+    val effectiveJpegQuality: Int
+        get() = JPEG_QUALITY_LEVELS[min(level, JPEG_QUALITY_LEVELS.size - 1)]
+
     val isDrainingQueue: Boolean get() = level >= 2
 
     fun reset(newBase: Int? = null) {
@@ -170,6 +174,7 @@ class NinebotCongestionGovernor(baseBitrate: Int) {
 
     companion object {
         private val BITRATE_RATIOS = doubleArrayOf(1.0, 0.82, 0.65, 0.50)
+        private val JPEG_QUALITY_LEVELS = intArrayOf(60, 50, 42, 34)
         private const val MIN_BITRATE_BPS = 450_000
     }
 }
@@ -230,7 +235,8 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         snapshot: TelemetrySnapshot,
         theme: DashboardTheme,
         uptime: Double,
-        antiPreempt: Boolean = false
+        antiPreempt: Boolean = false,
+        antiPreemptInterval: Double = 0.2
     ): Boolean {
         val speed = max(0.0, snapshot.speedKmh)
         val watts = snapshot.vehiclePowerWatts ?: 0.0
@@ -315,7 +321,7 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
             effectiveIdleInterval = min(effectiveIdleInterval, 0.08)
         }
         if (antiPreempt) {
-            effectiveIdleInterval = min(effectiveIdleInterval, 0.2)
+            effectiveIdleInterval = min(effectiveIdleInterval, max(0.2, antiPreemptInterval))
         }
         val dueKeepalive = (uptime - lastSentUptime) >= effectiveIdleInterval
         val stateChanged = (lastSentState != current)

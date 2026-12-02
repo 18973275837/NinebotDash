@@ -60,6 +60,7 @@ import com.zyfzsi.ninebotdash.core.stream.DashboardFrameGate
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.stream.NinebotPacketizer
 import com.zyfzsi.ninebotdash.core.stream.NinebotStreamStats
+import com.zyfzsi.ninebotdash.core.stream.NinebotTransportCodec
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.DemoRideSimulator
@@ -1979,7 +1980,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             snapshot = snap,
             theme = state.selectedTheme,
             uptime = now,
-            antiPreempt = state.antiPreemptKeepalive || stats.portConflictDetected
+            antiPreempt = state.antiPreemptKeepalive || stats.portConflictDetected,
+            antiPreemptInterval = if (state.dashboardModel.codec == NinebotTransportCodec.JPEG_UDP) 0.30 else 0.20
         )
 
         if ((needHttpJpeg || needHttpStatus) && (now - lastLocalIpRefreshUptime >= 5.0)) {
