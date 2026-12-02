@@ -139,6 +139,9 @@ class NinebotBLETelemetryClient(
     private var dashboardExitedProjection = false
     private val pendingProjectionCommands = ArrayDeque<PendingProjectionCommand>()
 
+    private var desiredTFTNaviTheme: NinebotTFTNaviThemeAppearance? = null
+    private var pendingTFTNaviTheme: NinebotTFTNaviThemeAppearance? = null
+
     private var consecutiveTimeouts = 0
     private var consecutiveMACErrors = 0
     private var consecutiveAuthMACErrors = 0
@@ -192,6 +195,7 @@ class NinebotBLETelemetryClient(
     private var _telemetry = VehicleBLETelemetry()
     private var _tftProjectionState: NinebotTFTProjectionState = NinebotTFTProjectionState.Idle
     private var _tftProjectionStats = NinebotTFTProjectionStats()
+    private var _tftNaviThemeStats = NinebotTFTNaviThemeStats()
     private var _successfulReads = 0L
     private var _failedReads = 0L
     private var _measuredSpeedHz = 0.0
@@ -206,6 +210,7 @@ class NinebotBLETelemetryClient(
     val telemetry: VehicleBLETelemetry get() = synchronized(stateLock) { _telemetry }
     val tftProjectionState: NinebotTFTProjectionState get() = synchronized(stateLock) { _tftProjectionState }
     val tftProjectionStats: NinebotTFTProjectionStats get() = synchronized(stateLock) { _tftProjectionStats }
+    val tftNaviThemeStats: NinebotTFTNaviThemeStats get() = synchronized(stateLock) { _tftNaviThemeStats }
     val readStats: Pair<Long, Long> get() = synchronized(stateLock) { _successfulReads to _failedReads }
     val speedPollHz: Double get() = synchronized(stateLock) { _measuredSpeedHz }
 
@@ -389,6 +394,39 @@ class NinebotBLETelemetryClient(
         }
     }
 
+    /**
+     * Configures the opt-in whitelisted 5-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`, default null / OFF).
+     * When non-null, transmits immediately if authenticated (when changed or `forceSend == true`),
+     * auto-sends on future BLE authentication, and automatically re-sends after `0x71` projection start ACK.
+     */
+    fun configureTFTNaviTheme(appearance: NinebotTFTNaviThemeAppearance?, forceSend: Boolean = false) {
+        executor.execute {
+            val changed = desiredTFTNaviTheme != appearance
+            desiredTFTNaviTheme = appearance
+            if (appearance == null) {
+                pendingTFTNaviTheme = null
+                return@execute
+            }
+            if (!forceSend && !changed) return@execute
+            if (!userWantsConnection || session?.isAuthenticated != true) return@execute
+            pendingTFTNaviTheme = appearance
+            sendNextPollIfIdle()
+        }
+    }
+
+    /** Enqueues a single whitelisted `0x23:0x06 idx=0xF7` refresh using the currently configured appearance. */
+    fun resendTFTNaviThemeIfConfigured(reason: String? = null) {
+        executor.execute {
+            val appearance = desiredTFTNaviTheme ?: return@execute
+            if (!userWantsConnection || session?.isAuthenticated != true) return@execute
+            if (!reason.isNullOrBlank()) {
+                emitLog("排队补发 TFT 仪表字体颜色（${appearance.displayName} · $reason）")
+            }
+            pendingTFTNaviTheme = appearance
+            sendNextPollIfIdle()
+        }
+    }
+
     fun resetTripPeaks() {
         synchronized(stateLock) {
             _telemetry = _telemetry.copy(peakPowerWatts = 0.0, peakRegenWatts = 0.0)
@@ -539,6 +577,7 @@ class NinebotBLETelemetryClient(
             setState(NinebotBLEConnectionState.Connected(snDisplay, ""))
             val diagSuffix = if (info.diagnosticSummary.isNotEmpty()) " | ${info.diagnosticSummary}" else ""
             emitLog("V2 0x5D 认证通过！SN=${info.sn}，已切换加密只读会话$diagSuffix")
+            desiredTFTNaviTheme?.let { pendingTFTNaviTheme = it }
             sendNextPollIfIdle()
         } catch (e: NinebotV2CryptoException.AuthRejected) {
             val diagSuffix = s.lastAuthDiagnosticSummary?.let { " | 0x5D摘要：$it" } ?: ""
@@ -691,7 +730,12 @@ class NinebotBLETelemetryClient(
     private fun scheduleNextPoll() {
         nextPollFuture?.cancel(false)
         if (!userWantsConnection || session?.isAuthenticated != true) return
-        val intervalSec = if (externalControllerYieldMode) maxOf(timing.pollIntervalSec, 1.2) else timing.pollIntervalSec
+        val hasPendingTFT = pendingProjectionCommands.isNotEmpty() || pendingTFTNaviTheme != null
+        val intervalSec = if (externalControllerYieldMode && !hasPendingTFT) {
+            maxOf(timing.pollIntervalSec, 1.2)
+        } else {
+            timing.pollIntervalSec
+        }
         val delayMs = (intervalSec * 1000.0).toLong().coerceAtLeast(1L)
         nextPollFuture = executor.schedule({ sendNextPollIfIdle() }, delayMs, TimeUnit.MILLISECONDS)
     }
@@ -704,6 +748,13 @@ class NinebotBLETelemetryClient(
         if (pendingProjectionCommands.isNotEmpty()) {
             val pending = pendingProjectionCommands.removeFirst()
             sendProjectionCommand(pending, s)
+            return
+        }
+
+        // Priority 2: Whitelisted 5-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`).
+        pendingTFTNaviTheme?.let { appearance ->
+            pendingTFTNaviTheme = null
+            sendTFTNaviTheme(appearance, s)
             return
         }
 
@@ -857,6 +908,36 @@ class NinebotBLETelemetryClient(
         }
     }
 
+    private fun sendTFTNaviTheme(
+        appearance: NinebotTFTNaviThemeAppearance,
+        session: NinebotReadOnlySessionProtocol
+    ) {
+        val tftBoard = activeProfile.tftBoard and 0xFF
+        try {
+            val enc = session.makeTFTNaviThemeFrame(tftBoard, appearance)
+            val dataDesc = formatHex(appearance.payloadBytes)
+            emitLog(
+                String.format(
+                    Locale.US,
+                    "TX TFT 0x06 %s：3E -> 0x%02X cmd=0x06 idx=0xF7 data=%s (ctr=%d)",
+                    appearance.logDescription, tftBoard, dataDesc, enc.counter
+                )
+            )
+            transport.writeWithoutResponse(enc.wire)
+            synchronized(stateLock) {
+                val nextCount = _tftNaviThemeStats.sentCount + 1
+                _tftNaviThemeStats = _tftNaviThemeStats.copy(
+                    sentCount = nextCount,
+                    lastSentAppearance = appearance,
+                    lastEventSummary = "已下发${appearance.displayName}（累计 $nextCount 次）"
+                )
+            }
+        } catch (e: Exception) {
+            emitLog("发送 TFT 0x06/0xF7 昼夜字色指令被拦截或失败：${e.message}")
+        }
+        scheduleNextPoll()
+    }
+
     private fun handleTFTProjectionFrame(resp: NinebotRegisterResponse) {
         val hexStr = formatHex(resp.payload)
         when (resp.register) {
@@ -891,6 +972,10 @@ class NinebotBLETelemetryClient(
                             }
                             setTFTProjectionState(NinebotTFTProjectionState.Active(cmd.mode, 0))
                             emitLog(String.format(Locale.US, "✅ TFT 开屏成功（%s，%.0f ms 收到 0x23 加密应答 data=%s）", cmd.mode.shortName, rttMs, hexStr))
+                            desiredTFTNaviTheme?.let { appearance ->
+                                pendingTFTNaviTheme = appearance
+                                emitLog("0x71 开屏成功，已排队补发 TFT 仪表字体颜色（${appearance.displayName}）")
+                            }
                         }
                         NinebotTFTProjectionCommand.Stop -> {
                             tftRetryFuture?.cancel(false); tftRetryFuture = null
@@ -913,6 +998,13 @@ class NinebotBLETelemetryClient(
                         activeProjectionMode = mode
                         setTFTProjectionState(NinebotTFTProjectionState.Active(mode, activeSessionKeepaliveReplies))
                         emitLog("✅ 收到延迟到达的 0x23:0x71 开屏应答，TFT 投屏状态已更新为激活")
+                        desiredTFTNaviTheme?.let { appearance ->
+                            pendingTFTNaviTheme = appearance
+                            emitLog("0x71 延迟开屏应答生效，已排队补发 TFT 仪表字体颜色（${appearance.displayName}）")
+                            if (inFlight == null) {
+                                scheduleNextPoll()
+                            }
+                        }
                     }
                 }
             }
@@ -1033,6 +1125,7 @@ class NinebotBLETelemetryClient(
     private fun resetTFTProjectionSession() {
         tftRetryFuture?.cancel(false); tftRetryFuture = null
         pendingProjectionCommands.clear()
+        pendingTFTNaviTheme = null
         dashboardExitedProjection = false
         activeProjectionMode = null
         activeSessionKeepaliveReplies = 0

@@ -212,6 +212,29 @@ class NinebotV2SessionCipher {
         return encryptFrameInternal(plain)
     }
 
+    /**
+     * Strictly whitelisted 5-inch TFT projection overlay font appearance command (`cmd = 0x06 writeNR, idx = 0xF7`).
+     * Closed enum restricts payload to `[01 00 01 00]` (night/white) or `[01 00 00 00]` (day/black).
+     * Explicitly rejects vehicle control / telemetry boards (`0x01`, `0x04`, `0x09`, `0x16`, `0x3E`).
+     */
+    fun encryptTFTNaviThemeCommand(tftBoard: Int = 0x23, appearance: NinebotTFTNaviThemeAppearance): EncryptedFrame {
+        val b = tftBoard and 0xFF
+        if (b == 0x01 || b == 0x04 || b == 0x09 || b == 0x16 || b == 0x3E) {
+            throw NinebotV2CryptoException.ForbiddenTargetBoard(b)
+        }
+        val payload = appearance.payloadBytes
+        val plain = ByteArray(7 + payload.size)
+        plain[0] = 0x5A
+        plain[1] = 0xA5.toByte()
+        plain[2] = (payload.size and 0xFF).toByte()
+        plain[3] = 0x3E
+        plain[4] = b.toByte()
+        plain[5] = 0x06
+        plain[6] = 0xF7.toByte()
+        payload.copyInto(plain, 7)
+        return encryptFrameInternal(plain)
+    }
+
     fun decryptFrame(frame: ByteArray): DecryptedFrame {
         if (frame.size < 13) throw NinebotV2CryptoException.FrameTooShort(frame.size)
         if (frame[0] != 0x5A.toByte() || frame[1] != 0xA5.toByte()) {

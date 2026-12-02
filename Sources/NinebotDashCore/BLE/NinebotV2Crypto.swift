@@ -272,6 +272,27 @@ public final class NinebotV2SessionCipher {
         return try encryptFrameInternal(plain)
     }
 
+    /// Strictly whitelisted 5-inch TFT projection overlay font appearance command (`cmd = 0x06 writeNR, idx = 0xF7`).
+    /// Closed enum `NinebotTFTNaviThemeAppearance` restricts payload to `[01 00 01 00]` (night/white) or `[01 00 00 00]` (day/black).
+    /// Explicitly rejects vehicle control / telemetry boards (`0x01` DIS, `0x04` BLE, `0x09` VCU, `0x16` Scooter VCU, `0x3E` App).
+    public func encryptTFTNaviThemeCommand(
+        tftBoard: UInt8 = 0x23,
+        appearance: NinebotTFTNaviThemeAppearance
+    ) throws -> (wire: Data, counter: UInt32) {
+        guard tftBoard != 0x01,
+              tftBoard != 0x04,
+              tftBoard != 0x09,
+              tftBoard != 0x16,
+              tftBoard != 0x3E else {
+            throw NinebotV2CryptoError.forbiddenTargetBoard(tftBoard)
+        }
+        let payload = appearance.payloadBytes
+        var plain = Data(capacity: 7 + payload.count)
+        plain.append(contentsOf: [0x5A, 0xA5, UInt8(payload.count), 0x3E, tftBoard, 0x06, 0xF7])
+        plain.append(contentsOf: payload)
+        return try encryptFrameInternal(plain)
+    }
+
     // MARK: - Inbound Decryption
 
     /// Decrypts a received `5A A5` V2 wire frame (`LEN + 13` bytes), validating checksum (`serial == 0`)

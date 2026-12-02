@@ -345,6 +345,17 @@ class MockNinebotV2VehicleResponder(
             return
         }
 
+        if (cmd == 0x06) {
+            // writeNR (no ACK) — record audited frame & monotonic counter without sending any reply
+            synchronized(lock) {
+                _auditedRequests.add(AuditedRequest(board, cmd, reg, decrypted.counter, reqPayload))
+                if (_seenCountersPerSession.isNotEmpty()) {
+                    _seenCountersPerSession.last().add(decrypted.counter)
+                }
+            }
+            return
+        }
+
         synchronized(txLock) {
             var drop = false
             var corrupt = false

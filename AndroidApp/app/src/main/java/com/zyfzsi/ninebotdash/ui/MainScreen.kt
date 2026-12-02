@@ -558,6 +558,8 @@ fun MainScreen(
             onPreferBleChange = { runtime.setPreferBleTelemetry(it) },
             onBleProjectionTriggerChange = { runtime.setBleProjectionTriggerEnabled(it) },
             onBleProjectionModeChange = { runtime.setBleProjectionMode(it) },
+            onBleTFTNaviThemeModeChange = { runtime.setBleTFTNaviThemeMode(it) },
+            onManualTftNaviThemeSync = { runtime.triggerTFTNaviThemeSyncNow() },
             onManualTftStart = { runtime.triggerTFTProjectionStartNow() },
             onManualTftStop = { runtime.triggerTFTProjectionStopNow() },
             onSaveCredentials = { runtime.saveBleCredentials(it) },

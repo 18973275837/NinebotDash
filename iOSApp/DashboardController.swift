@@ -662,6 +662,7 @@ final class DashboardController: ObservableObject {
         didSet {
             UserDefaults.standard.set(selectedTheme.rawValue, forKey: "nd_theme")
             pipeline.update(theme: selectedTheme)
+            syncTFTNaviThemeToBLEClient(forceSend: false)
         }
     }
 
@@ -733,6 +734,7 @@ final class DashboardController: ObservableObject {
             } else if !isStreamingToNinebot {
                 evaluateDashboardWiFiAutoTrigger(reason: "切换为九号仪表")
             }
+            syncTFTNaviThemeToBLEClient(forceSend: false)
             if isStreamingToNinebot {
                 let cleanedIP = targetIP.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !cleanedIP.isEmpty || dashboardModel.brand == .zeeho {
@@ -854,6 +856,27 @@ final class DashboardController: ObservableObject {
             bleClient.configureTFTProjection(enabled: hasEverConnectedBLE && bleProjectionTriggerEnabled, mode: bleProjectionMode)
             appendLog("BLE 0x23:0x71 开屏模式切换为：\(bleProjectionMode.displayName)", category: "BLE")
         }
+    }
+
+    /// Opt-in whitelisted 5-inch TFT projection overlay font color (`0x23:0x06 idx=0xF7`, default `.off` -> strictly read-only).
+    @Published var bleTFTNaviThemeMode: NinebotTFTNaviThemeMode = .off {
+        didSet {
+            guard oldValue != bleTFTNaviThemeMode else { return }
+            UserDefaults.standard.set(bleTFTNaviThemeMode.rawValue, forKey: "nd_ble_tft_navi_theme_mode")
+            syncTFTNaviThemeToBLEClient(forceSend: true)
+            let resolvedText = effectiveTFTNaviThemeAppearance?.displayName ?? "不控制"
+            appendLog("5 寸 TFT 投屏字体颜色模式切换为：\(bleTFTNaviThemeMode.displayName)（当前目标：\(resolvedText)）", category: "BLE")
+        }
+    }
+
+    /// Effective 5-inch TFT overlay font appearance resolved from user mode, vehicle model, and current theme light/dark metadata.
+    var effectiveTFTNaviThemeAppearance: NinebotTFTNaviThemeAppearance? {
+        guard hasEverConnectedBLE, dashboardModel == .fiveInch else { return nil }
+        return bleTFTNaviThemeMode.resolvedAppearance(forLightTheme: selectedTheme.isLightAppearance)
+    }
+
+    private func syncTFTNaviThemeToBLEClient(forceSend: Bool) {
+        bleClient.configureTFTNaviTheme(effectiveTFTNaviThemeAppearance, forceSend: forceSend)
     }
 
     @Published var isStreamingToNinebot: Bool = false
@@ -1089,9 +1112,14 @@ final class DashboardController: ObservableObject {
         if d.object(forKey: "nd_ble_tft_trigger") != nil {
             bleProjectionTriggerEnabled = d.bool(forKey: "nd_ble_tft_trigger")
         }
+        if let savedNaviTheme = d.string(forKey: "nd_ble_tft_navi_theme_mode"),
+           let mode = NinebotTFTNaviThemeMode(rawValue: savedNaviTheme) {
+            bleTFTNaviThemeMode = mode
+        }
         if !hasEverConnectedBLE {
             autoConnectAndCastOnDashboardWiFi = false
             bleProjectionTriggerEnabled = false
+            bleTFTNaviThemeMode = .off
         }
         sensorProvider.imuFusionEnabled = imuFusionEnabled
         sensorProvider.gpsInternalLagSeconds = gpsLagCompensationSec
@@ -1130,6 +1158,7 @@ final class DashboardController: ObservableObject {
 
         setupCallbacks()
         bleClient.configureTFTProjection(enabled: hasEverConnectedBLE && bleProjectionTriggerEnabled, mode: bleProjectionMode)
+        syncTFTNaviThemeToBLEClient(forceSend: false)
         applyXiaohaScannerConfig()
         bleTransport.setAppBackgroundState(inBackground: inBackground, pauseXiaoha: inBackground)
         startDashboardWiFiMonitor()
@@ -1414,6 +1443,8 @@ final class DashboardController: ObservableObject {
             }
             if hasEverConnectedBLE && bleProjectionTriggerEnabled {
                 bleClient.requestTFTProjectionStart(mode: bleProjectionMode, resetDashboardExit: true)
+            } else if effectiveTFTNaviThemeAppearance != nil {
+                bleClient.resendTFTNaviThemeIfConfigured(reason: "开始投屏同步")
             }
             return
         }
@@ -1444,6 +1475,22 @@ final class DashboardController: ObservableObject {
         bleClient.requestTFTProjectionStop()
     }
 
+    func triggerTFTNaviThemeSyncNow() {
+        guard dashboardModel == .fiveInch else {
+            appendLog("当前仪表尺寸为 \(dashboardModel.displayName)，仪表字体颜色同步仅支持九号 5 寸屏", category: "BLE")
+            return
+        }
+        guard let appearance = effectiveTFTNaviThemeAppearance else {
+            appendLog("请先选择「跟随当前主题」或固定白字/黑字模式后再手动同步", category: "BLE")
+            return
+        }
+        guard bleState.isConnected else {
+            appendLog("请先连接车辆蓝牙后再手动同步仪表字体颜色", category: "BLE")
+            return
+        }
+        bleClient.configureTFTNaviTheme(appearance, forceSend: true)
+    }
+
     func saveBLECredentials(_ credentials: NinebotBLECredentials) {
         do {
             try credentialStore.saveCredentials(credentials)
@@ -1464,8 +1511,11 @@ final class DashboardController: ObservableObject {
         UserDefaults.standard.set(false, forKey: "nd_has_ever_connected_ble")
         autoConnectAndCastOnDashboardWiFi = false
         bleProjectionTriggerEnabled = false
+        bleTFTNaviThemeMode = .off
+        UserDefaults.standard.set(NinebotTFTNaviThemeMode.off.rawValue, forKey: "nd_ble_tft_navi_theme_mode")
         pendingAutoCastWiFiKey = nil
         bleClient.configureTFTProjection(enabled: false, mode: bleProjectionMode)
+        bleClient.configureTFTNaviTheme(nil)
         do {
             try credentialStore.deleteCredentials()
             bleCredentials = nil
@@ -2045,6 +2095,7 @@ final class DashboardController: ObservableObject {
             ("外接控制器", ctrlMeta),
             ("蓝牙 BMS 保护板", bmsMeta),
             ("BLE 0x23:0x71 开屏", "开关=\(bleProjectionTriggerEnabled ? "开(\(bleProjectionMode.shortName))" : "关") | 状态=\(tftProjectionState.statusText) | 探活应答=\(bleClient.tftProjectionStats.keepaliveRepliesSent) 次 | 退屏ACK=\(bleClient.tftProjectionStats.exitAcksSent) 次 | 仪表WiFi自动联动=\(autoConnectAndCastOnDashboardWiFi ? "开" : "关")"),
+            ("5寸TFT字体颜色", "模式=\(bleTFTNaviThemeMode.shortName) | 当前目标=\(effectiveTFTNaviThemeAppearance?.displayName ?? "不控制") | 已下发=\(bleClient.tftNaviThemeStats.sentCount) 次 | 最近=\(bleClient.tftNaviThemeStats.lastEventSummary ?? "无")"),
             ("电量来源与电压", "\(resolvedBattery.summaryText) | 电压寄存器=\(bleTelemetry.activeVoltageSourceDesc ?? String(format: "0x%02X:0x%02X", vehicleProfile.voltageReg.board, vehicleProfile.voltageReg.register)) | 小哈=\(batterySettings.xiaohaEnabled ? "开" : "关") | 容量=\(Int(batterySettings.batteryCapacityAh))Ah"),
             ("主题与模式", "\(selectedTheme.displayName) (\(selectedTheme.rawValue)) · 模拟骑行=\(isDemoMode) · BLE优先=\(preferBLETelemetry) · IMU融合=\(imuFusionEnabled) · 帧率=\(targetFps) FPS"),
             ("HTTP 预览", isPreviewServerRunning ? "http://\(localIP):\(activeHttpPort)" : "已关闭")

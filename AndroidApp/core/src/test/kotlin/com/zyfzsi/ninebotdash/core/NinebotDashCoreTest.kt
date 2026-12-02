@@ -1249,6 +1249,142 @@ class NinebotDashCoreTest {
     }
 
     @Test
+    fun testTFTNaviThemeWhitelistCryptoAutoSendSwitchAndPostOpenRefresh() {
+        // 1. Whitelisted 0x23:0x06 idx=0xF7 encryption/decryption + forbidden-board rejection
+        val keyData = NinebotHex.decodeOrNull(VEC_BLE_KEY_HEX_16)!!
+        val txCipher = NinebotV2SessionCipher().apply { activateAuthSession(keyData, VEC_AUTH_PARAM) }
+        val rxCipher = NinebotV2SessionCipher().apply { activateAuthSession(keyData, VEC_AUTH_PARAM) }
+
+        val encNight = txCipher.encryptTFTNaviThemeCommand(0x23, NinebotTFTNaviThemeAppearance.NIGHT_WHITE)
+        val decNight = rxCipher.decryptFrame(encNight.wire)
+        assertEquals(encNight.counter, decNight.counter)
+        assertArrayEquals(
+            byteArrayOf(0x5A, 0xA5.toByte(), 0x04, 0x3E, 0x23, 0x06, 0xF7.toByte(), 0x01, 0x00, 0x01, 0x00),
+            decNight.plain
+        )
+
+        val encDay = txCipher.encryptTFTNaviThemeCommand(0x23, NinebotTFTNaviThemeAppearance.DAY_BLACK)
+        val decDay = rxCipher.decryptFrame(encDay.wire)
+        assertEquals(encDay.counter, decDay.counter)
+        assertArrayEquals(
+            byteArrayOf(0x5A, 0xA5.toByte(), 0x04, 0x3E, 0x23, 0x06, 0xF7.toByte(), 0x01, 0x00, 0x00, 0x00),
+            decDay.plain
+        )
+
+        for (forbidden in listOf(0x01, 0x04, 0x09, 0x16, 0x3E)) {
+            assertThrows(NinebotV2CryptoException.ForbiddenTargetBoard::class.java) {
+                txCipher.encryptTFTNaviThemeCommand(forbidden, NinebotTFTNaviThemeAppearance.NIGHT_WHITE)
+            }
+        }
+
+        // 2. Mode resolution against theme isLightAppearance metadata
+        assertNull(NinebotTFTNaviThemeMode.OFF.resolvedAppearance(false))
+        assertNull(NinebotTFTNaviThemeMode.OFF.resolvedAppearance(true))
+        assertEquals(
+            NinebotTFTNaviThemeAppearance.NIGHT_WHITE,
+            NinebotTFTNaviThemeMode.FOLLOW_THEME.resolvedAppearance(DashboardTheme.CYBER_SPORT.isLightAppearance)
+        )
+        assertEquals(
+            NinebotTFTNaviThemeAppearance.DAY_BLACK,
+            NinebotTFTNaviThemeMode.FOLLOW_THEME.resolvedAppearance(DashboardTheme.DAYLIGHT_CLEAN.isLightAppearance)
+        )
+        assertEquals(NinebotTFTNaviThemeAppearance.NIGHT_WHITE, NinebotTFTNaviThemeMode.NIGHT_WHITE.resolvedAppearance(true))
+        assertEquals(NinebotTFTNaviThemeAppearance.DAY_BLACK, NinebotTFTNaviThemeMode.DAY_BLACK.resolvedAppearance(false))
+
+        // 3. Full serial flow: pre-connect auto-send -> live switch -> no dup -> post-0x71 ACK refresh -> OFF stops writes
+        val transport = MockBLETransport()
+        val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16)
+        vehicle.setRegisterUInt16LE(0x01, 0x26, 295) // 29.5 km/h
+        vehicle.attach(transport)
+
+        val timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0,
+            requestTimeoutSec = 0.12,
+            pollIntervalSec = 0.01,
+            registerCooldownSec = 5.0,
+            maxRegisterCooldownSec = 30.0,
+            maxConsecutiveTimeouts = 4,
+            maxConsecutiveMACErrors = 2,
+            reconnectBaseDelaySec = 0.1,
+            reconnectMaxDelaySec = 0.2,
+            tftCommandTimeoutSec = 0.06,
+            tftRetryDelaySec = 0.06,
+            tftMaxStartAttempts = 2
+        )
+        val client = NinebotBLETelemetryClient(transport = transport, timing = timing)
+        client.configureTFTNaviTheme(NinebotTFTNaviThemeAppearance.NIGHT_WHITE)
+        client.connect(NinebotBLECredentials(sn = VEC_SN, bleKeyHex = VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+
+        val waitAuth = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < waitAuth &&
+            !(client.state.isConnected && client.tftNaviThemeStats.sentCount >= 1L && (client.telemetry.speedKmh ?: 0.0) > 25.0)
+        ) {
+            Thread.sleep(10)
+        }
+        assertTrue(client.state.isConnected)
+        assertEquals(1L, client.tftNaviThemeStats.sentCount)
+        assertEquals(NinebotTFTNaviThemeAppearance.NIGHT_WHITE, client.tftNaviThemeStats.lastSentAppearance)
+
+        client.configureTFTNaviTheme(NinebotTFTNaviThemeAppearance.DAY_BLACK)
+        val waitDay = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < waitDay && client.tftNaviThemeStats.sentCount < 2L) {
+            Thread.sleep(10)
+        }
+        assertEquals(2L, client.tftNaviThemeStats.sentCount)
+        assertEquals(NinebotTFTNaviThemeAppearance.DAY_BLACK, client.tftNaviThemeStats.lastSentAppearance)
+
+        client.configureTFTNaviTheme(NinebotTFTNaviThemeAppearance.DAY_BLACK, forceSend = false)
+        Thread.sleep(50)
+        client.syncBarrier()
+        assertEquals(2L, client.tftNaviThemeStats.sentCount)
+
+        client.configureTFTProjection(enabled = true, mode = NinebotTFTProjectionMode.SIMPLE_NAVI)
+        client.requestTFTProjectionStart(NinebotTFTProjectionMode.SIMPLE_NAVI, resetDashboardExit = true)
+        val waitPostOpen = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < waitPostOpen &&
+            (client.tftProjectionState != NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.SIMPLE_NAVI, 0) ||
+                client.tftNaviThemeStats.sentCount < 3L)
+        ) {
+            Thread.sleep(10)
+        }
+        assertEquals(NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.SIMPLE_NAVI, 0), client.tftProjectionState)
+        assertEquals(3L, client.tftNaviThemeStats.sentCount)
+
+        val naviFrames = vehicle.auditedRequests.filter { it.board == 0x23 && it.command == 0x06 && it.register == 0xF7 }
+        assertEquals(3, naviFrames.size)
+        assertArrayEquals(byteArrayOf(0x01, 0x00, 0x01, 0x00), naviFrames[0].payload)
+        assertArrayEquals(byteArrayOf(0x01, 0x00, 0x00, 0x00), naviFrames[1].payload)
+        assertArrayEquals(byteArrayOf(0x01, 0x00, 0x00, 0x00), naviFrames[2].payload)
+
+        val startFrames = vehicle.auditedRequests.filter {
+            it.board == 0x23 && it.command == 0x71 && it.register == 0x00 && it.payload.contentEquals(byteArrayOf(0x01))
+        }
+        assertEquals(1, startFrames.size)
+        assertTrue(naviFrames[2].counter > startFrames[0].counter)
+
+        // Turning OFF (`null`) prevents any further 0x06 frames
+        client.configureTFTNaviTheme(null)
+        client.requestTFTProjectionStart(NinebotTFTProjectionMode.MAP_NAVI, resetDashboardExit = true)
+        val waitOff = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < waitOff &&
+            client.tftProjectionState != NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.MAP_NAVI, 0)
+        ) {
+            Thread.sleep(10)
+        }
+        Thread.sleep(50)
+        client.syncBarrier()
+        assertEquals(3L, client.tftNaviThemeStats.sentCount)
+
+        val ctrs = vehicle.seenCountersPerSession.last()
+        assertTrue(ctrs.size > 8)
+        for (i in 1 until ctrs.size) {
+            assertTrue("V2 counter must stay strictly monotonic", ctrs[i] > ctrs[i - 1])
+        }
+
+        client.shutdown()
+    }
+
+    @Test
     fun testSpeedFusionTurnRealignmentConflictGuardAndCalmCruiseBias() {
         // Part A: 90° right turn + acceleration WITH GPS course in an arbitrarily rotated horizontal IMU plane
         run {

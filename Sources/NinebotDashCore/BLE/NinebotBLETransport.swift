@@ -413,6 +413,24 @@ public final class MockNinebotV2VehicleResponder {
             return
         }
 
+        if cmd == 0x06 {
+            // writeNR (no ACK) — record audited frame & monotonic counter without sending any reply
+            lock.withLock {
+                auditedRequests.append(AuditedRequest(
+                    board: board,
+                    command: cmd,
+                    register: reg,
+                    counter: ctr,
+                    payload: reqPayload
+                ))
+                if !seenCountersPerSession.isEmpty {
+                    seenCountersPerSession[seenCountersPerSession.count - 1].append(ctr)
+                }
+                maxConcurrentInFlightObserved = max(maxConcurrentInFlightObserved, 1)
+            }
+            return
+        }
+
         txLock.withLock {
             let decision: (drop: Bool, corruptMAC: Bool, payload: Data, replyCtr: UInt32) = lock.withLock {
                 auditedRequests.append(AuditedRequest(
