@@ -94,7 +94,11 @@ private fun drawDotsField(canvas: DashCanvas, ctx: DashThemeContext, stage: Resp
     val flash = dExp(-age0 / 0.17)
     val ringGain = 0.62 + 0.38 * flash
     val gap = mPx(m, 19.0)
-    val travel = mPx(m, 300.0)
+    val travel = mPx(m, 200.0)
+    // Bright dots fade out above the tire-pressure / metrics band so the numbers stay clean.
+    val maskY = stage.lowerLeftSlot.rect.minY
+    val maskFade = gap * 2.5
+    val edgeFade = gap * 2.5
     val waveW = mPx(m, 24.0)
 
     val xs = mutableListOf<Double>()
@@ -125,14 +129,30 @@ private fun drawDotsField(canvas: DashCanvas, ctx: DashThemeContext, stage: Resp
                 }
             }
             if (!hidden) {
-                canvas.fillRect(rect = DashRect(x = x - 0.8, y = y - 0.8, width = 1.6, height = 1.6), color = faint)
                 val dx = x - cx
                 val dy = y - cy
                 val r = dMax(1.0, dotsDist(dx, dy))
+                // Soft edges: fade toward the top keep-out, the native overlay and the metrics band,
+                // so nothing ends in a hard cut on the pure-black canvas.
+                var edge = dClamp((y - wr.minY) / edgeFade, 0.0, 1.0)
+                edge = dMin(edge, dClamp((maskY - y) / maskFade, 0.0, 1.0))
+                val _opt2 = sp.floatingKeepout
+                if (_opt2 != null) {
+                    val fk = _opt2
+                    val ox = dMax(fk.minX - x, x - fk.maxX)
+                    val oy = dMax(fk.minY - y, y - fk.maxY)
+                    edge = dMin(edge, dClamp(dMax(ox, oy) / edgeFade, 0.0, 1.0))
+                }
+                // Background grid only around the ring (no full-screen dot field: keeps H.264 bitrate low).
+                val near = 1.0 - dClamp((r - ringR * 1.5) / (ringR * 1.3), 0.0, 1.0)
+                val faintA = 0.45 * near * edge
+                if (faintA > 0.03) {
+                    canvas.fillRect(rect = DashRect(x = x - 0.8, y = y - 0.8, width = 1.6, height = 1.6), color = withAlpha(faint, faintA))
+                }
                 val z = if (r < ringR) (ringR - r) / (ringR * 0.23) else (r - ringR) / (ringR * 0.41)
                 val ring = dotsGauss(z)
                 val wave = dMax(dotsWave(r, age0, ringR, travel, waveW), dotsWave(r, age1, ringR, travel, waveW))
-                var h = dMin(1.0, dMax(ring * ringGain, wave))
+                var h = dMin(1.0, dMax(ring * ringGain, wave)) * edge
                 h = h * (0.9 + 0.1 * dSin(hashUnit(row * 64 + col, 7) * DASH_PI * 2.0 + dRem(now, 1000.0) * 3.2))
                 if (h > 0.06) {
                     xs.add(x)
@@ -210,12 +230,14 @@ fun drawLightDotsTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: Re
     canvas.fillRect(rect = DashRect(x = 0.0, y = 0.0, width = sp.width, height = sp.height), color = pal.bgPrimary)
     canvas.save()
     canvas.clipOutKeepouts()
-    canvas.fillRect(rect = stage.workRect, color = rgba(20.0, 19.0, 37.0))
 
+    // Pure black canvas (no tinted work area): keep-outs blend in and the stream stays cheap to encode.
     val hero = stage.upperHeroSlot.rect
     val cx = hero.midX
-    val cy = hero.midY
-    val ringR = dMax(mPx(m, 44.0), dMin(hero.height * 0.40, hero.width * 0.34))
+    val cy = hero.midY + mHy(m, 12.0)
+    // Keep the visible ring glow (~1.45 R) below the top keep-out.
+    val headroom = cy - stage.workRect.minY - mHy(m, 4.0)
+    val ringR = dMax(mPx(m, 44.0), dMin(dMin(hero.height * 0.40, hero.width * 0.34), headroom / 1.45))
 
     drawDotsField(canvas = canvas, ctx = ctx, stage = stage, cx = cx, cy = cy, ringR = ringR)
 

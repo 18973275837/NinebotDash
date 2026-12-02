@@ -98,7 +98,11 @@ private func drawDotsField(canvas: DashCanvas, ctx: DashThemeContext, stage: Res
     let flash = dExp(-age0 / 0.17)
     let ringGain = 0.62 + 0.38 * flash
     let gap = mPx(m, 19.0)
-    let travel = mPx(m, 300.0)
+    let travel = mPx(m, 200.0)
+    // Bright dots fade out above the tire-pressure / metrics band so the numbers stay clean.
+    let maskY = stage.lowerLeftSlot.rect.minY
+    let maskFade = gap * 2.5
+    let edgeFade = gap * 2.5
     let waveW = mPx(m, 24.0)
 
     var xs: [Double] = []
@@ -127,14 +131,28 @@ private func drawDotsField(canvas: DashCanvas, ctx: DashThemeContext, stage: Res
                 }
             }
             if !hidden {
-                canvas.fillRect(rect: DashRect(x: x - 0.8, y: y - 0.8, width: 1.6, height: 1.6), color: faint)
                 let dx = x - cx
                 let dy = y - cy
                 let r = dMax(1.0, dotsDist(dx, dy))
+                // Soft edges: fade toward the top keep-out, the native overlay and the metrics band,
+                // so nothing ends in a hard cut on the pure-black canvas.
+                var edge = dClamp((y - wr.minY) / edgeFade, 0.0, 1.0)
+                edge = dMin(edge, dClamp((maskY - y) / maskFade, 0.0, 1.0))
+                if let fk = sp.floatingKeepout {
+                    let ox = dMax(fk.minX - x, x - fk.maxX)
+                    let oy = dMax(fk.minY - y, y - fk.maxY)
+                    edge = dMin(edge, dClamp(dMax(ox, oy) / edgeFade, 0.0, 1.0))
+                }
+                // Background grid only around the ring (no full-screen dot field: keeps H.264 bitrate low).
+                let near = 1.0 - dClamp((r - ringR * 1.5) / (ringR * 1.3), 0.0, 1.0)
+                let faintA = 0.45 * near * edge
+                if faintA > 0.03 {
+                    canvas.fillRect(rect: DashRect(x: x - 0.8, y: y - 0.8, width: 1.6, height: 1.6), color: withAlpha(faint, faintA))
+                }
                 let z = r < ringR ? (ringR - r) / (ringR * 0.23) : (r - ringR) / (ringR * 0.41)
                 let ring = dotsGauss(z)
                 let wave = dMax(dotsWave(r, age0, ringR, travel, waveW), dotsWave(r, age1, ringR, travel, waveW))
-                var h = dMin(1.0, dMax(ring * ringGain, wave))
+                var h = dMin(1.0, dMax(ring * ringGain, wave)) * edge
                 h = h * (0.9 + 0.1 * dSin(hashUnit(row * 64 + col, 7) * DASH_PI * 2.0 + dRem(now, 1000.0) * 3.2))
                 if h > 0.06 {
                     xs.append(x)
@@ -233,12 +251,14 @@ public func drawLightDotsTheme(
     canvas.fillRect(rect: DashRect(x: 0.0, y: 0.0, width: sp.width, height: sp.height), color: pal.bgPrimary)
     canvas.save()
     canvas.clipOutKeepouts()
-    canvas.fillRect(rect: stage.workRect, color: rgba(20.0, 19.0, 37.0))
 
+    // Pure black canvas (no tinted work area): keep-outs blend in and the stream stays cheap to encode.
     let hero = stage.upperHeroSlot.rect
     let cx = hero.midX
-    let cy = hero.midY
-    let ringR = dMax(mPx(m, 44.0), dMin(hero.height * 0.40, hero.width * 0.34))
+    let cy = hero.midY + mHy(m, 12.0)
+    // Keep the visible ring glow (~1.45 R) below the top keep-out.
+    let headroom = cy - stage.workRect.minY - mHy(m, 4.0)
+    let ringR = dMax(mPx(m, 44.0), dMin(dMin(hero.height * 0.40, hero.width * 0.34), headroom / 1.45))
 
     drawDotsField(canvas: canvas, ctx: ctx, stage: stage, cx: cx, cy: cy, ringR: ringR)
 
