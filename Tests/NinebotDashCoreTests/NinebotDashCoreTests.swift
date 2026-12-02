@@ -4875,16 +4875,62 @@ final class NinebotDashCoreTests: XCTestCase {
         }
         XCTAssertGreaterThan(brightCenterPixels, 800, "Centered giant speed numeral must render prominently")
 
-        // Verify DashboardFrameGate maintains full FPS during Nitro and its 0.65s fade-out tail
+        // 4. Verify live Two-Stage Entry Choreography:
+        //    Stage 1 (0..0.42s): Shuttle streaks + side strobes over visible original theme (`takeoverMix == 0`)
+        //    Stage 2 (0.42..1.14s): Smooth dissolve into Pure Nitro void (`0 < takeoverMix < 1`)
+        //    Stage 3 (>=1.14s): 100% Pure Nitro takeover (`takeoverMix == 1`)
+        //    Exit: Void lifts faster than shuttle streaks (`shuttleMix > takeoverMix`)
+        let fxTest = NitroOverlayFXState()
+        var seqSnap = baseSnap
+        seqSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_500.0)
+        seqSnap.nitro = NitroReading()
+        stepNitroOverlayFX(fx: fxTest, s: seqSnap, themeKey: "cyber")
+        XCTAssertEqual(fxTest.shuttleMix, 0.0, accuracy: 0.001)
+        XCTAssertEqual(fxTest.takeoverMix, 0.0, accuracy: 0.001)
+
+        // Ignite Nitro and advance 0.25s into Stage 1 ("先在原主题穿梭")
+        seqSnap.nitro = NitroReading(isEnabled: true, hasTank: true, isOpen: true, isActive: true, levelPercent: 90, intensity: 1.0, isFactorySource: false)
+        for i in 1...5 {
+            seqSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_500.0 + Double(i) * 0.05)
+            stepNitroOverlayFX(fx: fxTest, s: seqSnap, themeKey: "cyber")
+        }
+        XCTAssertEqual(fxTest.shuttleMix, 1.0, accuracy: 0.01, "Shuttle lines at full strength in Stage 1")
+        XCTAssertEqual(fxTest.takeoverMix, 0.0, accuracy: 0.001, "Original theme stays 100% uncovered during Stage 1")
+
+        // Advance to +0.78s (Stage 2 mid-dissolve: "渐渐进入纯氮气模式")
+        for i in 6...15 {
+            seqSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_500.0 + Double(i) * 0.05)
+            stepNitroOverlayFX(fx: fxTest, s: seqSnap, themeKey: "cyber")
+        }
+        XCTAssertGreaterThan(fxTest.takeoverMix, 0.25)
+        XCTAssertLessThan(fxTest.takeoverMix, 0.85)
+
+        // Advance to +1.25s (Stage 3: 100% Pure Nitro Mode)
+        for i in 16...25 {
+            seqSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_500.0 + Double(i) * 0.05)
+            stepNitroOverlayFX(fx: fxTest, s: seqSnap, themeKey: "cyber")
+        }
+        XCTAssertEqual(fxTest.takeoverMix, 1.0, accuracy: 0.001, "Reached 100% Pure Nitro takeover")
+
+        // Ease off throttle -> smooth exit reveals original theme while shuttle streaks linger slightly longer
+        seqSnap.nitro.isActive = false
+        for i in 26...29 {
+            seqSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_500.0 + Double(i) * 0.05)
+            stepNitroOverlayFX(fx: fxTest, s: seqSnap, themeKey: "cyber")
+        }
+        XCTAssertLessThan(fxTest.takeoverMix, 0.40)
+        XCTAssertGreaterThan(fxTest.shuttleMix, fxTest.takeoverMix, "Residual shuttle streaks linger smoothly as original theme re-emerges")
+
+        // Verify DashboardFrameGate maintains full FPS during Nitro and its 0.85s fade-out tail
         let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
         var parkedNitro = TelemetrySnapshot(speedKmh: 0, longitudinalG: 0, vehiclePowerWatts: 0, isSimulated: false)
         parkedNitro.nitro = NitroReading(isEnabled: true, hasTank: true, isOpen: true, isActive: true, levelPercent: 80, intensity: 1.0, isFactorySource: true)
         XCTAssertTrue(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 50.0))
         XCTAssertTrue(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 50.04))
         parkedNitro.nitro.isActive = false
-        XCTAssertTrue(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 50.30), "Fade-out tail (<0.65s) must keep full FPS")
-        XCTAssertTrue(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 50.60), "Late fade-out tail (0.56s < 0.65s) still keeps full FPS")
-        XCTAssertFalse(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 50.80), "After fade-out completes (0.76s > 0.65s) and within 0.5s idle window, gate throttles")
+        XCTAssertTrue(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 50.35), "Fade-out tail (<0.85s) must keep full FPS")
+        XCTAssertTrue(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 50.80), "Late fade-out tail (0.76s < 0.85s) still keeps full FPS")
+        XCTAssertFalse(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 51.05), "After fade-out completes (1.01s > 0.85s) and within 0.5s idle window, gate throttles")
     }
 }
 #endif

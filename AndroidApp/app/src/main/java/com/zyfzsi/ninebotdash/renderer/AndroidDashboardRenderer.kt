@@ -19,6 +19,7 @@ import com.zyfzsi.ninebotdash.renderer.generated.dispatchGeneratedTheme
 import com.zyfzsi.ninebotdash.renderer.generated.drawKeepoutDebugOverlay
 import com.zyfzsi.ninebotdash.renderer.generated.drawNitroWarpOverlay
 import com.zyfzsi.ninebotdash.renderer.generated.drawWeatherAlertBanner
+import com.zyfzsi.ninebotdash.renderer.generated.stepNitroOverlayFX
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -96,8 +97,9 @@ class AndroidDashboardRenderer(private val appContext: Context? = null) {
         rawCanvas.drawColor(Color.BLACK)
         dashCanvas.bind(rawCanvas, screenProfile)
 
-        val nitroTakeoverActive = snapshot.nitro.isEnabled && snapshot.nitro.isActive
-        if (!nitroTakeoverActive) {
+        stepNitroOverlayFX(nitroFX, snapshot, theme.rawValue)
+        val nitroFullyOpaque = nitroFX.takeoverMix >= 0.998
+        if (!nitroFullyOpaque) {
             val needsZeehoViewport = screenProfile.id == DashScreenProfile.ZEEHO_SIX_TWO_INCH.id
             val needsLegacyViewport = !needsZeehoViewport && !theme.capabilities.isReactiveLayout && (renderW != WIDTH || renderH != HEIGHT)
             if (needsZeehoViewport) {

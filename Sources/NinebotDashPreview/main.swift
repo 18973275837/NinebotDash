@@ -1535,6 +1535,47 @@ if let reviewDir = parseArg("--dump-review") {
     exit(0)
 }
 
+if let seqDir = parseArg("--dump-nitro-seq") {
+    let renderer = DashboardRenderer()
+    let simulator = DemoRideSimulator()
+    let theme = DashboardTheme.fromSaved(parseArg("--theme") ?? "cyber") ?? .cyberSport
+    let screen = DashScreenProfile.fromKey(parseArg("--screen")) ?? .fiveInch
+    try FileManager.default.createDirectory(atPath: seqDir, withIntermediateDirectories: true)
+
+    var base = TelemetrySnapshot()
+    for _ in 0..<140 {
+        base = simulator.advance(dt: 0.04, dashboardConnected: true, batteryLevel: 0.86, includeNavigation: false)
+    }
+    base.speedKmh = 68.0
+    base.vehiclePowerWatts = 2980
+    let t0 = 1_700_001_000.0
+    base.timestamp = Date(timeIntervalSince1970: t0)
+    base.nitro = NitroReading()
+    _ = renderer.renderPixelBuffer(snapshot: base, theme: theme, screenProfile: screen)
+
+    let dt = 1.0 / 30.0
+    let checkpoints: [(Int, String)] = [
+        (7, "01_stage1_theme_shuttle_0.23s"),
+        (20, "02_stage2_dissolve_mid_0.67s"),
+        (27, "03_stage2_speed_emerge_0.90s"),
+        (38, "04_stage3_pure_nitro_1.27s")
+    ]
+    var cur = base
+    cur.nitro = NitroReading(isEnabled: true, hasTank: true, isOpen: true, isActive: true, levelPercent: 84.0, intensity: 1.0, isFactorySource: true)
+    for step in 1...40 {
+        cur.timestamp = Date(timeIntervalSince1970: t0 + Double(step) * dt)
+        guard let pb = renderer.renderPixelBuffer(snapshot: cur, theme: theme, screenProfile: screen) else { continue }
+        if let hit = checkpoints.first(where: { $0.0 == step }),
+           let cg = renderer.makeCGImage(from: pb),
+           let jpg = renderer.encodeJPEG(from: cg, quality: 0.93) {
+            let outURL = URL(fileURLWithPath: seqDir).appendingPathComponent("\(theme.rawValue)_\(hit.1).jpg")
+            try jpg.write(to: outURL)
+            print("Wrote \(outURL.path) (\(jpg.count) bytes)")
+        }
+    }
+    exit(0)
+}
+
 if let screensDir = parseArg("--dump-screens") {
     let renderer = DashboardRenderer()
     let simulator = DemoRideSimulator()

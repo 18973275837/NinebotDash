@@ -265,7 +265,7 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         val redlineActive = speed >= maxScale * 0.875
         val maxPowerStrobe = watts >= powerScale * 0.84
         val powerDecayActive = (uptime - lastPowerActiveUptime) < 1.8
-        val nitroFXActive = nitroActiveNow || (uptime - lastNitroActiveUptime) < 0.65
+        val nitroFXActive = nitroActiveNow || (uptime - lastNitroActiveUptime) < 0.85
         val significantG = abs(snapshot.longitudinalG) >= 0.08
 
         val supportsNav = theme.capabilities.supportsNavigation

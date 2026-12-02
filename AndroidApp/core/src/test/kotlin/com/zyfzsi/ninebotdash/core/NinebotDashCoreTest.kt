@@ -3239,8 +3239,8 @@ class NinebotDashCoreTest {
         assertTrue(gate.shouldSend(nitroSnap, DashboardTheme.CYBER_SPORT, 50.0))
         assertTrue(gate.shouldSend(nitroSnap, DashboardTheme.CYBER_SPORT, 50.04))
         val fadingSnap = nitroSnap.copy(nitro = nitroSnap.nitro.copy(isActive = false))
-        assertTrue(gate.shouldSend(fadingSnap, DashboardTheme.CYBER_SPORT, 50.30))
-        assertTrue(gate.shouldSend(fadingSnap, DashboardTheme.CYBER_SPORT, 50.60))
-        assertFalse(gate.shouldSend(fadingSnap, DashboardTheme.CYBER_SPORT, 50.80))
+        assertTrue(gate.shouldSend(fadingSnap, DashboardTheme.CYBER_SPORT, 50.35))
+        assertTrue(gate.shouldSend(fadingSnap, DashboardTheme.CYBER_SPORT, 50.80))
+        assertFalse(gate.shouldSend(fadingSnap, DashboardTheme.CYBER_SPORT, 51.05))
     }
 }
