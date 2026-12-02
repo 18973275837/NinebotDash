@@ -757,12 +757,15 @@ if CommandLine.arguments.contains("--self-test") {
             do {
                 let transport = MockBLETransport()
                 let vehicle = try MockNinebotV2VehicleResponder(sn: vecSN, bleKeyHex: vecKeyHex16)
+                let profile = NinebotVehicleProfile.defaultTwoWheeler
+                let mainPower = profile.mainPowerReg
                 vehicle.splitAuthIntoChunks = 3
                 vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 432) // 43.2 km/h
                 vehicle.setRegister(board: 0x01, register: 0xBD, int16LE: -540) // -540 W regen
                 vehicle.setRegister(board: 0x01, register: 0xB5, uint16LE: 84)  // 84 %
                 vehicle.setRegister(board: 0x01, register: 0x25, uint16LE: 615) // 61.5 km
-                vehicle.dropRegister(board: 0x09, register: 0x03)               // simulate unsupported VCU register
+                vehicle.setRegister(board: profile.voltageReg.board, register: profile.voltageReg.register, uint16LE: 6000) // 60 V
+                vehicle.setRegister(board: mainPower.board, register: mainPower.register, uint16LE: 1)
                 vehicle.attach(to: transport)
 
                 var testTiming = NinebotBLETelemetryClient.TimingConfig.standard
@@ -772,35 +775,50 @@ if CommandLine.arguments.contains("--self-test") {
                 testTiming.maxConsecutiveTimeouts = 4
                 let client = NinebotBLETelemetryClient(transport: transport, timing: testTiming)
                 let creds = NinebotBLECredentials(sn: vecSN, bleKeyHex: vecKeyHex16)
-                client.connect(credentials: creds, profile: .defaultTwoWheeler)
-
-                // Wait until speed, power, battery, remainingRange are all decoded and unsupported register times out safely
-                let deadline = Date().addingTimeInterval(2.5)
-                while Date() < deadline {
-                    let tel = client.telemetry
-                    if tel.speedKmh != nil && tel.powerWatts != nil && tel.batteryPercent != nil && tel.remainingRangeKm != nil && client.readStats.ok >= 12 {
-                        break
+                let degraded = DispatchSemaphore(value: 0)
+                var droppingMainPower = false
+                client.onTelemetryUpdated = { [weak client] snapshot in
+                    if !droppingMainPower, snapshot.mainPowerRaw == 1 {
+                        droppingMainPower = true
+                        vehicle.dropRegister(board: mainPower.board, register: mainPower.register)
+                    } else if droppingMainPower, snapshot.mainPowerRaw == nil, snapshot.remainingRangeKm != nil {
+                        client?.onTelemetryUpdated = nil
+                        degraded.signal()
                     }
-                    Thread.sleep(forTimeInterval: 0.02)
                 }
+                client.connect(credentials: creds, profile: profile)
+
+                let result = degraded.wait(timeout: .now() + 20)
                 let tel = client.telemetry
-                check(client.state.isConnected, "MockTransport connected after split V2 0x5B/0x5D")
+                let connected = client.state.isConnected
+                let reads = client.readStats
+                client.disconnect()
+                client.syncBarrier()
+                let requests = vehicle.auditedRequests
+                if result == .timedOut {
+                    let lastRead = requests.last { $0.command == 0x01 }.map {
+                        String(format: "0x%02X:0x%02X", $0.board, $0.register)
+                    } ?? "none"
+                    check(false, "Timed out waiting for main power to clear with range available; "
+                        + "mainPower=\(String(describing: tel.mainPowerRaw)), rangeKm=\(String(describing: tel.remainingRangeKm)), "
+                        + "reads(ok/failed)=\(reads.ok)/\(reads.fail), last read=\(lastRead)")
+                }
+                check(connected && transport.connectCount == 1, "MockTransport stayed connected after main-power timeouts")
+                check(reads.ok >= 12, "MockTransport completed at least 12 reads (got \(reads.ok))")
                 check(abs((tel.speedKmh ?? 0) - 43.2) < 0.01, "MockTransport decoded speed 43.2 km/h (got \(String(describing: tel.speedKmh)))")
                 check(tel.powerWatts == -540.0, "MockTransport decoded regen power -540 W")
                 check(tel.batteryPercent == 84, "MockTransport decoded battery 84%")
-                check(abs((tel.remainingRangeKm ?? 0) - 61.5) < 0.01, "MockTransport decoded remaining range 61.5 km")
+                check(abs((tel.remainingRangeKm ?? 0) - 61.5) < 0.01, "MockTransport expected range 61.5 km (got \(String(describing: tel.remainingRangeKm)))")
                 check(tel.mainPowerRaw == nil, "Dropped 0x09:0x03 degraded cleanly to nil without killing link")
                 // Audit EVERY outbound frame: strictly {0x5B, 0x5D, 0x01} and ZERO 0x5C!
-                check(!vehicle.auditedRequests.isEmpty, "audited outbound requests recorded")
-                for req in vehicle.auditedRequests {
+                check(!requests.isEmpty, "audited outbound requests recorded")
+                for req in requests {
                     check(req.command != 0x5C, "SET_PWD (0x5C) must NEVER be sent")
                     if !req.isHandshake {
                         check(req.command == 0x01, "strictly read-only audit violated: cmd=0x\(String(format: "%02X", req.command))")
                     }
                 }
-                client.disconnect()
-                client.syncBarrier()
-                print("[PASS] 12/19 MockBLETransport V2 polling, strict read-only audit (\(vehicle.auditedRequests.count) frames, 0x5C=0), & timeout degradation")
+                print("[PASS] 12/19 MockBLETransport V2 polling, strict read-only audit (\(requests.count) frames, 0x5C=0), & timeout degradation")
             }
 
             // 13. MockBLETransport MAC error reconnect + counter reset to 2 & unpaired / authRejected hard stop
