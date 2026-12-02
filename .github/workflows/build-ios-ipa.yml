@@ -28,9 +28,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify Cross-Platform Theme Sync, Self-Test & XCTest
+      - name: Verify Cross-Platform Theme & What's New Sync, Self-Test & XCTest
         run: |
           python3 Tools/sync_themes.py --check
+          python3 Tools/sync_whats_new.py --check
           swift run NinebotDashPreview --self-test
           swift test
 
@@ -109,8 +110,10 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Verify Cross-Platform Theme Sync
-        run: python3 Tools/sync_themes.py --check
+      - name: Verify Cross-Platform Theme & What's New Sync
+        run: |
+          python3 Tools/sync_themes.py --check
+          python3 Tools/sync_whats_new.py --check
 
       - name: Configure Android Release Keystore
         env:

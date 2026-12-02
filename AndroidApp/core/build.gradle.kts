@@ -17,6 +17,7 @@ kotlin {
 tasks.configureEach {
     if (name.startsWith("compile") && name.endsWith("Kotlin")) {
         dependsOn(rootProject.tasks.named("syncThemes"))
+        dependsOn(rootProject.tasks.named("syncWhatsNew"))
     }
 }
 

@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
@@ -61,6 +62,7 @@ import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.core.telemetry.NitroSensitivity
 import com.zyfzsi.ninebotdash.core.telemetry.NitroTriggerMode
+import com.zyfzsi.ninebotdash.core.whatsnew.WhatsNewCatalog
 import com.zyfzsi.ninebotdash.service.DashboardUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -94,6 +96,7 @@ fun SettingsSheet(
     onOpenBatteryOptimization: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onOpenReleasesPage: () -> Unit,
+    onShowWhatsNew: () -> Unit,
     onShowWelcomeNotice: () -> Unit
 ) {
     var ipDraft by remember(state.manualTargetIp) { mutableStateOf(state.manualTargetIp) }
@@ -460,6 +463,14 @@ fun SettingsSheet(
                     icon = Icons.AutoMirrored.Filled.OpenInNew,
                     iconTint = DashColors.TextSecondary,
                     onClick = onOpenReleasesPage
+                )
+                RowDivider()
+                ListRow(
+                    title = "本次更新内容",
+                    subtitle = "${WhatsNewCatalog.current.versionBadge} 社区致谢与新功能",
+                    icon = Icons.Default.AutoAwesome,
+                    iconTint = DashColors.Purple,
+                    onClick = onShowWhatsNew
                 )
                 RowDivider()
                 ListRow(

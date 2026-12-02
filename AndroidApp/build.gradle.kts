@@ -24,3 +24,14 @@ tasks.register<Exec>("syncThemes") {
     outputs.file(file("core/src/main/kotlin/com/zyfzsi/ninebotdash/core/telemetry/GeneratedThemeRegistry.kt"))
     outputs.dir(file("app/src/main/java/com/zyfzsi/ninebotdash/renderer/generated"))
 }
+
+// Single-source WHATS_NEW.json -> Swift & Kotlin release highlights catalog
+tasks.register<Exec>("syncWhatsNew") {
+    group = "ninebotdash"
+    description = "Sync WHATS_NEW.json into Android :core GeneratedWhatsNew.kt"
+    workingDir = rootProject.projectDir.parentFile
+    commandLine("python3", "Tools/sync_whats_new.py")
+    inputs.file(File(rootProject.projectDir.parentFile, "WHATS_NEW.json"))
+    inputs.file(File(rootProject.projectDir.parentFile, "Tools/sync_whats_new.py"))
+    outputs.file(file("core/src/main/kotlin/com/zyfzsi/ninebotdash/core/whatsnew/GeneratedWhatsNew.kt"))
+}
