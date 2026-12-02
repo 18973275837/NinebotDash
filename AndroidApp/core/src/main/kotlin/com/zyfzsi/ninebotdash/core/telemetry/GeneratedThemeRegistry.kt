@@ -34,7 +34,7 @@ enum class DashboardTheme(
     MOON("moon", "月球", "矢量月面 · 随负荷变色光环 · 双向功率弧", "月面光环", "纯矢量月球居中承载大车速，月面外的光环在静止时偏冷蓝、输出功率时转暖橙红、动能回收时转绿，左侧弧线同步显示驱动与回收；下方整瓦功率/纵向 G 共用读数，底部无框排布时间、电压、里程、电量与续航，导航时地图自动让位。", ThemeTier.COMMUNITY, "@shaun071212-cell", "https://github.com/shaun071212-cell", false),
     POCKET_ARCADE("pocketarcade", "掌上街机", "街机时速 · 本次极速 · 24 小时时钟", "口袋骑手", "橙色街机显示实时时速，底栏两侧常驻本次极速与当前时间。骑手上方显示整瓦功率或纵向 G，开启导航后骑手切换为路线并避开原车浮窗。", ThemeTier.COMMUNITY, "NineUp", "https://github.com/cixiangtao", false),
     LIGHT_DOTS("lightdots", "光点", "光点阵列 · 0.32 秒恒定脉冲 · 整瓦功率", "金色光点环", "黑底点阵画布上，居中的金色光点环以固定 0.32 秒节拍向外扩散冲击波，静止待命显示 READY，起步后切换为大车速；下方整瓦功率/纵向 G 共用读数，底部无框排布时间、电压、里程、电量与续航，导航时地图自动让位。", ThemeTier.COMMUNITY, "@shaun071212-cell", "https://github.com/shaun071212-cell", false),
-    COIN_OP("coinop", "投币乐园", "投币街机 · 像素道具 · 棋盘计分", "紫晶游乐厅", "亮紫棋盘中央的红橙街机显示时速与实时功率（仅手机测速时显示纵向 G 值），左右计分区常驻本次极速和当前时间，底部记录单程里程。导航出现时占用上方空位。", ThemeTier.COMMUNITY, "NineUp", "https://github.com/cixiangtao", false);
+    COIN_OP("coinop", "投币乐园", "投币街机 · 像素道具 · 棋盘计分", "紫晶游乐厅", "亮紫棋盘中央的红橙街机显示时速与实时功率（仅手机测速时显示纵向 G 值），左右计分区常驻本次极速和当前时间，底部记录单程里程。导航出现时占用上方空位。", ThemeTier.COMMUNITY, "cixiangtao", "https://github.com/cixiangtao", false);
 
     val isCommunity: Boolean
         get() = tier == ThemeTier.COMMUNITY

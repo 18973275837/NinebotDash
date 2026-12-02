@@ -232,7 +232,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .moon: return "@shaun071212-cell"
         case .pocketArcade: return "NineUp"
         case .lightDots: return "@shaun071212-cell"
-        case .coinOp: return "NineUp"
+        case .coinOp: return "cixiangtao"
         }
     }
 
