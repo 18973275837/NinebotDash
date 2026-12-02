@@ -307,7 +307,7 @@ struct ThemeGalleryView: View {
             .onChange(of: previewScreen) { _ in triggerPreviewRender() }
             .onChange(of: showKeepoutGuides) { _ in triggerPreviewRender() }
         }
-        .tint(DS.cyan)
+        .tint(DS.accent)
         .interactiveDismissDisabled()
         .overlay {
             if isZoomed {
@@ -354,7 +354,7 @@ struct ThemeGalleryView: View {
                     .lineLimit(1)
                 GalleryBadge(
                     text: inspectedTheme.tier.shortBadge,
-                    color: inspectedTheme.isCommunity ? DS.purple : DS.cyan
+                    color: inspectedTheme.isCommunity ? DS.purple : DS.accentText
                 )
                 if inspectedTheme == controller.selectedTheme {
                     GalleryBadge(text: "使用中", color: DS.green)
@@ -386,7 +386,7 @@ struct ThemeGalleryView: View {
                     .aspectRatio(contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
             } else {
-                ProgressView().tint(DS.cyan)
+                ProgressView().tint(DS.accent)
             }
         }
         .aspectRatio(previewAspectRatio, contentMode: .fit)
@@ -433,6 +433,7 @@ struct ThemeGalleryView: View {
                     .padding(.trailing, 6)
             }
         }
+        .environment(\.colorScheme, .dark)
     }
 
     private var screenPickerMenu: some View {
@@ -589,10 +590,10 @@ struct ThemeGalleryView: View {
                                 .font(.caption2.weight(.bold))
                         }
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(DS.cyan)
+                        .foregroundStyle(DS.accentText)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(DS.cyan.opacity(0.14))
+                        .background(DS.accent.opacity(0.14))
                         .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -641,7 +642,7 @@ struct ThemeGalleryView: View {
             (brand.badgeLabel, brand.isCastingSupported ? DS.green : DS.blue)
         }
         if theme.compatibility.supportsAllBrands {
-            tags.append(("全品牌自适应", DS.cyan))
+            tags.append(("全品牌自适应", DS.accentText))
         }
         return tags
     }
@@ -649,7 +650,7 @@ struct ThemeGalleryView: View {
     private func screenDetailTags(for theme: DashboardTheme) -> [(String, Color)] {
         var tags: [(String, Color)] = theme.compatibility.screens.map { sz in
             let isCurrent = sz == controller.dashboardModel.screenSize
-            return (sz.displayName, isCurrent ? DS.cyan : DS.textSecondary)
+            return (sz.displayName, isCurrent ? DS.accentText : DS.textSecondary)
         }
         if theme.compatibility.supportsAllScreens {
             tags.append(("全尺寸响应式", DS.green))
@@ -660,7 +661,7 @@ struct ThemeGalleryView: View {
     private func capabilityDetailTags(for theme: DashboardTheme) -> [(String, Color)] {
         var tags: [(String, Color)] = []
         if theme.capabilities.supportsNavigation {
-            tags.append(("高德导航热插拔", DS.cyan))
+            tags.append(("高德导航热插拔", DS.accentText))
         }
         if theme.isLightAppearance {
             tags.append(("强光浅色底", DS.amber))
@@ -751,8 +752,8 @@ struct ThemeGalleryView: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, minHeight: 52)
-            .background(isAlreadyActive ? DS.surfaceHigh : DS.cyan)
-            .foregroundStyle(isAlreadyActive ? DS.textSecondary : DS.onCyan)
+            .background(isAlreadyActive ? DS.surfaceHigh : DS.accent)
+            .foregroundStyle(isAlreadyActive ? DS.textSecondary : DS.onAccent)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -784,11 +785,11 @@ private struct GalleryThemeRowCard<Detail: View>: View {
                     HStack(spacing: 6) {
                         Text(theme.displayName)
                             .font(.subheadline.weight(.bold))
-                            .foregroundStyle(isInspected ? DS.cyan : DS.textPrimary)
+                            .foregroundStyle(isInspected ? DS.accentText : DS.textPrimary)
                             .lineLimit(1)
                         GalleryBadge(
                             text: theme.tier.shortBadge,
-                            color: theme.isCommunity ? DS.purple : DS.cyan
+                            color: theme.isCommunity ? DS.purple : DS.accentText
                         )
                         if theme.isLightAppearance {
                             GalleryBadge(text: "浅色", color: DS.amber)
@@ -804,7 +805,7 @@ private struct GalleryThemeRowCard<Detail: View>: View {
                         } else if isInspected {
                             Text("预览中")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(DS.cyan)
+                                .foregroundStyle(DS.accentText)
                         }
                     }
 
@@ -834,11 +835,11 @@ private struct GalleryThemeRowCard<Detail: View>: View {
                     .padding(.bottom, 12)
             }
         }
-        .background(isInspected ? DS.cyan.opacity(0.09) : DS.surface)
+        .background(isInspected ? DS.accent.opacity(0.09) : DS.surface)
         .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous)
-                .stroke(isInspected ? DS.cyan : DS.border, lineWidth: isInspected ? 1.5 : 1)
+                .stroke(isInspected ? DS.accent : DS.border, lineWidth: isInspected ? 1.5 : 1)
         )
     }
 }
@@ -863,6 +864,7 @@ private struct GalleryStepButton: View {
 }
 
 private struct GalleryBadge: View {
+    @Environment(\.colorScheme) private var scheme
     let text: String
     let color: Color
 
@@ -872,7 +874,7 @@ private struct GalleryBadge: View {
             .foregroundStyle(color)
             .padding(.horizontal, 7)
             .padding(.vertical, 2.5)
-            .background(color.opacity(0.15))
+            .background(color.opacity(scheme == .light ? 0.05 : 0.15))
             .clipShape(Capsule())
     }
 }
@@ -911,7 +913,7 @@ private struct GallerySegmentedBar<Value: Hashable>: View {
                 } label: {
                     Text(pair.1)
                         .font(.caption.weight(isSel ? .semibold : .medium))
-                        .foregroundStyle(isSel ? DS.cyan : DS.textSecondary)
+                        .foregroundStyle(isSel ? DS.accentText : DS.textSecondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .frame(maxWidth: .infinity)
@@ -921,7 +923,7 @@ private struct GallerySegmentedBar<Value: Hashable>: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(isSel ? DS.cyan.opacity(0.45) : Color.clear, lineWidth: 1)
+                                .stroke(isSel ? DS.accent.opacity(0.45) : Color.clear, lineWidth: 1)
                         )
                 }
                 .buttonStyle(.plain)

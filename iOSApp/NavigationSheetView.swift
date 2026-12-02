@@ -73,7 +73,7 @@ struct NavigationSheetView: View {
                 HStack {
                     Image(systemName: nav.status == .arrived ? "flag.checkered.circle.fill" : "location.north.circle.fill")
                         .font(.title3)
-                        .foregroundStyle(nav.status == .rerouting ? .orange : (nav.status == .arrived ? .green : .cyan))
+                        .foregroundStyle(nav.status == .rerouting ? DS.amber : (nav.status == .arrived ? DS.green : DS.accentText))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(nav.destinationName.isEmpty ? "目的地" : nav.destinationName)
                             .font(.subheadline.weight(.bold))
@@ -95,8 +95,8 @@ struct NavigationSheetView: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.cyan)
-                        .foregroundStyle(.black)
+                        .tint(DS.accent)
+                        .foregroundStyle(DS.onAccent)
                     }
 
                     Button(role: .destructive) {
@@ -168,18 +168,18 @@ struct NavigationSheetView: View {
             if !controller.amapKeyConfigured {
                 Text("请先在下方配置您自己的高德地图 Key，即可搜索地点并规划骑行路线。")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(DS.amber)
             }
 
             if let err = controller.navErrorMessage {
                 Text(err)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(DS.red)
             }
             if let info = controller.navInfoMessage {
                 Text(info)
                     .font(.caption)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(DS.green)
             }
         }
     }
@@ -193,7 +193,7 @@ struct NavigationSheetView: View {
                     HStack(alignment: .center, spacing: 10) {
                         Image(systemName: "mappin.circle.fill")
                             .font(.title3)
-                            .foregroundStyle(.cyan)
+                            .foregroundStyle(DS.accentText)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(poi.name)
                                 .font(.subheadline.weight(.semibold))
@@ -208,7 +208,7 @@ struct NavigationSheetView: View {
                         if let dist = poi.distanceMeters {
                             Text(formatMeters(dist))
                                 .font(.caption.monospacedDigit())
-                                .foregroundStyle(.cyan)
+                                .foregroundStyle(DS.accentText)
                         }
                     }
                     .padding(.vertical, 2)
@@ -240,7 +240,7 @@ struct NavigationSheetView: View {
                         Spacer()
                         Image(systemName: "arrow.triangle.turn.up.right.diamond.fill")
                             .font(.caption)
-                            .foregroundStyle(.cyan)
+                            .foregroundStyle(DS.accentText)
                     }
                 }
                 .disabled(!controller.amapKeyConfigured || controller.isPlanningNavRoute)
@@ -338,8 +338,8 @@ struct NavigationSheetView: View {
                             .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.cyan)
-                        .foregroundStyle(.black)
+                        .tint(DS.accent)
+                        .foregroundStyle(DS.onAccent)
                         .disabled(keyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || controller.isValidatingAmapKey)
 
                         if controller.amapKeyConfigured {
@@ -386,7 +386,7 @@ struct NavigationSheetView: View {
                     Spacer()
                     Text(controller.amapKeyConfigured ? "已配置（\(controller.amapKeyMasked)）" : "未配置")
                         .font(.caption.monospaced())
-                        .foregroundStyle(controller.amapKeyConfigured ? .green : .orange)
+                        .foregroundStyle(controller.amapKeyConfigured ? DS.green : DS.amber)
                 }
             }
         } header: {

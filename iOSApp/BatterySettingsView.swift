@@ -71,12 +71,12 @@ struct BatterySettingsView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(bat.summaryText)
                         .font(.headline.monospacedDigit())
-                        .foregroundStyle(bat.hasAnyData ? .cyan : .secondary)
+                        .foregroundStyle(bat.hasAnyData ? DS.accentText : .secondary)
                     if bat.sourceKind == .smartBMS {
                         let proto = bat.bmsProtocolLabel ?? bmsCfg.kind.displayName
                         Text("蓝牙 BMS 直连真电量（\(proto)）")
                             .font(.caption)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(DS.green)
                     } else if controller.bleTelemetry.activeVoltageSourceDesc != nil {
                         Text("已读取车机实时电压")
                             .font(.caption)
@@ -110,7 +110,7 @@ struct BatterySettingsView: View {
                     Spacer()
                     Text("\(xh.percent)%")
                         .font(.caption.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(.green)
+                        .foregroundStyle(DS.green)
                 }
             }
         } header: {
@@ -120,9 +120,9 @@ struct BatterySettingsView: View {
 
     private var bmsStatusColor: Color {
         switch controller.bmsState {
-        case .connected: return .green
-        case .scanning, .connecting, .reconnecting: return .orange
-        case .error: return .red
+        case .connected: return DS.green
+        case .scanning, .connecting, .reconnecting: return DS.amber
+        case .error: return DS.red
         case .disconnected: return .gray
         }
     }
@@ -179,8 +179,8 @@ struct BatterySettingsView: View {
                         controller.toggleBMSConnection()
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(controller.isBMSActive ? .red : .cyan)
-                    .foregroundStyle(controller.isBMSActive ? .white : .black)
+                    .tint(controller.isBMSActive ? DS.red : DS.accent)
+                    .foregroundStyle(DS.onAccent)
                     .disabled(!bmsCfg.isDeviceConfigured && !controller.isBMSActive)
                 }
 
@@ -194,8 +194,8 @@ struct BatterySettingsView: View {
                         )
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(.cyan)
-                    .foregroundStyle(.black)
+                    .tint(DS.accent)
+                    .foregroundStyle(DS.onAccent)
 
                     Spacer()
 
@@ -288,7 +288,7 @@ struct BatterySettingsView: View {
                 Spacer()
                 Text(t.detectedProtocolLabel ?? bmsCfg.kind.displayName)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.cyan)
+                    .foregroundStyle(DS.accentText)
             }
             HStack {
                 let soc = t.socPercent.map { "\($0)%" } ?? "--"
@@ -297,7 +297,7 @@ struct BatterySettingsView: View {
                 let pwr = TelemetrySnapshot.formatPower(t.dischargePowerWatts)
                 Text("电量 \(soc) | 总压 \(volt) | 电流 \(cur) | 功率 \(pwr)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.green)
+                    .foregroundStyle(DS.green)
             }
             if !detailText.isEmpty {
                 Text(detailText)
@@ -307,7 +307,7 @@ struct BatterySettingsView: View {
             if !thermalText.isEmpty {
                 Text(thermalText)
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(t.faultSummary == nil ? Color.secondary : Color.orange)
+                    .foregroundStyle(t.faultSummary == nil ? Color.secondary : DS.amber)
             }
         }
         .padding(.vertical, 2)
@@ -388,7 +388,7 @@ struct BatterySettingsView: View {
                                 .foregroundStyle(.secondary)
                             Text(bound)
                                 .font(.subheadline.weight(.semibold).monospaced())
-                                .foregroundStyle(.cyan)
+                                .foregroundStyle(DS.accentText)
                         }
                         Spacer()
                         Button("解除绑定", role: .destructive) {
@@ -409,8 +409,8 @@ struct BatterySettingsView: View {
                         Label("扫描并绑定小哈", systemImage: "dot.radiowaves.left.and.right")
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(.cyan)
-                    .foregroundStyle(.black)
+                    .tint(DS.accent)
+                    .foregroundStyle(DS.onAccent)
 
                     Spacer()
 
@@ -476,7 +476,7 @@ struct BatterySettingsView: View {
                         commitCapacityDraftIfValid()
                     }
                     .buttonStyle(.bordered)
-                    .tint(.cyan)
+                    .tint(DS.accentText)
                     .font(.caption.weight(.bold))
                 }
 
@@ -491,8 +491,8 @@ struct BatterySettingsView: View {
                             .font(.caption.weight(selected ? .bold : .medium))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(selected ? Color.cyan.opacity(0.25) : Color.white.opacity(0.06))
-                            .foregroundStyle(selected ? .cyan : .primary)
+                            .background(selected ? DS.accent.opacity(0.12) : DS.surfaceHigh)
+                            .foregroundStyle(selected ? DS.accentText : .primary)
                             .clipShape(Capsule())
                         }
                     }
@@ -587,8 +587,8 @@ private struct BMSScannerSheet: View {
                                                     .font(.caption2.weight(.bold))
                                                     .padding(.horizontal, 6)
                                                     .padding(.vertical, 2)
-                                                    .background(Color.cyan.opacity(0.2))
-                                                    .foregroundStyle(.cyan)
+                                                    .background(DS.accent.opacity(0.12))
+                                                    .foregroundStyle(DS.accentText)
                                                     .clipShape(Capsule())
                                             }
                                         }
@@ -651,7 +651,7 @@ private struct XiaohaScannerSheet: View {
                                         .foregroundStyle(.primary)
                                     Text("当前电量 \(item.percent)%")
                                         .font(.caption)
-                                        .foregroundStyle(.green)
+                                        .foregroundStyle(DS.green)
                                 }
                                 Spacer()
                                 Text(item.rssi >= -65 ? "信号强" : (item.rssi >= -80 ? "信号中" : "信号弱"))

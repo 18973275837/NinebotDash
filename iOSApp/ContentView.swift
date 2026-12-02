@@ -10,42 +10,86 @@ import UIKit
 import NinebotDashCore
 #endif
 
-// MARK: - Design tokens (mirrors Android `DashColors` / `DashShapes`)
+// MARK: - Phone panel design tokens
 
 enum DS {
-    static let bg = Color(hex: 0x0B0E14)
-    static let surface = Color(hex: 0x151A23)
-    static let surfaceHigh = Color(hex: 0x1D2330)
-    static let border = Color.white.opacity(0.08)
-    static let separator = Color.white.opacity(0.07)
+    static let bg = Color(light: 0xF3F5FA, dark: 0x0B0E14)
+    static let surface = Color(light: 0xFFFFFF, dark: 0x151A23)
+    static let surfaceHigh = Color(light: 0xE9EDF7, dark: 0x1D2330)
+    static let border = Color(light: 0xD3DAE7, dark: 0x292E37)
+    static let separator = Color(light: 0xE0E5EF, dark: 0x252A32)
 
-    static let cyan = Color(hex: 0x22D3EE)
-    static let blue = Color(hex: 0x60A5FA)
-    static let green = Color(hex: 0x34D399)
-    static let amber = Color(hex: 0xFBBF24)
-    static let red = Color(hex: 0xEF4444)
-    static let purple = Color(hex: 0xA78BFA)
+    private static let nightAccent: UInt32 = 0x22D3EE
+    static let accent = Color(light: 0x874EFE, dark: nightAccent)
+    static let accentText = Color(light: 0x713BD8, dark: nightAccent)
+    static let blue = Color(light: 0x195BA3, dark: 0x60A5FA)
+    static let green = Color(light: 0x116342, dark: 0x34D399)
+    static let amber = Color(light: 0x814A09, dark: 0xFBBF24)
+    static let red = Color(light: 0xA72E34, dark: 0xFA7777)
+    static let purple = Color(light: 0x664297, dark: 0xAE98FC)
 
-    static let textPrimary = Color(hex: 0xF1F5F9)
-    static let textSecondary = Color(hex: 0x94A3B8)
-    static let textTertiary = Color(hex: 0x64748B)
-    static let onCyan = Color(hex: 0x04141A)
+    static let textPrimary = Color(light: 0x192634, dark: 0xF1F5F9)
+    static let textSecondary = Color(light: 0x435469, dark: 0xA1B0C3)
+    static let textTertiary = Color(light: 0x536275, dark: 0x8B9BB0)
+    static let onAccent = Color(light: 0xFFFFFF, dark: 0x04141A)
 
     static let cardRadius: CGFloat = 20
     static let innerRadius: CGFloat = 14
     static let smallRadius: CGFloat = 10
 }
 
-extension Color {
-    init(hex: UInt32, alpha: Double = 1) {
-        self.init(
-            .sRGB,
-            red: Double((hex >> 16) & 0xFF) / 255,
-            green: Double((hex >> 8) & 0xFF) / 255,
-            blue: Double(hex & 0xFF) / 255,
-            opacity: alpha
-        )
+private extension Color {
+    init(light: UInt32, dark: UInt32) {
+        self.init(uiColor: UIColor { traits in
+            let rgb = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat((rgb >> 16) & 255) / 255,
+                           green: CGFloat((rgb >> 8) & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255,
+                           alpha: 1)
+        })
     }
+}
+
+private enum PanelAppearance: String, CaseIterable {
+    case system, light, dark
+
+    var title: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+
+    var interfaceStyle: UIUserInterfaceStyle {
+        switch self {
+        case .system: return .unspecified
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+// Apply the override to the containing window so returning to System also clears it on iOS 18.
+private struct PanelWindowAppearance: UIViewRepresentable {
+    let style: UIUserInterfaceStyle
+
+    final class AppearanceView: UIView {
+        var style: UIUserInterfaceStyle = .unspecified { didSet { applyStyle() } }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            applyStyle()
+        }
+
+        private func applyStyle() {
+            guard let window, window.overrideUserInterfaceStyle != style else { return }
+            window.overrideUserInterfaceStyle = style
+        }
+    }
+
+    func makeUIView(context: Context) -> AppearanceView { AppearanceView() }
+    func updateUIView(_ view: AppearanceView, context: Context) { view.style = style }
 }
 
 // MARK: - Home
@@ -53,6 +97,7 @@ extension Color {
 struct ContentView: View {
     @Environment(\.openURL) private var openURL
     @StateObject private var controller = DashboardController()
+    @AppStorage("nd_panel_appearance") private var panelAppearance = PanelAppearance.system
     @State private var showSettings = false
     @State private var showBLESettings = false
     @State private var showControllerSettings = false
@@ -85,7 +130,7 @@ struct ContentView: View {
                                 HStack(spacing: 4) {
                                     Text(controller.selectedTheme.displayName)
                                         .font(.footnote.weight(.semibold))
-                                        .foregroundStyle(DS.cyan)
+                                        .foregroundStyle(DS.accentText)
                                     Text("· 画廊")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(DS.textSecondary)
@@ -136,8 +181,8 @@ struct ContentView: View {
                                     title: "模拟胎压胎温",
                                     subtitle: "预览仪表优先显示的 F / R 前后轮胎压与胎温组件",
                                     icon: "tirepressure",
-                                    tint: DS.cyan,
-                                    accent: DS.cyan,
+                                    tint: DS.accent,
+                                    accent: DS.accent,
                                     isOn: $controller.demoTirePressureEnabled
                                 )
                             }
@@ -202,6 +247,7 @@ struct ContentView: View {
                 .sheet(isPresented: $showSettings) {
                     SettingsSheet(
                         controller: controller,
+                        appearance: $panelAppearance,
                         onOpenBLESettings: { presentAfterSettings { showBLESettings = true } },
                         onOpenControllerSettings: { presentAfterSettings { showControllerSettings = true } },
                         onOpenBatterySettings: { presentAfterSettings { showBatterySettings = true } },
@@ -231,7 +277,7 @@ struct ContentView: View {
                     .ignoresSafeArea()
                 }
             }
-            .tint(DS.cyan)
+            .tint(DS.accent)
 
             if controller.showWelcomeNotice {
                 WelcomeNoticeOverlay {
@@ -241,6 +287,7 @@ struct ContentView: View {
                 .zIndex(10)
             }
         }
+        .background(PanelWindowAppearance(style: panelAppearance.interfaceStyle).frame(width: 0, height: 0))
         .animation(.easeInOut(duration: 0.2), value: controller.showWelcomeNotice)
         .onAppear {
             controller.onHomeAppear()
@@ -261,7 +308,7 @@ struct ContentView: View {
 
     private func updateNotificationBanner(release: AppReleaseInfo) -> some View {
         HStack(spacing: 12) {
-            IconTile(systemName: "arrow.down.circle.fill", tint: DS.cyan)
+            IconTile(systemName: "arrow.down.circle.fill", tint: DS.accentText)
             VStack(alignment: .leading, spacing: 2) {
                 Text("发现新版本 \(release.tagName)")
                     .font(.subheadline.weight(.semibold))
@@ -293,7 +340,7 @@ struct ContentView: View {
         .clipShape(RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
-                .stroke(DS.cyan.opacity(0.35), lineWidth: 1)
+                .stroke(DS.accent.opacity(0.35), lineWidth: 1)
         )
     }
 
@@ -349,6 +396,7 @@ struct ContentView: View {
                 }
                 .padding(8)
             }
+            .environment(\.colorScheme, .dark) // The preview badges sit on a dark scrim over the instrument image.
             // Cap the preview height on wide / short windows so the theme strip below stays
             // visible on the same screen (Issue #20).
             .frame(maxWidth: homeViewportHeight > 0 ? max(200, homeViewportHeight * 0.36 * previewAspectRatio) : .infinity)
@@ -420,7 +468,6 @@ struct ContentView: View {
                 message: controller.streamStats.unsupportedDashboardMessage ?? "检测到仪表尺寸设置不匹配，请在设置中切换对应尺寸。",
                 actionTitle: suggested.map { "切换为\($0.shortActionTitle)并重连" },
                 actionIcon: "arrow.left.arrow.right",
-                actionForeground: .white,
                 action: suggested.map { model in { controller.switchDashboardModel(model) } }
             )
         }
@@ -435,7 +482,6 @@ struct ContentView: View {
                     : "仪表可能黑屏、卡顿或断联。\n推荐：后台上划关闭「九号出行」，再点下方按钮重新接管。\n若关闭后车机会退出投屏：先停止投屏，启动本 App 占位后再开官方投屏切回，并在设置中开启「防官方投屏抢屏」。",
                 actionTitle: isZeeho ? "立即重试连接" : "重新接管投屏",
                 actionIcon: "arrow.triangle.2.circlepath",
-                actionForeground: .black,
                 action: { controller.retryExclusivePortRebind() }
             )
         }
@@ -451,7 +497,7 @@ struct ContentView: View {
             SectionHeader(title: "实时数据") {
                 PillLabel(
                     text: bleOn ? "车辆蓝牙" : controller.externalControllerConfig.kind.shortBadge,
-                    color: DS.cyan
+                    color: DS.accentText
                 )
             }
             if bleOn {
@@ -460,7 +506,7 @@ struct ContentView: View {
                 let battery = batteryMetric
                 let rangeVal = d.preferredRangeKm(mode: controller.vehicleProfile.rangeMode)
                 HStack(spacing: 8) {
-                    MetricTile(label: "车速", value: d.speedKmh.map { String(format: "%.1f", $0) } ?? "--", unit: "km/h", accent: DS.cyan)
+                    MetricTile(label: "车速", value: d.speedKmh.map { String(format: "%.1f", $0) } ?? "--", unit: "km/h", accent: DS.accentText)
                     MetricTile(label: "功率", value: power.value, unit: power.unit)
                     MetricTile(label: "电量", value: battery.value, unit: battery.unit, accent: DS.green)
                     MetricTile(label: "续航", value: rangeVal.map { String(format: "%.1f", $0) } ?? "--", unit: "km")
@@ -472,8 +518,8 @@ struct ContentView: View {
                             let ft = d.tirePressure.frontTemperatureC.map { String(format: " · %.0f℃", $0) } ?? ""
                             let rp = d.tirePressure.rearPressureBar.map { String(format: "%.1f", $0) } ?? "--"
                             let rt = d.tirePressure.rearTemperatureC.map { String(format: " · %.0f℃", $0) } ?? ""
-                            MetricTile(label: "前轮胎压", value: fp, unit: "bar\(ft)", accent: DS.cyan)
-                            MetricTile(label: "后轮胎压", value: rp, unit: "bar\(rt)", accent: DS.cyan)
+                            MetricTile(label: "前轮胎压", value: fp, unit: "bar\(ft)", accent: DS.accentText)
+                            MetricTile(label: "后轮胎压", value: rp, unit: "bar\(rt)", accent: DS.accentText)
                         }
                         if let gDist = d.tripDistanceKm {
                             MetricTile(label: "原车里程", value: String(format: "%.1f", gDist), unit: "km", accent: DS.green)
@@ -497,7 +543,7 @@ struct ContentView: View {
                 let t = controller.controllerTelemetry
                 let power = Self.splitPower(t.powerWatts)
                 HStack(spacing: 8) {
-                    MetricTile(label: "车速", value: t.speedKmh.map { String(format: "%.1f", $0) } ?? "--", unit: "km/h", accent: DS.cyan)
+                    MetricTile(label: "车速", value: t.speedKmh.map { String(format: "%.1f", $0) } ?? "--", unit: "km/h", accent: DS.accentText)
                     MetricTile(label: "功率", value: power.value, unit: power.unit)
                     MetricTile(label: "电压", value: t.packVoltageVolts.map { String(format: "%.1f", $0) } ?? "--", unit: "V", accent: DS.green)
                 }
@@ -523,11 +569,11 @@ struct ContentView: View {
 
     private var navTint: Color {
         switch controller.navHUDState.status {
-        case .navigating: return DS.cyan
+        case .navigating: return DS.accentText
         case .rerouting, .planning: return DS.amber
         case .arrived: return DS.green
         case .error: return DS.red
-        case .idle: return controller.amapKeyConfigured ? DS.cyan : DS.textTertiary
+        case .idle: return controller.amapKeyConfigured ? DS.accentText : DS.textTertiary
         }
     }
 
@@ -557,7 +603,7 @@ struct ContentView: View {
                         .foregroundStyle(navTint)
                     HStack(spacing: 8) {
                         if !controller.selectedTheme.capabilities.supportsNavigation {
-                            SecondaryButton(title: "切到导航仪表", color: DS.cyan) {
+                            SecondaryButton(title: "切到导航仪表", color: DS.accentText) {
                                 controller.selectedTheme = .navHud
                             }
                         }
@@ -698,8 +744,8 @@ struct ContentView: View {
             title: "网页预览",
             subtitle: controller.isPreviewServerRunning ? "同一局域网的浏览器可查看画面、切主题、下载日志" : "在电脑浏览器查看实时画面与诊断日志",
             icon: "globe",
-            tint: DS.cyan,
-            accent: DS.cyan,
+            tint: DS.accent,
+            accent: DS.accent,
             isOn: Binding(
                 get: { controller.isPreviewServerRunning },
                 set: { _ in controller.togglePreviewServer() }
@@ -709,7 +755,7 @@ struct ContentView: View {
             HStack(spacing: 6) {
                 Text(controller.httpPreviewURLString)
                     .font(.footnote.monospaced())
-                    .foregroundStyle(DS.cyan)
+                    .foregroundStyle(DS.accentText)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .padding(.horizontal, 10)
@@ -770,8 +816,8 @@ struct ContentView: View {
                         Label("导出", systemImage: "square.and.arrow.up")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 40)
-                            .background(DS.cyan)
-                            .foregroundStyle(DS.onCyan)
+                            .background(DS.accent)
+                            .foregroundStyle(DS.onAccent)
                             .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                     }
                     SecondaryButton(title: copiedLogHint ? "已复制" : "复制", icon: "doc.on.doc", color: DS.textPrimary) {
@@ -794,7 +840,7 @@ struct ContentView: View {
                             ForEach(Array(controller.logs.enumerated()), id: \.offset) { idx, line in
                                 Text(line)
                                     .font(.caption2.monospaced())
-                                    .foregroundStyle(Color(hex: 0xE2E8F0).opacity(0.88))
+                                    .foregroundStyle(DS.textPrimary)
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .id(idx)
@@ -803,7 +849,7 @@ struct ContentView: View {
                     }
                     .frame(height: 200)
                     .padding(10)
-                    .background(Color(hex: 0x07090D))
+                    .background(DS.bg)
                     .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                     .onAppear {
                         if controller.logs.count > 0 { proxy.scrollTo(controller.logs.count - 1, anchor: .bottom) }
@@ -837,10 +883,10 @@ struct ContentView: View {
                     .font(.headline)
             }
             .frame(maxWidth: .infinity, minHeight: 56)
-            .background(streaming ? DS.red : DS.cyan)
-            .foregroundStyle(streaming ? Color.white : DS.onCyan)
+            .background(streaming ? DS.red : DS.accent)
+            .foregroundStyle(DS.onAccent)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .shadow(color: (streaming ? DS.red : DS.cyan).opacity(0.25), radius: 16, y: 6)
+            .shadow(color: (streaming ? DS.red : DS.accent).opacity(0.25), radius: 16, y: 6)
         }
         .buttonStyle(PressableButtonStyle())
         .animation(.easeInOut(duration: 0.2), value: streaming)
@@ -877,10 +923,10 @@ struct ContentView: View {
     private var sourceBadgeColor: Color {
         if controller.isDemoMode { return DS.purple }
         if controller.activeTelemetrySource == .externalController && controller.controllerState.isConnected {
-            return DS.cyan
+            return DS.accent
         }
         if controller.activeTelemetrySource == .vehicleBLE && controller.bleState.isConnected {
-            return DS.cyan
+            return DS.accent
         }
         return DS.green
     }
@@ -976,6 +1022,7 @@ private struct StatusDot: View {
 }
 
 private struct PillLabel: View {
+    @Environment(\.colorScheme) private var scheme
     let text: String
     let color: Color
     var monospaced: Bool = false
@@ -987,7 +1034,7 @@ private struct PillLabel: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .foregroundStyle(color)
-            .background(color.opacity(0.16))
+            .background(color.opacity(scheme == .light ? 0.10 : 0.16))
             .clipShape(Capsule())
     }
 }
@@ -1014,7 +1061,7 @@ private struct OverlayBadge: View {
 
 private struct PillButton: View {
     let title: String
-    var color: Color = DS.cyan
+    var color: Color = DS.accent
     var filled: Bool = true
     let action: () -> Void
 
@@ -1025,7 +1072,7 @@ private struct PillButton: View {
                 .lineLimit(1)
                 .padding(.horizontal, 14)
                 .frame(minWidth: 64, minHeight: 32)
-                .foregroundStyle(filled ? (color == DS.red ? Color.white : DS.onCyan) : color)
+                .foregroundStyle(filled ? DS.onAccent : color)
                 .background(filled ? color : Color.clear)
                 .clipShape(Capsule())
                 .overlay(
@@ -1081,7 +1128,7 @@ private struct ListRow<Trailing: View>: View {
     let icon: String
     let tint: Color
     var badge: String? = nil
-    var badgeColor: Color = DS.cyan
+    var badgeColor: Color = DS.accentText
     var showChevron: Bool = true
     var action: (() -> Void)? = nil
     let trailing: Trailing
@@ -1094,7 +1141,7 @@ private struct ListRow<Trailing: View>: View {
         icon: String,
         tint: Color,
         badge: String? = nil,
-        badgeColor: Color = DS.cyan,
+        badgeColor: Color = DS.accentText,
         showChevron: Bool = true,
         action: (() -> Void)? = nil,
         @ViewBuilder trailing: () -> Trailing
@@ -1158,7 +1205,7 @@ extension ListRow where Trailing == EmptyView {
         icon: String,
         tint: Color,
         badge: String? = nil,
-        badgeColor: Color = DS.cyan,
+        badgeColor: Color = DS.accentText,
         showChevron: Bool = true,
         action: (() -> Void)? = nil
     ) {
@@ -1182,7 +1229,7 @@ private struct SwitchRow: View {
     var subtitle: String? = nil
     let icon: String
     let tint: Color
-    var accent: Color = DS.cyan
+    var accent: Color = DS.accent
     @Binding var isOn: Bool
 
     var body: some View {
@@ -1254,7 +1301,6 @@ private struct AlertCard: View {
     let message: String
     var actionTitle: String? = nil
     var actionIcon: String? = nil
-    var actionForeground: Color = .black
     var action: (() -> Void)? = nil
 
     var body: some View {
@@ -1282,7 +1328,7 @@ private struct AlertCard: View {
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 42)
                     .background(color)
-                    .foregroundStyle(actionForeground)
+                    .foregroundStyle(DS.onAccent)
                     .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 }
                 .buttonStyle(PressableButtonStyle())
@@ -1348,17 +1394,17 @@ private struct ThemeCard: View {
                     } else {
                         Text(String(format: "%02d", index))
                             .font(.caption2.monospaced())
-                            .foregroundStyle(isSelected ? DS.cyan : DS.textTertiary)
+                            .foregroundStyle(isSelected ? DS.accentText : DS.textTertiary)
                     }
                     Spacer()
                     Image(systemName: "checkmark.circle.fill")
                         .font(.footnote)
-                        .foregroundStyle(DS.cyan)
+                        .foregroundStyle(DS.accent)
                         .opacity(isSelected ? 1 : 0)
                 }
                 Text(theme.displayName)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(isSelected ? DS.cyan : DS.textPrimary)
+                    .foregroundStyle(isSelected ? DS.accentText : DS.textPrimary)
                     .lineLimit(1)
                 Text(theme.shortTag)
                     .font(.caption)
@@ -1368,11 +1414,11 @@ private struct ThemeCard: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 11)
             .frame(width: 132, alignment: .leading)
-            .background(isSelected ? DS.cyan.opacity(0.10) : DS.surface)
+            .background(isSelected ? DS.accent.opacity(0.10) : DS.surface)
             .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous)
-                    .stroke(isSelected ? DS.cyan : DS.border, lineWidth: isSelected ? 1.5 : 1)
+                    .stroke(isSelected ? DS.accent : DS.border, lineWidth: isSelected ? 1.5 : 1)
             )
         }
         .buttonStyle(PressableButtonStyle())
@@ -1397,7 +1443,7 @@ private struct LiveDashboardPreviewCanvas: View {
                     .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
             } else {
                 ProgressView()
-                    .tint(DS.cyan)
+                    .tint(DS.accent)
             }
         }
     }
@@ -1445,7 +1491,7 @@ private struct WelcomeNoticeOverlay: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 12) {
-                        IconTile(systemName: "checkmark.shield.fill", tint: DS.cyan, size: 40)
+                        IconTile(systemName: "checkmark.shield.fill", tint: DS.accent, size: 40)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("欢迎使用 NinebotDash")
                                 .font(.headline.weight(.bold))
@@ -1488,9 +1534,9 @@ private struct WelcomeNoticeOverlay: View {
                             HStack(alignment: .top, spacing: 12) {
                                 Text(step.number)
                                     .font(.caption.weight(.bold))
-                                    .foregroundStyle(DS.cyan)
+                                    .foregroundStyle(DS.accentText)
                                     .frame(width: 24, height: 24)
-                                    .background(DS.cyan.opacity(0.16))
+                                    .background(DS.accent.opacity(0.16))
                                     .clipShape(Circle())
 
                                 VStack(alignment: .leading, spacing: 2) {
@@ -1515,8 +1561,8 @@ private struct WelcomeNoticeOverlay: View {
                         Text("我已知晓，开始使用")
                             .font(.headline)
                             .frame(maxWidth: .infinity, minHeight: 50)
-                            .background(DS.cyan)
-                            .foregroundStyle(DS.onCyan)
+                            .background(DS.accent)
+                            .foregroundStyle(DS.onAccent)
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .buttonStyle(PressableButtonStyle())
@@ -1549,7 +1595,7 @@ private struct SettingsLabel: View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(DS.onAccent)
                 .frame(width: 29, height: 29)
                 .background(tint)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -1591,6 +1637,7 @@ private struct SettingsNavRow: View {
 private struct SettingsSheet: View {
     @Environment(\.openURL) private var openURL
     @ObservedObject var controller: DashboardController
+    @Binding var appearance: PanelAppearance
     let onOpenBLESettings: () -> Void
     let onOpenControllerSettings: () -> Void
     let onOpenBatterySettings: () -> Void
@@ -1601,6 +1648,15 @@ private struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("面板外观") {
+                    Picker("面板外观", selection: $appearance) {
+                        ForEach(PanelAppearance.allCases, id: \.self) { choice in
+                            Text(choice.title).tag(choice)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
                 Section("功能") {
                     SettingsNavRow(
                         title: "高德骑行导航",
@@ -1608,14 +1664,14 @@ private struct SettingsSheet: View {
                             ? "已配置 Key，\(controller.navTravelMode.displayName)"
                             : "尚未配置高德 Key",
                         icon: "location.north.line.fill",
-                        tint: Color(hex: 0x0EA5E9),
+                        tint: DS.accent,
                         action: onOpenNavigationSettings
                     )
                     SettingsNavRow(
                         title: "电量与电压",
                         subtitle: controller.resolvedBattery.summaryText,
                         icon: "battery.75percent",
-                        tint: Color(hex: 0x10B981),
+                        tint: DS.green,
                         action: onOpenBatterySettings
                     )
                     if controller.dashboardModel.brand != .zeeho {
@@ -1625,7 +1681,7 @@ private struct SettingsSheet: View {
                                 ? "已导入凭证，\(controller.bleState.statusText)"
                                 : "车辆 SN、离线凭证与车型",
                             icon: "antenna.radiowaves.left.and.right",
-                            tint: Color(hex: 0x3B82F6),
+                            tint: DS.blue,
                             action: onOpenBLESettings
                         )
                     }
@@ -1635,7 +1691,7 @@ private struct SettingsSheet: View {
                             ? "\(controller.externalControllerConfig.kind.displayName)，\(controller.controllerState.statusText)"
                             : (controller.dashboardModel.brand == .zeeho ? "未启用" : "未启用（可与九号蓝牙同时连接）"),
                         icon: "cpu",
-                        tint: Color(hex: 0x8B5CF6),
+                        tint: DS.purple,
                         action: onOpenControllerSettings
                     )
                 }
@@ -1683,13 +1739,13 @@ private struct SettingsSheet: View {
                         .labelsHidden()
                         Text(fpsHint)
                             .font(.caption)
-                            .foregroundStyle(fpsHintIsWarning ? Color.orange : Color.secondary)
+                            .foregroundStyle(fpsHintIsWarning ? DS.amber : Color.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.vertical, 4)
 
                     Toggle(isOn: $controller.keepAliveEnabled) {
-                        SettingsLabel(title: "锁屏后台保活", subtitle: "息屏装兜骑行时保持仪表画面不断连", icon: "lock.iphone", tint: Color(hex: 0x0EA5E9))
+                        SettingsLabel(title: "锁屏后台保活", subtitle: "息屏装兜骑行时保持仪表画面不断连", icon: "lock.iphone", tint: DS.accent)
                     }
                     if controller.dashboardModel.brand != .zeeho && controller.hasEverConnectedBLE {
                         Toggle(isOn: $controller.autoConnectAndCastOnDashboardWiFi) {
@@ -1697,7 +1753,7 @@ private struct SettingsSheet: View {
                                 title: "连上仪表 Wi-Fi 自动投屏",
                                 subtitle: "需已保存有效蓝牙凭证；确认车辆在线后自动连蓝牙并开播（防家用路由误触）",
                                 icon: "play.circle.fill",
-                                tint: Color(hex: 0x10B981)
+                                tint: DS.green
                             )
                         }
                         if let detected = controller.detectedDashboardWiFi {
@@ -1706,7 +1762,7 @@ private struct SettingsSheet: View {
                         }
                     }
                     Toggle(isOn: $controller.antiPreemptKeepalive) {
-                        SettingsLabel(title: "防官方投屏抢屏", subtitle: "停车时保持画面持续刷新，避免后台「九号出行」抢回画面", icon: "shield.lefthalf.filled", tint: Color(hex: 0xF59E0B))
+                        SettingsLabel(title: "防官方投屏抢屏", subtitle: "停车时保持画面持续刷新，避免后台「九号出行」抢回画面", icon: "shield.lefthalf.filled", tint: DS.amber)
                     }
                 } header: {
                     Text("仪表与投屏")
@@ -1715,14 +1771,14 @@ private struct SettingsSheet: View {
                 Section("测速与表盘") {
                     if controller.dashboardModel.brand != .zeeho {
                         Toggle(isOn: $controller.preferBLETelemetry) {
-                            SettingsLabel(title: "优先使用车辆蓝牙数据", subtitle: "连上车辆蓝牙后，用车辆车速与电量替代手机测速", icon: "antenna.radiowaves.left.and.right", tint: Color(hex: 0x3B82F6))
+                            SettingsLabel(title: "优先使用车辆蓝牙数据", subtitle: "连上车辆蓝牙后，用车辆车速与电量替代手机测速", icon: "antenna.radiowaves.left.and.right", tint: DS.blue)
                         }
                     }
                     Toggle(isOn: $controller.weatherAlertEnabled) {
-                        SettingsLabel(title: "下雨天气提醒", subtitle: "填了高德 Key 时，每 15 分钟用当前位置查一次高德天气，要下雨时仪表顶部弹提示", icon: "cloud.rain", tint: Color(hex: 0x06B6D4))
+                        SettingsLabel(title: "下雨天气提醒", subtitle: "填了高德 Key 时，每 15 分钟用当前位置查一次高德天气，要下雨时仪表顶部弹提示", icon: "cloud.rain", tint: DS.accent)
                     }
                     Toggle(isOn: $controller.imuFusionEnabled) {
-                        SettingsLabel(title: "车速灵敏度优化", subtitle: "融合手机惯导，让起步、刹车时车速更跟手（推荐）", icon: "gyroscope", tint: Color(hex: 0x06B6D4))
+                        SettingsLabel(title: "车速灵敏度优化", subtitle: "融合手机惯导，让起步、刹车时车速更跟手（推荐）", icon: "gyroscope", tint: DS.accent)
                     }
                     if controller.imuFusionEnabled {
                         VStack(alignment: .leading, spacing: 8) {
@@ -1781,7 +1837,7 @@ private struct SettingsSheet: View {
                                 title: controller.isUpdateAvailable ? "下载新版本" : "检查更新",
                                 subtitle: controller.updateStatusText,
                                 icon: "arrow.triangle.2.circlepath",
-                                tint: Color(hex: 0x0EA5E9)
+                                tint: DS.accent
                             )
                             Spacer()
                             if controller.isCheckingForUpdates {
@@ -1792,11 +1848,11 @@ private struct SettingsSheet: View {
                     .tint(.primary)
                     .disabled(controller.isCheckingForUpdates)
 
-                    SettingsNavRow(title: "GitHub 发布页", icon: "arrow.up.right.square", tint: Color(hex: 0x6B7280)) {
+                    SettingsNavRow(title: "GitHub 发布页", icon: "arrow.up.right.square", tint: DS.textTertiary) {
                         let target = AppUpdateChecker.sanitizedReleaseURL(controller.latestReleaseInfo?.releaseURL)
                         if let url = URL(string: target) { openURL(url) }
                     }
-                    SettingsNavRow(title: "免费声明与使用步骤", icon: "info.circle", tint: Color(hex: 0xF59E0B), action: onOpenWelcomeNotice)
+                    SettingsNavRow(title: "免费声明与使用步骤", icon: "info.circle", tint: DS.amber, action: onOpenWelcomeNotice)
                     LabeledContent("本机地址", value: controller.localIP)
                 }
             }
@@ -1809,7 +1865,7 @@ private struct SettingsSheet: View {
                 }
             }
         }
-        .tint(DS.cyan)
+        .tint(DS.accent)
     }
 
     private var fpsHintIsWarning: Bool {
