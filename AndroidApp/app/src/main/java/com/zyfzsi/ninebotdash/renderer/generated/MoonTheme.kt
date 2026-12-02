@@ -115,14 +115,16 @@ private fun moonHaloRadius(deg: Double, top: Double, bottom: Double): Double {
     return top - (top - bottom) * k
 }
 
-private fun drawMoonHalo(canvas: DashCanvas, cx: Double, cy: Double, moonR: Double, breath: Double, out: Double, reg: Double, heat: Double) {
+private fun drawMoonHalo(canvas: DashCanvas, cx: Double, cy: Double, moonR: Double, breath: Double, out: Double, reg: Double, heat: Double, maxTop: Double) {
     val c0 = moonHaloColor(0, out, reg)
     val c1 = moonHaloColor(1, out, reg)
     val c2 = moonHaloColor(2, out, reg)
     val c3 = moonHaloColor(3, out, reg)
     val c4 = moonHaloColor(4, out, reg)
-    val top = moonR * 2.0 * breath
+    // The upper glow fades to zero at its outer radius, so capping it at the top keep-out edge
+    // leaves a soft fade instead of a flat cut.
     val bottom = moonR * 1.68 * breath
+    val top = dMax(bottom, dMin(moonR * 2.0 * breath, maxTop))
     moonHaloWedge(canvas = canvas, cx = cx, cy = cy, moonR = moonR, outer = top, startDeg = 190.0, endDeg = 350.0, c0 = c0, c1 = c1, c2 = c2, c3 = c3, c4 = c4, heat = heat)
     moonHaloWedge(canvas = canvas, cx = cx, cy = cy, moonR = moonR, outer = bottom, startDeg = 30.0, endDeg = 150.0, c0 = c0, c1 = c1, c2 = c2, c3 = c3, c4 = c4, heat = heat)
     var i = 0
@@ -307,14 +309,17 @@ fun drawMoonTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: Reactiv
     drawMoonStars(canvas = canvas, wr = wr, m = m, now = now)
 
     val hero = stage.upperHeroSlot.rect
-    val moonR = dMax(mPx(m, 56.0), dMin(hero.height * 0.455, hero.width * 0.33))
+    // Keep the whole moon (rings + top end of the power arc, which reaches ~1.36 R above center)
+    // below the top keep-out: nudge the center down a little, then shrink only if still needed.
     val cx = hero.midX
-    val cy = hero.midY
+    val cy = hero.midY + mHy(m, 12.0)
+    val headroom = cy - wr.minY - mHy(m, 4.0)
+    val moonR = dMax(mPx(m, 56.0), dMin(dMin(hero.height * 0.455, hero.width * 0.33), headroom / 1.38))
     val breathWave = dSin(dRem(now, 1000.0) * DASH_PI * 2.0 / 4.0)
     val breath = 0.96 + 0.04 * breathWave
     val heat = 0.75 + 0.25 * out
 
-    drawMoonHalo(canvas = canvas, cx = cx, cy = cy, moonR = moonR, breath = breath, out = out, reg = reg, heat = heat)
+    drawMoonHalo(canvas = canvas, cx = cx, cy = cy, moonR = moonR, breath = breath, out = out, reg = reg, heat = heat, maxTop = cy - wr.minY)
     drawMoonLightBands(canvas = canvas, cx = cx, cy = cy, moonR = moonR, out = out, reg = reg, breathWave = breathWave)
     drawMoonBody(canvas = canvas, cx = cx, cy = cy, r = moonR)
     drawMoonRings(canvas = canvas, cx = cx, cy = cy, r = moonR, m = m)
