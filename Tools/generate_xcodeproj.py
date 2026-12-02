@@ -42,8 +42,17 @@ def collect_resource_files(rel_root: str) -> list[str]:
     return sorted(out)
 
 
+def collect_legal_files() -> list[str]:
+    out = []
+    for name in ("LICENSE", "NOTICE"):
+        if os.path.isfile(os.path.join(ROOT, name)):
+            out.append(name)
+    return out
+
+
 core_files = collect_swift_sources("Sources/NinebotDashCore")
 core_resources = collect_resource_files("Sources/NinebotDashCore/Resources")
+legal_files = collect_legal_files()
 ios_files = collect_swift_sources("iOSApp")
 all_sources = core_files + ios_files
 
@@ -116,6 +125,27 @@ for path in core_resources:
     resource_build_ids.append(f"\t\t\t\t{bfile} /* {name} in Resources */,")
     core_children.append(f"\t\t\t\t{fref} /* {name} */,")
 
+legal_children = []
+for path in legal_files:
+    name = os.path.basename(path)
+    fref = uid(f"fileref:{path}")
+    bfile = uid(f"buildfile:{path}")
+    file_refs.append(
+        f'\t\t{fref} /* {name} */ = {{isa = PBXFileReference; lastKnownFileType = text; name = "{name}"; path = "{path}"; sourceTree = "<group>"; }};'
+    )
+    build_files.append(
+        f"\t\t{bfile} /* {name} in Resources */ = {{isa = PBXBuildFile; fileRef = {fref} /* {name} */; }};"
+    )
+    resource_build_ids.append(f"\t\t\t\t{bfile} /* {name} in Resources */,")
+    legal_children.append(f"\t\t\t\t{fref} /* {name} */,")
+
+main_children = [
+    f"\t\t\t\t{core_group_id} /* NinebotDashCore */,",
+    f"\t\t\t\t{ios_group_id} /* iOSApp */,",
+    *legal_children,
+    f"\t\t\t\t{products_group_id} /* Products */,",
+]
+
 pbxproj = f"""// !$*UTF8*$!
 {{
 	archiveVersion = 1;
@@ -146,9 +176,7 @@ pbxproj = f"""// !$*UTF8*$!
 		{main_group_id} = {{
 			isa = PBXGroup;
 			children = (
-				{core_group_id} /* NinebotDashCore */,
-				{ios_group_id} /* iOSApp */,
-				{products_group_id} /* Products */,
+{chr(10).join(main_children)}
 			);
 			sourceTree = "<group>";
 		}};
@@ -386,4 +414,4 @@ scheme = f"""<?xml version="1.0" encoding="UTF-8"?>
 with open(os.path.join(SCHEME_DIR, "NinebotDash.xcscheme"), "w", encoding="utf-8") as f:
     f.write(scheme)
 
-print(f"Generated {PROJ_DIR}/project.pbxproj with {len(all_sources)} Swift sources, {len(core_resources)} theme resources, and Assets.xcassets.")
+print(f"Generated {PROJ_DIR}/project.pbxproj with {len(all_sources)} Swift sources, {len(core_resources)} theme resources, {len(legal_files)} legal docs, and Assets.xcassets.")
