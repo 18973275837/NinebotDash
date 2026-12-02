@@ -3129,15 +3129,27 @@ class NinebotDashCoreTest {
     @Test
     fun testFactoryAndAlgorithmicNitroBoostEngineParity() {
         val defaultCfg = NitroBoostConfig.DEFAULT
-        assertTrue(defaultCfg.enabled)
+        assertFalse(defaultCfg.enabled)
         assertEquals(NitroTriggerMode.AUTO, defaultCfg.mode)
         assertEquals(NitroSensitivity.STANDARD, defaultCfg.sensitivity)
         assertTrue(defaultCfg.algorithmCooldownEnabled)
 
-        // 1. Factory 0.2/0.8 EMA per BLE packet + regen cutoff
+        val enabledCfg = NitroBoostConfig(enabled = true)
+
+        // 0. Default disabled config stays inactive
         val fEngine = NitroBoostEngine()
+        val offRead = fEngine.step(
+            config = defaultCfg, dt = 1.0 / 30.0, speedKmh = 48.0, vehiclePowerWatts = 2900.0,
+            longitudinalG = 0.40, batteryNominalVoltage = 72, batteryVoltageVolts = 75.5,
+            bleConnected = true, factoryNosPercent = 90, factoryNosOpen = true,
+            factoryNosUpdatedUptime = 9.5, isSimulated = false
+        )
+        assertFalse(offRead.isEnabled)
+        assertFalse(offRead.isActive)
+
+        // 1. Factory 0.2/0.8 EMA per BLE packet + regen cutoff
         val seed = fEngine.step(
-            config = defaultCfg, dt = 1.0 / 30.0, speedKmh = 38.0, vehiclePowerWatts = 1900.0,
+            config = enabledCfg, dt = 1.0 / 30.0, speedKmh = 38.0, vehiclePowerWatts = 1900.0,
             longitudinalG = 0.22, batteryNominalVoltage = 72, batteryVoltageVolts = 76.4,
             bleConnected = true, factoryNosPercent = 100, factoryNosOpen = true,
             factoryNosUpdatedUptime = 10.0, isSimulated = false
@@ -3147,7 +3159,7 @@ class NinebotDashCoreTest {
         assertFalse(seed.isActive)
 
         val fire = fEngine.step(
-            config = defaultCfg, dt = 1.0 / 30.0, speedKmh = 42.0, vehiclePowerWatts = 2450.0,
+            config = enabledCfg, dt = 1.0 / 30.0, speedKmh = 42.0, vehiclePowerWatts = 2450.0,
             longitudinalG = 0.30, batteryNominalVoltage = 72, batteryVoltageVolts = 75.8,
             bleConnected = true, factoryNosPercent = 94, factoryNosOpen = true,
             factoryNosUpdatedUptime = 10.42, isSimulated = false
@@ -3157,7 +3169,7 @@ class NinebotDashCoreTest {
 
         repeat(10) {
             val mid = fEngine.step(
-                config = defaultCfg, dt = 1.0 / 30.0, speedKmh = 44.0, vehiclePowerWatts = 2500.0,
+                config = enabledCfg, dt = 1.0 / 30.0, speedKmh = 44.0, vehiclePowerWatts = 2500.0,
                 longitudinalG = 0.28, batteryNominalVoltage = 72, batteryVoltageVolts = 75.6,
                 bleConnected = true, factoryNosPercent = 94, factoryNosOpen = true,
                 factoryNosUpdatedUptime = 10.42, isSimulated = false
@@ -3166,7 +3178,7 @@ class NinebotDashCoreTest {
         }
 
         val brakeCut = fEngine.step(
-            config = defaultCfg, dt = 1.0 / 30.0, speedKmh = 40.0, vehiclePowerWatts = -180.0,
+            config = enabledCfg, dt = 1.0 / 30.0, speedKmh = 40.0, vehiclePowerWatts = -180.0,
             longitudinalG = -0.25, batteryNominalVoltage = 72, batteryVoltageVolts = 76.5,
             bleConnected = true, factoryNosPercent = 94, factoryNosOpen = true,
             factoryNosUpdatedUptime = 10.42, isSimulated = false
@@ -3178,7 +3190,7 @@ class NinebotDashCoreTest {
         var r48 = NitroReading()
         for (i in 0 until 10) {
             r48 = e48.step(
-                config = defaultCfg, dt = 0.05, speedKmh = 14.0 + i * 0.9,
+                config = enabledCfg, dt = 0.05, speedKmh = 14.0 + i * 0.9,
                 vehiclePowerWatts = 680.0, longitudinalG = 0.18,
                 batteryNominalVoltage = 48, batteryVoltageVolts = 51.0,
                 bleConnected = true, factoryNosPercent = 0, factoryNosOpen = false,

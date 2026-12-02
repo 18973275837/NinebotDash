@@ -184,7 +184,7 @@ final class PreviewRunner {
         self.activeTheme = initialTheme
         self.dashboardModel = dashboardModel
         self.activeScreen = screenOverride ?? dashboardModel.screenProfile
-        self.demoNitroState = forceNitro ? "force" : "auto"
+        self.demoNitroState = forceNitro ? "force" : "off"
         self.frozenSnapshot = simulator.advance(dt: 0.04, dashboardConnected: false, includeNavigation: false)
     }
 
@@ -1178,21 +1178,23 @@ if CommandLine.arguments.contains("--self-test") {
                 check(!nosTel.applyDecodedPayload(Data([0xFF, 0xFF]), for: .nos, uptime: 10.5), "Reject 0xFFFF invalid rNos")
                 check(!nosTel.applyDecodedPayload(Data([120, 1]), for: .nos, uptime: 10.5), "Reject >100% rNos")
 
+                check(!NitroBoostConfig.default.enabled, "Nitro Boost must default to OFF")
+                let enabledCfg = NitroBoostConfig(enabled: true)
                 let fEngine = NitroBoostEngine()
                 let s0 = fEngine.step(
-                    config: .default, dt: 0.04, speedKmh: 42, vehiclePowerWatts: 2200, longitudinalG: 0.25,
+                    config: enabledCfg, dt: 0.04, speedKmh: 42, vehiclePowerWatts: 2200, longitudinalG: 0.25,
                     batteryNominalVoltage: 72, batteryVoltageVolts: 76.0, bleConnected: true,
                     factoryNosPercent: 100, factoryNosOpen: true, factoryNosUpdatedUptime: 10.0, isSimulated: false
                 )
                 check(s0.isFactorySource && s0.hasTank && !s0.isActive, "Factory seed packet does not false-fire")
                 let s1 = fEngine.step(
-                    config: .default, dt: 0.04, speedKmh: 46, vehiclePowerWatts: 2600, longitudinalG: 0.32,
+                    config: enabledCfg, dt: 0.04, speedKmh: 46, vehiclePowerWatts: 2600, longitudinalG: 0.32,
                     batteryNominalVoltage: 72, batteryVoltageVolts: 75.4, bleConnected: true,
                     factoryNosPercent: 92, factoryNosOpen: true, factoryNosUpdatedUptime: 10.42, isSimulated: false
                 )
                 check(s1.isFactorySource && s1.isActive && s1.levelPercent == 92.0, "Factory 0.2/0.8 EMA fires when nos_value drops")
                 let sBrake = fEngine.step(
-                    config: .default, dt: 0.04, speedKmh: 40, vehiclePowerWatts: -180, longitudinalG: -0.25,
+                    config: enabledCfg, dt: 0.04, speedKmh: 40, vehiclePowerWatts: -180, longitudinalG: -0.25,
                     batteryNominalVoltage: 72, batteryVoltageVolts: 76.2, bleConnected: true,
                     factoryNosPercent: 92, factoryNosOpen: true, factoryNosUpdatedUptime: 10.42, isSimulated: false
                 )

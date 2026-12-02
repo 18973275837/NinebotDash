@@ -146,7 +146,7 @@ data class DashboardUiState(
     val imuFusionEnabled: Boolean = true,
     /** Rain alert banner (Amap weather, Spec §5.2). Off = no weather requests at all. */
     val weatherAlertEnabled: Boolean = true,
-    val nitroEnabled: Boolean = true,
+    val nitroEnabled: Boolean = false,
     val nitroMode: NitroTriggerMode = NitroTriggerMode.AUTO,
     val nitroSensitivity: NitroSensitivity = NitroSensitivity.STANDARD,
     val nitroAlgorithmCooldownEnabled: Boolean = true,
@@ -466,7 +466,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val fps = prefs.getInt("nd_fps", 15).coerceIn(12, maxSelectableFps)
         val imuFusion = prefs.getBoolean("nd_imu_fusion", true)
         val weatherAlert = prefs.getBoolean("nd_weather_alert", true)
-        val nitroEnabled = prefs.getBoolean("nd_nitro_enabled", true)
+        val nitroEnabled = prefs.getBoolean("nd_nitro_enabled", false)
         val nitroMode = NitroTriggerMode.fromRaw(prefs.getString("nd_nitro_mode", NitroTriggerMode.AUTO.rawValue))
         val nitroSens = NitroSensitivity.fromRaw(prefs.getString("nd_nitro_sensitivity", NitroSensitivity.STANDARD.rawValue))
         val nitroCooldown = prefs.getBoolean("nd_nitro_cooldown", true)

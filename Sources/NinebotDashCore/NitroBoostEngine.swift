@@ -85,7 +85,7 @@ public struct NitroBoostConfig: Equatable, Codable, Sendable {
     public var algorithmCooldownEnabled: Bool
 
     public init(
-        enabled: Bool = true,
+        enabled: Bool = false,
         mode: NitroTriggerMode = .auto,
         sensitivity: NitroSensitivity = .standard,
         algorithmCooldownEnabled: Bool = true

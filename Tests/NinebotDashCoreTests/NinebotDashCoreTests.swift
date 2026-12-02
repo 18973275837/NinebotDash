@@ -4612,13 +4612,23 @@ final class NinebotDashCoreTests: XCTestCase {
     }
 
     func testFactoryNitroOfficialEMADecayAndSafetyCutoffs() {
-        let cfg = NitroBoostConfig.default
-        XCTAssertTrue(cfg.enabled)
-        XCTAssertEqual(cfg.mode, .auto)
-        XCTAssertEqual(cfg.sensitivity, .standard)
-        XCTAssertTrue(cfg.algorithmCooldownEnabled)
+        let defaultCfg = NitroBoostConfig.default
+        XCTAssertFalse(defaultCfg.enabled)
+        XCTAssertEqual(defaultCfg.mode, .auto)
+        XCTAssertEqual(defaultCfg.sensitivity, .standard)
+        XCTAssertTrue(defaultCfg.algorithmCooldownEnabled)
 
+        let cfg = NitroBoostConfig(enabled: true)
         let engine = NitroBoostEngine()
+
+        // 0. Default disabled config stays strictly inactive even on hard pull
+        let disabledRead = engine.step(
+            config: defaultCfg, dt: 1.0 / 30.0, speedKmh: 48.0, vehiclePowerWatts: 2900, longitudinalG: 0.40,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 75.5, bleConnected: true,
+            factoryNosPercent: 90, factoryNosOpen: true, factoryNosUpdatedUptime: 9.5, isSimulated: false
+        )
+        XCTAssertFalse(disabledRead.isEnabled)
+        XCTAssertFalse(disabledRead.isActive)
 
         // 1. First valid factory sample seeds EMA without false-triggering
         let seed = engine.step(
@@ -4694,12 +4704,14 @@ final class NinebotDashCoreTests: XCTestCase {
     }
 
     func testCrossPowerAlgorithmicAdaptationAndOptionalCooldown() {
+        let autoCfg = NitroBoostConfig(enabled: true)
+
         // A) 48V commuter e-bike (~680W full throttle) in .auto mode with non-NOS [0,0] BLE register
         let e48 = NitroBoostEngine()
         var r48 = NitroReading()
         for i in 0..<10 {
             r48 = e48.step(
-                config: .default, dt: 0.05, speedKmh: 14.0 + Double(i) * 0.9,
+                config: autoCfg, dt: 0.05, speedKmh: 14.0 + Double(i) * 0.9,
                 vehiclePowerWatts: 680.0, longitudinalG: 0.18,
                 batteryNominalVoltage: 48, batteryVoltageVolts: 51.0, bleConnected: true,
                 factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 10.0 + Double(i) * 0.05, isSimulated: false
@@ -4712,7 +4724,7 @@ final class NinebotDashCoreTests: XCTestCase {
         let e72 = NitroBoostEngine()
         for i in 0..<15 {
             let gentle = e72.step(
-                config: .default, dt: 0.05, speedKmh: 24.0 + Double(i) * 0.05,
+                config: autoCfg, dt: 0.05, speedKmh: 24.0 + Double(i) * 0.05,
                 vehiclePowerWatts: 680.0, longitudinalG: 0.03,
                 batteryNominalVoltage: 72, batteryVoltageVolts: 78.0, bleConnected: false,
                 factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
@@ -4722,7 +4734,7 @@ final class NinebotDashCoreTests: XCTestCase {
         var r72 = NitroReading()
         for i in 0..<10 {
             r72 = e72.step(
-                config: .default, dt: 0.05, speedKmh: 26.0 + Double(i) * 1.4,
+                config: autoCfg, dt: 0.05, speedKmh: 26.0 + Double(i) * 1.4,
                 vehiclePowerWatts: 2200.0, longitudinalG: 0.28,
                 batteryNominalVoltage: 72, batteryVoltageVolts: 76.0, bleConnected: false,
                 factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
@@ -4758,7 +4770,7 @@ final class NinebotDashCoreTests: XCTestCase {
         var rGPS = NitroReading()
         for i in 0..<10 {
             rGPS = eGPS.step(
-                config: .default, dt: 0.05, speedKmh: 16.0 + Double(i) * 1.1,
+                config: autoCfg, dt: 0.05, speedKmh: 16.0 + Double(i) * 1.1,
                 vehiclePowerWatts: nil, longitudinalG: 0.24,
                 batteryNominalVoltage: nil, batteryVoltageVolts: nil, bleConnected: false,
                 factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false

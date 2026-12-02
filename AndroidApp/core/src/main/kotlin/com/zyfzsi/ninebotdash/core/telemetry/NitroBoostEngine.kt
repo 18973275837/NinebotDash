@@ -40,7 +40,7 @@ enum class NitroSensitivity(val rawValue: String, val displayName: String, val s
 
 /** User-facing global configuration for Nitro Boost. */
 data class NitroBoostConfig(
-    val enabled: Boolean = true,
+    val enabled: Boolean = false,
     val mode: NitroTriggerMode = NitroTriggerMode.AUTO,
     val sensitivity: NitroSensitivity = NitroSensitivity.STANDARD,
     val algorithmCooldownEnabled: Boolean = true

@@ -822,7 +822,7 @@ final class DashboardController: ObservableObject {
         }
     }
 
-    @Published var nitroEnabled: Bool = true {
+    @Published var nitroEnabled: Bool = false {
         didSet {
             guard oldValue != nitroEnabled else { return }
             UserDefaults.standard.set(nitroEnabled, forKey: "nd_nitro_enabled")
