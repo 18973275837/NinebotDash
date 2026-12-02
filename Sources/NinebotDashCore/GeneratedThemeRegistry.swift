@@ -19,6 +19,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
     case navHud = "navhud"
     case warpTunnel = "warp"
     case apexDial = "apex"
+    case orbitalPost = "orbitalpost"
     case moon = "moon"
     case pocketArcade = "pocketarcade"
     case lightDots = "lightdots"
@@ -48,6 +49,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .navHud: return .official
         case .warpTunnel: return .official
         case .apexDial: return .official
+        case .orbitalPost: return .community
         case .moon: return .community
         case .pocketArcade: return .community
         case .lightDots: return .community
@@ -73,6 +75,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .navHud: return false
         case .warpTunnel: return false
         case .apexDial: return false
+        case .orbitalPost: return false
         case .moon: return false
         case .pocketArcade: return false
         case .lightDots: return false
@@ -94,6 +97,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .navHud: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false)
         case .warpTunnel: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true)
         case .apexDial: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false)
+        case .orbitalPost: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false)
         case .moon: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false)
         case .pocketArcade: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false)
         case .lightDots: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true)
@@ -115,6 +119,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .navHud: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .warpTunnel: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .apexDial: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
+        case .orbitalPost: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .moon: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .pocketArcade: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .lightDots: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
@@ -147,6 +152,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .navHud: return "战机导航"
         case .warpTunnel: return "曲速穿梭"
         case .apexDial: return "钛曜巨盘"
+        case .orbitalPost: return "星轨邮局"
         case .moon: return "月球"
         case .pocketArcade: return "掌上街机"
         case .lightDots: return "光点"
@@ -167,6 +173,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .navHud: return "对称地图导航"
         case .warpTunnel: return "动态科幻穿梭"
         case .apexDial: return "超大主表盘"
+        case .orbitalPost: return "深夜星邮"
         case .moon: return "月面光环"
         case .pocketArcade: return "口袋骑手"
         case .lightDots: return "金色光点环"
@@ -187,6 +194,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .navHud: return "自适应高德地图 · 对称战机HUD · 骑行转向指引"
         case .warpTunnel: return "动态3D曲速隧道 · 随速星流穿梭 · 等离子能量翼"
         case .apexDial: return "纯白巨型座拱表盘 · 极简线性功率 · 单轴无框底栏"
+        case .orbitalPost: return "暗夜星河 · 月牙刻度 · 星兔邮差"
         case .moon: return "矢量月面 · 随负荷变色光环 · 双向功率弧"
         case .pocketArcade: return "街机时速 · 本次极速 · 24 小时时钟"
         case .lightDots: return "光点阵列 · 0.32 秒恒定脉冲 · 整瓦功率"
@@ -208,6 +216,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .navHud: return "战机平视座舱风格：专为高德骑行导航深度打造，采用无框暗角融合导航视口（巡航待机时自动展示电子罗盘与航向），居中大车速配双侧标尺与底部双向功率/G 值推进带，并支持简易大箭头模式。"
         case .warpTunnel: return "动态科幻穿梭风格：内置 3D 透视八角曲速隧道、56 道随速拉长星流光束、跑道脉冲与转向视差，居中大车速配双侧瞄准弧与宽幅等离子功率/G 值推进带，静止待机时亦保持柔顺动态漂移。"
         case .apexDial: return "克制原厂风巨型单表盘座舱：采用纯白与钛灰单色主视觉配高区朱红警示，超大座拱主车速盘占据大幅画面，右翼集成时间与线性功率/纵向 G 共用推进槽，底部单轴无框排布紧凑胎压、内联电量条与里程。"
+        case .orbitalPost: return "星兔沿深蓝夜空送信，月牙环抱实时车速与负载。左下显示当前时间，右侧依次显示本次极速和单程里程，导航开启时替换星兔。"
         case .moon: return "纯矢量月球居中承载大车速，月面外的光环在静止时偏冷蓝、输出功率时转暖橙红、动能回收时转绿，左侧弧线同步显示驱动与回收；下方整瓦功率/纵向 G 共用读数，底部无框排布时间、电压、里程、电量与续航，导航时地图自动让位。"
         case .pocketArcade: return "橙色街机显示实时时速，底栏两侧常驻本次极速与当前时间。骑手上方显示整瓦功率或纵向 G，开启导航后骑手切换为路线并避开原车浮窗。"
         case .lightDots: return "黑底点阵画布上，居中的金色光点环以固定 0.32 秒节拍向外扩散冲击波，静止待命显示 READY，起步后切换为大车速；下方整瓦功率/纵向 G 共用读数，底部无框排布时间、电压、里程、电量与续航，导航时地图自动让位。"
@@ -229,6 +238,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .navHud: return "@Fancy"
         case .warpTunnel: return "@Fancy"
         case .apexDial: return "@Fancy"
+        case .orbitalPost: return "cixiangtao"
         case .moon: return "@shaun071212-cell"
         case .pocketArcade: return "cixiangtao"
         case .lightDots: return "@shaun071212-cell"
@@ -250,6 +260,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .navHud: return "https://github.com/zyfzsi"
         case .warpTunnel: return "https://github.com/zyfzsi"
         case .apexDial: return "https://github.com/zyfzsi"
+        case .orbitalPost: return "https://github.com/cixiangtao"
         case .moon: return "https://github.com/shaun071212-cell"
         case .pocketArcade: return "https://github.com/cixiangtao"
         case .lightDots: return "https://github.com/shaun071212-cell"
@@ -278,6 +289,7 @@ public func dispatchRegisteredTheme(
     case .navHud: drawNavHudTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .warpTunnel: drawWarpTunnelTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .apexDial: drawApexDialTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
+    case .orbitalPost: drawOrbitalPostTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .moon: drawMoonTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .pocketArcade: drawPocketArcadeTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .lightDots: drawLightDotsTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
