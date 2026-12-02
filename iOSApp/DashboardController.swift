@@ -67,6 +67,7 @@ private final class RenderPipeline {
     private var amapKey: String = ""
     private var darkMapBackdropEnabled: Bool = true
     private var navSimpleModeEnabled: Bool = false
+    private var weatherAlertEnabled: Bool = true
     private var bleSpeedHistory: [Double] = []
     private var lastBLEHistoryAt: Double = 0
 
@@ -141,7 +142,8 @@ private final class RenderPipeline {
         clearXiaohaReading: Bool = false,
         amapKey: String? = nil,
         darkMapBackdropEnabled: Bool? = nil,
-        navSimpleModeEnabled: Bool? = nil
+        navSimpleModeEnabled: Bool? = nil,
+        weatherAlertEnabled: Bool? = nil
     ) {
         lock.withLock {
             if let theme { self.theme = theme }
@@ -169,6 +171,10 @@ private final class RenderPipeline {
             if let amapKey { self.amapKey = amapKey }
             if let darkMapBackdropEnabled { self.darkMapBackdropEnabled = darkMapBackdropEnabled }
             if let navSimpleModeEnabled { self.navSimpleModeEnabled = navSimpleModeEnabled }
+            if let weatherAlertEnabled { self.weatherAlertEnabled = weatherAlertEnabled }
+        }
+        if weatherAlertEnabled == false {
+            weatherService.clear()
         }
     }
 
@@ -233,8 +239,10 @@ private final class RenderPipeline {
         let dt = now - lastTickUptime
         lastTickUptime = now
 
+        var curWeatherAlert = true
         let (curTheme, curModel, curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curStreaming, curAntiPreempt, curForeground, curTarget, curBat, curChg, curBatCfg, curXiaoha, curAmapKey, curDarkMap, curSimpleNav) = lock.withLock {
-            (theme, dashboardModel, demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, streaming, antiPreemptKeepalive, appForeground, targetIP, batteryLevel, isCharging, batterySettings, xiaohaReading, amapKey, darkMapBackdropEnabled, navSimpleModeEnabled)
+            curWeatherAlert = weatherAlertEnabled
+            return (theme, dashboardModel, demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, streaming, antiPreemptKeepalive, appForeground, targetIP, batteryLevel, isCharging, batterySettings, xiaohaReading, amapKey, darkMapBackdropEnabled, navSimpleModeEnabled)
         }
         let hasHTTPStream = previewServer.hasActiveStreamClients
         if !curForeground && !curStreaming && !hasHTTPStream {
@@ -482,7 +490,7 @@ private final class RenderPipeline {
 
             // Amap weather + rain alert (Spec §5.2): background refresh every 15 min, same Key as navigation.
             let weatherGcj = wgsPt.map { GeoCoordMath.wgs84ToGcj02($0) }
-            if !curAmapKey.isEmpty && weatherAlertEnabled {
+            if !curAmapKey.isEmpty && curWeatherAlert {
                 if let gcj = weatherGcj, weatherService.needsRefresh(key: curAmapKey, gcj02: gcj, uptimeSec: now) {
                     weatherService.markAttempt(key: curAmapKey, uptimeSec: now)
                     let svc = weatherService
@@ -496,7 +504,7 @@ private final class RenderPipeline {
                 weatherService.clear()
             }
             demoWeatherSinceSec = 0
-        } else if weatherAlertEnabled {
+        } else if curWeatherAlert {
             // Simulated ride: sample banner only while the rain alert switch is on.
             renderer.setDynamicMapBackdrop(nil)
             if demoWeatherSinceSec <= 0 {
@@ -740,9 +748,7 @@ final class DashboardController: ObservableObject {
     @Published var weatherAlertEnabled: Bool = true {
         didSet {
             UserDefaults.standard.set(weatherAlertEnabled, forKey: "nd_weather_alert")
-            if !weatherAlertEnabled {
-                weatherService.clear()
-            }
+            pipeline.update(weatherAlertEnabled: weatherAlertEnabled)
             appendLog("下雨天气提醒已\(weatherAlertEnabled ? "开启（每 15 分钟用定位查一次高德天气）" : "关闭（不再请求天气）")", category: "NAV")
         }
     }
@@ -1093,7 +1099,8 @@ final class DashboardController: ObservableObject {
             batterySettings: batterySettings,
             amapKey: storedAmapKey,
             darkMapBackdropEnabled: navDarkMapBackdropEnabled,
-            navSimpleModeEnabled: navSimpleModeEnabled
+            navSimpleModeEnabled: navSimpleModeEnabled,
+            weatherAlertEnabled: weatherAlertEnabled
         )
         activeTelemetrySource = isDemoMode ? .demo : .gpsIMU
         syncBatteryToPipeline()
