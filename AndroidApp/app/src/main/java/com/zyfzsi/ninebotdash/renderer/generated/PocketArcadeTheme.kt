@@ -19,7 +19,7 @@ import com.zyfzsi.ninebotdash.renderer.*
 // swiftCase: pocketArcade
 // kotlinCase: POCKET_ARCADE
 // tier: community
-// order: 1000
+// order: 1070
 // name: 掌上街机
 // shortTag: 口袋骑手
 // subtitle: 街机时速 · 本次极速 · 24 小时时钟

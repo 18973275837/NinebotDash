@@ -19,7 +19,7 @@ import com.zyfzsi.ninebotdash.renderer.*
 // swiftCase: orbitalPost
 // kotlinCase: ORBITAL_POST
 // tier: community
-// order: 1030
+// order: 1010
 // name: 星轨邮局
 // shortTag: 深夜星邮
 // subtitle: 暗夜星河 · 月牙刻度 · 星兔邮差
@@ -29,6 +29,7 @@ import com.zyfzsi.ninebotdash.renderer.*
 // appearance: dark
 // brands: all
 // screens: all
+// tags: scifi
 // entry: drawOrbitalPostTheme
 // reactive: true
 // navigation: true

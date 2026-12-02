@@ -88,7 +88,7 @@ import Foundation
 | `id` | 是 | 唯一小写标识，正则 `^[a-z][a-z0-9_]{1,23}$`（如 `neonpulse`） |
 | `swiftCase` / `kotlinCase` | 否 | 可省略，自动按文件名推导（如 `neonPulse` / `NEON_PULSE`） |
 | `tier` | 是 | `Themes/Community/` 下强制为 `community` |
-| `order` | 是 | 社区主题必须 `>= 1000`（官方主题占用 `10..999`） |
+| `order` | 是 | 社区主题必须 `>= 1000`（官方主题占用 `10..999`）；请勿修改其他已收录主题的 `order`，App 内最终展示顺序由维护者在合入时统一编排 |
 | `name` | 是 | App 与画廊显示名称，`<= 20` 字符 |
 | `shortTag` | 是 | 首页主题条紧凑副标签，`<= 14` 字符 |
 | `subtitle` | 是 | 一句话卖点摘要，`<= 64` 字符 |
@@ -317,7 +317,7 @@ cd AndroidApp && ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
    - 从 `--dump-review` 产出的 `01_5inch_ble_tpms.jpg` 中取 1 张（压缩后 **`<= 150 KB`**），放到 `assets/community/<theme-id>/preview.jpg`。
    - 其余 8 张多态图与 3×3 拼图**不要提交进 Git 仓库**（直接拖到 PR 描述正文里贴图展示即可，避免仓库体积膨胀；没有 Mac 的创作者提交 PR 后等待 CI 自动生成并下载 Artifact 即可）。
 2. **检查 PR 改动范围**：
-   - 仅应包含：`Sources/NinebotDashCore/Themes/Community/<ThemeName>Theme.swift`、`python3 Tools/sync_themes.py` 自动同步的生成文件，以及 `assets/community/<theme-id>/preview.jpg`（可选附 README 社区主题表更新）。
+   - 仅应包含：`Sources/NinebotDashCore/Themes/Community/<ThemeName>Theme.swift`、`python3 Tools/sync_themes.py` 自动同步的生成文件，以及 `assets/community/<theme-id>/preview.jpg`（可选附 `README.md` 社区主题表更新：统一按合入顺序追加至表尾，请勿调整已有主题顺序）。
 3. **PR 标题与说明建议**：
    - 标题格式：`feat(theme): add community theme <主题名> (<id>)`
    - 正文按 PR 模板如实填写：设计灵感、适配品牌与尺寸说明、3×3 评审总览图（或备注待 CI 自动出图），并勾选确认：**本人原创，不含第三方版权 IP / 商标 Logo / 商业水印，已知悉并同意以 `GPL-3.0-only` 及 `NOTICE` 附加条款合入 NinebotDash 并随版本开源分发**。
@@ -333,6 +333,9 @@ cd AndroidApp && ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
    - 需与现有内置主题具备明显风格差异（暂不收录仅做配色替换的克隆主题）；
    - 户外 5 寸小屏 `0.5 s` 余光即可辨认核心车速与功率/G 值，画面无明显元素重叠、裁切或高频闪烁；
    - 单帧绘制逻辑轻量流畅（避免每帧数千次重阴影/冗余路径循环拖慢 15–30 FPS 投屏）。
-2. **长期演进与维护边界**：
+2. **排序与展示约定**：
+   - `README.md` 社区主题表固定按 PR 合入先后顺序收录，新投稿统一追加至表尾；
+   - App 内「主题画廊 → 社区主题」的展示顺序由维护者按视觉品质与骑行体验统一编排，PR 中请勿修改其他已收录主题的 `order` 或 `README.md` 表格位置。
+3. **长期演进与维护边界**：
    - 合入 `main` 后，主题将随下一个正式版 iOS IPA 与 Android APK 同步面向车友发布，并在 App 独立「主题画廊 → 社区主题」中署名展示；
    - 当 FluxCluster 引擎升级 API 或新增车型屏幕画像（如极核实机画像）时，维护者会优先协助做兼容性微调或联系原作者协同更新；若某社区主题因长期无法通过新版自动化门禁且联系不上原作者，维护者保留在后续版本中暂时下架或归档的权利。

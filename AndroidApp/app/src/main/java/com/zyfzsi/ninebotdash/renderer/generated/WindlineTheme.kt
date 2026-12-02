@@ -19,7 +19,7 @@ import com.zyfzsi.ninebotdash.renderer.*
 // swiftCase: windline
 // kotlinCase: WINDLINE
 // tier: community
-// order: 1020
+// order: 1000
 // name: 风切线
 // shortTag: 弯线赛道
 // subtitle: 朱红骑手 · 赛道弯线 · 冲线旗
@@ -29,6 +29,7 @@ import com.zyfzsi.ninebotdash.renderer.*
 // appearance: dark
 // brands: all
 // screens: all
+// tags: racing
 // entry: drawWindlineTheme
 // reactive: true
 // navigation: true
