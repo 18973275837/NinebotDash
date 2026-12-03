@@ -78,7 +78,7 @@ class DashCanvasMathTest {
 
     @Test
     fun allAutoRegisteredThemesDrawAcrossDeclaredScreenProfilesWithoutThrowing() {
-        assertEquals(11, DashboardTheme.officialThemes.size)
+        assertEquals(12, DashboardTheme.officialThemes.size)
         assertEquals(
             DashboardTheme.entries.size,
             DashboardTheme.officialThemes.size + DashboardTheme.communityThemes.size
@@ -97,7 +97,10 @@ class DashCanvasMathTest {
             assertTrue("${theme.rawValue} must support pluggable navigation", theme.capabilities.supportsNavigation)
             assertTrue("${theme.rawValue} must advertise map backdrop", theme.capabilities.usesMapBackdrop)
             if (theme.tier == ThemeTier.OFFICIAL) {
-                assertEquals(theme == DashboardTheme.WARP_TUNNEL, theme.isContinuousDynamic)
+                assertEquals(
+                    theme == DashboardTheme.WARP_TUNNEL || theme == DashboardTheme.FIREFLY,
+                    theme.isContinuousDynamic
+                )
             }
             assertTrue("${theme.rawValue} may declare at most 3 style tags", theme.styleTags.size <= 3)
             assertEquals("${theme.rawValue} styleTags must be unique", theme.styleTags.toSet().size, theme.styleTags.size)
@@ -114,6 +117,7 @@ class DashCanvasMathTest {
         assertEquals("极简", DashboardTheme.MOON.primaryStyleLabel)
         assertEquals("导航", DashboardTheme.NAV_HUD.primaryStyleLabel)
         assertEquals("科幻", DashboardTheme.WARP_TUNNEL.primaryStyleLabel)
+        assertEquals("科幻", DashboardTheme.FIREFLY.primaryStyleLabel)
         assertEquals("竞速", DashboardTheme.TRACK_PRO.primaryStyleLabel)
 
         val ninebot5Only = ThemeCompatibility(

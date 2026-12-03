@@ -254,8 +254,9 @@ class NinebotDashCoreTest {
         assertEquals(DashboardTheme.MOTO_SPORT, DashboardTheme.fromRaw("motosport"))
         assertEquals(DashboardTheme.WARP_TUNNEL, DashboardTheme.fromRaw("warp"))
         assertTrue(DashboardTheme.WARP_TUNNEL.isContinuousDynamic)
+        assertTrue(DashboardTheme.FIREFLY.isContinuousDynamic)
         assertFalse(DashboardTheme.HYPERDRIVE.isContinuousDynamic)
-        assertNull(DashboardTheme.fromRaw("firefly"))
+        assertEquals(DashboardTheme.FIREFLY, DashboardTheme.fromRaw("firefly"))
 
         snap = snap.copy(speedKmh = 18.5)
         assertTrue(gate.shouldSend(snap, DashboardTheme.HYPERDRIVE, 102.74))
