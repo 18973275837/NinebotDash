@@ -2779,7 +2779,18 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 bleTransportSwitch.setActiveMode(NinebotBLETransportSwitch.Mode.TELEMETRY)
             }
             saveBleCredentials(creds)
-            appendLog("一键蓝牙配对成功（SN=${creds.normalizedSN}），即将自动建立蓝牙连接", "BLE")
+            prefs.edit()
+                .putBoolean("nd_has_ever_connected_ble", true)
+                .putBoolean("nd_ble_tft_trigger", true)
+                .apply()
+            _uiState.update { cur ->
+                cur.copy(
+                    hasEverConnectedBle = true,
+                    bleProjectionTriggerEnabled = true
+                )
+            }
+            bleClient.configureTFTProjection(true, _uiState.value.bleProjectionMode)
+            appendLog("一键蓝牙配对成功（SN=${creds.normalizedSN}），已自动开启「投屏时自动开启仪表画面」，即将自动建立蓝牙连接", "BLE")
             renderExecutor.schedule({
                 if (!blePairingClient.state.isActive &&
                     _uiState.value.bleCredentials == creds &&

@@ -16,11 +16,8 @@ import NinebotDashCore
 /// - Select vehicle board/register profile preset or customize hex overrides
 /// - Built-in usage & safety notes (credential preparation is left to the user)
 struct BLESettingsView: View {
-    private static let credentialGuideURLString = "https://github.com/liberty322/NinebotKey"
-
     @ObservedObject var controller: DashboardController
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
 
     @State private var snInput: String = ""
     @State private var credentialInput: String = ""
@@ -31,8 +28,6 @@ struct BLESettingsView: View {
 
     @State private var showScannerSheet = false
     @State private var showOneClickPairingScanner = false
-    @State private var showCredentialGuideSheet = false
-    @State private var copiedGuideURL = false
     @State private var showAdvancedProfile = false
     @State private var showUsageGuide = false
 
@@ -104,9 +99,6 @@ struct BLESettingsView: View {
                     selectedPeripheralID = device.id
                     showScannerSheet = false
                 }
-            }
-            .sheet(isPresented: $showCredentialGuideSheet) {
-                credentialGuideSheet
             }
         }
     }
@@ -390,14 +382,6 @@ struct BLESettingsView: View {
                 Label("扫描附近九号车辆自动填入 SN", systemImage: "dot.radiowaves.left.and.right")
             }
 
-            Button {
-                copiedGuideURL = false
-                showCredentialGuideSheet = true
-            } label: {
-                Label("如何获取蓝牙凭证？（免费开源指路）", systemImage: "questionmark.circle")
-                    .foregroundStyle(DS.amber)
-            }
-
             VStack(alignment: .leading, spacing: 6) {
                 Text("离线蓝牙凭证（粘贴您自行准备的 32 位或 64 位十六进制离线凭证）")
                     .font(.caption)
@@ -518,14 +502,14 @@ struct BLESettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
-                    Text("1. 一键蓝牙配对（推荐，免提取凭证）")
+                    Text("1. 一键蓝牙配对（推荐）")
                         .font(.subheadline.weight(.bold))
-                    Text("• 车辆通电并靠近车头，提前彻底关闭后台官方「九号出行」。\n• 点击上方「扫描并一键配对九号车辆」点选本车，等待约 5–8 秒提示「车机已就绪」并震动后，短按车上的 P 键确认即可自动保存并连接。\n• 若后续用「九号出行」连过蓝牙导致本机连接失效，直接点「一键重新配对」即可恢复。")
+                    Text("• 车辆通电并靠近车头，提前彻底关闭后台官方「九号出行」。\n• 点击上方「扫描并一键配对九号车辆」点选本车，等待约 5–8 秒提示「车机已就绪」并震动后，短按车上的 P 键确认即可自动保存、自动开启「投屏时自动开启仪表画面」并直连。\n• 若后续用「九号出行」连过蓝牙导致本机连接失效，直接点「一键重新配对」即可恢复。")
                         .font(.caption)
 
                     Text("2. 或手动导入离线凭证（可选）")
                         .font(.subheadline.weight(.bold))
-                    Text("若希望与官方 App 共用同一份凭证，也可点下方「如何获取蓝牙凭证？」自行准备离线凭证后粘贴保存。凭证仅加密存于本机，绝不上传网络。")
+                    Text("若已备好本车离线凭证并希望与官方 App 共用，也可在上方手动粘贴保存。凭证仅加密存于本机，绝不上传网络。")
                         .font(.caption)
 
                     Text("3. 上车使用提醒")
@@ -538,70 +522,6 @@ struct BLESettingsView: View {
             }
         } header: {
             Text("帮助与安全提示")
-        }
-    }
-
-    private var credentialGuideSheet: some View {
-        NavigationStack {
-            List {
-                Section("第三方开源项目指路") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("本应用仅支持离线导入蓝牙凭证，不内置凭证提取功能。如需自行获取本车蓝牙凭证，可参考以下第三方开源项目：")
-                            .font(.subheadline)
-                        Text(Self.credentialGuideURLString)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(DS.accentText)
-                            .textSelection(.enabled)
-                    }
-                    .padding(.vertical, 4)
-
-                    Button {
-                        if let url = URL(string: Self.credentialGuideURLString) {
-                            openURL(url)
-                        }
-                    } label: {
-                        Label("在浏览器中打开 NinebotKey", systemImage: "safari")
-                    }
-
-                    Button {
-                        UIPasteboard.general.string = Self.credentialGuideURLString
-                        copiedGuideURL = true
-                    } label: {
-                        Label(
-                            copiedGuideURL ? "已复制项目链接" : "复制 GitHub 项目链接",
-                            systemImage: copiedGuideURL ? "checkmark.circle.fill" : "doc.on.doc"
-                        )
-                        .foregroundStyle(copiedGuideURL ? DS.green : DS.accentText)
-                    }
-                }
-
-                Section("免费与风险自负声明") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("获取方式完全免费", systemImage: "checkmark.seal.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(DS.green)
-                        Text("蓝牙凭证的开源获取方式完全免费，请勿向任何个人或机构付费购买，也不要向陌生人提供账号、密码或验证码。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-
-                        Label("获取与使用风险自负", systemImage: "exclamationmark.triangle.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(DS.amber)
-                            .padding(.top, 4)
-                        Text("本应用与上述第三方开源项目无任何隶属或合作关系，仅作信息指路。自行获取及使用蓝牙凭证所产生的全部风险（包括但不限于账号安全、协议变动或隐私泄露等）均由您自行承担，请妥善保管凭证切勿外泄。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-            .navigationTitle("蓝牙凭证获取提示")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("关闭") { showCredentialGuideSheet = false }
-                }
-            }
         }
     }
 

@@ -2434,7 +2434,14 @@ final class DashboardController: ObservableObject {
                     self.bleTransportSwitch.setActiveMode(.telemetry)
                 }
                 self.saveBLECredentials(creds)
-                self.appendLog("一键蓝牙配对成功（SN=\(creds.sn)），即将自动建立蓝牙连接", category: "BLE")
+                if !self.hasEverConnectedBLE {
+                    self.hasEverConnectedBLE = true
+                    UserDefaults.standard.set(true, forKey: "nd_has_ever_connected_ble")
+                }
+                self.bleProjectionTriggerEnabled = true
+                UserDefaults.standard.set(true, forKey: "nd_ble_tft_trigger")
+                self.bleClient.configureTFTProjection(enabled: true, mode: self.bleProjectionMode)
+                self.appendLog("一键蓝牙配对成功（SN=\(creds.sn)），已自动开启「投屏时自动开启仪表画面」，即将自动建立蓝牙连接", category: "BLE")
                 try? await Task.sleep(nanoseconds: 350_000_000)
                 guard !self.blePairingClient.state.isActive,
                       self.bleCredentials == creds,

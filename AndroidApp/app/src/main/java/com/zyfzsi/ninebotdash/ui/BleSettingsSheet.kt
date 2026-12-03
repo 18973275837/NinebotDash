@@ -4,11 +4,6 @@
 
 package com.zyfzsi.ninebotdash.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -46,7 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -67,8 +61,6 @@ import com.zyfzsi.ninebotdash.core.ble.NinebotVehicleProfile
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.service.DashboardUiState
 import java.util.Locale
-
-private const val CREDENTIAL_GUIDE_URL = "https://github.com/liberty322/NinebotKey"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,7 +84,6 @@ fun BleSettingsSheet(
     onStartScan: () -> Unit,
     onStopScan: () -> Unit
 ) {
-    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     var snInput by remember(state.bleCredentials) { mutableStateOf(state.bleCredentials?.sn ?: "") }
     var credInput by remember { mutableStateOf("") }
@@ -103,14 +94,12 @@ fun BleSettingsSheet(
 
     var showScannerDialog by remember { mutableStateOf(false) }
     var showOneClickPairScannerDialog by remember { mutableStateOf(false) }
-    var showCredentialGuideDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.blePairingState.isReadyForButtonPress) {
         if (state.blePairingState.isReadyForButtonPress) {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         }
     }
-    var copiedGuideUrl by remember { mutableStateOf(false) }
     var showAdvancedBoards by remember { mutableStateOf(false) }
     var showUsageGuide by remember { mutableStateOf(false) }
 
@@ -465,17 +454,6 @@ fun BleSettingsSheet(
                 ) {
                     Text("扫描附近九号车辆自动填入 SN", color = DashColors.Cyan)
                 }
-                Spacer(Modifier.height(6.dp))
-                OutlinedButton(
-                    onClick = {
-                        copiedGuideUrl = false
-                        showCredentialGuideDialog = true
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    border = BorderStroke(1.dp, DashColors.Amber.copy(alpha = 0.65f))
-                ) {
-                    Text("如何获取蓝牙凭证？（免费开源指路）", color = DashColors.Amber, fontWeight = FontWeight.SemiBold)
-                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = credInput,
@@ -676,8 +654,8 @@ fun BleSettingsSheet(
                 )
                 AnimatedVisibility(visible = showUsageGuide) {
                     Text(
-                        "\n1. 一键蓝牙配对（推荐）：车辆通电靠近车头并彻底关闭官方「九号出行」，点「扫描附近九号车辆并一键配对」，等提示「车机已就绪」后短按车上 P 键即可自动保存并连接。\n" +
-                            "2. 或手动导入离线凭证（可选）：若希望与官方 App 共用同一份凭证，也可点击「如何获取蓝牙凭证？」参考免费开源指路后手动粘贴保存。\n" +
+                        "\n1. 一键蓝牙配对（推荐）：车辆通电靠近车头并彻底关闭官方「九号出行」，点「扫描附近九号车辆并一键配对」，等提示「车机已就绪」后短按车上 P 键即可自动保存、自动开启「投屏时自动开启仪表画面」并直连。\n" +
+                            "2. 或手动导入离线凭证（可选）：若已备好本车离线凭证并希望与官方 App 共用，也可在上方手动粘贴保存。\n" +
                             "3. 安全提醒：蓝牙连接仅用于读取骑行数据与可选的仪表画面联动，绝不修改任何车辆控制参数；切回「九号出行」后若连接失效，点「一键重新配对」即可恢复。",
                         color = DashColors.TextSecondary,
                         fontSize = 12.sp,
@@ -841,96 +819,6 @@ fun BleSettingsSheet(
                     onStopScan()
                     showScannerDialog = false
                 }) { Text("关闭") }
-            }
-        )
-    }
-
-    if (showCredentialGuideDialog) {
-        AlertDialog(
-            onDismissRequest = { showCredentialGuideDialog = false },
-            title = { Text("蓝牙凭证获取提示", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        "本应用仅支持离线导入蓝牙凭证，不内置提取功能。如需自行获取本车蓝牙凭证，安卓端暂可参考以下第三方开源项目：",
-                        fontSize = 12.5.sp,
-                        lineHeight = 18.sp
-                    )
-                    Surface(
-                        color = Color(0x1600E5FF),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, DashColors.Cyan.copy(alpha = 0.4f))
-                    ) {
-                        Text(
-                            CREDENTIAL_GUIDE_URL,
-                            color = DashColors.Cyan,
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.fillMaxWidth().padding(10.dp)
-                        )
-                    }
-                    Surface(
-                        color = Color(0x14FFB74D),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, DashColors.Amber.copy(alpha = 0.45f))
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                "免费与风险自负声明",
-                                color = DashColors.Amber,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.5.sp
-                            )
-                            Text(
-                                "• 完全免费：该开源获取方式完全免费，切勿向任何个人或机构付费购买，也不要向陌生人提供账号、密码或验证码。\n" +
-                                    "• 风险自负：本应用与该第三方开源项目无任何隶属或合作关系，仅作指路参考。获取及使用蓝牙凭证所产生的全部风险均由您自行承担，请妥善保管凭证切勿外泄。",
-                                fontSize = 11.5.sp,
-                                lineHeight = 17.sp
-                            )
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("NinebotKey", CREDENTIAL_GUIDE_URL))
-                                copiedGuideUrl = true
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                if (copiedGuideUrl) "已复制链接" else "复制链接",
-                                color = if (copiedGuideUrl) DashColors.Green else DashColors.Cyan,
-                                fontSize = 12.sp
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                runCatching {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(CREDENTIAL_GUIDE_URL)).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                    context.startActivity(intent)
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = DashColors.Cyan, contentColor = Color.Black)
-                        ) {
-                            Text("打开 GitHub", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showCredentialGuideDialog = false }) {
-                    Text("关闭")
-                }
             }
         )
     }
