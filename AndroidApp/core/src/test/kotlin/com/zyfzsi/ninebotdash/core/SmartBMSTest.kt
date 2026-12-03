@@ -1163,6 +1163,11 @@ class SmartBMSTest {
         assertEquals(BMSKind.LUXING, BMSDriverRegistry.inferKind(emLower)?.first)
         assertEquals(95, BMSDriverRegistry.inferKind(emLower)?.second)
 
+        val em02Dev = BLEDiscoveredDevice("AA:BB:CC:DD:EE:14", "EM02-1234", -58, false, listOf("FFE0"))
+        assertEquals(BMSKind.LUXING, BMSDriverRegistry.inferKind(em02Dev)?.first)
+        assertEquals(100, BMSDriverRegistry.inferKind(em02Dev)?.second)
+        assertTrue(LuxingBMSDriver.looksLikeLuxingDeviceName("EM02-1234"))
+
         val cj01 = BLEDiscoveredDevice("AA:BB:CC:DD:EE:12", "CJ01-8899", -58, false, listOf("FFE0"))
         assertEquals(0, LuxingBMSDriver().matchConfidence(cj01))
         assertTrue(BMSDriverRegistry.inferKind(cj01)?.first != BMSKind.LUXING)

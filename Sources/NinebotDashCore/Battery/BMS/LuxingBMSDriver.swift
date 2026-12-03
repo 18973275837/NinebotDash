@@ -20,14 +20,14 @@ import Foundation
 /// - Wire current (`systemCurrent`, Int32 LE, 0.01A) is discharge-positive on EM02 hardware and is negated at the
 ///   driver boundary to match `BMSTelemetry` (`+` charging / regen, `-` discharging).
 /// - Never emits write / calibration / parameter commands (enforced by byte-exact outbound whitelist).
-/// - Device identification relies on the `EM2APP` name prefix (`CJ01` is explicitly excluded: incompatible register map).
+/// - Device identification relies on the `EM2APP` / `EM02` name prefix (`CJ01` is explicitly excluded: incompatible register map).
 public final class LuxingBMSDriver: BMSDriver {
     public static let bleProfileStatic = BMSBLEProfile(
         preferredServiceUUIDs: ["FFE0"],
         fallbackServiceUUIDs: [],
         preferredNotifyUUIDs: ["FFE1"],
         preferredWriteUUIDs: ["FFE2", "FFE1"],
-        nameHintPrefixes: ["EM2APP"],
+        nameHintPrefixes: ["EM2APP", "EM02"],
         manufacturerIDs: [],
         skipMtuRequest: true,
         allowAnyNotifyCharacteristicFallback: true
@@ -120,7 +120,7 @@ public final class LuxingBMSDriver: BMSDriver {
     public static func looksLikeLuxingDeviceName(_ rawName: String) -> Bool {
         let upper = rawName.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         if upper.hasPrefix("CJ01") { return false }
-        return upper.hasPrefix("EM2APP")
+        return upper.hasPrefix("EM2APP") || upper.hasPrefix("EM02")
     }
 
     /// Returns `true` for known incompatible `CJ01` devices so `AutoDetectBMSDriver` excludes LuXing probing.
@@ -225,7 +225,7 @@ public final class LuxingBMSDriver: BMSDriver {
         var score = 0
         let upper = rawName.uppercased()
         let hasFFE0 = device.advertisedServiceUUIDs.contains { BMSChecksum.uuidMatches($0, expected: "FFE0") }
-        if upper.hasPrefix("EM2APP") {
+        if upper.hasPrefix("EM2APP") || upper.hasPrefix("EM02") {
             score += 95
         }
         if hasFFE0 && score >= 90 {
