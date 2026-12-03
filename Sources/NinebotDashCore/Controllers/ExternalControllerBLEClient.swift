@@ -5,7 +5,8 @@
 import Foundation
 
 /// Generic, controller-agnostic BLE telemetry client managing connection lifecycle,
-/// silent-disconnect watchdog, exponential backoff reconnect, trip integration,
+/// active read-only polling, write-mode auto-fallback, silent-disconnect watchdog,
+/// atomic reconfiguration, exponential backoff reconnect, trip integration,
 /// speed refresh rate measurement, and automatic read-only parameter writeback.
 public final class ExternalControllerBLEClient {
     public struct TimingConfig: Sendable {
@@ -13,24 +14,28 @@ public final class ExternalControllerBLEClient {
         public var watchdogTickSec: TimeInterval
         public var reconnectBaseDelaySec: TimeInterval
         public var reconnectMaxDelaySec: TimeInterval
+        public var writeModeFlipTimeoutSec: TimeInterval
 
         public static let standard = TimingConfig(
             staleFrameTimeoutSec: 5.0,
             watchdogTickSec: 0.5,
             reconnectBaseDelaySec: 2.0,
-            reconnectMaxDelaySec: 15.0
+            reconnectMaxDelaySec: 15.0,
+            writeModeFlipTimeoutSec: 3.6
         )
 
         public init(
             staleFrameTimeoutSec: TimeInterval = 5.0,
             watchdogTickSec: TimeInterval = 0.5,
             reconnectBaseDelaySec: TimeInterval = 2.0,
-            reconnectMaxDelaySec: TimeInterval = 15.0
+            reconnectMaxDelaySec: TimeInterval = 15.0,
+            writeModeFlipTimeoutSec: TimeInterval = 3.6
         ) {
             self.staleFrameTimeoutSec = max(0.2, staleFrameTimeoutSec)
             self.watchdogTickSec = max(0.05, watchdogTickSec)
             self.reconnectBaseDelaySec = max(0.05, reconnectBaseDelaySec)
             self.reconnectMaxDelaySec = max(self.reconnectBaseDelaySec, reconnectMaxDelaySec)
+            self.writeModeFlipTimeoutSec = max(0.15, writeModeFlipTimeoutSec)
         }
     }
 
@@ -47,14 +52,21 @@ public final class ExternalControllerBLEClient {
     private var isReconnectingDisconnect = false
     private var reconnectAttempt = 0
     private var connectedAtUptime: TimeInterval = 0
-    private var lastValidFrameUptime: TimeInterval?
-    private var lastKeepaliveUptime: TimeInterval?
+    /// Monotonic uptime of the last USABLE realtime telemetry update (separate from diagnostic `_validFrames`).
+    private var lastRealtimeUptime: TimeInterval?
+    private var lastWriteUptime: TimeInterval?
+    private var preferWriteWithResponse = false
+    private var hasFlippedWriteModeInSession = false
     private var lastTripSpeedUptime: TimeInterval = 0
     private var tripActiveDurationSec: TimeInterval = 0
     private var speedWindowStart: TimeInterval = 0
     private var speedWindowCount: Int = 0
     private var watchdogTimer: DispatchSourceTimer?
     private var reconnectWorkItem: DispatchWorkItem?
+    private var sessionToken: UInt64 = 0
+    private var connectionAttemptToken: UInt64 = 0
+    private var nextBurstToken: UInt64 = 0
+    private var pendingBurstWorkItems: [UInt64: DispatchWorkItem] = [:]
     private var lastEmittedAutoParams: ExternalControllerAutoParams?
     private var forceNextAutoParamSync = false
 
@@ -101,92 +113,61 @@ public final class ExternalControllerBLEClient {
         disconnect()
     }
 
+    /// Atomically applies config changes on the client queue:
+    /// - Calibration-only changes update derived speed/power live without dropping the link.
+    /// - Device, kind, or LingBo PIN changes while active atomically replace the session so the new
+    ///   driver never sends frames to the previous peripheral.
     public func updateConfig(_ config: ExternalControllerConfig) {
         queue.async { [weak self] in
             guard let self else { return }
+            let prev = self.activeConfig
             let normalized = config.normalized()
-            let kindChanged = self.activeConfig.kind != normalized.kind
-            self.activeConfig = normalized
-            if kindChanged {
-                self.driver = ExternalControllerRegistry.makeDriver(for: normalized.kind)
-                self.lastEmittedAutoParams = nil
+            let kindChanged = prev.kind != normalized.kind
+            let targetChanged = prev.preferredDeviceID != normalized.preferredDeviceID
+                || prev.deviceNameHint.caseInsensitiveCompare(normalized.deviceNameHint) != .orderedSame
+            let pinChanged = normalized.kind == .lingbo && prev.lingboBondPassword != normalized.lingboBondPassword
+
+            if self.userWantsConnection {
+                if !normalized.enabled || !normalized.isDeviceConfigured {
+                    self.activeConfig = normalized
+                    self.disconnectOnQueue(logMessage: "已关闭外接控制器连接并断开链路")
+                    return
+                }
+                if kindChanged || targetChanged || pinChanged {
+                    self.startConnectSessionOnQueue(normalized)
+                    return
+                }
+                self.activeConfig = normalized
+                let updated = self.stateLock.withLock { () -> ExternalControllerTelemetry in
+                    self.driver.recomputeDerivedMetrics(into: &self._telemetry, config: normalized)
+                    return self._telemetry
+                }
+                self.onTelemetryUpdated?(updated)
+            } else {
+                self.activeConfig = normalized
+                if kindChanged {
+                    self.driver = ExternalControllerRegistry.makeDriver(for: normalized.kind)
+                    self.lastEmittedAutoParams = nil
+                }
+                let updated = self.stateLock.withLock { () -> ExternalControllerTelemetry in
+                    self.driver.recomputeDerivedMetrics(into: &self._telemetry, config: normalized)
+                    return self._telemetry
+                }
+                self.onTelemetryUpdated?(updated)
             }
-            let updated = self.stateLock.withLock { () -> ExternalControllerTelemetry in
-                self.driver.recomputeDerivedMetrics(into: &self._telemetry, config: normalized)
-                return self._telemetry
-            }
-            self.onTelemetryUpdated?(updated)
         }
     }
 
     public func connect(config: ExternalControllerConfig) {
         queue.async { [weak self] in
             guard let self else { return }
-            let normalized = config.normalized()
-            guard normalized.isDeviceConfigured else {
-                self.setState(.error(message: "请先扫描并选择外接控制器"))
-                return
-            }
-
-            self.cancelTimers()
-            self.activeConfig = normalized
-            self.driver = ExternalControllerRegistry.makeDriver(for: normalized.kind)
-            self.driver.reset()
-            self.userWantsConnection = true
-            self.isReconnectingDisconnect = false
-            self.reconnectAttempt = 0
-            self.connectedAtUptime = 0
-            self.lastValidFrameUptime = nil
-            self.lastKeepaliveUptime = nil
-            self.lastTripSpeedUptime = 0
-            self.speedWindowStart = 0
-            self.speedWindowCount = 0
-            self.lastEmittedAutoParams = nil
-            self.forceNextAutoParamSync = false
-
-            let cleared = self.stateLock.withLock { () -> ExternalControllerTelemetry in
-                self._telemetry.clearLiveReadings()
-                self._telemetry.autoParams = ExternalControllerAutoParams()
-                self._telemetry.detectedProtocolLabel = nil
-                self._measuredSpeedHz = 0
-                return self._telemetry
-            }
-            self.onTelemetryUpdated?(cleared)
-
-            self.setState(.connecting)
-            let label = normalized.deviceNameHint.isEmpty
-                ? (normalized.preferredDeviceID ?? normalized.kind.displayName)
-                : normalized.deviceNameHint
-            self.emitLog("正在连接外接控制器（\(normalized.kind.displayName) · 目标=\(label)）")
-            self.transport.connect(
-                deviceID: normalized.preferredDeviceID,
-                nameHint: normalized.deviceNameHint,
-                profile: self.driver.bleProfile
-            )
+            self.startConnectSessionOnQueue(config.normalized())
         }
     }
 
     public func disconnect() {
         queue.async { [weak self] in
-            guard let self else { return }
-            self.userWantsConnection = false
-            self.isReconnectingDisconnect = false
-            self.cancelTimers()
-            self.driver.reset()
-            self.lastValidFrameUptime = nil
-            self.lastKeepaliveUptime = nil
-            self.lastTripSpeedUptime = 0
-            self.speedWindowStart = 0
-            self.speedWindowCount = 0
-            let cleared = self.stateLock.withLock { () -> ExternalControllerTelemetry in
-                self._telemetry.clearLiveReadings()
-                self._measuredSpeedHz = 0
-                return self._telemetry
-            }
-            self.onTelemetryUpdated?(cleared)
-            self.transport.disconnect()
-            self.setState(.disconnected)
-            self.emitLog("已主动断开外接控制器连接")
+            self?.disconnectOnQueue(logMessage: "已主动断开外接控制器连接")
         }
     }
 
@@ -226,17 +207,117 @@ public final class ExternalControllerBLEClient {
         queue.sync {}
     }
 
+    // MARK: - Internal Session Transitions
+
+    private func startConnectSessionOnQueue(_ normalized: ExternalControllerConfig) {
+        guard normalized.isDeviceConfigured else {
+            setState(.error(message: "请先扫描并选择外接控制器"))
+            return
+        }
+        let probeDevice = BLEDiscoveredDevice(
+            id: normalized.preferredDeviceID ?? "",
+            name: normalized.deviceNameHint,
+            rssi: 0,
+            advertisesNUS: false
+        )
+        if probeDevice.looksLikeNinebotSN {
+            if userWantsConnection {
+                disconnectOnQueue(logMessage: "已拦截九号车辆主蓝牙目标并断开旧外接控制器链路")
+            }
+            setState(.error(message: "不可将九号车辆主蓝牙作为外接控制器连接"))
+            emitLog("已拦截外接控制器连接目标（\(normalized.deviceNameHint) 属于九号车辆 SN）")
+            return
+        }
+
+        cancelTimers()
+        sessionToken &+= 1
+        connectionAttemptToken &+= 1
+        let attempt = connectionAttemptToken
+        activeConfig = normalized
+        driver = ExternalControllerRegistry.makeDriver(for: normalized.kind)
+        driver.reset()
+        userWantsConnection = true
+        isReconnectingDisconnect = false
+        reconnectAttempt = 0
+        connectedAtUptime = 0
+        lastRealtimeUptime = nil
+        lastWriteUptime = nil
+        preferWriteWithResponse = false
+        hasFlippedWriteModeInSession = false
+        lastTripSpeedUptime = 0
+        speedWindowStart = 0
+        speedWindowCount = 0
+        lastEmittedAutoParams = nil
+        forceNextAutoParamSync = false
+
+        let cleared = stateLock.withLock { () -> ExternalControllerTelemetry in
+            _telemetry.clearLiveReadings()
+            _telemetry.autoParams = ExternalControllerAutoParams()
+            _telemetry.detectedProtocolLabel = nil
+            _measuredSpeedHz = 0
+            return _telemetry
+        }
+        onTelemetryUpdated?(cleared)
+
+        setState(.connecting)
+        let label = normalized.deviceNameHint.isEmpty
+            ? (normalized.preferredDeviceID ?? normalized.kind.displayName)
+            : normalized.deviceNameHint
+        emitLog("正在连接外接控制器（\(normalized.kind.displayName) · 目标=\(label)）")
+        transport.connect(
+            deviceID: normalized.preferredDeviceID,
+            nameHint: normalized.deviceNameHint,
+            profile: driver.bleProfile(for: normalized),
+            attemptToken: attempt
+        )
+    }
+
+    private func disconnectOnQueue(logMessage: String) {
+        userWantsConnection = false
+        isReconnectingDisconnect = false
+        sessionToken &+= 1
+        connectionAttemptToken &+= 1
+        cancelTimers()
+        driver.reset()
+        lastRealtimeUptime = nil
+        lastWriteUptime = nil
+        lastTripSpeedUptime = 0
+        speedWindowStart = 0
+        speedWindowCount = 0
+        let cleared = stateLock.withLock { () -> ExternalControllerTelemetry in
+            _telemetry.clearLiveReadings()
+            _measuredSpeedHz = 0
+            return _telemetry
+        }
+        onTelemetryUpdated?(cleared)
+        transport.disconnect()
+        setState(.disconnected)
+        emitLog(logMessage)
+    }
+
     // MARK: - Transport Wiring
 
     private func wireTransportCallbacks() {
-        transport.onConnected = { [weak self] name, id in
-            self?.queue.async { self?.handleConnectedOnQueue(deviceName: name, deviceID: id) }
+        transport.onConnected = { [weak self] attemptToken, name, id in
+            guard let self else { return }
+            self.queue.async { [weak self] in
+                guard let self, attemptToken == self.connectionAttemptToken else { return }
+                self.handleConnectedOnQueue(deviceName: name, deviceID: id)
+            }
         }
-        transport.onDisconnected = { [weak self] reason in
-            self?.queue.async { self?.handleDisconnectedOnQueue(reason: reason) }
+        transport.onDisconnected = { [weak self] attemptToken, reason in
+            guard let self else { return }
+            self.queue.async { [weak self] in
+                guard let self, attemptToken == self.connectionAttemptToken else { return }
+                self.handleDisconnectedOnQueue(reason: reason)
+            }
         }
-        transport.onNotification = { [weak self] chunk in
-            self?.queue.async { self?.handleNotificationOnQueue(chunk) }
+        transport.onNotification = { [weak self] attemptToken, chunk in
+            guard let self else { return }
+            self.queue.async { [weak self] in
+                guard let self, attemptToken == self.connectionAttemptToken else { return }
+                self.handleNotificationOnQueue(chunk)
+            }
         }
         transport.onLog = { [weak self] msg in
             self?.emitLog(msg)
@@ -244,25 +325,39 @@ public final class ExternalControllerBLEClient {
     }
 
     private func handleConnectedOnQueue(deviceName: String, deviceID: String) {
-        guard userWantsConnection else { return }
+        guard userWantsConnection, !state.isConnected else { return }
         cancelTimers()
+        sessionToken &+= 1
         driver.reset()
         isReconnectingDisconnect = false
         reconnectAttempt = 0
         let now = uptimeProvider()
         connectedAtUptime = now
-        lastValidFrameUptime = nil
-        lastKeepaliveUptime = nil
+        lastRealtimeUptime = nil
+        lastWriteUptime = nil
+        preferWriteWithResponse = false
+        hasFlippedWriteModeInSession = false
         lastTripSpeedUptime = 0
         speedWindowStart = 0
         speedWindowCount = 0
 
+        let trimmedID = deviceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedID.isEmpty && (activeConfig.preferredDeviceID?.isEmpty ?? true) {
+            // Immediately pin the resolved peripheral ID in activeConfig so any subsequent automatic
+            // reconnect binds any saved LingBo PIN strictly to this device (never a second same-name peer).
+            activeConfig.preferredDeviceID = trimmedID
+        }
         let displayLabel = deviceName.isEmpty
             ? (activeConfig.deviceNameHint.isEmpty ? activeConfig.kind.displayName : activeConfig.deviceNameHint)
             : deviceName
         setState(.connected(deviceName: displayLabel))
         emitLog("外接控制器已建链（\(activeConfig.kind.displayName) · \(displayLabel)），等待实时只读数据流…")
         onConnectedDeviceUpdated?(displayLabel, deviceID)
+
+        let initFrames = driver.initialReadOnlyFrames(config: activeConfig)
+        if !initFrames.isEmpty {
+            sendFramesOnQueue(initFrames, now: now)
+        }
         startWatchdogTimerOnQueue()
     }
 
@@ -271,10 +366,11 @@ public final class ExternalControllerBLEClient {
             isReconnectingDisconnect = false
             return
         }
+        sessionToken &+= 1
         cancelTimers()
         driver.reset()
-        lastValidFrameUptime = nil
-        lastKeepaliveUptime = nil
+        lastRealtimeUptime = nil
+        lastWriteUptime = nil
         lastTripSpeedUptime = 0
         speedWindowStart = 0
         speedWindowCount = 0
@@ -296,7 +392,7 @@ public final class ExternalControllerBLEClient {
     }
 
     private func handleNotificationOnQueue(_ chunk: Data) {
-        guard userWantsConnection else { return }
+        guard userWantsConnection, state.isConnected else { return }
         let nowUptime = uptimeProvider()
         let nowDate = Date()
         var decodedResult = ControllerDecodeResult()
@@ -338,8 +434,13 @@ public final class ExternalControllerBLEClient {
             emitLog(diag)
         }
 
-        if decodedResult.validFrames > 0 {
-            lastValidFrameUptime = nowUptime
+        // Only usable realtime telemetry (or FarDriver passive stream updates) satisfies retry/watchdog liveness.
+        // Non-realtime info/coeff replies still count in `_validFrames` for diagnostics without masking absent telemetry.
+        let receivedUsableTelemetry = decodedResult.telemetryUpdated
+            || decodedResult.speedUpdated
+            || (driver.kind == .fardriver && decodedResult.autoParamsUpdated)
+        if receivedUsableTelemetry {
+            lastRealtimeUptime = nowUptime
         }
 
         if decodedResult.speedUpdated {
@@ -385,13 +486,50 @@ public final class ExternalControllerBLEClient {
         lastTripSpeedUptime = uptime
     }
 
-    // MARK: - Watchdog & Reconnect
+    // MARK: - Outbound Write Scheduler, Watchdog & Reconnect
+
+    private func sendFramesOnQueue(_ frames: [ControllerOutboundFrame], now: TimeInterval) {
+        guard !frames.isEmpty else { return }
+        let expectedSession = sessionToken
+        var cumulativeDelayMs = 0
+
+        for (idx, frame) in frames.enumerated() {
+            if idx == 0 {
+                lastWriteUptime = now
+                transport.write(frame.data, preferWithResponse: preferWriteWithResponse)
+            } else {
+                let delayMs = cumulativeDelayMs
+                let payload = frame.data
+                nextBurstToken &+= 1
+                let token = nextBurstToken
+                // Capture only scalar `token` and `expectedSession` (never the DispatchWorkItem itself) -> zero retain cycle.
+                let item = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.pendingBurstWorkItems.removeValue(forKey: token)
+                    guard self.userWantsConnection,
+                          self.state.isConnected,
+                          self.sessionToken == expectedSession else { return }
+                    self.lastWriteUptime = self.uptimeProvider()
+                    self.transport.write(payload, preferWithResponse: self.preferWriteWithResponse)
+                }
+                pendingBurstWorkItems[token] = item
+                queue.asyncAfter(deadline: .now() + .milliseconds(delayMs), execute: item)
+            }
+            cumulativeDelayMs += max(20, frame.delayAfterMs)
+        }
+    }
 
     private func startWatchdogTimerOnQueue() {
         watchdogTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        let intervalMs = max(50, Int((timing.watchdogTickSec * 1000.0).rounded()))
-        timer.schedule(deadline: .now() + .milliseconds(intervalMs), repeating: .milliseconds(intervalMs), leeway: .milliseconds(50))
+        let effectiveTickSec = min(timing.watchdogTickSec, driver.preferredTickIntervalSec)
+        let intervalMs = max(20, Int((effectiveTickSec * 1000.0).rounded()))
+        let leewayMs = min(10, max(2, intervalMs / 4))
+        timer.schedule(
+            deadline: .now() + .milliseconds(intervalMs),
+            repeating: .milliseconds(intervalMs),
+            leeway: .milliseconds(leewayMs)
+        )
         timer.setEventHandler { [weak self] in
             self?.handleWatchdogTickOnQueue()
         }
@@ -403,27 +541,60 @@ public final class ExternalControllerBLEClient {
         guard userWantsConnection, state.isConnected else { return }
         let now = uptimeProvider()
 
-        // 1. Optional strictly read-only keep-alive poll if driver wants one
-        if let keepalive = driver.makeReadOnlyKeepaliveIfNeeded(
-            uptime: now,
-            connectedAtUptime: connectedAtUptime,
-            lastValidFrameUptime: lastValidFrameUptime,
-            lastKeepaliveUptime: lastKeepaliveUptime
-        ) {
-            lastKeepaliveUptime = now
-            transport.writeWithoutResponse(keepalive)
+        // 1. Optional one-shot BLE write-mode auto-fallback when no usable realtime telemetry has arrived
+        if driver.supportsWriteModeAutoFlip,
+           lastRealtimeUptime == nil,
+           !hasFlippedWriteModeInSession,
+           connectedAtUptime > 0,
+           (now - connectedAtUptime) >= timing.writeModeFlipTimeoutSec {
+            hasFlippedWriteModeInSession = true
+            preferWriteWithResponse.toggle()
+            cancelPendingBursts()
+            driver.onWriteModeFlipped(uptime: now)
+            emitLog("外接控制器暂未收到实时数据，自动切换 BLE 写入模式为「\(preferWriteWithResponse ? "Write With Response" : "Write Without Response")」重试…")
+            let retryInit = driver.initialReadOnlyFrames(config: activeConfig)
+            if !retryInit.isEmpty {
+                sendFramesOnQueue(retryInit, now: now)
+                return
+            }
         }
 
-        // 2. Detect silent power-off / link drop
-        let reference = lastValidFrameUptime ?? connectedAtUptime
-        if reference > 0 && (now - reference) >= timing.staleFrameTimeoutSec {
-            let msg = lastValidFrameUptime == nil ? "未收到控制器数据" : "控制器数据中断"
-            emitLog("外接控制器超过 \(String(format: "%.1f", timing.staleFrameTimeoutSec))s 无有效帧，主动断开重连（\(msg)）")
+        // 2. Driver periodic strictly read-only poll / tier-switch / keepalive
+        //    Suppress periodic polls while a multi-frame initialization/retry burst is still draining.
+        if pendingBurstWorkItems.isEmpty {
+            let currentTel = stateLock.withLock { _telemetry }
+            let plan = driver.nextReadOnlyFrames(
+                uptime: now,
+                connectedAtUptime: connectedAtUptime,
+                lastValidFrameUptime: lastRealtimeUptime,
+                lastWriteUptime: lastWriteUptime,
+                currentTelemetry: currentTel,
+                config: activeConfig
+            )
+            if let diag = plan.diagnosticMessage {
+                emitLog(diag)
+            }
+            if !plan.frames.isEmpty {
+                sendFramesOnQueue(plan.frames, now: now)
+            }
+        }
+
+        // 3. Detect silent power-off / link drop (driven strictly by usable realtime telemetry)
+        let extraGrace = (lastRealtimeUptime == nil && timing.staleFrameTimeoutSec >= 2.0)
+            ? driver.extraHandshakeGraceSec
+            : 0.0
+        let effectiveTimeout = timing.staleFrameTimeoutSec + extraGrace
+        let reference = lastRealtimeUptime ?? connectedAtUptime
+        if reference > 0 && (now - reference) >= effectiveTimeout {
+            let msg = lastRealtimeUptime == nil ? "未收到控制器实时数据" : "控制器数据中断"
+            emitLog("外接控制器超过 \(String(format: "%.1f", effectiveTimeout))s 无有效实时帧，主动断开重连（\(msg)）")
             forceReconnectOnQueue(reason: msg)
         }
     }
 
     private func forceReconnectOnQueue(reason: String) {
+        sessionToken &+= 1
+        connectionAttemptToken &+= 1
         cancelTimers()
         isReconnectingDisconnect = true
         transport.disconnect()
@@ -445,18 +616,29 @@ public final class ExternalControllerBLEClient {
         setState(.reconnecting(attempt: reconnectAttempt, reason: reason))
         emitLog(String(format: "外接控制器将在 %.1fs 后尝试第 %d 次自动重连（原因：%@）", delay, reconnectAttempt, reason))
 
+        let expectedSession = sessionToken
         let item = DispatchWorkItem { [weak self] in
-            guard let self, self.userWantsConnection else { return }
+            guard let self, self.userWantsConnection, self.sessionToken == expectedSession else { return }
             self.isReconnectingDisconnect = false
+            self.connectionAttemptToken &+= 1
+            let attempt = self.connectionAttemptToken
             self.setState(.connecting)
             self.transport.connect(
                 deviceID: self.activeConfig.preferredDeviceID,
                 nameHint: self.activeConfig.deviceNameHint,
-                profile: self.driver.bleProfile
+                profile: self.driver.bleProfile(for: self.activeConfig),
+                attemptToken: attempt
             )
         }
         reconnectWorkItem = item
         queue.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    private func cancelPendingBursts() {
+        for (_, item) in pendingBurstWorkItems {
+            item.cancel()
+        }
+        pendingBurstWorkItems.removeAll(keepingCapacity: true)
     }
 
     private func cancelTimers() {
@@ -464,6 +646,7 @@ public final class ExternalControllerBLEClient {
         watchdogTimer = nil
         reconnectWorkItem?.cancel()
         reconnectWorkItem = nil
+        cancelPendingBursts()
     }
 
     private func setState(_ newState: ExternalControllerConnectionState) {

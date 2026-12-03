@@ -14,6 +14,7 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
@@ -197,6 +198,22 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
     private var xiaohaStopWindowFuture: ScheduledFuture<*>? = null
     private var currentScanFilterSignature: String? = null
 
+    private sealed class ControllerGattOp {
+        class WriteCommand(
+            val characteristic: BluetoothGattCharacteristic,
+            val chunks: List<ByteArray>,
+            val chunkIndex: Int,
+            val writeType: Int,
+            val isBondOp: Boolean = false
+        ) : ControllerGattOp()
+
+        class WriteDescriptor(
+            val descriptor: BluetoothGattDescriptor,
+            val value: ByteArray,
+            val retryCount: Int = 0
+        ) : ControllerGattOp()
+    }
+
     // Independent secondary GATT slot for external motor controllers (runs simultaneously with Ninebot NUS)
     @Volatile
     private var controllerGatt: BluetoothGatt? = null
@@ -224,18 +241,29 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
     private var controllerCccdWriteStarted = false
     @Volatile
     private var controllerFallbackScanWhileConnecting = false
+    @Volatile
+    private var controllerClientAttemptToken: Long = 0L
+    private val knownNusDeviceAddresses = ConcurrentHashMap.newKeySet<String>()
     private var controllerServiceDiscoveryBusyRetries = 0
     private var controllerServiceDiscoveryTimeouts = 0
     private var controllerSavedMacFallbackFuture: ScheduledFuture<*>? = null
     private var controllerServiceDiscoveryWatchdogFuture: ScheduledFuture<*>? = null
+    private var controllerPreSubscribeFuture: ScheduledFuture<*>? = null
+    private var controllerSetupWatchdogFuture: ScheduledFuture<*>? = null
+    private var controllerOpTimeoutFuture: ScheduledFuture<*>? = null
+    private var controllerCccdRetryFuture: ScheduledFuture<*>? = null
+    private val controllerOpQueue = ArrayDeque<ControllerGattOp>()
+    private var controllerActiveOp: ControllerGattOp? = null
+    private var controllerPendingEnableNotify: (() -> Unit)? = null
+    private var controllerBondDelayMs: Long = 120L
 
     private inner class ControllerChannelAdapter : ControllerBLETransport {
         override val adapterState: BLEAdapterState
             get() = this@AndroidBleTransport.adapterState
         override var onDiscoveredDevice: ((BLEDiscoveredDevice) -> Unit)? = null
-        override var onConnected: ((deviceName: String, deviceID: String) -> Unit)? = null
-        override var onDisconnected: ((String?) -> Unit)? = null
-        override var onNotification: ((ByteArray) -> Unit)? = null
+        override var onConnected: ((attemptToken: Long, deviceName: String, deviceID: String) -> Unit)? = null
+        override var onDisconnected: ((attemptToken: Long, reason: String?) -> Unit)? = null
+        override var onNotification: ((attemptToken: Long, payload: ByteArray) -> Unit)? = null
         override var onLog: ((String) -> Unit)? = null
 
         override fun startScan() {
@@ -253,12 +281,21 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             }
         }
 
-        override fun connect(deviceID: String?, nameHint: String, profile: ControllerBLEProfile) {
+        override fun connect(deviceID: String?, nameHint: String, profile: ControllerBLEProfile, attemptToken: Long) {
             worker.execute {
+                val cleanId = deviceID?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+                val cleanName = nameHint.trim().takeIf { it.isNotEmpty() }
+                controllerClientAttemptToken = attemptToken
+                if (isNinebotDeviceCandidate(cleanId, cleanName)) {
+                    controllerChannelAdapter.onLog?.invoke("已拦截外接控制器连接请求：目标疑似九号车辆主蓝牙")
+                    cleanupControllerGatt(closeGatt = true)
+                    controllerChannelAdapter.onDisconnected?.invoke(attemptToken, "不可将九号车辆主蓝牙作为外接控制器连接")
+                    return@execute
+                }
                 cleanupControllerGatt(closeGatt = true)
                 controllerProfile = profile
-                controllerPendingAddress = deviceID?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
-                controllerPendingNameHint = nameHint.trim().takeIf { it.isNotEmpty() }
+                controllerPendingAddress = cleanId
+                controllerPendingNameHint = cleanName
                 attemptControllerConnectOnWorker()
             }
         }
@@ -275,21 +312,35 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
 
         @SuppressLint("MissingPermission")
         override fun writeWithoutResponse(data: ByteArray) {
+            write(data, preferWithResponse = false)
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun write(data: ByteArray, preferWithResponse: Boolean) {
             worker.execute {
                 val gatt = controllerGatt ?: return@execute
                 val ch = controllerWriteChar ?: return@execute
-                if (!hasPermissions(appContext)) return@execute
+                if (data.isEmpty() || !controllerNotifiedReady || !hasPermissions(appContext)) return@execute
+                val writeType = resolveControllerWriteType(ch, preferWithResponse)
                 val maxChunk = 20
+                val chunks = ArrayList<ByteArray>()
                 var offset = 0
                 while (offset < data.size) {
                     val end = min(offset + maxChunk, data.size)
-                    val chunk = if (offset == 0 && end == data.size) data else data.copyOfRange(offset, end)
-                    writeControllerCharCompat(gatt, ch, chunk)
+                    val chunk = if (offset == 0 && end == data.size) data.copyOf() else data.copyOfRange(offset, end)
+                    chunks.add(chunk)
                     offset = end
-                    if (offset < data.size) {
-                        LockSupport.parkNanos(12_000_000L)
-                    }
                 }
+                enqueueControllerOpOnWorker(
+                    gatt,
+                    ControllerGattOp.WriteCommand(
+                        characteristic = ch,
+                        chunks = chunks,
+                        chunkIndex = 0,
+                        writeType = writeType,
+                        isBondOp = false
+                    )
+                )
             }
         }
     }
@@ -427,7 +478,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                     cleanupControllerGatt(closeGatt = true)
                     cleanupBmsGatt(closeGatt = true)
                     onDisconnected?.invoke("系统蓝牙已关闭")
-                    controllerChannelAdapter.onDisconnected?.invoke("系统蓝牙已关闭")
+                    controllerChannelAdapter.onDisconnected?.invoke(controllerClientAttemptToken, "系统蓝牙已关闭")
                     bmsChannelAdapter.onDisconnected?.invoke("系统蓝牙已关闭")
                 }
             } else {
@@ -975,6 +1026,9 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                 }
             }
             val hasNus = parcelUuids.contains(ParcelUuid(NUS_SERVICE_UUID))
+            if (hasNus) {
+                knownNusDeviceAddresses.add(dev.address.uppercase())
+            }
             val isPendingMac = !pendingDeviceAddress.isNullOrEmpty() &&
                 dev.address.equals(pendingDeviceAddress, ignoreCase = true)
             val isPendingBmsMac = !bmsPendingAddress.isNullOrEmpty() &&
@@ -1006,7 +1060,9 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                 manufacturerIds = mfgIds
             )
             onDiscoveredDevice?.invoke(discovered)
-            controllerChannelAdapter.onDiscoveredDevice?.invoke(discovered)
+            if (!discovered.looksLikeNinebotSN && !discovered.advertisesNUS) {
+                controllerChannelAdapter.onDiscoveredDevice?.invoke(discovered)
+            }
             bmsChannelAdapter.onDiscoveredDevice?.invoke(discovered)
 
             val xh = XiaohaAdvertisementParser.parse(
@@ -1095,14 +1151,16 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             val ctrlNameMatched = !ctrlTargetName.isNullOrEmpty() &&
                 (matchesControllerNameHint(advName, ctrlTargetName) || matchesControllerNameHint(devName, ctrlTargetName))
             val notNinebotDevice = activeGatt?.device?.address != dev.address
+            val notNinebotForController = notNinebotDevice && !hasNus && !discovered.looksLikeNinebotSN
             val notBmsDevice = bmsGatt?.device?.address != dev.address
             val ctrlCanSwitchFromStaleMac = controllerFallbackScanWhileConnecting &&
                 controllerConnectedAddress == null &&
                 controllerGatt?.device?.address != dev.address
-            if (notNinebotDevice && notBmsDevice && (controllerGatt == null || ctrlCanSwitchFromStaleMac) && ctrlNameMatched) {
+            if (notNinebotForController && notBmsDevice && (controllerGatt == null || ctrlCanSwitchFromStaleMac) && ctrlNameMatched) {
                 worker.execute {
                     val stillEligible = activeGatt?.device?.address != dev.address &&
                         bmsGatt?.device?.address != dev.address &&
+                        !isNinebotDeviceCandidate(dev.address, localName, advertisesNUS = hasNus) &&
                         controllerProfile != null &&
                         (controllerGatt == null ||
                             (controllerFallbackScanWhileConnecting && controllerConnectedAddress == null && controllerGatt?.device?.address != dev.address))
@@ -1322,8 +1380,16 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         }
     }
 
-    private fun uuidMatches(a: String, b: String): Boolean =
-        normalizeUuidString(a) == normalizeUuidString(b)
+    private fun uuidMatches(a: String, b: String): Boolean {
+        val na = normalizeUuidString(a)
+        val nb = normalizeUuidString(b)
+        if (na == nb) return true
+        // Support custom 128-bit FE400001/2/3 serial pass-through bridges with varying vendor bases
+        if (na.length == 36 && nb.length == 36 && nb.startsWith("FE40000") && na.substring(0, 9) == nb.substring(0, 9)) {
+            return true
+        }
+        return false
+    }
 
     private fun isStandardGattInfrastructureService(uuid: String): Boolean {
         val norm = normalizeUuidString(uuid)
@@ -1341,24 +1407,181 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         return norm == target || norm.contains(target) || target.contains(norm)
     }
 
+    private fun isNinebotDeviceCandidate(
+        address: String?,
+        name: String?,
+        advertisesNUS: Boolean = false
+    ): Boolean {
+        if (advertisesNUS) return true
+        val normAddr = address?.trim()?.uppercase().orEmpty()
+        if (normAddr.isNotEmpty() && knownNusDeviceAddresses.contains(normAddr)) {
+            return true
+        }
+        val ninebotAddr = activeGatt?.device?.address
+        if (normAddr.isNotEmpty() && !ninebotAddr.isNullOrBlank() &&
+            normAddr.equals(ninebotAddr, ignoreCase = true)
+        ) {
+            return true
+        }
+        val trimmedName = name?.trim().orEmpty()
+        if (trimmedName.isNotEmpty()) {
+            val probe = BLEDiscoveredDevice(id = address.orEmpty(), name = trimmedName, rssi = 0, advertisesNUS = false)
+            if (probe.looksLikeNinebotSN) return true
+        }
+        return false
+    }
+
+    private fun resolveControllerWriteType(
+        ch: BluetoothGattCharacteristic,
+        preferWithResponse: Boolean
+    ): Int {
+        val supportsWithResp = (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
+        val supportsNoResp = (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+        return when {
+            preferWithResponse && supportsWithResp -> BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            !preferWithResponse && supportsNoResp -> BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            supportsNoResp -> BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            else -> BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        }
+    }
+
+    private fun enqueueControllerOpOnWorker(gatt: BluetoothGatt, op: ControllerGattOp) {
+        if (gatt != controllerGatt || !hasPermissions(appContext)) return
+        // Queue and evict whole commands (never split or drop individual chunks of a command)
+        if (controllerOpQueue.size >= 32) {
+            val dropIdx = controllerOpQueue.indexOfFirst { it is ControllerGattOp.WriteCommand && !it.isBondOp && it.chunkIndex == 0 }
+            if (dropIdx >= 0) {
+                controllerOpQueue.removeAt(dropIdx)
+            } else if (op is ControllerGattOp.WriteCommand && !op.isBondOp) {
+                return
+            }
+        }
+        controllerOpQueue.addLast(op)
+        drainControllerOpQueueOnWorker(gatt)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun drainControllerOpQueueOnWorker(gatt: BluetoothGatt) {
+        if (gatt != controllerGatt || controllerActiveOp != null || !hasPermissions(appContext)) return
+        val op = controllerOpQueue.removeFirstOrNull() ?: return
+        controllerActiveOp = op
+        controllerOpTimeoutFuture?.cancel(false)
+        controllerOpTimeoutFuture = null
+
+        when (op) {
+            is ControllerGattOp.WriteCommand -> {
+                val chunk = op.chunks.getOrNull(op.chunkIndex)
+                if (chunk == null) {
+                    controllerActiveOp = null
+                    drainControllerOpQueueOnWorker(gatt)
+                    return
+                }
+                val accepted = writeControllerCharCompat(gatt, op.characteristic, chunk, op.writeType)
+                if (!accepted) {
+                    // Abort the entire remaining command — if a prefix fragment was already sent (chunkIndex > 0),
+                    // reset the link so the peer cannot concatenate the next command onto a partial prefix.
+                    controllerActiveOp = null
+                    if (op.isBondOp || op.chunkIndex > 0) {
+                        val token = controllerClientAttemptToken
+                        val reason = if (op.isBondOp) "发送控制器绑定密码失败" else "控制器分片指令发送中断"
+                        controllerChannelAdapter.onLog?.invoke("$reason，断开重连以避免指令残片拼接…")
+                        cleanupControllerGatt(closeGatt = true)
+                        controllerChannelAdapter.onDisconnected?.invoke(token, reason)
+                    } else {
+                        controllerOpTimeoutFuture = worker.schedule({
+                            if (gatt == controllerGatt && controllerActiveOp == null) {
+                                drainControllerOpQueueOnWorker(gatt)
+                            }
+                        }, 30L, TimeUnit.MILLISECONDS)
+                    }
+                    return
+                }
+
+                val timeoutMs = when {
+                    op.isBondOp && op.writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE -> 600L
+                    op.isBondOp -> 2_000L
+                    op.writeType == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT -> 2_000L
+                    else -> 1_200L
+                }
+                controllerOpTimeoutFuture = worker.schedule({
+                    if (gatt != controllerGatt || controllerActiveOp !== op) return@schedule
+                    controllerActiveOp = null
+                    if (op.isBondOp && op.writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) {
+                        val nextStep = controllerPendingEnableNotify
+                        controllerPendingEnableNotify = null
+                        if (nextStep != null && !controllerNotifiedReady) {
+                            nextStep()
+                        }
+                        drainControllerOpQueueOnWorker(gatt)
+                    } else {
+                        // Reset the link whenever an in-flight write times out without onCharacteristicWrite,
+                        // preventing any late callback from completing a subsequent command on the same link.
+                        val token = controllerClientAttemptToken
+                        val reason = if (op.isBondOp) "控制器绑定密码确认超时" else "控制器指令写入确认超时"
+                        controllerChannelAdapter.onLog?.invoke("$reason，断开重连以保持指令队列一致…")
+                        cleanupControllerGatt(closeGatt = true)
+                        controllerChannelAdapter.onDisconnected?.invoke(token, reason)
+                    }
+                }, timeoutMs, TimeUnit.MILLISECONDS)
+            }
+
+            is ControllerGattOp.WriteDescriptor -> {
+                val accepted = writeControllerDescriptorCompat(gatt, op.descriptor, op.value)
+                if (!accepted) {
+                    controllerActiveOp = null
+                    if (op.retryCount < 3) {
+                        val nextRetry = op.retryCount + 1
+                        controllerChannelAdapter.onLog?.invoke("开启控制器通知 CCCD 暂被系统忙锁拒绝（第 $nextRetry 次），120ms 后重试…")
+                        controllerCccdRetryFuture?.cancel(false)
+                        controllerCccdRetryFuture = worker.schedule({
+                            if (gatt == controllerGatt && !controllerNotifiedReady) {
+                                enqueueControllerOpOnWorker(
+                                    gatt,
+                                    ControllerGattOp.WriteDescriptor(op.descriptor, op.value, nextRetry)
+                                )
+                            }
+                        }, 120L, TimeUnit.MILLISECONDS)
+                    } else {
+                        val token = controllerClientAttemptToken
+                        controllerChannelAdapter.onLog?.invoke("开启控制器通知 CCCD 连续被系统拒绝，断开重连…")
+                        cleanupControllerGatt(closeGatt = true)
+                        controllerChannelAdapter.onDisconnected?.invoke(token, "开启控制器通知失败")
+                    }
+                    return
+                }
+
+                controllerOpTimeoutFuture = worker.schedule({
+                    if (gatt != controllerGatt || controllerActiveOp !== op) return@schedule
+                    controllerActiveOp = null
+                    if (!controllerNotifiedReady) {
+                        val token = controllerClientAttemptToken
+                        controllerChannelAdapter.onLog?.invoke("开启控制器通知 CCCD 超时，断开重连…")
+                        cleanupControllerGatt(closeGatt = true)
+                        controllerChannelAdapter.onDisconnected?.invoke(token, "开启控制器通知超时")
+                    }
+                }, 3_000L, TimeUnit.MILLISECONDS)
+            }
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun emitConnectedControllerDevicesOnWorker() {
         val adapter = btAdapter ?: return
         if (!adapter.isEnabled || !hasPermissions(appContext)) return
         val connected = runCatching { btManager?.getConnectedDevices(BluetoothProfile.GATT) }.getOrNull().orEmpty()
         for (dev in connected) {
-            if (dev.address == activeGatt?.device?.address) continue
+            if (dev.address == activeGatt?.device?.address || dev.address == bmsGatt?.device?.address) continue
             val name = runCatching { dev.name }.getOrNull()?.trim().orEmpty()
-            discoveredDevices[dev.address] = dev
-            controllerChannelAdapter.onDiscoveredDevice?.invoke(
-                BLEDiscoveredDevice(
-                    id = dev.address,
-                    name = name.ifEmpty { "外接控制器 (系统已连)" },
-                    rssi = 0,
-                    advertisesNUS = false,
-                    advertisedServiceUUIDs = ExternalControllerRegistry.allCandidateServiceUUIDs
-                )
+            if (isNinebotDeviceCandidate(dev.address, name)) continue
+            val candidate = BLEDiscoveredDevice(
+                id = dev.address,
+                name = name.ifEmpty { "外接控制器 (系统已连)" },
+                rssi = 0,
+                advertisesNUS = false,
+                advertisedServiceUUIDs = ExternalControllerRegistry.allCandidateServiceUUIDs
             )
+            discoveredDevices[dev.address] = dev
+            controllerChannelAdapter.onDiscoveredDevice?.invoke(candidate)
         }
     }
 
@@ -1368,7 +1591,12 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         if (targetName.isNullOrEmpty() || !hasPermissions(appContext)) return null
         val ninebotAddr = activeGatt?.device?.address
         val gattConnected = runCatching { btManager?.getConnectedDevices(BluetoothProfile.GATT) }.getOrNull().orEmpty()
-            .filter { it.address != excludingAddress && it.address != ninebotAddr }
+            .filter { dev ->
+                val devName = runCatching { dev.name }.getOrNull()
+                dev.address != excludingAddress &&
+                    dev.address != ninebotAddr &&
+                    !isNinebotDeviceCandidate(dev.address, devName)
+            }
         for (dev in gattConnected) {
             discoveredDevices[dev.address] = dev
         }
@@ -1379,19 +1607,20 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
 
     @SuppressLint("MissingPermission")
     private fun attemptControllerConnectOnWorker() {
+        val token = controllerClientAttemptToken
         val adapter = btAdapter
         if (adapter == null) {
-            controllerChannelAdapter.onDisconnected?.invoke("当前设备不支持 BLE")
+            controllerChannelAdapter.onDisconnected?.invoke(token, "当前设备不支持 BLE")
             return
         }
         if (!hasPermissions(appContext)) {
             controllerChannelAdapter.onLog?.invoke("未授予蓝牙扫描/连接权限，无法连接外接控制器")
-            controllerChannelAdapter.onDisconnected?.invoke("未授予蓝牙权限")
+            controllerChannelAdapter.onDisconnected?.invoke(token, "未授予蓝牙权限")
             return
         }
         if (!adapter.isEnabled) {
             controllerChannelAdapter.onLog?.invoke("系统蓝牙未开启，等待开启后重试…")
-            controllerChannelAdapter.onDisconnected?.invoke("系统蓝牙已关闭")
+            controllerChannelAdapter.onDisconnected?.invoke(token, "系统蓝牙已关闭")
             return
         }
 
@@ -1399,7 +1628,8 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         val savedMac = controllerPendingAddress
         if (savedMac != null && savedMac != ninebotAddr && BluetoothAdapter.checkBluetoothAddress(savedMac)) {
             val dev = runCatching { adapter.getRemoteDevice(savedMac) }.getOrNull()
-            if (dev != null) {
+            val devName = dev?.let { runCatching { it.name }.getOrNull() }
+            if (dev != null && !isNinebotDeviceCandidate(dev.address, devName)) {
                 controllerChannelAdapter.onLog?.invoke("尝试直连上次记录的控制器地址 ($savedMac)…")
                 initiateControllerGattConnection(dev, isSavedMacAttempt = true)
                 return
@@ -1417,8 +1647,10 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         val targetName = controllerPendingNameHint
         if (!targetName.isNullOrEmpty()) {
             val cached = discoveredDevices.values.firstOrNull { dev ->
+                val devName = runCatching { dev.name }.getOrNull()
                 dev.address != ninebotAddr &&
-                    matchesControllerNameHint(runCatching { dev.name }.getOrNull(), targetName)
+                    !isNinebotDeviceCandidate(dev.address, devName) &&
+                    matchesControllerNameHint(devName, targetName)
             }
             if (cached != null) {
                 initiateControllerGattConnection(cached, isSavedMacAttempt = false)
@@ -1427,12 +1659,20 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             controllerChannelAdapter.onLog?.invoke("正在扫描名称包含 $targetName 的外接控制器…")
             syncUnderlyingScanOnWorker()
         } else {
-            controllerChannelAdapter.onDisconnected?.invoke("未指定外接控制器设备")
+            controllerChannelAdapter.onDisconnected?.invoke(token, "未指定外接控制器设备")
         }
     }
 
     @SuppressLint("MissingPermission")
     private fun initiateControllerGattConnection(device: BluetoothDevice, isSavedMacAttempt: Boolean = false) {
+        val devName = runCatching { device.name }.getOrNull()
+        if (isNinebotDeviceCandidate(device.address, devName)) {
+            val token = controllerClientAttemptToken
+            controllerChannelAdapter.onLog?.invoke("已拦截外接控制器连接目标 (${devName ?: device.address})，避免误连九号车辆主蓝牙")
+            cleanupControllerGatt(closeGatt = true)
+            controllerChannelAdapter.onDisconnected?.invoke(token, "不可将九号车辆主蓝牙作为外接控制器连接")
+            return
+        }
         cleanupControllerGatt(closeGatt = true)
         controllerWriteChar = null
         controllerNotifyChar = null
@@ -1440,7 +1680,13 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         controllerServicesDiscoveryStarted = false
         controllerServicesDiscovered = false
         controllerCccdWriteStarted = false
-        val gatt = device.connectGatt(appContext, false, controllerGattCallback, BluetoothDevice.TRANSPORT_LE)
+        val attemptToken = controllerClientAttemptToken
+        val gatt = device.connectGatt(
+            appContext,
+            false,
+            makeControllerGattCallback(attemptToken),
+            BluetoothDevice.TRANSPORT_LE
+        )
         controllerGatt = gatt
         syncUnderlyingScanOnWorker()
         if (isSavedMacAttempt && gatt != null) {
@@ -1484,9 +1730,10 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                     }
                 }, 600L, TimeUnit.MILLISECONDS)
             } else {
+                val token = controllerClientAttemptToken
                 controllerChannelAdapter.onLog?.invoke("控制器服务发现连续失败，断开重连…")
                 cleanupControllerGatt(closeGatt = true)
-                controllerChannelAdapter.onDisconnected?.invoke("启动控制器服务发现失败")
+                controllerChannelAdapter.onDisconnected?.invoke(token, "启动控制器服务发现失败")
             }
             return
         }
@@ -1501,9 +1748,10 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                     controllerServicesDiscoveryStarted = false
                     startControllerServiceDiscoveryOnce(gatt, allowRetryIfNotDiscovered = true)
                 } else {
+                    val token = controllerClientAttemptToken
                     controllerChannelAdapter.onLog?.invoke("控制器服务发现超时，断开重连…")
                     cleanupControllerGatt(closeGatt = true)
-                    controllerChannelAdapter.onDisconnected?.invoke("发现控制器服务超时")
+                    controllerChannelAdapter.onDisconnected?.invoke(token, "发现控制器服务超时")
                 }
             }
         }, 4_000L, TimeUnit.MILLISECONDS)
@@ -1515,6 +1763,17 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         controllerServiceDiscoveryWatchdogFuture = null
         controllerSavedMacFallbackFuture?.cancel(false)
         controllerSavedMacFallbackFuture = null
+        controllerPreSubscribeFuture?.cancel(false)
+        controllerPreSubscribeFuture = null
+        controllerSetupWatchdogFuture?.cancel(false)
+        controllerSetupWatchdogFuture = null
+        controllerOpTimeoutFuture?.cancel(false)
+        controllerOpTimeoutFuture = null
+        controllerCccdRetryFuture?.cancel(false)
+        controllerCccdRetryFuture = null
+        controllerOpQueue.clear()
+        controllerActiveOp = null
+        controllerPendingEnableNotify = null
         controllerFallbackScanWhileConnecting = false
         val g = controllerGatt
         controllerGatt = null
@@ -1533,7 +1792,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         }
     }
 
-    private val controllerGattCallback = object : BluetoothGattCallback() {
+    private fun makeControllerGattCallback(attemptToken: Long): BluetoothGattCallback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             if (gatt != controllerGatt) return
@@ -1558,9 +1817,10 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                 }
             } else {
                 worker.execute {
+                    if (gatt != controllerGatt) return@execute
                     cleanupControllerGatt(closeGatt = true)
                     val reason = if (status == BluetoothGatt.GATT_SUCCESS) "控制器蓝牙已断开" else "控制器建链失败 (status=$status)"
-                    controllerChannelAdapter.onDisconnected?.invoke(reason)
+                    controllerChannelAdapter.onDisconnected?.invoke(attemptToken, reason)
                 }
             }
         }
@@ -1569,19 +1829,32 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             if (gatt != controllerGatt) return
             worker.execute {
-                if (gatt != controllerGatt || controllerNotifiedReady || controllerCccdWriteStarted) return@execute
+                if (gatt != controllerGatt || controllerNotifiedReady || controllerServicesDiscovered || controllerCccdWriteStarted) return@execute
                 controllerServiceDiscoveryWatchdogFuture?.cancel(false)
                 controllerServiceDiscoveryWatchdogFuture = null
                 controllerServicesDiscovered = true
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     controllerChannelAdapter.onLog?.invoke("发现控制器 GATT 服务失败 (status=$status)")
                     cleanupControllerGatt(closeGatt = true)
-                    controllerChannelAdapter.onDisconnected?.invoke("发现控制器服务失败")
+                    controllerChannelAdapter.onDisconnected?.invoke(attemptToken, "发现控制器服务失败")
+                    return@execute
+                }
+
+                val devName = runCatching { gatt.device?.name }.getOrNull()?.trim().orEmpty()
+                val devAddr = gatt.device?.address.orEmpty()
+                val services = gatt.services.orEmpty()
+                val exposesNinebotNus = services.any { uuidMatches(it.uuid.toString(), NinebotNUSConstants.SERVICE_UUID) }
+                if (exposesNinebotNus && devAddr.isNotEmpty()) {
+                    knownNusDeviceAddresses.add(devAddr.uppercase())
+                }
+                if (isNinebotDeviceCandidate(devAddr, devName, advertisesNUS = exposesNinebotNus)) {
+                    controllerChannelAdapter.onLog?.invoke("检测到九号车辆主蓝牙/NUS 服务，外接控制器通道已拒绝并断开")
+                    cleanupControllerGatt(closeGatt = true)
+                    controllerChannelAdapter.onDisconnected?.invoke(attemptToken, "不可将九号车辆主蓝牙作为外接控制器连接")
                     return@execute
                 }
 
                 val profile = controllerProfile
-                val services = gatt.services.orEmpty()
                 val preferredSvcUuids = profile?.preferredServiceUUIDs.orEmpty()
                 val fallbackSvcUuids = profile?.fallbackServiceUUIDs.orEmpty()
                 val preferredNotifyUuids = profile?.preferredNotifyUUIDs.orEmpty()
@@ -1589,79 +1862,245 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
 
                 val orderedServices = ArrayList<android.bluetooth.BluetoothGattService>()
                 for (want in preferredSvcUuids) {
-                    services.firstOrNull { uuidMatches(it.uuid.toString(), want) }?.let { if (it !in orderedServices) orderedServices.add(it) }
+                    if (uuidMatches(want, NinebotNUSConstants.SERVICE_UUID)) continue
+                    services.firstOrNull { svc ->
+                        !isStandardGattInfrastructureService(svc.uuid.toString()) &&
+                            uuidMatches(svc.uuid.toString(), want)
+                    }?.let { if (it !in orderedServices) orderedServices.add(it) }
                 }
                 for (want in fallbackSvcUuids) {
-                    services.firstOrNull { uuidMatches(it.uuid.toString(), want) }?.let { if (it !in orderedServices) orderedServices.add(it) }
-                }
-                if (orderedServices.isEmpty()) {
-                    orderedServices.addAll(services)
+                    if (uuidMatches(want, NinebotNUSConstants.SERVICE_UUID)) continue
+                    services.firstOrNull { svc ->
+                        !isStandardGattInfrastructureService(svc.uuid.toString()) &&
+                            uuidMatches(svc.uuid.toString(), want)
+                    }?.let { if (it !in orderedServices) orderedServices.add(it) }
                 }
 
                 var foundNotify: BluetoothGattCharacteristic? = null
                 var foundWrite: BluetoothGattCharacteristic? = null
-                val allChars = orderedServices.flatMap { it.characteristics.orEmpty() }
+                val allowAnyNotify = profile?.allowAnyNotifyCharacteristicFallback != false
 
-                for (want in preferredNotifyUuids) {
-                    val match = allChars.firstOrNull { ch ->
-                        uuidMatches(ch.uuid.toString(), want) &&
-                            ((ch.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0)
+                for (svc in orderedServices) {
+                    val chars = svc.characteristics.orEmpty()
+                    var svcNotify: BluetoothGattCharacteristic? = null
+                    for (want in preferredNotifyUuids) {
+                        val match = chars.firstOrNull { ch ->
+                            uuidMatches(ch.uuid.toString(), want) &&
+                                ((ch.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0)
+                        }
+                        if (match != null) {
+                            svcNotify = match
+                            break
+                        }
                     }
-                    if (match != null) {
-                        foundNotify = match
+                    if (svcNotify == null && allowAnyNotify) {
+                        svcNotify = chars.firstOrNull { ch ->
+                            (ch.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0
+                        }
+                    }
+                    if (svcNotify == null) continue
+
+                    var svcWrite: BluetoothGattCharacteristic? = null
+                    for (want in preferredWriteUuids) {
+                        val match = chars.firstOrNull { ch ->
+                            uuidMatches(ch.uuid.toString(), want) &&
+                                ((ch.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_WRITE)) != 0)
+                        }
+                        if (match != null) {
+                            svcWrite = match
+                            break
+                        }
+                    }
+                    if (svcWrite == null &&
+                        ((svcNotify.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_WRITE)) != 0)
+                    ) {
+                        svcWrite = svcNotify
+                    }
+                    if (svcWrite == null) {
+                        svcWrite = chars.firstOrNull { ch ->
+                            (ch.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_WRITE)) != 0
+                        }
+                    }
+
+                    if (foundNotify == null) {
+                        foundNotify = svcNotify
+                        foundWrite = svcWrite
+                    }
+                    if (svcWrite != null) {
+                        foundNotify = svcNotify
+                        foundWrite = svcWrite
                         break
                     }
-                }
-                if (foundNotify == null && (profile?.allowAnyNotifyCharacteristicFallback != false)) {
-                    foundNotify = allChars.firstOrNull { ch ->
-                        (ch.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0
-                    }
-                }
-
-                for (want in preferredWriteUuids) {
-                    val match = allChars.firstOrNull { ch ->
-                        uuidMatches(ch.uuid.toString(), want) &&
-                            ((ch.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_WRITE)) != 0)
-                    }
-                    if (match != null) {
-                        foundWrite = match
-                        break
-                    }
-                }
-                if (foundWrite == null && foundNotify != null &&
-                    ((foundNotify.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_WRITE)) != 0)
-                ) {
-                    foundWrite = foundNotify
                 }
 
                 if (foundNotify == null) {
                     controllerChannelAdapter.onLog?.invoke("该蓝牙设备不含可用的控制器数据通知通道，已断开")
                     cleanupControllerGatt(closeGatt = true)
-                    controllerChannelAdapter.onDisconnected?.invoke("未找到控制器数据通道")
+                    controllerChannelAdapter.onDisconnected?.invoke(attemptToken, "未找到控制器数据通道")
                     return@execute
                 }
 
                 controllerNotifyChar = foundNotify
                 controllerWriteChar = foundWrite
-                val devName = runCatching { gatt.device?.name }.getOrNull()?.trim().orEmpty()
-                val devAddr = gatt.device?.address.orEmpty()
                 controllerChannelAdapter.onLog?.invoke(
                     "已锁定控制器 GATT 通道：notify=${foundNotify.uuid.toString().uppercase()} | write=${foundWrite?.uuid?.toString()?.uppercase() ?: "只读"}"
                 )
 
-                gatt.setCharacteristicNotification(foundNotify, true)
-                val cccd = foundNotify.getDescriptor(CCCD_UUID)
-                if (cccd != null) {
-                    controllerCccdWriteStarted = true
-                    val enableVal = if ((foundNotify.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
-                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                    } else {
-                        BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                controllerSetupWatchdogFuture?.cancel(false)
+                controllerSetupWatchdogFuture = worker.schedule({
+                    if (gatt == controllerGatt && !controllerNotifiedReady) {
+                        controllerChannelAdapter.onLog?.invoke("控制器通道初始化超时（6 秒），断开重连…")
+                        cleanupControllerGatt(closeGatt = true)
+                        controllerChannelAdapter.onDisconnected?.invoke(attemptToken, "初始化控制器数据通道超时")
                     }
-                    writeDescriptorCompat(gatt, cccd, enableVal)
-                } else if (!controllerNotifiedReady) {
-                    controllerNotifiedReady = true
-                    controllerChannelAdapter.onConnected?.invoke(devName, devAddr)
+                }, 6_000L, TimeUnit.MILLISECONDS)
+
+                val enableNotifyAndCccd = {
+                    if (gatt == controllerGatt && !controllerNotifiedReady && hasPermissions(appContext)) {
+                        gatt.setCharacteristicNotification(foundNotify, true)
+                        val cccd = foundNotify.getDescriptor(CCCD_UUID)
+                        if (cccd != null) {
+                            controllerCccdWriteStarted = true
+                            val enableVal = if ((foundNotify.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
+                                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                            } else {
+                                BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                            }
+                            enqueueControllerOpOnWorker(
+                                gatt,
+                                ControllerGattOp.WriteDescriptor(cccd, enableVal, retryCount = 0)
+                            )
+                        } else if (!controllerNotifiedReady) {
+                            controllerSetupWatchdogFuture?.cancel(false)
+                            controllerSetupWatchdogFuture = null
+                            controllerNotifiedReady = true
+                            controllerChannelAdapter.onConnected?.invoke(attemptToken, devName, devAddr)
+                        }
+                    }
+                }
+
+                val auxPayload = profile?.preSubscribeAuxiliaryPayload
+                val auxSvcUuids = profile?.auxiliaryWriteServiceUUIDs.orEmpty()
+                val auxWriteChar = if (auxPayload != null && auxPayload.isNotEmpty() && auxSvcUuids.isNotEmpty()) {
+                    services.firstOrNull { svc ->
+                        auxSvcUuids.any { want -> uuidMatches(svc.uuid.toString(), want) }
+                    }?.characteristics.orEmpty().firstOrNull { ch ->
+                        (ch.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_WRITE)) != 0
+                    }
+                } else {
+                    null
+                }
+
+                if (auxWriteChar != null && auxPayload != null) {
+                    val pinnedAddr = controllerPendingAddress
+                    val matchesPinned = pinnedAddr.isNullOrEmpty() || devAddr.equals(pinnedAddr, ignoreCase = true)
+                    if (!matchesPinned) {
+                        controllerChannelAdapter.onLog?.invoke("检测到连接设备地址与已保存控制器不一致，为保护配对密码已拒绝自动发送并断开，请在设置中重新选择设备")
+                        cleanupControllerGatt(closeGatt = true)
+                        controllerChannelAdapter.onDisconnected?.invoke(attemptToken, "控制器地址变化，请重新选择设备以校验密码")
+                        return@execute
+                    }
+                    val delayMs = max(0, profile?.preSubscribeDelayMs ?: 120).toLong()
+                    controllerBondDelayMs = delayMs
+                    controllerPendingEnableNotify = enableNotifyAndCccd
+                    val bondWriteType = resolveControllerWriteType(auxWriteChar, preferWithResponse = true)
+                    controllerChannelAdapter.onLog?.invoke(
+                        "正在向控制器配对通道（${auxWriteChar.uuid.toString().uppercase()}）写入绑定密码，确认后等待 ${delayMs}ms 开启通知…"
+                    )
+                    enqueueControllerOpOnWorker(
+                        gatt,
+                        ControllerGattOp.WriteCommand(
+                            characteristic = auxWriteChar,
+                            chunks = listOf(auxPayload.copyOf()),
+                            chunkIndex = 0,
+                            writeType = bondWriteType,
+                            isBondOp = true
+                        )
+                    )
+                } else {
+                    enableNotifyAndCccd()
+                }
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        override fun onCharacteristicWrite(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int
+        ) {
+            if (gatt != controllerGatt) return
+            worker.execute {
+                if (gatt != controllerGatt) return@execute
+                val finished = controllerActiveOp as? ControllerGattOp.WriteCommand ?: return@execute
+                if (finished.characteristic.uuid != characteristic.uuid ||
+                    finished.characteristic.service?.uuid != characteristic.service?.uuid
+                ) {
+                    return@execute
+                }
+                controllerOpTimeoutFuture?.cancel(false)
+                controllerOpTimeoutFuture = null
+                controllerActiveOp = null
+
+                if (finished.isBondOp) {
+                    if (status != BluetoothGatt.GATT_SUCCESS) {
+                        controllerChannelAdapter.onLog?.invoke("控制器绑定密码写入失败 (status=$status)，断开重连…")
+                        cleanupControllerGatt(closeGatt = true)
+                        controllerChannelAdapter.onDisconnected?.invoke(attemptToken, "发送控制器绑定密码失败")
+                        return@execute
+                    }
+                    val nextStep = controllerPendingEnableNotify
+                    controllerPendingEnableNotify = null
+                    if (nextStep != null && !controllerNotifiedReady) {
+                        val delayMs = controllerBondDelayMs
+                        controllerChannelAdapter.onLog?.invoke("控制器绑定密码写入成功，等待 ${delayMs}ms 后开启数据通知…")
+                        controllerPreSubscribeFuture?.cancel(false)
+                        controllerPreSubscribeFuture = worker.schedule({
+                            if (gatt == controllerGatt && !controllerNotifiedReady) {
+                                nextStep()
+                            }
+                        }, delayMs, TimeUnit.MILLISECONDS)
+                    }
+                    drainControllerOpQueueOnWorker(gatt)
+                    return@execute
+                }
+
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    if (finished.chunkIndex > 0) {
+                        // Earlier chunk(s) were already accepted by the peer; reset the link so the peer
+                        // can never concatenate the next command onto a buffered partial prefix.
+                        controllerChannelAdapter.onLog?.invoke("控制器分片指令写入失败 (status=$status, chunk=${finished.chunkIndex})，断开重连以避免指令拼接…")
+                        cleanupControllerGatt(closeGatt = true)
+                        controllerChannelAdapter.onDisconnected?.invoke(attemptToken, "控制器分片指令写入失败")
+                        return@execute
+                    }
+                    controllerChannelAdapter.onLog?.invoke("控制器指令写入失败 (status=$status)，已丢弃本条未发残片")
+                    drainControllerOpQueueOnWorker(gatt)
+                    return@execute
+                }
+
+                val nextIdx = finished.chunkIndex + 1
+                if (nextIdx < finished.chunks.size) {
+                    // Keep multi-chunk command atomic at the head of the queue
+                    controllerOpQueue.addFirst(
+                        ControllerGattOp.WriteCommand(
+                            characteristic = finished.characteristic,
+                            chunks = finished.chunks,
+                            chunkIndex = nextIdx,
+                            writeType = finished.writeType,
+                            isBondOp = false
+                        )
+                    )
+                }
+
+                if (finished.writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE && controllerOpQueue.isNotEmpty()) {
+                    controllerOpTimeoutFuture = worker.schedule({
+                        if (gatt == controllerGatt && controllerActiveOp == null) {
+                            drainControllerOpQueueOnWorker(gatt)
+                        }
+                    }, 15L, TimeUnit.MILLISECONDS)
+                } else {
+                    drainControllerOpQueueOnWorker(gatt)
                 }
             }
         }
@@ -1670,19 +2109,28 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             if (gatt != controllerGatt || descriptor.uuid != CCCD_UUID) return
             worker.execute {
+                if (gatt != controllerGatt) return@execute
+                if (controllerActiveOp is ControllerGattOp.WriteDescriptor) {
+                    controllerOpTimeoutFuture?.cancel(false)
+                    controllerOpTimeoutFuture = null
+                    controllerActiveOp = null
+                }
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     controllerChannelAdapter.onLog?.invoke("开启控制器通知 CCCD 失败 (status=$status)")
                     cleanupControllerGatt(closeGatt = true)
-                    controllerChannelAdapter.onDisconnected?.invoke("开启控制器通知失败")
+                    controllerChannelAdapter.onDisconnected?.invoke(attemptToken, "开启控制器通知失败")
                     return@execute
                 }
+                controllerSetupWatchdogFuture?.cancel(false)
+                controllerSetupWatchdogFuture = null
                 if (!controllerNotifiedReady) {
                     controllerNotifiedReady = true
                     val devName = runCatching { gatt.device?.name }.getOrNull()?.trim().orEmpty()
                     val devAddr = gatt.device?.address.orEmpty()
                     controllerChannelAdapter.onLog?.invoke("外接控制器通知通道已开启（仅只读接收实时遥测）")
-                    controllerChannelAdapter.onConnected?.invoke(devName, devAddr)
+                    controllerChannelAdapter.onConnected?.invoke(attemptToken, devName, devAddr)
                 }
+                drainControllerOpQueueOnWorker(gatt)
             }
         }
 
@@ -1691,8 +2139,16 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
-            if (gatt != controllerGatt || characteristic.uuid != controllerNotifyChar?.uuid || value.isEmpty()) return
-            controllerChannelAdapter.onNotification?.invoke(value.copyOf())
+            val notifyCh = controllerNotifyChar ?: return
+            if (gatt != controllerGatt ||
+                characteristic.uuid != notifyCh.uuid ||
+                characteristic.service?.uuid != notifyCh.service?.uuid ||
+                value.isEmpty()
+            ) {
+                return
+            }
+            // Immutable attemptToken bound to this exact BluetoothGatt instance prevents cross-session bleed
+            controllerChannelAdapter.onNotification?.invoke(attemptToken, value.copyOf())
         }
 
         @Deprecated("Deprecated in API 33")
@@ -1702,28 +2158,53 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             characteristic: BluetoothGattCharacteristic
         ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
-            if (gatt != controllerGatt || characteristic.uuid != controllerNotifyChar?.uuid) return
+            val notifyCh = controllerNotifyChar ?: return
+            if (gatt != controllerGatt ||
+                characteristic.uuid != notifyCh.uuid ||
+                characteristic.service?.uuid != notifyCh.service?.uuid
+            ) {
+                return
+            }
             val bytes = characteristic.value ?: return
             if (bytes.isEmpty()) return
-            controllerChannelAdapter.onNotification?.invoke(bytes.copyOf())
+            controllerChannelAdapter.onNotification?.invoke(attemptToken, bytes.copyOf())
         }
     }
 
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
-    private fun writeControllerCharCompat(gatt: BluetoothGatt, ch: BluetoothGattCharacteristic, data: ByteArray) {
-        val writeType = if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
-            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-        } else {
-            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            gatt.writeCharacteristic(ch, data, writeType)
-        } else {
-            ch.writeType = writeType
-            ch.value = data
-            gatt.writeCharacteristic(ch)
-        }
+    private fun writeControllerCharCompat(
+        gatt: BluetoothGatt,
+        ch: BluetoothGattCharacteristic,
+        data: ByteArray,
+        writeType: Int
+    ): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeCharacteristic(ch, data, writeType) == BluetoothStatusCodes.SUCCESS
+            } else {
+                ch.writeType = writeType
+                ch.value = data
+                gatt.writeCharacteristic(ch)
+            }
+        }.getOrDefault(false)
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    private fun writeControllerDescriptorCompat(
+        gatt: BluetoothGatt,
+        desc: BluetoothGattDescriptor,
+        value: ByteArray
+    ): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeDescriptor(desc, value) == BluetoothStatusCodes.SUCCESS
+            } else {
+                desc.value = value
+                gatt.writeDescriptor(desc)
+            }
+        }.getOrDefault(false)
     }
 
     // ==================== Smart BMS Tertiary GATT Channel ====================

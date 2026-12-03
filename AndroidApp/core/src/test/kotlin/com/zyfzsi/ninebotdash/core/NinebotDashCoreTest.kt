@@ -14,6 +14,7 @@ import com.zyfzsi.ninebotdash.core.update.*
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
 class NinebotDashCoreTest {
@@ -2806,8 +2807,9 @@ class NinebotDashCoreTest {
         val yadea = BLEDiscoveredDevice("6", "YD_2353", -70, advertisesNUS = false, advertisedServiceUUIDs = listOf("FFE0"))
         assertEquals(ExternalControllerKind.FARDRIVER, ExternalControllerRegistry.matchedKind(fdDevice))
         assertEquals(ExternalControllerKind.FARDRIVER, ExternalControllerRegistry.matchedKind(yqDevice))
+        assertFalse(FarDriverControllerDriver().matchesDiscoveredDevice(aptCtrl))
+        assertEquals(ExternalControllerKind.APT_LEGACY, ExternalControllerRegistry.matchedKind(aptCtrl))
         assertNull(ExternalControllerRegistry.matchedKind(antBms))
-        assertNull(ExternalControllerRegistry.matchedKind(aptCtrl))
         assertNull(ExternalControllerRegistry.matchedKind(ledStrip))
         assertNull(ExternalControllerRegistry.matchedKind(yadea))
         assertFalse(ExternalControllerConfig.DEFAULT.imuLeadCompensationEnabled)
@@ -3254,5 +3256,666 @@ class NinebotDashCoreTest {
         assertTrue(gate.shouldSend(fadingSnap, DashboardTheme.CYBER_SPORT, 50.35))
         assertTrue(gate.shouldSend(fadingSnap, DashboardTheme.CYBER_SPORT, 50.80))
         assertFalse(gate.shouldSend(fadingSnap, DashboardTheme.CYBER_SPORT, 51.05))
+    }
+
+    @Test
+    fun testLingBoControllerProtocolBondingAdaptivePollAndReverseSpeed() {
+        assertTrue(LingBoChecksum.isValidFrame(LingBoBLEConstants.READ_PARAM_SLOT_PACKET))
+        assertTrue(LingBoChecksum.isValidFrame(LingBoBLEConstants.READ_MOTOR_COEFF_PACKET))
+        assertTrue(LingBoChecksum.isValidFrame(LingBoBLEConstants.READ_REALTIME_PACKET))
+
+        val driver = LingBoControllerDriver()
+        val noPwdProfile = driver.bleProfile(ExternalControllerConfig(enabled = true, kind = ExternalControllerKind.LINGBO, lingboBondPassword = ""))
+        assertNull(noPwdProfile.preSubscribeAuxiliaryPayload)
+        assertTrue(noPwdProfile.auxiliaryWriteServiceUUIDs.isEmpty())
+
+        val pwdCfg = ExternalControllerConfig(
+            enabled = true,
+            kind = ExternalControllerKind.LINGBO,
+            deviceNameHint = "LingBo_72182",
+            wheelCircumferenceMeters = 1.42,
+            gearRatio = 1.0,
+            speedCalibrationFactor = 1.0,
+            lingboBondPassword = "123456"
+        )
+        val bondProfile = driver.bleProfile(pwdCfg)
+        assertEquals(listOf(LingBoBLEConstants.AT_BOND_SERVICE_UUID), bondProfile.auxiliaryWriteServiceUUIDs)
+        assertArrayEquals("AT+BOND=123456\r\n".toByteArray(Charsets.US_ASCII), bondProfile.preSubscribeAuxiliaryPayload)
+
+        val coeffFrame = MockLingBoFrameBuilder.motorCoeffReply(iBase = 640)
+        val errFrame = MockLingBoFrameBuilder.buildReplyFrame(0x22, ByteArray(18), errorFlag = true)
+        val longRealtime = MockLingBoFrameBuilder.realtimeReply(
+            rpm = 500,
+            phaseCurrentSq = 10_000L,
+            voltageVolts = 73.25,
+            busCurrentAmps = 42.5,
+            mosTempC = 46,
+            motorTempC = 68,
+            faultBits = 0x0001_0004L,
+            gear = 3,
+            longFrame = true
+        )
+        val mixed = byteArrayOf(0x11, 0xAA.toByte(), 0x00, 0xFF.toByte()) + errFrame + coeffFrame + longRealtime
+
+        val r1 = driver.ingestNotification(mixed.copyOfRange(0, 15), ExternalControllerTelemetry(), pwdCfg, 1000L, 10.0)
+        val r2 = driver.ingestNotification(mixed.copyOfRange(15, mixed.size), r1.telemetry, pwdCfg, 1100L, 10.1)
+        assertEquals(2, r1.validFrames + r2.validFrames)
+        assertTrue(r2.speedUpdated)
+        val tel = r2.telemetry
+        assertEquals(500.0, tel.motorRpm!!, 0.01)
+        assertEquals(42.60, tel.speedKmh!!, 0.02)
+        assertEquals(73.25, tel.packVoltageVolts!!, 0.02)
+        assertEquals(42.5, tel.lineCurrentAmps!!, 0.05)
+        assertEquals(73.25 * 42.5, tel.powerWatts!!, 2.0)
+        assertEquals(62.5, tel.phaseACurrentAmps!!, 0.1)
+        assertEquals(46, tel.controllerTempC)
+        assertEquals(68, tel.motorTempC)
+        assertEquals(3, tel.gear)
+        assertEquals(0x8004, tel.faultFlags)
+
+        // Short frame + reverse negative RPM displays positive speed magnitude
+        val shortReverse = MockLingBoFrameBuilder.realtimeReply(
+            rpm = -120,
+            phaseCurrentSq = 2_500L,
+            voltageVolts = 74.0,
+            busCurrentAmps = -10.0,
+            mosTempC = -5,
+            motorTempC = 30,
+            faultBits = 0L,
+            gear = null,
+            longFrame = false
+        )
+        val revRes = driver.ingestNotification(shortReverse, tel, pwdCfg, 2000L, 11.0)
+        assertEquals(1, revRes.validFrames)
+        assertEquals(120.0, revRes.telemetry.motorRpm!!, 0.01)
+        assertEquals(120.0 * 1.42 * 60.0 / 1000.0, revRes.telemetry.speedKmh!!, 0.02)
+        assertEquals(-740.0, revRes.telemetry.powerWatts!!, 1.0)
+        assertEquals(-5, revRes.telemetry.controllerTempC)
+
+        // Adaptive poll cadence: 100 ms moving vs 300 ms idle
+        val idlePlanEarly = driver.nextReadOnlyFrames(11.15, 10.0, 11.0, 11.0, ExternalControllerTelemetry(), pwdCfg)
+        assertTrue(idlePlanEarly.frames.isEmpty())
+        val idlePlanDue = driver.nextReadOnlyFrames(11.30, 10.0, 11.0, 11.0, ExternalControllerTelemetry(), pwdCfg)
+        assertArrayEquals(LingBoBLEConstants.READ_REALTIME_PACKET, idlePlanDue.frames.first().data)
+        val movingPlanDue = driver.nextReadOnlyFrames(11.10, 10.0, 11.0, 11.0, revRes.telemetry, pwdCfg)
+        assertArrayEquals(LingBoBLEConstants.READ_REALTIME_PACKET, movingPlanDue.frames.first().data)
+
+        // End-to-end client initial burst + write-mode auto-flip
+        val transport = MockControllerBLETransport()
+        val mockClock = AtomicReference(50.0)
+        val client = ExternalControllerBLEClient(
+            transport = transport,
+            timing = ExternalControllerBLEClient.TimingConfig(
+                staleFrameTimeoutSec = 5.0,
+                watchdogTickSec = 0.05,
+                reconnectBaseDelaySec = 0.1,
+                reconnectMaxDelaySec = 0.2,
+                writeModeFlipTimeoutSec = 0.2
+            ),
+            clockSec = { mockClock.get() }
+        )
+        client.connect(pwdCfg)
+        client.syncBarrier()
+        client.syncBarrier()
+        assertArrayEquals("AT+BOND=123456\r\n".toByteArray(Charsets.US_ASCII), transport.lastConnectedProfile?.preSubscribeAuxiliaryPayload)
+        assertArrayEquals(LingBoBLEConstants.READ_PARAM_SLOT_PACKET, transport.writtenFrames.first())
+        assertEquals(false, transport.writtenPreferWithResponseModes.first())
+
+        mockClock.set(50.35)
+        val deadline = System.currentTimeMillis() + 1000L
+        while (System.currentTimeMillis() < deadline && !transport.writtenPreferWithResponseModes.contains(true)) {
+            Thread.sleep(20L)
+        }
+        assertTrue(transport.writtenPreferWithResponseModes.contains(true))
+        client.shutdown()
+    }
+
+    @Test
+    fun testAPTAllVariantsLegacyAusiA8CSVAndRegressionChecks() {
+        // 1. APT Legacy (FD4855 / FD4860)
+        val legacyCfg = ExternalControllerConfig(
+            enabled = true,
+            kind = ExternalControllerKind.APT_LEGACY,
+            deviceNameHint = "APTNeoPolo",
+            wheelCircumferenceMeters = 1.42,
+            gearRatio = 1.0,
+            speedCalibrationFactor = 1.0
+        )
+        val legacyDriver = APTControllerDriver(ExternalControllerKind.APT_LEGACY)
+        assertArrayEquals(APTBLEConstants.CMD_REALTIME_V5, legacyDriver.initialReadOnlyFrames(legacyCfg).first().data)
+        val switchPlan = legacyDriver.nextReadOnlyFrames(11.9, 10.0, null, 11.8, ExternalControllerTelemetry(), legacyCfg)
+        assertArrayEquals(APTBLEConstants.CMD_REALTIME_V6, switchPlan.frames.first().data)
+
+        val sampleLegacy = MockAPTFrameBuilder.buildLegacyRealtimeFrame(
+            head = 0xDF,
+            voltageVolts = 72.45,
+            busCurrentAmps = -18.5,
+            rpm = -400,
+            mosTempC = 42,
+            motorTempC = 64,
+            brakeInControl = true,
+            nowError = 0x0010,
+            iqAct = -120,
+            gear = 3
+        )
+        val warmChunk = byteArrayOf(0x01, 0x02, 0xDF.toByte(), 0xFF.toByte(), 0xFF.toByte()) +
+            sampleLegacy + sampleLegacy + sampleLegacy
+        val warmRes = legacyDriver.ingestNotification(warmChunk, ExternalControllerTelemetry(), legacyCfg, 1000L, 12.0)
+        assertEquals(3, warmRes.validFrames)
+        assertFalse(warmRes.telemetryUpdated)
+        assertNull(warmRes.telemetry.speedKmh)
+
+        val liveRes = legacyDriver.ingestNotification(sampleLegacy, warmRes.telemetry, legacyCfg, 1100L, 12.1)
+        assertEquals(1, liveRes.validFrames)
+        assertTrue(liveRes.speedUpdated)
+        val lt = liveRes.telemetry
+        assertEquals(72.45, lt.packVoltageVolts!!, 0.02)
+        assertEquals(-18.5, lt.lineCurrentAmps!!, 0.05)
+        assertEquals(72.45 * -18.5, lt.powerWatts!!, 2.0)
+        assertEquals(400.0, lt.motorRpm!!, 0.01)
+        assertEquals(400.0 * 1.42 * 60.0 / 1000.0, lt.speedKmh!!, 0.02)
+        assertEquals(42, lt.controllerTempC)
+        assertEquals(64, lt.motorTempC)
+        assertEquals(true, lt.brakeActive)
+        assertEquals(0x0010, lt.faultFlags)
+        assertEquals(120.0, lt.phaseACurrentAmps!!, 0.1)
+        assertEquals(3, lt.gear)
+
+        // 2. APT AUSI (FD4856)
+        val ausiCfg = ExternalControllerConfig(enabled = true, kind = ExternalControllerKind.APT_AUSI, deviceNameHint = "APT_AUSI_01")
+        val ausiDriver = APTControllerDriver(ExternalControllerKind.APT_AUSI)
+        assertArrayEquals(APTBLEConstants.CMD_REALTIME_AUSI, ausiDriver.initialReadOnlyFrames(ausiCfg).first().data)
+        val ausiFallback = ausiDriver.nextReadOnlyFrames(21.9, 20.0, null, 21.8, ExternalControllerTelemetry(), ausiCfg)
+        assertArrayEquals(APTBLEConstants.CMD_REALTIME_V5, ausiFallback.frames.first().data)
+
+        // 3. APT New (A8 CSV) + apt.mjs bug regressions
+        assertEquals("A8,02,01,22,0A,2A,59,A6", APTBLEConstants.A8_INIT_FRAME_STRING)
+        val a8Cfg = ExternalControllerConfig(
+            enabled = true,
+            kind = ExternalControllerKind.APT_A8,
+            deviceNameHint = "APT_A8_01",
+            wheelCircumferenceMeters = 1.42,
+            gearRatio = 1.0,
+            speedCalibrationFactor = 1.0
+        )
+        val a8Driver = APTControllerDriver(ExternalControllerKind.APT_A8)
+        assertArrayEquals(APTBLEConstants.A8_INIT_PACKET, a8Driver.initialReadOnlyFrames(a8Cfg).first().data)
+
+        val a8Frame1 = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes = byteArrayOf(0x01, 0x02, 0x24, 0x01, 0x00, 0x00),
+            littleEndian = false,
+            voltageVolts = 76.8,
+            busCurrentAmps = 52.0,
+            rpm = 600,
+            mosTempC = 48,
+            motorTempC = 72,
+            phasePeakAmps = 0.0,
+            throttleVolts = 2.15,
+            gear = 3,
+            statusBits = (1 shl 4),
+            faultBits = (1 shl 2),
+            portBits = 0,
+            iqRefRaw = 900,
+            iqActRaw = -855,
+            idRefRaw = -120,
+            idActRaw = -115,
+            appendNewline = false
+        )
+        val a8Frame2 = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes = byteArrayOf(0x24, 0x01),
+            littleEndian = true,
+            voltageVolts = 75.5,
+            busCurrentAmps = -12.0,
+            rpm = -250,
+            mosTempC = 49,
+            motorTempC = 73,
+            phasePeakAmps = 112.5,
+            throttleVolts = 0.85,
+            gear = 1,
+            statusBits = 0,
+            faultBits = 0,
+            portBits = (1 shl 5),
+            appendNewline = true
+        )
+
+        val parsed1 = APTA8Codec.parseFrame(String(a8Frame1, Charsets.UTF_8))!!
+        val sample1 = APTA8Codec.parseRealtimePayload(parsed1.payload)!!
+        assertEquals(6, sample1.offset)
+        assertFalse(sample1.isLittleEndian)
+        assertEquals(76.8, sample1.voltageVolts, 0.05)
+        assertEquals(-855, sample1.iqActRaw)
+        assertEquals(-120, sample1.idRefRaw)
+        assertEquals(-115, sample1.idActRaw)
+        assertEquals(85.5, sample1.phaseCurrentAmps, 0.05)
+
+        // Short < 12B payload safely returns null
+        assertNull(APTA8Codec.parseRealtimePayload(byteArrayOf(0x24, 0x01, 0x02, 0xBC.toByte(), 0x00, 0x64, 0x01, 0x90.toByte())))
+
+        // Literal 0xA8 data byte inside CSV payload (42.4V -> 0x01A8 -> ",01,A8,") must NOT false-split
+        val a8WithLiteralA8Byte = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes = byteArrayOf(0x24, 0x01),
+            littleEndian = false,
+            voltageVolts = 42.4,
+            busCurrentAmps = 15.0,
+            rpm = 300,
+            mosTempC = 35,
+            motorTempC = 45,
+            phasePeakAmps = 42.4,
+            appendNewline = true
+        )
+        val litRes = APTA8FrameAccumulator().feed(a8WithLiteralA8Byte)
+        assertEquals(1, litRes.frames.size)
+        assertEquals(42.4, APTA8Codec.parseRealtimePayload(litRes.frames[0].payload)!!.voltageVolts, 0.05)
+
+        // Verify BE off=6 frame in its own session
+        val a8BeDriver = APTControllerDriver(ExternalControllerKind.APT_A8)
+        val beRes = a8BeDriver.ingestNotification(a8Frame1 + "\r\n".toByteArray(), ExternalControllerTelemetry(), a8Cfg, 2900L, 29.0)
+        assertEquals(1, beRes.validFrames)
+        assertEquals(76.8, beRes.telemetry.packVoltageVolts!!, 0.05)
+        assertEquals(85.5, beRes.telemetry.phaseACurrentAmps!!, 0.05)
+
+        // Stream two concatenated same-layout (LE off=2) frames across 20B BLE chunks
+        val a8Frame1LE = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes = byteArrayOf(0x24, 0x01),
+            littleEndian = true,
+            voltageVolts = 76.2,
+            busCurrentAmps = 28.0,
+            rpm = 480,
+            mosTempC = 46,
+            motorTempC = 68,
+            phasePeakAmps = 75.0,
+            throttleVolts = 1.95,
+            gear = 2,
+            appendNewline = false
+        )
+        val combinedA8 = a8Frame1LE + a8Frame2
+        var a8Tel = ExternalControllerTelemetry()
+        var totalA8Frames = 0
+        var offset = 0
+        while (offset < combinedA8.size) {
+            val end = kotlin.math.min(offset + 20, combinedA8.size)
+            val r = a8Driver.ingestNotification(combinedA8.copyOfRange(offset, end), a8Tel, a8Cfg, 3000L, 30.0)
+            a8Tel = r.telemetry
+            totalA8Frames += r.validFrames
+            offset = end
+        }
+        assertEquals(2, totalA8Frames)
+        assertEquals(75.5, a8Tel.packVoltageVolts!!, 0.05)
+        assertEquals(-12.0, a8Tel.lineCurrentAmps!!, 0.05)
+        assertEquals(250.0, a8Tel.motorRpm!!, 0.01)
+        assertEquals(250.0 * 1.42 * 60.0 / 1000.0, a8Tel.speedKmh!!, 0.02)
+        assertEquals(112.5, a8Tel.phaseACurrentAmps!!, 0.05)
+        assertEquals(true, a8Tel.brakeActive)
+
+        val passivePlan = a8Driver.nextReadOnlyFrames(31.0, 29.0, 30.0, 29.0, a8Tel, a8Cfg)
+        assertTrue(passivePlan.frames.isEmpty())
+
+        // 4. Discovery & Ninebot NUS isolation
+        val lbDev = BLEDiscoveredDevice("lb", "LingBo_72182", -62, advertisesNUS = false, advertisedServiceUUIDs = listOf("FFF0"))
+        val aptA8Dev = BLEDiscoveredDevice("a8", "APT_A8_Controller", -64, advertisesNUS = false, advertisedServiceUUIDs = listOf("FFF0"))
+        val aptAusiDev = BLEDiscoveredDevice("au", "APT_AUSI_72", -65, advertisesNUS = false, advertisedServiceUUIDs = listOf("FFF0"))
+        val ninebotNUS = BLEDiscoveredDevice("nb", "N4GSD2501A1234", -55, advertisesNUS = true, advertisedServiceUUIDs = listOf(NinebotNUSConstants.SERVICE_UUID))
+        assertEquals(ExternalControllerKind.LINGBO, ExternalControllerRegistry.matchedKind(lbDev))
+        assertEquals(ExternalControllerKind.APT_A8, ExternalControllerRegistry.matchedKind(aptA8Dev))
+        assertEquals(ExternalControllerKind.APT_AUSI, ExternalControllerRegistry.matchedKind(aptAusiDev))
+        assertNull(ExternalControllerRegistry.matchedKind(ninebotNUS))
+        assertFalse(ExternalControllerRegistry.allCandidateServiceUUIDs.contains(NinebotNUSConstants.SERVICE_UUID.uppercase()))
+    }
+
+    @Test
+    fun testLingBoAndAPTCodexReviewRegressions() {
+        // P1 #1: Ambiguous cold-start LE frame withheld; session lock confirms layout and unlocks identical frame
+        val a8Cfg = ExternalControllerConfig(
+            enabled = true,
+            kind = ExternalControllerKind.APT_A8,
+            deviceNameHint = "APT_A8_LE",
+            wheelCircumferenceMeters = 1.42,
+            gearRatio = 1.0,
+            speedCalibrationFactor = 1.0
+        )
+        val ambiguousParkedLE = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes = byteArrayOf(0x24, 0x01),
+            littleEndian = true,
+            voltageVolts = 77.0,
+            busCurrentAmps = 0.0,
+            rpm = 0,
+            mosTempC = 30,
+            motorTempC = 35,
+            phasePeakAmps = 0.0,
+            throttleVolts = 0.0,
+            appendNewline = true
+        )
+        val ambParsed = APTA8Codec.parseFrame(String(ambiguousParkedLE, Charsets.UTF_8))!!
+        assertNull(APTA8Codec.parseRealtimePayload(ambParsed.payload))
+
+        val codexLE = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes = byteArrayOf(0x24, 0x01),
+            littleEndian = true,
+            voltageVolts = 77.0,
+            busCurrentAmps = 1.0,
+            rpm = 5,
+            mosTempC = 30,
+            motorTempC = 35,
+            phasePeakAmps = 0.0,
+            throttleVolts = 0.0,
+            appendNewline = true
+        )
+        val codexParsed = APTA8Codec.parseFrame(String(codexLE, Charsets.UTF_8))!!
+        APTA8Codec.parseRealtimePayload(codexParsed.payload)?.let { sample ->
+            assertTrue(sample.isLittleEndian)
+            assertEquals(77.0, sample.voltageVolts, 0.05)
+            assertEquals(1.0, sample.busCurrentAmps, 0.05)
+            assertEquals(5, sample.rawRpm)
+        }
+
+        val lockDriver = APTControllerDriver(ExternalControllerKind.APT_A8)
+        val withheldRes = lockDriver.ingestNotification(ambiguousParkedLE, ExternalControllerTelemetry(), a8Cfg, 1000L, 1.0)
+        assertFalse(withheldRes.telemetryUpdated)
+        assertNull(withheldRes.telemetry.packVoltageVolts)
+
+        val unambiguousLE = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes = byteArrayOf(0x24, 0x01),
+            littleEndian = true,
+            voltageVolts = 76.5,
+            busCurrentAmps = 14.0,
+            rpm = 180,
+            mosTempC = 34,
+            motorTempC = 42,
+            phasePeakAmps = 45.0,
+            throttleVolts = 1.25,
+            appendNewline = true
+        )
+        val lockedRes = lockDriver.ingestNotification(unambiguousLE, withheldRes.telemetry, a8Cfg, 1100L, 1.1)
+        assertTrue(lockedRes.telemetryUpdated)
+        assertEquals(76.5, lockedRes.telemetry.packVoltageVolts!!, 0.05)
+
+        val afterConfirm = lockDriver.ingestNotification(ambiguousParkedLE, lockedRes.telemetry, a8Cfg, 1200L, 1.2)
+        assertTrue(afterConfirm.telemetryUpdated)
+        assertEquals(77.0, afterConfirm.telemetry.packVoltageVolts!!, 0.05)
+        assertEquals(0.0, afterConfirm.telemetry.lineCurrentAmps!!, 0.05)
+
+        // P1 #2: Exhaustive split invariance across EVERY split index
+        val earlyPrefixBytes = intArrayOf(0x02, 0x01, 0x22, 0x0A, 0x2A, 0x59, 0xA6, 0x11, 0x22, 0x33)
+        val earlyPrefixFrame = (APTA8Codec.buildFrame(earlyPrefixBytes.map { String.format("%02X", it) }) + "\r\n").toByteArray(Charsets.US_ASCII)
+        val literalA8Frame = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes = byteArrayOf(0x24, 0x01),
+            littleEndian = false,
+            voltageVolts = 42.4,
+            busCurrentAmps = 15.0,
+            rpm = 300,
+            mosTempC = 35,
+            motorTempC = 45,
+            phasePeakAmps = 42.4,
+            appendNewline = true
+        )
+        val truncatedThenReal = "A8,24,01,02,FF,".toByteArray(Charsets.US_ASCII) + literalA8Frame
+
+        for ((label, stream) in listOf("earlyPrefix" to earlyPrefixFrame, "literalA8" to literalA8Frame, "truncatedComma" to truncatedThenReal)) {
+            val baseline = APTA8FrameAccumulator().feed(stream).frames
+            assertEquals("Baseline for $label", 1, baseline.size)
+            for (splitAt in 1 until stream.size) {
+                val acc = APTA8FrameAccumulator()
+                val r1 = acc.feed(stream.copyOfRange(0, splitAt))
+                val r2 = acc.feed(stream.copyOfRange(splitAt, stream.size))
+                val combined = r1.frames + r2.frames
+                assertEquals("Split at $splitAt for $label", baseline.size, combined.size)
+                assertArrayEquals("Payload at $splitAt for $label", baseline[0].payload, combined[0].payload)
+                assertEquals(baseline[0].isRealtime, combined[0].isRealtime)
+            }
+        }
+
+        // P1 #3: Strict 0xDF legacy framing, misaligned 0xF2 recovery, warmup does not prematurely lock tier
+        val legacyCfg = ExternalControllerConfig(enabled = true, kind = ExternalControllerKind.APT_LEGACY, deviceNameHint = "APTNeoPolo")
+        val paramF2 = MockAPTFrameBuilder.buildLegacyRealtimeFrame(head = 0xF2, voltageVolts = 72.0, busCurrentAmps = 10.0, rpm = 300, mosTempC = 40, motorTempC = 55)
+        val paramF0 = MockAPTFrameBuilder.buildLegacyRealtimeFrame(head = 0xF0, voltageVolts = 72.0, busCurrentAmps = 10.0, rpm = 300, mosTempC = 40, motorTempC = 55)
+        val accLegacy = APTLegacyFrameAccumulator()
+        assertTrue(accLegacy.feed(paramF2 + paramF0).frames.isEmpty())
+
+        val goodDF = MockAPTFrameBuilder.buildLegacyRealtimeFrame(
+            head = 0xDF,
+            voltageVolts = 72.0,
+            busCurrentAmps = 24.2,
+            rpm = 300,
+            mosTempC = 40,
+            motorTempC = 55
+        )
+        val misaligned = goodDF.copyOfRange(4, goodDF.size) + goodDF + goodDF
+        val resynced = accLegacy.feed(misaligned)
+        assertEquals(2, resynced.frames.size)
+        assertTrue(resynced.frames.all { (it[0].toInt() and 0xFF) == 0xDF })
+
+        val tierDriver = APTControllerDriver(ExternalControllerKind.APT_LEGACY)
+        tierDriver.initialReadOnlyFrames(legacyCfg)
+        val warmOnly = tierDriver.ingestNotification(goodDF + goodDF, ExternalControllerTelemetry(), legacyCfg, 1000L, 10.2)
+        val tierSwitch = tierDriver.nextReadOnlyFrames(12.1, 10.0, null, 12.0, warmOnly.telemetry, legacyCfg)
+        assertArrayEquals(APTBLEConstants.CMD_REALTIME_V6, tierSwitch.frames.first().data)
+
+        // P1 #7: Ninebot NUS isolation
+        val aptWithNus = BLEDiscoveredDevice("fake-apt", "APT-72V", -60, advertisesNUS = true, advertisedServiceUUIDs = listOf(NinebotNUSConstants.SERVICE_UUID))
+        assertNull(ExternalControllerRegistry.matchedKind(aptWithNus))
+        val nbTransport = MockControllerBLETransport()
+        val nbClient = ExternalControllerBLEClient(nbTransport)
+        nbClient.connect(ExternalControllerConfig(enabled = true, kind = ExternalControllerKind.APT_LEGACY, deviceNameHint = "N4GSD2501A1234"))
+        nbClient.syncBarrier()
+        assertEquals(0, nbTransport.connectCount)
+        assertTrue(nbClient.state is ExternalControllerConnectionState.Error)
+        nbClient.shutdown()
+
+        // P1 #8: Info-only A8 frame increments validFrames without suppressing write-mode flip
+        val a8SilentTransport = MockControllerBLETransport()
+        val a8Clock = AtomicReference(100.0)
+        val a8Client = ExternalControllerBLEClient(
+            transport = a8SilentTransport,
+            timing = ExternalControllerBLEClient.TimingConfig(
+                staleFrameTimeoutSec = 6.0,
+                watchdogTickSec = 0.04,
+                reconnectBaseDelaySec = 0.2,
+                reconnectMaxDelaySec = 0.4,
+                writeModeFlipTimeoutSec = 0.2
+            ),
+            clockSec = { a8Clock.get() }
+        )
+        a8Client.connect(a8Cfg)
+        a8Client.syncBarrier()
+        a8Client.syncBarrier()
+        a8SilentTransport.simulateNotification((APTBLEConstants.A8_INIT_FRAME_STRING + "\r\n").toByteArray(Charsets.US_ASCII))
+        a8Client.syncBarrier()
+        assertTrue(a8Client.frameStats.first >= 1L)
+        a8Clock.set(101.6)
+        val flipDeadline = System.currentTimeMillis() + 1000L
+        while (System.currentTimeMillis() < flipDeadline && !a8SilentTransport.writtenPreferWithResponseModes.contains(true)) {
+            Thread.sleep(20L)
+        }
+        assertTrue(a8SilentTransport.writtenPreferWithResponseModes.contains(true))
+        a8Client.shutdown()
+
+        // P1 #9: Atomic updateConfig switching kind/target reconnects cleanly
+        val switchTransport = MockControllerBLETransport()
+        val switchClient = ExternalControllerBLEClient(switchTransport)
+        switchClient.connect(ExternalControllerConfig(enabled = true, kind = ExternalControllerKind.APT_LEGACY, deviceNameHint = "APT_OLD"))
+        switchClient.syncBarrier()
+        switchClient.syncBarrier()
+        assertEquals(1, switchTransport.connectCount)
+        assertEquals("APT_OLD", switchTransport.lastConnectedNameHint)
+        switchTransport.clearRecordedWrites()
+        switchClient.updateConfig(ExternalControllerConfig(enabled = true, kind = ExternalControllerKind.LINGBO, deviceNameHint = "LingBo_NEW", lingboBondPassword = "012345"))
+        switchClient.syncBarrier()
+        switchClient.syncBarrier()
+        assertEquals(2, switchTransport.connectCount)
+        assertEquals("LingBo_NEW", switchTransport.lastConnectedNameHint)
+        assertArrayEquals("AT+BOND=012345\r\n".toByteArray(Charsets.US_ASCII), switchTransport.lastConnectedProfile?.preSubscribeAuxiliaryPayload)
+        switchClient.shutdown()
+
+        // P2 #11: APT write-mode flip resets tier dwell
+        val flipTierDriver = APTControllerDriver(ExternalControllerKind.APT_LEGACY)
+        flipTierDriver.initialReadOnlyFrames(legacyCfg)
+        flipTierDriver.nextReadOnlyFrames(10.1, 10.0, null, 10.0, ExternalControllerTelemetry(), legacyCfg)
+        flipTierDriver.onWriteModeFlipped(11.5)
+        val afterFlip = flipTierDriver.nextReadOnlyFrames(12.2, 10.0, null, 11.5, ExternalControllerTelemetry(), legacyCfg)
+        assertArrayEquals(APTBLEConstants.CMD_REALTIME_V5, afterFlip.frames.first().data)
+
+        // P2 #12: LingBo iBase=0 keeps default 512 & retries 0x20; out-of-range fields & short frame clear stale values
+        val lbCfg = ExternalControllerConfig(enabled = true, kind = ExternalControllerKind.LINGBO, deviceNameHint = "LingBo_72")
+        val lbDriver = LingBoControllerDriver()
+        val zeroIBase = MockLingBoFrameBuilder.motorCoeffReply(iBase = 0)
+        val rZero = lbDriver.ingestNotification(zeroIBase, ExternalControllerTelemetry(), lbCfg, 1000L, 10.0)
+        val retryCoeff = lbDriver.nextReadOnlyFrames(13.5, 10.0, 10.0, 10.0, rZero.telemetry, lbCfg)
+        assertArrayEquals(LingBoBLEConstants.READ_MOTOR_COEFF_PACKET, retryCoeff.frames.first().data)
+
+        val validLong = MockLingBoFrameBuilder.realtimeReply(rpm = 400, phaseCurrentSq = 10_000L, voltageVolts = 72.0, busCurrentAmps = 20.0, mosTempC = 40, motorTempC = 55, gear = 3, longFrame = true)
+        val rLong = lbDriver.ingestNotification(validLong, rZero.telemetry, lbCfg, 2000L, 14.0)
+        assertEquals(3, rLong.telemetry.gear)
+        val badShort = MockLingBoFrameBuilder.realtimeReply(rpm = 400, phaseCurrentSq = 10_000L, voltageVolts = 155.0, busCurrentAmps = 25.0, mosTempC = 170, motorTempC = 55, gear = null, longFrame = false)
+        val rBad = lbDriver.ingestNotification(badShort, rLong.telemetry, lbCfg, 2100L, 14.1)
+        assertNull(rBad.telemetry.packVoltageVolts)
+        assertNull(rBad.telemetry.powerWatts)
+        assertNull(rBad.telemetry.controllerTempC)
+        assertNull(rBad.telemetry.gear)
+
+        // P2 #13: Strict APT token matching & neutral scanner badge
+        val usbAdapter = BLEDiscoveredDevice("usb", "USB Adapter", -60, advertisesNUS = false)
+        val hexSuffixAPT = BLEDiscoveredDevice("hex", "APT-72-7FA8", -60, advertisesNUS = false)
+        val realA8 = BLEDiscoveredDevice("a8", "APT_A8_72", -60, advertisesNUS = false)
+        assertNull(ExternalControllerRegistry.matchedKind(usbAdapter))
+        assertNull(ExternalControllerRegistry.scannerBadgeText(usbAdapter))
+        assertEquals(ExternalControllerKind.APT_LEGACY, ExternalControllerRegistry.matchedKind(hexSuffixAPT))
+        assertFalse(APTControllerDriver.hasExplicitVariantHint(hexSuffixAPT.name))
+        assertEquals("APT 控制器", ExternalControllerRegistry.scannerBadgeText(hexSuffixAPT))
+        assertTrue(APTControllerDriver.hasExplicitVariantHint(realA8.name))
+        assertEquals("APT 新版控制器", ExternalControllerRegistry.scannerBadgeText(realA8))
+
+        // P2 #14: Strict 6-digit LingBo PIN normalization
+        assertEquals("012345", ExternalControllerConfig(lingboBondPassword = "012345").normalized().lingboBondPassword)
+        assertEquals("", ExternalControllerConfig(lingboBondPassword = "1234567").normalized().lingboBondPassword)
+        assertEquals("", ExternalControllerConfig(lingboBondPassword = "12ab56").normalized().lingboBondPassword)
+        assertNull(LingBoBLEConstants.makeBondPayload("12ab3456"))
+
+        // --- Codex Round-2 Repro Regression Guards ---
+
+        // Repro #1: Valid 25.8V / 5 RPM LE frame must NEVER lock BE (51.3V / 1280 RPM / 109.1 km/h)
+        val lowVolt5RpmLE = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes = byteArrayOf(0x24, 0x01),
+            littleEndian = true,
+            voltageVolts = 25.8,
+            busCurrentAmps = 0.0,
+            rpm = 5,
+            mosTempC = 30,
+            motorTempC = 35,
+            phasePeakAmps = 0.0,
+            throttleVolts = 0.0,
+            appendNewline = true
+        )
+        val r2Driver = APTControllerDriver(ExternalControllerKind.APT_A8)
+        val r2First = r2Driver.ingestNotification(lowVolt5RpmLE, ExternalControllerTelemetry(), a8Cfg, 5000L, 50.0)
+        assertFalse(r2First.telemetryUpdated)
+        assertNull(r2First.telemetry.speedKmh)
+        val r2Confirm = r2Driver.ingestNotification(unambiguousLE, r2First.telemetry, a8Cfg, 5100L, 50.1)
+        assertTrue(r2Confirm.telemetryUpdated)
+        assertEquals(76.5, r2Confirm.telemetry.packVoltageVolts!!, 0.05)
+        val r2Second = r2Driver.ingestNotification(lowVolt5RpmLE, r2Confirm.telemetry, a8Cfg, 5200L, 50.2)
+        assertTrue(r2Second.telemetryUpdated)
+        assertEquals(25.8, r2Second.telemetry.packVoltageVolts!!, 0.05)
+        assertEquals(5.0, r2Second.telemetry.motorRpm!!, 0.01)
+
+        // Repro #2: Truncated `A8,02,01,` prefix + 3 valid frames WITHOUT newlines recovers & emits 2 immediately
+        val nf1 = MockAPTFrameBuilder.buildA8RealtimeFrame(prefixBytes = byteArrayOf(0x24, 0x01), littleEndian = true, voltageVolts = 72.1, busCurrentAmps = 10.0, rpm = 100, mosTempC = 30, motorTempC = 35, phasePeakAmps = 20.0, throttleVolts = 1.0, appendNewline = false)
+        val nf2 = MockAPTFrameBuilder.buildA8RealtimeFrame(prefixBytes = byteArrayOf(0x24, 0x01), littleEndian = true, voltageVolts = 72.2, busCurrentAmps = 11.0, rpm = 110, mosTempC = 30, motorTempC = 35, phasePeakAmps = 22.0, throttleVolts = 1.1, appendNewline = false)
+        val nf3 = MockAPTFrameBuilder.buildA8RealtimeFrame(prefixBytes = byteArrayOf(0x24, 0x01), littleEndian = true, voltageVolts = 72.3, busCurrentAmps = 12.0, rpm = 120, mosTempC = 30, motorTempC = 35, phasePeakAmps = 24.0, throttleVolts = 1.2, appendNewline = false)
+        val nfAcc = APTA8FrameAccumulator()
+        val nfRes = nfAcc.feed("A8,02,01,".toByteArray(Charsets.US_ASCII) + nf1 + nf2 + nf3)
+        assertEquals(2, nfRes.frames.size)
+        assertEquals(1, nfAcc.feed("\n".toByteArray(Charsets.US_ASCII)).frames.size)
+
+        // Repro #3: Legacy APT boundary confirmation is chunk-size invariant
+        val badSecondFrame = ByteArray(32) { idx -> if (idx == 0) 0xDF.toByte() else 0xFF.toByte() }
+        val legacyStreamBad2 = byteArrayOf(0x01, 0x02, 0x03) + goodDF + badSecondFrame
+        val wholeBadCount = APTLegacyFrameAccumulator().feed(legacyStreamBad2).frames.size
+        assertEquals(0, wholeBadCount)
+        val splitAtNextHead = 3 + 32 + 1
+        val splitBadAcc = APTLegacyFrameAccumulator()
+        val splitBadCount = splitBadAcc.feed(legacyStreamBad2.copyOfRange(0, splitAtNextHead)).frames.size +
+            splitBadAcc.feed(legacyStreamBad2.copyOfRange(splitAtNextHead, legacyStreamBad2.size)).frames.size
+        assertEquals(wholeBadCount, splitBadCount)
+
+        // Repro #6: Stale `onConnected` from replaced attemptToken is dropped
+        val staleTransport = MockControllerBLETransport()
+        val staleClient = ExternalControllerBLEClient(staleTransport)
+        val reportedIds = java.util.Collections.synchronizedList(ArrayList<String>())
+        staleClient.onConnectedDeviceUpdated = { _, devId -> reportedIds.add(devId) }
+        staleClient.connect(ExternalControllerConfig(enabled = true, kind = ExternalControllerKind.APT_LEGACY, deviceNameHint = "APT_OLD", preferredDeviceID = "OLD-ID"))
+        staleClient.syncBarrier()
+        staleClient.syncBarrier()
+        val oldAttempt = staleTransport.lastAttemptToken
+        staleTransport.clearRecordedWrites()
+        staleClient.updateConfig(ExternalControllerConfig(enabled = true, kind = ExternalControllerKind.APT_A8, deviceNameHint = "APT_A8_NEW", preferredDeviceID = "NEW-ID"))
+        staleTransport.simulateStaleConnected(oldAttempt, "APT_OLD", "OLD-ID")
+        staleClient.syncBarrier()
+        staleClient.syncBarrier()
+        assertEquals(listOf("OLD-ID", "NEW-ID"), reportedIds.toList())
+        assertEquals(1, staleTransport.writtenFrames.count { it.contentEquals(APTBLEConstants.A8_INIT_PACKET) })
+        staleClient.shutdown()
+
+        // Repro #7 & #11: No Ninebot NUS UUID in APT/LingBo profiles + 20ms binary APT tick
+        assertFalse(APTBLEConstants.FALLBACK_SERVICE_UUIDS.contains(NinebotNUSConstants.SERVICE_UUID))
+        assertFalse(LingBoBLEConstants.FALLBACK_SERVICE_UUIDS.contains(NinebotNUSConstants.SERVICE_UUID))
+        assertEquals(0.02, APTControllerDriver(ExternalControllerKind.APT_LEGACY).preferredTickIntervalSec, 0.001)
+        assertEquals(0.02, APTControllerDriver(ExternalControllerKind.APT_AUSI).preferredTickIntervalSec, 0.001)
+        assertEquals(0.25, APTControllerDriver(ExternalControllerKind.APT_A8).preferredTickIntervalSec, 0.001)
+
+        // --- Codex Round-3 Repro Regression Guards ---
+
+        // Repro #1b: Valid LE frame (37.8V, 2.3A, -77 RPM) at offset 6 with prefix [01,02,24,01,03,02]
+        // must NEVER lock onto offset 4 (51.5V, 37.8A, 23 RPM)
+        val offsetAmbiguousLE = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes = byteArrayOf(0x01, 0x02, 0x24, 0x01, 0x03, 0x02),
+            littleEndian = true,
+            voltageVolts = 37.8,
+            busCurrentAmps = 2.3,
+            rpm = -77,
+            mosTempC = 35,
+            motorTempC = 40,
+            phasePeakAmps = 45.0,
+            throttleVolts = 0.90,
+            appendNewline = true
+        )
+        val offParsed = APTA8Codec.parseFrame(String(offsetAmbiguousLE, Charsets.UTF_8))!!
+        APTA8Codec.parseRealtimePayload(offParsed.payload)?.let { sample ->
+            assertEquals(6, sample.offset)
+            assertEquals(37.8, sample.voltageVolts, 0.05)
+        }
+
+        // Repro #14b: Name-only LingBo connection pins resolved device ID in activeConfig before automatic reconnect
+        val pinTransport = MockControllerBLETransport()
+        pinTransport.simulatedDeviceID = "LB-RESOLVED-01"
+        val pinClient = ExternalControllerBLEClient(
+            transport = pinTransport,
+            timing = ExternalControllerBLEClient.TimingConfig(
+                staleFrameTimeoutSec = 5.0,
+                watchdogTickSec = 0.05,
+                reconnectBaseDelaySec = 0.05,
+                reconnectMaxDelaySec = 0.1,
+                writeModeFlipTimeoutSec = 2.0
+            )
+        )
+        pinClient.connect(
+            ExternalControllerConfig(
+                enabled = true,
+                kind = ExternalControllerKind.LINGBO,
+                deviceNameHint = "LingBo_Generic",
+                preferredDeviceID = null,
+                lingboBondPassword = "012345"
+            )
+        )
+        pinClient.syncBarrier()
+        pinClient.syncBarrier()
+        assertNull(pinTransport.lastConnectedDeviceID)
+        pinTransport.simulateUnexpectedDisconnect("瞬断")
+        val pinDeadline = System.currentTimeMillis() + 1000L
+        while (System.currentTimeMillis() < pinDeadline && pinTransport.connectCount < 2) {
+            Thread.sleep(20L)
+        }
+        assertTrue(pinTransport.connectCount >= 2)
+        assertEquals("LB-RESOLVED-01", pinTransport.lastConnectedDeviceID)
+        pinClient.shutdown()
     }
 }

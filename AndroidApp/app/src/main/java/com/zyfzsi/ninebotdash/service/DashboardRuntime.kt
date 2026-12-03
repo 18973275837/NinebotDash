@@ -38,6 +38,7 @@ import com.zyfzsi.ninebotdash.core.bms.BMSDriverRegistry
 import com.zyfzsi.ninebotdash.core.bms.BMSKind
 import com.zyfzsi.ninebotdash.core.bms.BMSTelemetry
 import com.zyfzsi.ninebotdash.core.bms.SmartBMSBLEClient
+import com.zyfzsi.ninebotdash.core.controller.APTControllerDriver
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerAutoParams
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerBLEClient
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerConfig
@@ -571,7 +572,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 motorPolePairs = j.optInt("motorPolePairs", 20),
                 gearRatio = j.optDouble("gearRatio", 1.0),
                 speedCalibrationFactor = j.optDouble("speedCalibrationFactor", 1.0),
-                lastAutoSyncedSummary = j.optString("lastAutoSyncedSummary", "").takeIf { it.isNotBlank() }
+                lastAutoSyncedSummary = j.optString("lastAutoSyncedSummary", "").takeIf { it.isNotBlank() },
+                lingboBondPassword = j.optString("lingboBondPassword", "")
             ).normalized()
         }.getOrElse { ExternalControllerConfig.DEFAULT }
     }
@@ -594,6 +596,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             put("gearRatio", cfg.gearRatio)
             put("speedCalibrationFactor", cfg.speedCalibrationFactor)
             put("lastAutoSyncedSummary", cfg.lastAutoSyncedSummary ?: "")
+            put("lingboBondPassword", cfg.lingboBondPassword)
         }
         prefs.edit().putString("nd_ext_controller_config", j.toString()).apply()
     }
@@ -1576,21 +1579,38 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         saveExternalControllerConfig(next)
         _uiState.update { it.copy(externalControllerConfig = next) }
         externalControllerClient.updateConfig(next)
-        if (prev.enabled && !next.enabled && _uiState.value.isControllerActive) {
-            externalControllerClient.disconnect()
+        if (prev.enabled && !next.enabled) {
+            appendLog("已关闭外接控制器连接并断开链路", "CTRL")
         }
     }
 
     fun selectExternalControllerDevice(device: BLEDiscoveredDevice) {
+        if (device.looksLikeNinebotSN || device.advertisesNUS) {
+            appendLog("已忽略九号车辆主蓝牙设备（不可作为外接控制器）：${device.name}", "CTRL")
+            return
+        }
         val matched = ExternalControllerRegistry.matchedKind(device)
         val cur = _uiState.value.externalControllerConfig
-        val deviceChanged = !cur.deviceNameHint.equals(device.name, ignoreCase = true)
+        val resolvedKind = if (matched != null) {
+            val keepChosenAPTVariant = cur.kind.isAPTVariant &&
+                matched.isAPTVariant &&
+                !APTControllerDriver.hasExplicitVariantHint(device.name)
+            if (keepChosenAPTVariant) cur.kind else matched
+        } else {
+            cur.kind
+        }
+        val deviceChanged = !cur.deviceNameHint.equals(device.name, ignoreCase = true) ||
+            cur.preferredDeviceID != device.id
         val next = cur.copy(
             enabled = true,
-            kind = matched ?: cur.kind,
+            kind = resolvedKind,
             deviceNameHint = device.name,
             preferredDeviceID = device.id,
-            lastAutoSyncedSummary = if (deviceChanged) null else cur.lastAutoSyncedSummary
+            lingboBondPassword = if (deviceChanged) "" else cur.lingboBondPassword,
+            lastAutoSyncedSummary = if (deviceChanged) null else cur.lastAutoSyncedSummary,
+            manualOverridePolePairs = if (deviceChanged) false else cur.manualOverridePolePairs,
+            manualOverrideWheelCircumference = if (deviceChanged) false else cur.manualOverrideWheelCircumference,
+            manualOverrideGearRatio = if (deviceChanged) false else cur.manualOverrideGearRatio
         ).normalized()
         updateExternalControllerConfig(next)
         appendLog("已选择外接控制器：${device.name} (${device.id} · ${next.kind.displayName})", "CTRL")
