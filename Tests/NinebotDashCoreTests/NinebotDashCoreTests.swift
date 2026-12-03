@@ -1663,7 +1663,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertFalse(gate.shouldSend(snapshot: parked, theme: .warpTunnel, uptime: 300.04))
         XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .warpTunnel, uptime: 300.09))
 
-        // 5. Strict 0-pixel keepout enforcement across all key visual states
+        // 5. Spec v3.3: Continuous dynamic warp tunnel expands FX full-screen across keep-out zones
         let renderer = DashboardRenderer()
         let redline = TelemetrySnapshot(
             speedKmh: 76, maxSpeedKmh: 78, avgSpeedKmh: 50, tripDistanceKm: 28.9,
@@ -1695,7 +1695,7 @@ final class NinebotDashCoreTests: XCTestCase {
                     if Int(base[o]) + Int(base[o + 1]) + Int(base[o + 2]) > 12 { lit += 1 }
                 }
             }
-            XCTAssertEqual(lit, 0, "warp tunnel theme drew into a native keep-out zone")
+            XCTAssertGreaterThan(lit, 0, "continuousDynamic warp tunnel must spread FX full-screen across keep-out zones per Spec v3.3")
         }
     }
 
@@ -4134,15 +4134,17 @@ final class NinebotDashCoreTests: XCTestCase {
                     let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
                     let bpr = CVPixelBufferGetBytesPerRow(pb)
 
-                    // Reference backdrop pixel inside keepout (0,0,0 for dark themes; flat light canvas for light themes)
+                    // Spec v3.3: Static themes keep pure backdrop inside keepouts; continuousDynamic themes spread FX full-screen!
                     let refB = Int(base[0])
                     let refG = Int(base[1])
                     let refR = Int(base[2])
-                    if !theme.isLightAppearance && (sp.topInset > 0 || sp.leftInset > 0) {
+                    let hasKeepoutZones = sp.topInset > 0 || sp.bottomInset > 0 || sp.leftInset > 0 || sp.rightInset > 0 || sp.floatingKeepout != nil || !sp.extraKeepouts.isEmpty
+                    if !theme.isContinuousDynamic && !theme.isLightAppearance && (sp.topInset > 0 || sp.leftInset > 0) {
                         XCTAssertEqual(refR + refG + refB, 0, "\(theme.rawValue) must paint pure black in keepouts")
                     }
 
                     var keepoutLeaks = 0
+                    var keepoutLit = 0
                     let topLim = Int(sp.topInset.rounded())
                     let botStart = expectedH - Int(sp.bottomInset.rounded())
                     let leftLim = Int(sp.leftInset.rounded())
@@ -4170,9 +4172,18 @@ final class NinebotDashCoreTests: XCTestCase {
                             if diff > 6 {
                                 keepoutLeaks += 1
                             }
+                            if Int(base[off]) + Int(base[off + 1]) + Int(base[off + 2]) > 10 {
+                                keepoutLit += 1
+                            }
                         }
                     }
-                    XCTAssertEqual(keepoutLeaks, 0, "Keepout leak (\(keepoutLeaks) px) in theme=\(theme.rawValue) screen=\(sp.id)")
+                    if theme.isContinuousDynamic {
+                        if hasKeepoutZones {
+                            XCTAssertGreaterThan(keepoutLit, 0, "Dynamic theme \(theme.rawValue) must spread full-screen FX across keepouts on screen=\(sp.id)")
+                        }
+                    } else {
+                        XCTAssertEqual(keepoutLeaks, 0, "Keepout leak (\(keepoutLeaks) px) in theme=\(theme.rawValue) screen=\(sp.id)")
+                    }
                 }
             }
         }
@@ -4278,21 +4289,35 @@ final class NinebotDashCoreTests: XCTestCase {
             var glassCards = 0
             var borderedPills = 0
             var tpmsSizes: [Double] = []
+            var texts: [String] = []
+            var clipStack: [Bool] = [false]
+            var unclippedTexts: [String] = []
 
             func reset() {
                 solidCards = 0
                 glassCards = 0
                 borderedPills = 0
                 tpmsSizes.removeAll()
+                texts.removeAll()
+                clipStack = [false]
+                unclippedTexts.removeAll()
             }
-            func save() {}
-            func restore() {}
+            func save() {
+                clipStack.append(clipStack.last ?? false)
+            }
+            func restore() {
+                if clipStack.count > 1 {
+                    clipStack.removeLast()
+                }
+            }
             func translate(dx: Double, dy: Double) {}
             func scale(sx: Double, sy: Double) {}
             func clipRect(rect: DashRect) {}
             func clipPath(path: DashPath, evenOdd: Bool) {}
             func clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
-            func clipOutKeepouts() {}
+            func clipOutKeepouts() {
+                clipStack[clipStack.count - 1] = true
+            }
             func setShadow(blur: Double, color: DashColor) {}
             func clearShadow() {}
             func fillRect(rect: DashRect, color: DashColor) {}
@@ -4316,11 +4341,20 @@ final class NinebotDashCoreTests: XCTestCase {
             func drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {}
             func drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: [DashColor], locations: [Double]) {}
             func drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Bool, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {
+                texts.append(text)
+                if !(clipStack.last ?? false) {
+                    unclippedTexts.append(text)
+                }
                 if text == "2.4" || text == "2.6" {
                     tpmsSizes.append(size)
                 }
             }
-            func drawGradientText(text: String, x: Double, y: Double, size: Double, colors: [DashColor], glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Bool) {}
+            func drawGradientText(text: String, x: Double, y: Double, size: Double, colors: [DashColor], glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Bool) {
+                texts.append(text)
+                if !(clipStack.last ?? false) {
+                    unclippedTexts.append(text)
+                }
+            }
             func drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Bool) {}
         }
 
@@ -4336,12 +4370,18 @@ final class NinebotDashCoreTests: XCTestCase {
         for theme in DashboardTheme.allCases {
             canvas.reset()
             dispatchRegisteredTheme(theme: theme, canvas: canvas, powerFX: PowerFXState(), reactiveFX: ReactiveThemeState(), snapshot: snap)
-            XCTAssertEqual(canvas.solidCards, 0, "\(theme.rawValue) must not draw web-style solidCards in Spec v3.2")
-            XCTAssertEqual(canvas.glassCards, 0, "\(theme.rawValue) must not draw web-style glassCards in Spec v3.2")
-            XCTAssertEqual(canvas.borderedPills, 0, "\(theme.rawValue) must not draw bordered pills in Spec v3.2")
-            XCTAssertEqual(canvas.tpmsSizes.count, 2, "\(theme.rawValue) must render compact F/R 2.4 & 2.6 bar TPMS")
+            XCTAssertEqual(canvas.solidCards, 0, "\(theme.rawValue) must not draw web-style solidCards in Spec v3.3")
+            XCTAssertEqual(canvas.glassCards, 0, "\(theme.rawValue) must not draw web-style glassCards in Spec v3.3")
+            XCTAssertEqual(canvas.borderedPills, 0, "\(theme.rawValue) must not draw bordered pills in Spec v3.3")
+            XCTAssertTrue(canvas.unclippedTexts.isEmpty, "\(theme.rawValue) must draw all readable text inside clipOutKeepouts() (unclipped: \(canvas.unclippedTexts))")
+            XCTAssertFalse(
+                canvas.texts.contains { $0.lowercased() == "bar" || $0.lowercased().contains(" bar") || $0.lowercased().hasSuffix("bar") },
+                "\(theme.rawValue) must omit all 'bar' units from TPMS per Spec v3.3 (texts: \(canvas.texts))"
+            )
+            XCTAssertEqual(canvas.tpmsSizes.count, 2, "\(theme.rawValue) must render F/R 2.4 & 2.6 TPMS")
             for sz in canvas.tpmsSizes {
-                XCTAssertLessThanOrEqual(sz, 16.0, "\(theme.rawValue) TPMS font size (\(sz)pt) must stay compact (<= 16pt) per Spec v3.2")
+                XCTAssertGreaterThanOrEqual(sz, 16.0, "\(theme.rawValue) TPMS font size (\(sz)pt) must be enlarged (>= 16pt) per Spec v3.3")
+                XCTAssertLessThanOrEqual(sz, 19.0, "\(theme.rawValue) TPMS font size (\(sz)pt) must stay subordinate (<= 19pt) per Spec v3.3")
             }
         }
     }

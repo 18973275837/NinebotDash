@@ -666,11 +666,11 @@ struct ContentView: View {
                     HStack(spacing: 8) {
                         if d.tirePressure.hasSamples {
                             let fp = d.tirePressure.frontPressureBar.map { String(format: "%.1f", $0) } ?? "--"
-                            let ft = d.tirePressure.frontTemperatureC.map { String(format: " · %.0f℃", $0) } ?? ""
+                            let ft = d.tirePressure.frontTemperatureC.map { String(format: "%.0f℃", $0) } ?? ""
                             let rp = d.tirePressure.rearPressureBar.map { String(format: "%.1f", $0) } ?? "--"
-                            let rt = d.tirePressure.rearTemperatureC.map { String(format: " · %.0f℃", $0) } ?? ""
-                            MetricTile(label: "前轮胎压", value: fp, unit: "bar\(ft)", accent: DS.accentText)
-                            MetricTile(label: "后轮胎压", value: rp, unit: "bar\(rt)", accent: DS.accentText)
+                            let rt = d.tirePressure.rearTemperatureC.map { String(format: "%.0f℃", $0) } ?? ""
+                            MetricTile(label: "前轮胎压", value: fp, unit: ft, accent: DS.accentText)
+                            MetricTile(label: "后轮胎压", value: rp, unit: rt, accent: DS.accentText)
                         }
                         if let gDist = d.tripDistanceKm {
                             MetricTile(label: "原车里程", value: String(format: "%.1f", gDist), unit: "km", accent: DS.green)

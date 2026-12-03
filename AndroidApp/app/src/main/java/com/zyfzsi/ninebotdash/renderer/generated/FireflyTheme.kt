@@ -135,12 +135,12 @@ private fun drawFireflyThemeCore(canvas: DashCanvas, powerFX: PowerFXState, fire
     val anim = stepFireflyAnimation( state = fireflyFX, s = s, speedFrac = frac, power = pr, hasBLEMode = hasBLEMode, clock = clock )
     val pulse = 0.5 + 0.5 * dSin(anim.animTime * 2.0 * DASH_PI * 1.15)
 
-    // 1. Pure pitch-black outer canvas so every native keep-out zone stays strictly R+G+B == 0
+    // 1. Full-bleed outer backdrop
     canvas.fillRect(rect = DashRect(x = 0.0, y = 0.0, width = DASH_WIDTH, height = DASH_HEIGHT), color = dashPal.bgPrimary)
 
-    // 2. Clipped backdrop + atmospheric FX + SAM Complete Combustion + Live2D Firefly rig (zero keepout spill!)
+    // 2. Full-screen atmospheric FX + SAM Complete Combustion + Live2D Firefly rig + particles (Spec v3.3: dynamic FX spreads full screen, ignoring keepouts!)
     canvas.save()
-    canvas.clipOutNinebotKeepouts()
+    canvas.clipRect(rect = DashRect(x = 0.0, y = 0.0, width = DASH_WIDTH, height = DASH_HEIGHT))
 
     drawFireflyBackdrop(canvas = canvas, frac = frac, anim = anim, power = pr, inRed = inRed, pulse = pulse, pal = pal)
     drawFireflyHexGrid(canvas = canvas, anim = anim, pal = pal)
@@ -151,18 +151,24 @@ private fun drawFireflyThemeCore(canvas: DashCanvas, powerFX: PowerFXState, fire
     drawFireflyPlasmaFeathers(canvas = canvas, anim = anim, pal = pal)
     drawFireflyParticles(canvas = canvas, frac = frac, anim = anim, meters = meters, foreground = true, pal = pal)
 
-    // 3. Redline / Complete Combustion subtle breathing frame vignette (inside keepout clip!)
+    // 3. Redline / Complete Combustion full-screen 4-edge breathing vignette
     val combIntensity = dClamp((anim.combustion - 0.72) / 0.28, 0.0, 1.0)
     val redBlend = dClamp((frac - 0.84) / 0.08, 0.0, 1.0)
     val edgeStrength = dMax(redBlend, combIntensity)
     if (edgeStrength > 0.01) {
         val edgeAlpha = edgeStrength * (0.16 + 0.14 * pulse)
         val edgeColor = mixColor(mixColor(pal.emerald, pal.flame, combIntensity), pal.crimson, redBlend)
-        canvas.fillLinearGradient( rect = DashRect(x = 0.0, y = 48.0, width = 58.0, height = DASH_HEIGHT - 48.0), x1 = 0.0, y1 = 0.0, x2 = 58.0, y2 = 0.0, colors = listOf(withAlpha(edgeColor, edgeAlpha), withAlpha(edgeColor, 0.0)) )
+        canvas.fillLinearGradient( rect = DashRect(x = 0.0, y = 0.0, width = 58.0, height = DASH_HEIGHT), x1 = 0.0, y1 = 0.0, x2 = 58.0, y2 = 0.0, colors = listOf(withAlpha(edgeColor, edgeAlpha), withAlpha(edgeColor, 0.0)) )
+        canvas.fillLinearGradient( rect = DashRect(x = DASH_WIDTH - 58.0, y = 0.0, width = 58.0, height = DASH_HEIGHT), x1 = DASH_WIDTH, y1 = 0.0, x2 = DASH_WIDTH - 58.0, y2 = 0.0, colors = listOf(withAlpha(edgeColor, edgeAlpha), withAlpha(edgeColor, 0.0)) )
+        canvas.fillLinearGradient( rect = DashRect(x = 0.0, y = 0.0, width = DASH_WIDTH, height = 42.0), x1 = 0.0, y1 = 0.0, x2 = 0.0, y2 = 42.0, colors = listOf(withAlpha(edgeColor, edgeAlpha * 0.78), withAlpha(edgeColor, 0.0)) )
         canvas.fillLinearGradient( rect = DashRect(x = 0.0, y = DASH_HEIGHT - 46.0, width = DASH_WIDTH, height = 46.0), x1 = 0.0, y1 = DASH_HEIGHT, x2 = 0.0, y2 = DASH_HEIGHT - 46.0, colors = listOf(withAlpha(edgeColor, edgeAlpha * 0.9), withAlpha(edgeColor, 0.0)) )
     }
 
     canvas.restore()
+
+    // Clip all HUD text, gauges, pods & navigation strictly outside Ninebot native keep-outs
+    canvas.save()
+    canvas.clipOutNinebotKeepouts()
 
     // 4. Official Firefly HSR PV Logo & live source indicator (strictly below y=48 and left of x=616)
     drawFireflyHeader(canvas = canvas, s = s, anim = anim, frac = frac, pal = pal)
@@ -175,6 +181,8 @@ private fun drawFireflyThemeCore(canvas: DashCanvas, powerFX: PowerFXState, fire
 
     // 7. Sleek Bottom Chamfered Mecha Dock (y: 414..466)
     drawFireflyBottomDock(canvas = canvas, s = s, power = pr, hasBLEMode = hasBLEMode, ctx = ctx, dashPal = dashPal, pal = pal)
+
+    canvas.restore()
 }
 
 private fun stepFireflyAnimation(state: FireflyFXState, s: TelemetrySnapshot, speedFrac: Double, power: PowerReading, hasBLEMode: Boolean, clock: Double): FireflyAnimSample {
@@ -505,24 +513,24 @@ private fun drawFireflyStarGlint(canvas: DashCanvas, cx: Double, cy: Double, rx:
 }
 
 private fun drawFireflyPlasmaFeathers(canvas: DashCanvas, anim: FireflyAnimSample, pal: FireflyPalette) {
-    // Stylized luminous SAM emerald-gold plasma feather embers rising smoothly via integrated featherTravel
+    // Stylized luminous SAM emerald-gold plasma feather embers rising across the full screen via integrated featherTravel
     val k = anim.combustion
-    val spanH = 380.0
+    val spanH = 448.0
     for (i in 0 until 8) {
         val seedX = hashUnit(i, 103)
         val seedY = hashUnit(i, 131)
         val rateK = 0.72 + 0.56 * hashUnit(i, 149)
         val yProg = dRem(seedY * spanH + anim.featherTravel * rateK, spanH)
-        val py = 448.0 - yProg
-        val px = 318.0 + seedX * 288.0 + dSin(anim.animTime * 1.15 + seedX * 10.0) * 14.0 - anim.wind * 16.0 * (yProg / spanH)
+        val py = 456.0 - yProg
+        val px = 290.0 + seedX * 480.0 + dSin(anim.animTime * 1.15 + seedX * 10.0) * 16.0 - anim.wind * 16.0 * (yProg / spanH)
 
         // Smoothly fade feathers away around Firefly's face (zero sudden pop!)
         val fdx = (px - 470.0) / 56.0
         val fdy = (py - 236.0) / 62.0
         val faceClear = dClamp((fdx * fdx + fdy * fdy - 0.85) / 0.65, 0.0, 1.0)
 
-        val fadeB = dClamp((448.0 - py) / 46.0, 0.0, 1.0)
-        val fadeT = dClamp((py - 68.0) / 56.0, 0.0, 1.0)
+        val fadeB = dClamp((456.0 - py) / 42.0, 0.0, 1.0)
+        val fadeT = dClamp((py - 6.0) / 42.0, 0.0, 1.0)
         val a = fadeB * fadeT * faceClear * (0.16 + 0.42 * k)
         if (a < 0.02) {
             continue
@@ -548,8 +556,8 @@ private fun drawFireflyPlasmaFeathers(canvas: DashCanvas, anim: FireflyAnimSampl
 }
 
 private fun drawFireflyParticles(canvas: DashCanvas, frac: Double, anim: FireflyAnimSample, meters: Double, foreground: Boolean, pal: FireflyPalette) {
-    // Smooth bioluminescent firefly orbs driven strictly by integrated particleTravel (zero teleport!)
-    val spanH = 420.0
+    // Smooth bioluminescent firefly orbs drifting edge-to-edge across the full 848x480 screen
+    val spanH = 476.0
     val startIdx = if (foreground) 16 else 0
     val endIdx = if (foreground) 26 else 16
     val flameMix = dClamp((anim.combustion - 0.28) / 0.38, 0.0, 1.0)
@@ -558,9 +566,9 @@ private fun drawFireflyParticles(canvas: DashCanvas, frac: Double, anim: Firefly
         val seedY = hashUnit(i, 31)
         val speedK = 0.65 + 0.70 * hashUnit(i, 47)
         val yMoved = dRem(seedY * spanH + anim.particleTravel * speedK + meters * 1.1 * speedK, spanH)
-        val py = 468.0 - yMoved
+        val py = 478.0 - yMoved
 
-        val baseX = 36.0 + seedX * 776.0
+        val baseX = 18.0 + seedX * 812.0
         val wander = dSin(anim.animTime * (0.75 + 0.45 * speedK) + seedX * 12.0) * (12.0 + 8.0 * speedK)
         val px = baseX + wander - anim.wind * 20.0 * (yMoved / spanH)
 
@@ -572,8 +580,8 @@ private fun drawFireflyParticles(canvas: DashCanvas, frac: Double, anim: Firefly
             faceClear = dClamp((pdx * pdx + pdy * pdy - 0.85) / 0.65, 0.0, 1.0)
         }
 
-        val fadeBottom = dClamp((468.0 - py) / 48.0, 0.0, 1.0)
-        val fadeTop = dClamp((py - 56.0) / 56.0, 0.0, 1.0)
+        val fadeBottom = dClamp((478.0 - py) / 42.0, 0.0, 1.0)
+        val fadeTop = dClamp((py - 4.0) / 38.0, 0.0, 1.0)
         val twinkle = 0.62 + 0.38 * dSin(anim.animTime * (1.6 + speedK * 1.2) + toDouble(i) * 1.7)
         val depthScale = if (foreground) 1.0 else 0.72
         val alpha = fadeBottom * fadeTop * faceClear * twinkle * (0.48 + 0.40 * anim.combustion) * depthScale
@@ -609,11 +617,8 @@ private fun drawFireflyHeader(canvas: DashCanvas, s: TelemetrySnapshot, anim: Fi
     val logoCy = 90.0
     val auraBreath = 0.5 + 0.5 * dSin(anim.broochPhase * 0.7)
 
-    canvas.save()
-    canvas.clipOutNinebotKeepouts()
     canvas.drawRadialGlow( cx = logoCx + 4.0, cy = logoCy + 2.0, radius = 72.0 + 10.0 * anim.combustion, innerColor = withAlpha(mixColor(pal.emerald, pal.gold, 0.35 + 0.35 * anim.combustion), 0.14 + 0.14 * anim.combustion + 0.04 * auraBreath), outerColor = rgba(0.0, 0.0, 0.0, 0.0) )
     canvas.drawImage( name = "firefly_hsr_logo", cx = logoCx, cy = logoCy, width = logoW, height = logoH, anchorX = 0.5, anchorY = 0.5, rotationDeg = 0.0, scaleX = 1.0, scaleY = 1.0, alpha = 0.98, additive = false )
-    canvas.restore()
 
     // Frameless Live Telemetry Source Indicator (x: 484..606, y: 54..78 — zero bordered pill per Spec v3.2)
     val info = sourceIndicator(s = s, darkStyle = true)
