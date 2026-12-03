@@ -11,6 +11,7 @@ public struct PreviewStatusPayload: Codable, Sendable {
     public var demoNavEnabled: Bool
     public var demoTirePressureEnabled: Bool
     public var demoNitroState: String
+    public var nitroColor: String
     public var nitroActive: Bool
     public var speedKmh: Double
     public var maxSpeedKmh: Double
@@ -44,6 +45,7 @@ public struct PreviewStatusPayload: Codable, Sendable {
         demoNavEnabled: Bool = false,
         demoTirePressureEnabled: Bool = true,
         demoNitroState: String = "auto",
+        nitroColor: String = "purple",
         nitroActive: Bool = false,
         speedKmh: Double,
         maxSpeedKmh: Double,
@@ -76,6 +78,7 @@ public struct PreviewStatusPayload: Codable, Sendable {
         self.demoNavEnabled = demoNavEnabled
         self.demoTirePressureEnabled = demoTirePressureEnabled
         self.demoNitroState = demoNitroState
+        self.nitroColor = nitroColor
         self.nitroActive = nitroActive
         self.speedKmh = speedKmh
         self.maxSpeedKmh = maxSpeedKmh
@@ -702,11 +705,23 @@ public final class HTTPPreviewServer {
         <div class="group">
           <button id="btn-demo" onclick="toggleDemo()">模拟骑行：关</button>
           <button id="btn-nitro" onclick="sendAction('toggle_demo_nitro')">氮气预览：自动</button>
+          <button id="btn-nitro-replay" onclick="sendAction('replay_nitro_burst')" style="border-color:rgba(192,132,252,0.55);color:#f3e8ff;">🎬 演练进氮气（2s爆闪→10s纯氮气）</button>
           <button id="btn-nav" onclick="sendAction('toggle_demo_nav')">模拟导航：关</button>
           <button id="btn-tpms" onclick="sendAction('toggle_demo_tpms')">模拟胎压：开</button>
           <button onclick="sendAction('reset_trip')">里程清零</button>
           <a class="btn" href="/frame.jpg" download="ninebot-dash-848x480.jpg">下载截图</a>
           <a class="btn" href="/logs.txt" download="NinebotDash-logs.txt">导出日志</a>
+        </div>
+        <div class="group">
+          <span style="font-size:12px;color:#94a3b8;align-self:center;margin-right:2px;">氮气配色：</span>
+          <button id="nc-purple" onclick="sendAction('nitro_color_purple')"><span style="color:#b054ff;">●</span> 幻影紫</button>
+          <button id="nc-cyan" onclick="sendAction('nitro_color_cyan')"><span style="color:#22d3ff;">●</span> 液氮蓝</button>
+          <button id="nc-crimson" onclick="sendAction('nitro_color_crimson')"><span style="color:#ff3b5c;">●</span> 赤焰红</button>
+          <button id="nc-gold" onclick="sendAction('nitro_color_gold')"><span style="color:#ffbe24;">●</span> 流金焰</button>
+          <button id="nc-emerald" onclick="sendAction('nitro_color_emerald')"><span style="color:#2ef284;">●</span> 量子绿</button>
+          <button id="nc-pink" onclick="sendAction('nitro_color_pink')"><span style="color:#ff4cbc;">●</span> 霓虹粉</button>
+          <button id="nc-ice" onclick="sendAction('nitro_color_ice')"><span style="color:#d8eeff;">●</span> 极光银</button>
+          <button id="nc-prism" onclick="sendAction('nitro_color_prism')">🌈 幻彩光</button>
         </div>
       </div>
 
@@ -805,6 +820,11 @@ public final class HTTPPreviewServer {
               nitroBtn.classList.toggle('nitro-on', ns === 'force' || nAct);
               nitroBtn.classList.toggle('active', ns === 'auto' && !nAct);
             }
+            const curNc = d.nitroColor || 'purple';
+            ['purple','cyan','crimson','gold','emerald','pink','ice','prism'].forEach(c => {
+              const el = document.getElementById('nc-' + c);
+              if (el) el.classList.toggle('active', curNc === c);
+            });
             document.getElementById('v-speed').textContent = d.speedKmh.toFixed(1) + ' km/h';
             if (typeof d.vehiclePowerWatts === 'number') {
               document.getElementById('v-power').textContent = Math.round(d.vehiclePowerWatts) + ' W';

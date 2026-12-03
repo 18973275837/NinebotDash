@@ -431,10 +431,11 @@ private final class RenderPipeline {
                 isActive: true,
                 levelPercent: 82.0,
                 intensity: 1.0,
-                isFactorySource: false
+                isFactorySource: false,
+                colorId: curNitroCfg.colorPreset.rawValue
             )
         } else if curDemo && curDemoNitroState == "off" {
-            snap.nitro = NitroReading()
+            snap.nitro = NitroReading(colorId: curNitroCfg.colorPreset.rawValue)
         } else {
             snap.nitro = nitroReading
         }
@@ -644,6 +645,7 @@ private final class RenderPipeline {
                 demoNavEnabled: curDemoNav,
                 demoTirePressureEnabled: curDemoTire,
                 demoNitroState: curDemoNitroState,
+                nitroColor: curNitroCfg.colorPreset.rawValue,
                 nitroActive: snap.nitro.isActive,
                 speedKmh: snap.speedKmh,
                 maxSpeedKmh: snap.maxSpeedKmh,
@@ -854,7 +856,16 @@ final class DashboardController: ObservableObject {
             guard oldValue != nitroAlgorithmCooldownEnabled else { return }
             UserDefaults.standard.set(nitroAlgorithmCooldownEnabled, forKey: "nd_nitro_cooldown")
             syncNitroConfigToPipeline()
-            appendLog("算法氮气蓄力冷却已\(nitroAlgorithmCooldownEnabled ? "开启（5秒消耗/巡航回收回充）" : "关闭（无限爆发无冷却）")", category: "NOS")
+            appendLog("算法氮气蓄力冷却已\(nitroAlgorithmCooldownEnabled ? "开启（爆闪2s+10s纯氮气/静置3s回充）" : "关闭（无限爆发模式）")", category: "NOS")
+        }
+    }
+
+    @Published var nitroColorPreset: NitroColorPreset = .purple {
+        didSet {
+            guard oldValue != nitroColorPreset else { return }
+            UserDefaults.standard.set(nitroColorPreset.rawValue, forKey: "nd_nitro_color")
+            syncNitroConfigToPipeline()
+            appendLog("氮气特效配色切换为：\(nitroColorPreset.displayName)", category: "NOS")
         }
     }
 
@@ -865,7 +876,8 @@ final class DashboardController: ObservableObject {
             enabled: nitroEnabled,
             mode: nitroMode,
             sensitivity: nitroSensitivity,
-            algorithmCooldownEnabled: nitroAlgorithmCooldownEnabled
+            algorithmCooldownEnabled: nitroAlgorithmCooldownEnabled,
+            colorPreset: nitroColorPreset
         )
     }
 
@@ -1222,6 +1234,9 @@ final class DashboardController: ObservableObject {
         }
         if d.object(forKey: "nd_nitro_cooldown") != nil {
             nitroAlgorithmCooldownEnabled = d.bool(forKey: "nd_nitro_cooldown")
+        }
+        if let savedNitroColor = d.string(forKey: "nd_nitro_color") {
+            nitroColorPreset = NitroColorPreset.fromRaw(savedNitroColor)
         }
         if d.object(forKey: "nd_gps_lag_comp") != nil {
             gpsLagCompensationSec = min(max(d.double(forKey: "nd_gps_lag_comp"), 0.4), 2.4)
@@ -2976,6 +2991,9 @@ final class DashboardController: ObservableObject {
                     default: self.demoNitroPreviewState = "auto"
                     }
                     self.pipeline.update(demoNitroState: self.demoNitroPreviewState)
+                } else if action.hasPrefix("nitro_color_") {
+                    let key = String(action.dropFirst("nitro_color_".count))
+                    self.nitroColorPreset = NitroColorPreset.fromRaw(key)
                 }
             }
         }

@@ -6,6 +6,7 @@ package com.zyfzsi.ninebotdash.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -64,6 +66,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
+import com.zyfzsi.ninebotdash.core.telemetry.NitroColorPreset
 import com.zyfzsi.ninebotdash.core.telemetry.NitroSensitivity
 import com.zyfzsi.ninebotdash.core.telemetry.NitroTriggerMode
 import com.zyfzsi.ninebotdash.core.whatsnew.WhatsNewCatalog
@@ -102,6 +107,7 @@ fun SettingsSheet(
     onNitroModeChange: (NitroTriggerMode) -> Unit,
     onNitroSensitivityChange: (NitroSensitivity) -> Unit,
     onNitroCooldownChange: (Boolean) -> Unit,
+    onNitroColorChange: (NitroColorPreset) -> Unit,
     onHttpPortChange: (Int) -> Unit,
     onRestartHttp: () -> Unit,
     onRequestBackgroundLocation: () -> Unit,
@@ -381,16 +387,23 @@ fun SettingsSheet(
                     onCheckedChange = onWeatherAlertChange
                 )
                 RowDivider(startInset = 16.dp)
+                val nitroAccent = Color(state.nitroColorPreset.swatchArgb)
                 SwitchRow(
                     title = "氮气加速特效",
-                    subtitle = "触发原厂氮气或满把爆发加速时，全表盘叠加紫色线条穿梭与双侧爆闪",
+                    subtitle = "触发原厂氮气或满把爆发加速时，双侧先爆闪 2 秒再穿梭进入纯氮气",
                     icon = Icons.Default.Bolt,
-                    iconTint = DashColors.Purple,
-                    accent = DashColors.Purple,
+                    iconTint = nitroAccent,
+                    accent = nitroAccent,
                     checked = state.nitroEnabled,
                     onCheckedChange = onNitroEnabledChange
                 )
                 if (state.nitroEnabled) {
+                    LabeledBlock(label = "氮气特效配色", hint = state.nitroColorPreset.displayName, startPadding = 64.dp) {
+                        NitroColorGrid(
+                            selected = state.nitroColorPreset,
+                            onSelect = onNitroColorChange
+                        )
+                    }
                     LabeledBlock(label = "氮气触发方式", hint = state.nitroMode.displayName, startPadding = 64.dp) {
                         ChipRow(
                             options = NitroTriggerMode.entries.map { it to it.shortLabel },
@@ -402,13 +415,13 @@ fun SettingsSheet(
                         SwitchRow(
                             title = "算法氮气蓄力冷却",
                             subtitle = if (state.nitroAlgorithmCooldownEnabled) {
-                                "满管约喷 5 秒，巡航/回收自动回充（耗尽冷却）"
+                                "先爆闪 2 秒再进约 10 秒纯氮气，静置 3 秒后回充"
                             } else {
-                                "已关闭冷却：每次猛加速即刻无限触发紫色穿梭"
+                                "已关闭冷却：持续猛加速爆闪 2 秒后进入纯氮气"
                             },
                             icon = Icons.Default.LocalFireDepartment,
-                            iconTint = DashColors.Purple,
-                            accent = DashColors.Purple,
+                            iconTint = nitroAccent,
+                            accent = nitroAccent,
                             checked = state.nitroAlgorithmCooldownEnabled,
                             onCheckedChange = onNitroCooldownChange
                         )
@@ -525,6 +538,75 @@ fun SettingsSheet(
                 }
             }
             Spacer(Modifier.height(28.dp))
+        }
+    }
+}
+
+@Composable
+private fun NitroColorGrid(
+    selected: NitroColorPreset,
+    onSelect: (NitroColorPreset) -> Unit
+) {
+    val rainbowBrush = remember {
+        Brush.sweepGradient(
+            listOf(
+                Color(0xFF22D3FF),
+                Color(0xFFA855F7),
+                Color(0xFFFF3B8B),
+                Color(0xFFFFBE24),
+                Color(0xFF2EF284),
+                Color(0xFF22D3FF)
+            )
+        )
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        NitroColorPreset.entries.chunked(4).forEach { rowPresets ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                rowPresets.forEach { preset ->
+                    val isSel = preset == selected
+                    val swatch = Color(preset.swatchArgb)
+                    val cellShape = RoundedCornerShape(9.dp)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(cellShape)
+                            .background(if (isSel) swatch.copy(alpha = 0.18f) else DashColors.BgObsidian)
+                            .border(
+                                width = 1.dp,
+                                color = if (isSel) swatch.copy(alpha = 0.85f) else DashColors.CardBorder,
+                                shape = cellShape
+                            )
+                            .clickable { onSelect(preset) }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (preset.isRainbow) Modifier.background(rainbowBrush)
+                                        else Modifier.background(swatch)
+                                    )
+                            )
+                            Text(
+                                text = preset.shortLabel,
+                                color = if (isSel) DashColors.TextPrimary else DashColors.TextSecondary,
+                                fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                                fontSize = 11.5.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

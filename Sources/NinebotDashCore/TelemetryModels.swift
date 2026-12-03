@@ -334,6 +334,7 @@ public struct NitroReading: Equatable, Sendable {
     public var levelPercent: Double
     public var intensity: Double
     public var isFactorySource: Bool
+    public var colorId: String
 
     public init(
         isEnabled: Bool = false,
@@ -342,7 +343,8 @@ public struct NitroReading: Equatable, Sendable {
         isActive: Bool = false,
         levelPercent: Double = 0,
         intensity: Double = 0,
-        isFactorySource: Bool = false
+        isFactorySource: Bool = false,
+        colorId: String = "purple"
     ) {
         self.isEnabled = isEnabled
         self.hasTank = hasTank
@@ -351,6 +353,7 @@ public struct NitroReading: Equatable, Sendable {
         self.levelPercent = levelPercent
         self.intensity = intensity
         self.isFactorySource = isFactorySource
+        self.colorId = colorId
     }
 }
 

@@ -1971,15 +1971,68 @@ private struct SettingsSheet: View {
                     Toggle(isOn: $controller.weatherAlertEnabled) {
                         SettingsLabel(title: "下雨天气提醒", subtitle: "填了高德 Key 时，每 15 分钟用当前位置查一次高德天气，要下雨时仪表顶部弹提示", icon: "cloud.rain", tint: DS.accent)
                     }
+                    let nitroRGB = controller.nitroColorPreset.swatchRGB
+                    let nitroTint = Color(red: nitroRGB.r / 255.0, green: nitroRGB.g / 255.0, blue: nitroRGB.b / 255.0)
                     Toggle(isOn: $controller.nitroEnabled) {
                         SettingsLabel(
                             title: "氮气加速特效",
-                            subtitle: "触发原厂氮气或满把爆发加速时，全表盘叠加紫色线条穿梭与双侧爆闪",
+                            subtitle: "触发原厂氮气或满把爆发加速时，双侧先爆闪 2 秒再穿梭进入纯氮气",
                             icon: "bolt.horizontal.fill",
-                            tint: DS.purple
+                            tint: nitroTint
                         )
                     }
                     if controller.nitroEnabled {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("氮气特效配色")
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                                ForEach(NitroColorPreset.allCases) { preset in
+                                    let rgb = preset.swatchRGB
+                                    let swatch = Color(red: rgb.r / 255.0, green: rgb.g / 255.0, blue: rgb.b / 255.0)
+                                    let isSel = controller.nitroColorPreset == preset
+                                    Button {
+                                        controller.nitroColorPreset = preset
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            if preset.isRainbow {
+                                                Circle()
+                                                    .fill(
+                                                        AngularGradient(
+                                                            colors: [.cyan, .purple, .pink, .orange, .yellow, .green, .cyan],
+                                                            center: .center
+                                                        )
+                                                    )
+                                                    .frame(width: 9, height: 9)
+                                            } else {
+                                                Circle()
+                                                    .fill(swatch)
+                                                    .frame(width: 9, height: 9)
+                                            }
+                                            Text(preset.shortLabel)
+                                                .font(.caption.weight(isSel ? .semibold : .medium))
+                                                .foregroundStyle(isSel ? .primary : .secondary)
+                                                .lineLimit(1)
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .padding(.horizontal, 4)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                .fill(isSel ? swatch.opacity(0.18) : Color.secondary.opacity(0.08))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                .strokeBorder(isSel ? swatch.opacity(0.85) : Color.secondary.opacity(0.22), lineWidth: 1)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            Text(controller.nitroColorPreset.displayName)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+
                         VStack(alignment: .leading, spacing: 8) {
                             Text("氮气触发方式")
                             Picker("氮气触发方式", selection: $controller.nitroMode) {
@@ -2000,10 +2053,10 @@ private struct SettingsSheet: View {
                                 SettingsLabel(
                                     title: "算法氮气蓄力冷却",
                                     subtitle: controller.nitroAlgorithmCooldownEnabled
-                                        ? "满管约喷 5 秒，巡航/回收自动回充（耗尽冷却）"
-                                        : "已关闭冷却：每次猛加速即刻无限触发紫色穿梭",
+                                        ? "先爆闪 2 秒再进约 10 秒纯氮气，静置 3 秒后回充"
+                                        : "已关闭冷却：持续猛加速爆闪 2 秒后进入纯氮气",
                                     icon: "flame.fill",
-                                    tint: DS.purple
+                                    tint: nitroTint
                                 )
                             }
                             VStack(alignment: .leading, spacing: 8) {

@@ -82,6 +82,7 @@ import com.zyfzsi.ninebotdash.core.telemetry.DiagnosticLogStore
 import com.zyfzsi.ninebotdash.core.telemetry.DisplayTelemetryAnimator
 import com.zyfzsi.ninebotdash.core.telemetry.NitroBoostConfig
 import com.zyfzsi.ninebotdash.core.telemetry.NitroBoostEngine
+import com.zyfzsi.ninebotdash.core.telemetry.NitroColorPreset
 import com.zyfzsi.ninebotdash.core.telemetry.NitroSensitivity
 import com.zyfzsi.ninebotdash.core.telemetry.NitroTriggerMode
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
@@ -161,6 +162,7 @@ data class DashboardUiState(
     val nitroMode: NitroTriggerMode = NitroTriggerMode.AUTO,
     val nitroSensitivity: NitroSensitivity = NitroSensitivity.STANDARD,
     val nitroAlgorithmCooldownEnabled: Boolean = true,
+    val nitroColorPreset: NitroColorPreset = NitroColorPreset.PURPLE,
     val gpsLagCompensationSec: Double = 1.4,
     val maxScaleKmh: Double = 80.0,
     val keepAliveEnabled: Boolean = true,
@@ -392,6 +394,14 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     private var userCancelledBleAutoP2p: Boolean = false
     @Volatile
     private var lastBleTriggeredP2pAutoUptime: Double = Double.NEGATIVE_INFINITY
+    private val streamP2pRecoveryLock = Any()
+    private var streamP2pRecoveryRunnable: Runnable? = null
+    @Volatile
+    private var streamP2pRecoveryAttempt: Int = 0
+    @Volatile
+    private var userCancelledStreamP2pRecovery: Boolean = false
+    @Volatile
+    private var needsTftReopenAfterP2pRecovery: Boolean = false
     @Volatile
     private var userManuallyDisconnectedBle: Boolean = false
     @Volatile
@@ -501,6 +511,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val nitroMode = NitroTriggerMode.fromRaw(prefs.getString("nd_nitro_mode", NitroTriggerMode.AUTO.rawValue))
         val nitroSens = NitroSensitivity.fromRaw(prefs.getString("nd_nitro_sensitivity", NitroSensitivity.STANDARD.rawValue))
         val nitroCooldown = prefs.getBoolean("nd_nitro_cooldown", true)
+        val nitroColor = NitroColorPreset.fromRaw(prefs.getString("nd_nitro_color", NitroColorPreset.PURPLE.rawValue))
         val gpsLag = prefs.getFloat("nd_gps_lag_comp", 1.4f).toDouble().coerceIn(0.4, 2.4)
         val maxScale = prefs.getFloat("nd_max_scale", 80f).toDouble().coerceIn(40.0, 160.0)
         val keepAlive = prefs.getBoolean("nd_keep_alive", true)
@@ -546,6 +557,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             nitroMode = nitroMode,
             nitroSensitivity = nitroSens,
             nitroAlgorithmCooldownEnabled = nitroCooldown,
+            nitroColorPreset = nitroColor,
             gpsLagCompensationSec = gpsLag,
             maxScaleKmh = maxScale,
             keepAliveEnabled = keepAlive,
@@ -689,6 +701,17 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         if (foreground) {
             refreshLocationPermissionState(upgradeRunningServiceIfNeeded = true)
             maybeAutoConnectBleOnForeground("应用进入前台")
+            val cur = _uiState.value
+            if (cur.dashboardModel.brand == DashboardBrand.NINEBOT &&
+                cur.isStreamingToNinebot &&
+                cur.linkMode == LinkMode.WIFI_DIRECT_P2P &&
+                !cur.p2pState.isGroupFormed &&
+                !cur.streamStats.isConnected &&
+                !cur.p2pState.isConnecting
+            ) {
+                cancelStreamP2pRecovery(resetAttempt = true)
+                scheduleStreamP2pRecovery("应用回到前台恢复直连", immediate = true)
+            }
         } else if (autoBleConnectInFlight && !_uiState.value.bleState.isConnected && !_uiState.value.isStreamingToNinebot) {
             autoBleConnectInFlight = false
             bleClient.disconnect()
@@ -893,6 +916,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     fun setLinkMode(mode: LinkMode) {
         linkManager.setMode(mode)
         _uiState.update { it.copy(linkMode = mode) }
+        if (mode != LinkMode.WIFI_DIRECT_P2P) {
+            cancelStreamP2pRecovery(resetAttempt = true)
+            needsTftReopenAfterP2pRecovery = false
+        }
         appendLog("投屏连接方式切换为：${mode.displayName}", "NINEBOT")
         if (_uiState.value.isStreamingToNinebot) {
             val cur = _uiState.value
@@ -967,6 +994,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 bleClient.disconnect()
             }
             cancelPendingP2pReconnect(userInitiated = false)
+            cancelStreamP2pRecovery(resetAttempt = true)
+            needsTftReopenAfterP2pRecovery = false
             linkManager.p2pManager.stopDiscovery()
         } else if (!current.isStreamingToNinebot) {
             maybeAutoConnectBleOnForeground("切换为九号仪表")
@@ -1068,7 +1097,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     fun setNitroAlgorithmCooldownEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("nd_nitro_cooldown", enabled).apply()
         _uiState.update { it.copy(nitroAlgorithmCooldownEnabled = enabled) }
-        appendLog("算法氮气蓄力冷却已${if (enabled) "开启（5秒消耗/巡航回收回充）" else "关闭（无限爆发无冷却）"}", "NOS")
+        appendLog("算法氮气蓄力冷却已${if (enabled) "开启（爆闪2s+10s纯氮气/静置3s回充）" else "关闭（无限爆发模式）"}", "NOS")
+    }
+
+    fun setNitroColorPreset(preset: NitroColorPreset) {
+        prefs.edit().putString("nd_nitro_color", preset.rawValue).apply()
+        _uiState.update { it.copy(nitroColorPreset = preset) }
+        appendLog("氮气特效配色切换为：${preset.displayName}", "NOS")
     }
 
     fun setGpsLagCompensation(sec: Double) {
@@ -1313,6 +1348,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         confirmedPowerOffSinceDashboardExit = false
         lastIdle5013Reachable = null
         wasStreamHeartbeatConnected = false
+        userCancelledStreamP2pRecovery = false
+        needsTftReopenAfterP2pRecovery = false
+        cancelStreamP2pRecovery(resetAttempt = true)
         val linkDesc = if (zeehoRoute != null) {
             if (zeehoRoute.preferP2pInterface) "极核 Wi-Fi Direct 直连" else "极核 Wi-Fi 直投（自动查找）"
         } else {
@@ -1365,6 +1403,11 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
         wasStreamHeartbeatConnected = false
         setPendingStreamAfterP2p(false)
+        cancelStreamP2pRecovery(resetAttempt = true)
+        needsTftReopenAfterP2pRecovery = false
+        if (!p2p.isGroupFormed && p2p.isConnecting) {
+            linkManager.p2pManager.cancelPendingReconnect(statusText = "已停止投屏")
+        }
         _uiState.update { it.copy(isStreamingToNinebot = false) }
         bleTransport.setAppBackgroundState(inBackground = !appForeground, pauseXiaoha = !appForeground)
         streamer.stop()
@@ -1382,13 +1425,21 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     }
     fun stopP2pDiscovery() = linkManager.p2pManager.stopDiscovery()
     fun setP2pShowAll(showAll: Boolean) = linkManager.p2pManager.setShowAllDevices(showAll)
-    fun connectP2pPeer(peer: P2pPeerItem, forceReplaceGroup: Boolean = false) =
+    fun connectP2pPeer(peer: P2pPeerItem, forceReplaceGroup: Boolean = false) {
+        userCancelledStreamP2pRecovery = false
+        cancelStreamP2pRecovery(resetAttempt = true)
         linkManager.p2pManager.connectToPeer(peer, forceReplaceGroup)
+    }
     fun reconnectLastP2p() {
         userCancelledBleAutoP2p = false
+        userCancelledStreamP2pRecovery = false
+        cancelStreamP2pRecovery(resetAttempt = true)
         linkManager.p2pManager.reconnectLastSaved()
     }
     fun disconnectP2pGroup() {
+        userCancelledStreamP2pRecovery = true
+        cancelStreamP2pRecovery(resetAttempt = true)
+        needsTftReopenAfterP2pRecovery = false
         setPendingStreamAfterP2p(false)
         linkManager.p2pManager.disconnectGroup()
     }
@@ -2360,7 +2411,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             enabled = state.nitroEnabled,
             mode = state.nitroMode,
             sensitivity = state.nitroSensitivity,
-            algorithmCooldownEnabled = state.nitroAlgorithmCooldownEnabled
+            algorithmCooldownEnabled = state.nitroAlgorithmCooldownEnabled,
+            colorPreset = state.nitroColorPreset
         )
         val nitroReading = nitroEngine.step(
             config = nitroCfg,
@@ -2384,10 +2436,11 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 isActive = true,
                 levelPercent = 82.0,
                 intensity = 1.0,
-                isFactorySource = false
+                isFactorySource = false,
+                colorId = state.nitroColorPreset.rawValue
             )
         } else if (state.isDemoMode && state.demoNitroState == "off") {
-            NitroReading()
+            NitroReading(colorId = state.nitroColorPreset.rawValue)
         } else {
             nitroReading
         }
@@ -2598,6 +2651,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 demoNavEnabled = state.demoNavigationEnabled,
                 demoTirePressureEnabled = state.demoTirePressureEnabled,
                 demoNitroState = state.demoNitroState,
+                nitroColor = state.nitroColorPreset.rawValue,
                 nitroActive = snap.nitro.isActive,
                 speedKmh = snap.speedKmh,
                 maxSpeedKmh = snap.maxSpeedKmh,
@@ -2824,15 +2878,23 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             wasStreamHeartbeatConnected = stats.isConnected
             _uiState.update { it.copy(streamStats = stats) }
             if (stats.isConnected && !wasConnected) {
+                cancelStreamP2pRecovery(resetAttempt = true)
                 val cur = _uiState.value
+                val shouldReopenAfterRecovery = needsTftReopenAfterP2pRecovery
                 if (cur.dashboardModel.brand == DashboardBrand.NINEBOT &&
                     cur.isStreamingToNinebot &&
                     cur.hasEverConnectedBle &&
                     cur.bleProjectionTriggerEnabled &&
                     cur.bleState.isConnected &&
-                    cur.tftProjectionState is NinebotTFTProjectionState.NoAckFallback
+                    (cur.tftProjectionState is NinebotTFTProjectionState.NoAckFallback || shouldReopenAfterRecovery)
                 ) {
-                    appendLog("仪表 5013 心跳已上线，自动补发一次 0x23:0x71 开屏指令", "BLE")
+                    needsTftReopenAfterP2pRecovery = false
+                    val note = if (shouldReopenAfterRecovery) {
+                        "仪表 5013 心跳已随直连恢复上线，自动补发 0x23:0x71 开屏指令"
+                    } else {
+                        "仪表 5013 心跳已上线，自动补发一次 0x23:0x71 开屏指令"
+                    }
+                    appendLog(note, "BLE")
                     bleClient.requestTFTProjectionStart(cur.bleProjectionMode, resetDashboardExit = false)
                 }
             }
@@ -2853,12 +2915,35 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             }
         }
         streamer.onLog = { msg -> appendLog(msg, "NINEBOT") }
+        streamer.onP2pLinkMissing = {
+            val cur = _uiState.value
+            if (cur.dashboardModel.brand == DashboardBrand.NINEBOT &&
+                cur.isStreamingToNinebot &&
+                cur.linkMode == LinkMode.WIFI_DIRECT_P2P
+            ) {
+                needsTftReopenAfterP2pRecovery = true
+                linkManager.p2pManager.refreshConnectionInfo(forceRenotify = true)
+                if (!_uiState.value.p2pState.isGroupFormed) {
+                    scheduleStreamP2pRecovery("内核 P2P 网卡消失", immediate = false)
+                }
+            }
+        }
 
         linkManager.p2pManager.onLog = { msg -> appendLog(msg, "P2P") }
-        linkManager.p2pManager.onReconnectFailed = { _ ->
+        linkManager.p2pManager.onReconnectFailed = { reason ->
             setPendingStreamAfterP2p(false)
+            val cur = _uiState.value
+            if (cur.dashboardModel.brand == DashboardBrand.NINEBOT &&
+                cur.isStreamingToNinebot &&
+                cur.linkMode == LinkMode.WIFI_DIRECT_P2P &&
+                !cur.p2pState.isGroupFormed &&
+                !cur.streamStats.isConnected
+            ) {
+                scheduleStreamP2pRecovery("上次自动重连未成功：$reason", immediate = false)
+            }
         }
         linkManager.p2pManager.onGoReady = { goIp, name, ifaceName ->
+            cancelStreamP2pRecovery(resetAttempt = true)
             val ifaceNote = ifaceName?.let { " / $it" } ?: ""
             appendLog("Wi-Fi Direct 已直连仪表 $name ($goIp$ifaceNote)", "P2P")
             val cur = _uiState.value
@@ -2883,6 +2968,15 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     preferredInterfaceName = ifaceName,
                     forceReconnectIfDisconnected = true
                 )
+                if (needsTftReopenAfterP2pRecovery &&
+                    cur.hasEverConnectedBle &&
+                    cur.bleProjectionTriggerEnabled &&
+                    cur.bleState.isConnected
+                ) {
+                    needsTftReopenAfterP2pRecovery = false
+                    appendLog("Wi-Fi Direct 已重连恢复，自动补发 0x23:0x71 开屏指令确保仪表画面恢复", "BLE")
+                    bleClient.requestTFTProjectionStart(cur.bleProjectionMode, resetDashboardExit = false)
+                }
             } else if (startFromPendingTap) {
                 streamer.setP2pGroupFormed(true)
                 appendLog("一键重连仪表就绪，自动启动仪表投屏", "P2P")
@@ -2902,7 +2996,26 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             streamer.setP2pGroupFormed(false)
             val cur = _uiState.value
             if (cur.dashboardModel.brand == DashboardBrand.NINEBOT && cur.isStreamingToNinebot && cur.linkMode == LinkMode.WIFI_DIRECT_P2P) {
-                appendLog("⚠️ Wi-Fi Direct 组网断开，已暂停编码推流并进入待命，重新连接 P2P 后自动恢复", "P2P")
+                needsTftReopenAfterP2pRecovery = true
+                cancelStreamP2pRecovery(resetAttempt = true)
+                val canRecover = NinebotP2pManager.shouldAutoRecoverDuringStream(
+                    isNinebotBrand = true,
+                    isStreamingToNinebot = true,
+                    isP2pLinkMode = true,
+                    isGroupFormed = false,
+                    isStreamHeartbeatConnected = false,
+                    isP2pConnecting = false,
+                    hasSavedDashboard = cur.p2pState.savedDashboard != null,
+                    hasP2pPermissions = NinebotP2pManager.hasPermissions(appContext),
+                    vehiclePoweredOn = cur.bleTelemetry.effectiveVehiclePoweredOn,
+                    userCancelledRecovery = userCancelledStreamP2pRecovery
+                )
+                if (canRecover) {
+                    appendLog("⚠️ Wi-Fi Direct 组网断开，已暂停编码推流并启动自动重连，恢复后将自动续投", "P2P")
+                    scheduleStreamP2pRecovery("Wi-Fi Direct 组网断开", immediate = false)
+                } else {
+                    appendLog("⚠️ Wi-Fi Direct 组网断开，已暂停编码推流并进入待命，重新连接 P2P 后自动恢复", "P2P")
+                }
             }
         }
 
@@ -3027,8 +3140,17 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     }
                 }
                 val cur = _uiState.value
-                if (cur.dashboardModel.brand == DashboardBrand.NINEBOT && cur.isStreamingToNinebot && cur.hasEverConnectedBle && cur.bleProjectionTriggerEnabled) {
-                    bleClient.requestTFTProjectionStart(cur.bleProjectionMode, resetDashboardExit = false)
+                if (cur.dashboardModel.brand == DashboardBrand.NINEBOT && cur.isStreamingToNinebot) {
+                    val p2pDownDuringStream = cur.linkMode == LinkMode.WIFI_DIRECT_P2P &&
+                        !cur.p2pState.isGroupFormed &&
+                        !cur.streamStats.isConnected
+                    if (p2pDownDuringStream) {
+                        needsTftReopenAfterP2pRecovery = true
+                        cancelStreamP2pRecovery(resetAttempt = true)
+                        scheduleStreamP2pRecovery("车辆蓝牙已连上，恢复投屏直连", immediate = true)
+                    } else if (cur.hasEverConnectedBle && cur.bleProjectionTriggerEnabled) {
+                        bleClient.requestTFTProjectionStart(cur.bleProjectionMode, resetDashboardExit = false)
+                    }
                 } else if (cur.dashboardModel.brand == DashboardBrand.NINEBOT && !cur.isStreamingToNinebot) {
                     maybeAutoReconnectP2pAfterBleConnected("车辆蓝牙已连上")
                 }
@@ -3301,6 +3423,12 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     }
                     _uiState.update { it.copy(demoNitroState = next) }
                 }
+                else -> {
+                    if (action.startsWith("nitro_color_")) {
+                        val key = action.removePrefix("nitro_color_")
+                        setNitroColorPreset(NitroColorPreset.fromRaw(key))
+                    }
+                }
             }
         }
         previewServer.onRenderSnapshot = { reqTheme, keepout ->
@@ -3449,6 +3577,77 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         linkManager.p2pManager.reconnectLastSaved()
     }
 
+    private fun cancelStreamP2pRecovery(resetAttempt: Boolean = true) {
+        synchronized(streamP2pRecoveryLock) {
+            streamP2pRecoveryRunnable?.let { mainHandler.removeCallbacks(it) }
+            streamP2pRecoveryRunnable = null
+            if (resetAttempt) {
+                streamP2pRecoveryAttempt = 0
+            }
+        }
+    }
+
+    private fun scheduleStreamP2pRecovery(reason: String, immediate: Boolean = false) {
+        val cur = _uiState.value
+        val canSchedule = NinebotP2pManager.shouldAutoRecoverDuringStream(
+            isNinebotBrand = cur.dashboardModel.brand == DashboardBrand.NINEBOT,
+            isStreamingToNinebot = cur.isStreamingToNinebot,
+            isP2pLinkMode = cur.linkMode == LinkMode.WIFI_DIRECT_P2P,
+            isGroupFormed = cur.p2pState.isGroupFormed,
+            isStreamHeartbeatConnected = cur.streamStats.isConnected,
+            isP2pConnecting = cur.p2pState.isConnecting,
+            hasSavedDashboard = cur.p2pState.savedDashboard != null,
+            hasP2pPermissions = NinebotP2pManager.hasPermissions(appContext),
+            vehiclePoweredOn = cur.bleTelemetry.effectiveVehiclePoweredOn,
+            userCancelledRecovery = userCancelledStreamP2pRecovery
+        )
+        if (!canSchedule) return
+
+        val delayMs: Long
+        lateinit var task: Runnable
+        synchronized(streamP2pRecoveryLock) {
+            streamP2pRecoveryRunnable?.let { mainHandler.removeCallbacks(it) }
+            delayMs = if (immediate) 0L else NinebotP2pManager.streamRecoveryDelayMs(streamP2pRecoveryAttempt)
+            task = Runnable {
+                synchronized(streamP2pRecoveryLock) {
+                    if (streamP2pRecoveryRunnable === task) {
+                        streamP2pRecoveryRunnable = null
+                    }
+                }
+                val latest = _uiState.value
+                val saved = latest.p2pState.savedDashboard ?: return@Runnable
+                val stillShouldRecover = NinebotP2pManager.shouldAutoRecoverDuringStream(
+                    isNinebotBrand = latest.dashboardModel.brand == DashboardBrand.NINEBOT,
+                    isStreamingToNinebot = latest.isStreamingToNinebot,
+                    isP2pLinkMode = latest.linkMode == LinkMode.WIFI_DIRECT_P2P,
+                    isGroupFormed = latest.p2pState.isGroupFormed,
+                    isStreamHeartbeatConnected = latest.streamStats.isConnected,
+                    isP2pConnecting = latest.p2pState.isConnecting,
+                    hasSavedDashboard = true,
+                    hasP2pPermissions = NinebotP2pManager.hasPermissions(appContext),
+                    vehiclePoweredOn = latest.bleTelemetry.effectiveVehiclePoweredOn,
+                    userCancelledRecovery = userCancelledStreamP2pRecovery
+                )
+                if (!stillShouldRecover) return@Runnable
+                val attemptNumber = synchronized(streamP2pRecoveryLock) {
+                    streamP2pRecoveryAttempt += 1
+                    streamP2pRecoveryAttempt
+                }
+                appendLog(
+                    "投屏期间仪表直连中断（$reason），正在自动重连 ${saved.name}（第 $attemptNumber 次）…",
+                    "P2P"
+                )
+                linkManager.p2pManager.reconnectLastSaved(forceFreshDiscover = true)
+            }
+            streamP2pRecoveryRunnable = task
+        }
+        if (delayMs <= 0L) {
+            mainHandler.post(task)
+        } else {
+            mainHandler.postDelayed(task, delayMs)
+        }
+    }
+
     private fun handleObservedVehiclePowerState(isOn: Boolean) {
         val prevOn = lastObservedVehiclePoweredOn
         lastObservedVehiclePoweredOn = isOn
@@ -3459,6 +3658,12 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             if (pendingAutoP2pTriggeredByBle) {
                 lastBleTriggeredP2pAutoUptime = Double.NEGATIVE_INFINITY
                 cancelPendingP2pReconnect(userInitiated = false)
+            }
+            cancelStreamP2pRecovery(resetAttempt = true)
+            val cur = _uiState.value
+            if (cur.isStreamingToNinebot && !cur.p2pState.isGroupFormed && cur.p2pState.isConnecting) {
+                linkManager.p2pManager.cancelPendingReconnect(statusText = "车辆已关机锁车 · 等待开机后重连")
+                appendLog("车辆当前处于关机/锁车状态，已暂停投屏期间 P2P 自动搜索", "P2P")
             }
         }
         if (prevOn == false && isOn) {
@@ -3471,7 +3676,16 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             val cur = _uiState.value
             val p2p = cur.p2pState
             val goIp = p2p.groupOwnerAddress
-            if (cur.dashboardModel.brand == DashboardBrand.NINEBOT && cur.hasEverConnectedBle && cur.autoConnectAndCastOnP2p && !cur.isStreamingToNinebot) {
+            if (cur.dashboardModel.brand == DashboardBrand.NINEBOT &&
+                cur.isStreamingToNinebot &&
+                cur.linkMode == LinkMode.WIFI_DIRECT_P2P &&
+                !p2p.isGroupFormed &&
+                !cur.streamStats.isConnected
+            ) {
+                userCancelledStreamP2pRecovery = false
+                cancelStreamP2pRecovery(resetAttempt = true)
+                scheduleStreamP2pRecovery("检测到车辆重新开机", immediate = true)
+            } else if (cur.dashboardModel.brand == DashboardBrand.NINEBOT && cur.hasEverConnectedBle && cur.autoConnectAndCastOnP2p && !cur.isStreamingToNinebot) {
                 if (p2p.isVerifiedNinebotGo && !goIp.isNullOrBlank()) {
                     maybeAutoConnectAndCastOnP2p(goIp, p2p.connectedDeviceName ?: "Ninebot-P2P", p2p.interfaceName)
                 } else if (!p2p.isGroupFormed) {

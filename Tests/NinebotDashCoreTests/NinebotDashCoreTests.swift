@@ -4809,10 +4809,10 @@ final class NinebotDashCoreTests: XCTestCase {
     func testCrossPowerAlgorithmicAdaptationAndOptionalCooldown() {
         let autoCfg = NitroBoostConfig(enabled: true)
 
-        // A) 48V commuter e-bike (~680W full throttle) in .auto mode with non-NOS [0,0] BLE register
+        // A) 48V commuter e-bike (~680W sustained full throttle) in .auto mode with non-NOS [0,0] BLE register
         let e48 = NitroBoostEngine()
         var r48 = NitroReading()
-        for i in 0..<10 {
+        for i in 0..<22 {
             r48 = e48.step(
                 config: autoCfg, dt: 0.05, speedKmh: 14.0 + Double(i) * 0.9,
                 vehiclePowerWatts: 680.0, longitudinalG: 0.18,
@@ -4820,10 +4820,10 @@ final class NinebotDashCoreTests: XCTestCase {
                 factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 10.0 + Double(i) * 0.05, isSimulated: false
             )
         }
-        XCTAssertTrue(r48.isActive, "48V e-bike full-throttle (~680W) must trigger algorithmic Nitro")
+        XCTAssertTrue(r48.isActive, "48V e-bike sustained full-throttle (~680W) must trigger algorithmic Nitro")
         XCTAssertFalse(r48.isFactorySource)
 
-        // B) 72V e-motorcycle: 680W gentle cruise must NOT false-trigger, while 2200W pull triggers
+        // B) 72V e-motorcycle: 680W gentle cruise must NOT false-trigger, while sustained 2200W pull triggers
         let e72 = NitroBoostEngine()
         for i in 0..<15 {
             let gentle = e72.step(
@@ -4835,7 +4835,7 @@ final class NinebotDashCoreTests: XCTestCase {
             XCTAssertFalse(gentle.isActive, "72V gentle 680W cruise must not false-trigger")
         }
         var r72 = NitroReading()
-        for i in 0..<10 {
+        for i in 0..<22 {
             r72 = e72.step(
                 config: autoCfg, dt: 0.05, speedKmh: 26.0 + Double(i) * 1.4,
                 vehiclePowerWatts: 2200.0, longitudinalG: 0.28,
@@ -4843,9 +4843,9 @@ final class NinebotDashCoreTests: XCTestCase {
                 factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
             )
         }
-        XCTAssertTrue(r72.isActive, "72V 2200W pull must trigger cleanly")
+        XCTAssertTrue(r72.isActive, "72V sustained 2200W pull must trigger cleanly")
 
-        // C) 12 kW high-power external controller adapts learnedPeakWatts so 2500W light cruise stays calm
+        // C) 12 kW high-power external controller adapts learnedPeakWatts so 2500W light cruise exits after 1.6s grace
         let eHigh = NitroBoostEngine()
         let noCooldownCfg = NitroBoostConfig(enabled: true, mode: .algorithmOnly, sensitivity: .standard, algorithmCooldownEnabled: false)
         for i in 0..<30 {
@@ -4856,9 +4856,9 @@ final class NinebotDashCoreTests: XCTestCase {
                 factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
             )
         }
-        // Settle at 2,500 W (~21% of 12 kW) steady cruise
+        // Settle at 2,500 W (~21% of 12 kW) steady cruise past 1.6s urban grace
         var highCruise = NitroReading()
-        for _ in 0..<15 {
+        for _ in 0..<38 {
             highCruise = eHigh.step(
                 config: noCooldownCfg, dt: 0.05, speedKmh: 62.0,
                 vehiclePowerWatts: 2_500.0, longitudinalG: 0.02,
@@ -4866,12 +4866,12 @@ final class NinebotDashCoreTests: XCTestCase {
                 factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
             )
         }
-        XCTAssertFalse(highCruise.isActive, "12kW controller cruising at 2500W (~21%) must exit boost cleanly")
+        XCTAssertFalse(highCruise.isActive, "12kW controller cruising at 2500W (~21%) past grace must exit boost cleanly")
 
-        // D) Pure GPS+IMU vehicle (no power telemetry) triggers on longitudinalG + speed climb
+        // D) Pure GPS+IMU vehicle (no power telemetry) triggers on sustained longitudinalG + speed climb
         let eGPS = NitroBoostEngine()
         var rGPS = NitroReading()
-        for i in 0..<10 {
+        for i in 0..<22 {
             rGPS = eGPS.step(
                 config: autoCfg, dt: 0.05, speedKmh: 16.0 + Double(i) * 1.1,
                 vehiclePowerWatts: nil, longitudinalG: 0.24,
@@ -4879,26 +4879,62 @@ final class NinebotDashCoreTests: XCTestCase {
                 factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
             )
         }
-        XCTAssertTrue(rGPS.isActive, "Pure GPS+IMU strong acceleration must trigger algorithmic Nitro")
+        XCTAssertTrue(rGPS.isActive, "Pure GPS+IMU sustained strong acceleration must trigger algorithmic Nitro")
 
-        // E) Cooldown ON (5s drain -> 0% lock -> <35% blocked -> regen fast unlock) vs Cooldown OFF (unlimited)
+        // E) Cooldown ON (~12.8s full drain = 2s strobe + 0.72s warp + ~10.1s pure Nitro -> 0% lock -> 3s idle pause -> regen unlock past 60%) vs Cooldown OFF
         let eCool = NitroBoostEngine()
         let coolCfg = NitroBoostConfig(enabled: true, mode: .algorithmOnly, sensitivity: .standard, algorithmCooldownEnabled: true)
         var coolState = NitroReading()
-        for i in 0..<130 { // 6.5s sustained full pull -> drains 100% at 20%/s and locks at 0%
+        var activeSteps = 0
+        var hadIgnited = false
+        for i in 0..<320 { // Accelerates to 48 km/h then holds steady 260W top-speed throttle through full ~12.8s burst
+            let toppedOut = Double(i) * 0.05 >= 3.2
             coolState = eCool.step(
-                config: coolCfg, dt: 0.05, speedKmh: 20.0 + min(55.0, Double(i) * 0.6),
-                vehiclePowerWatts: 2800.0, longitudinalG: 0.34,
+                config: coolCfg, dt: 0.05, speedKmh: min(48.0, 20.0 + Double(i) * 0.45),
+                vehiclePowerWatts: toppedOut ? 260.0 : 2800.0, longitudinalG: toppedOut ? 0.0 : 0.34,
                 batteryNominalVoltage: 72, batteryVoltageVolts: 75.0, bleConnected: false,
                 factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
             )
+            if coolState.isActive {
+                hadIgnited = true
+                activeSteps += 1
+            } else if hadIgnited {
+                break
+            }
         }
+        let activeBurstSec = Double(activeSteps) * 0.05
+        let pureNitroSec = activeBurstSec - 2.72
+        XCTAssertGreaterThanOrEqual(pureNitroSec, 9.9, "Pure Nitro after 2s strobe + 0.72s warp must last ~10 seconds (got \(pureNitroSec)s)")
+        XCTAssertLessThanOrEqual(pureNitroSec, 10.4)
         XCTAssertFalse(coolState.isActive, "Depleted virtual tank must stop active Nitro")
-        XCTAssertFalse(coolState.isOpen, "Depleted virtual tank must enter cooldown lock (<35%)")
-        XCTAssertLessThan(coolState.levelPercent, 35.0)
+        XCTAssertFalse(coolState.isOpen, "Depleted virtual tank must enter cooldown lock (<60%)")
+        XCTAssertEqual(coolState.levelPercent, 0.0, accuracy: 0.01, "Tank must wait out 3s post-burst idle pause before recharging")
 
-        // Regen braking for 2.8s at 14%/s (+39.2%) unlocks cooldown (>35%)
-        for _ in 0..<56 {
+        // 2.9s of regen braking (still inside the 3.0s idle pause): remains locked at 0%
+        for _ in 0..<58 {
+            coolState = eCool.step(
+                config: coolCfg, dt: 0.05, speedKmh: 42.0,
+                vehiclePowerWatts: -450.0, longitudinalG: -0.22,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 77.5, bleConnected: false,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertFalse(coolState.isOpen)
+        XCTAssertEqual(coolState.levelPercent, 0.0, accuracy: 0.01, "No recharge before 3.0s idle pause completes")
+
+        // +0.5s crosses 3.0s idle pause (`静置3s回充`) -> begins recharging immediately
+        for _ in 0..<10 {
+            coolState = eCool.step(
+                config: coolCfg, dt: 0.05, speedKmh: 40.0,
+                vehiclePowerWatts: -450.0, longitudinalG: -0.22,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 77.5, bleConnected: false,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertGreaterThan(coolState.levelPercent, 1.5, "Must begin recharging right after 3.0s idle pause")
+
+        // Additional 7.5s of regen braking clears 10s post-burst cooldown and >=60% unlock threshold
+        for _ in 0..<150 {
             coolState = eCool.step(
                 config: coolCfg, dt: 0.05, speedKmh: 38.0,
                 vehiclePowerWatts: -450.0, longitudinalG: -0.22,
@@ -4906,8 +4942,8 @@ final class NinebotDashCoreTests: XCTestCase {
                 factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
             )
         }
-        XCTAssertTrue(coolState.isOpen, "Regen recharge past 35% must unlock algorithmic Nitro")
-        XCTAssertGreaterThanOrEqual(coolState.levelPercent, 35.0)
+        XCTAssertTrue(coolState.isOpen, "Regen recharge past 60% and 10s cooldown must unlock algorithmic Nitro")
+        XCTAssertGreaterThanOrEqual(coolState.levelPercent, NitroBoostEngine.unlockThresholdPercent)
 
         // Zero-cooldown mode stays active across 10 full seconds without ever draining or locking
         let eUnlimited = NitroBoostEngine()
@@ -4923,6 +4959,108 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(unlimState.isActive, "Zero-cooldown mode must stay active during sustained burst")
         XCTAssertTrue(unlimState.isOpen)
         XCTAssertEqual(unlimState.levelPercent, 100.0, accuracy: 0.01)
+    }
+
+    func testUrbanFrequentThrottleWeavingPumpGraceAndCooldown() {
+        let cfg = NitroBoostConfig(enabled: true, mode: .algorithmOnly, sensitivity: .standard, algorithmCooldownEnabled: true)
+        let engine = NitroBoostEngine()
+        let dt = 1.0 / 15.0 // Real 15 FPS dashboard cadence
+
+        var read = NitroReading()
+        var speed = 20.0
+
+        // 1. Repeated short 0.4s urban lane-weaving throttle blips followed by 0.6s coast must NOT false-trigger Nitro!
+        for _ in 0..<3 {
+            for _ in 0..<6 { // 0.40s brief twist
+                speed += 0.7
+                read = engine.step(
+                    config: cfg, dt: dt, speedKmh: speed, vehiclePowerWatts: 3600.0, longitudinalG: 0.28,
+                    batteryNominalVoltage: 72, batteryVoltageVolts: 75.2, bleConnected: true,
+                    factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 1.0, isSimulated: false
+                )
+                XCTAssertFalse(read.isActive, "Short 0.4s city throttle blip must not false-trigger Nitro")
+            }
+            for _ in 0..<9 { // 0.60s ease off
+                read = engine.step(
+                    config: cfg, dt: dt, speedKmh: speed, vehiclePowerWatts: 250.0, longitudinalG: 0.0,
+                    batteryNominalVoltage: 72, batteryVoltageVolts: 76.0, bleConnected: true,
+                    factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 1.5, isSimulated: false
+                )
+                XCTAssertFalse(read.isActive)
+            }
+        }
+
+        // 2. Committed ~1.1s hard overtake pull ignites Nitro cleanly
+        for _ in 0..<17 {
+            speed += 0.9
+            read = engine.step(
+                config: cfg, dt: dt, speedKmh: speed, vehiclePowerWatts: 3650.0, longitudinalG: 0.30,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 74.8, bleConnected: true,
+                factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 2.0, isSimulated: false
+            )
+        }
+        XCTAssertTrue(read.isActive, "Committed urban overtake pull must ignite Nitro")
+
+        // 3. Mid-Nitro urban pump-throttle: rolling off to 0 W for 1.0s (< 1.6s grace, no braking) then twisting back on
+        //    MUST keep the SAME Nitro session continuously active without aborting the 2s strobe or Pure Nitro!
+        for _ in 0..<15 { // 1.0s roll-off while passing traffic
+            read = engine.step(
+                config: cfg, dt: dt, speedKmh: speed, vehiclePowerWatts: 0.0, longitudinalG: -0.03,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 76.0, bleConnected: true,
+                factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 3.0, isSimulated: false
+            )
+            XCTAssertTrue(read.isActive, "1.0s urban throttle feathering without braking must keep Nitro active")
+        }
+        // Twist back onto moderate-high throttle (2200 W >= 50% hold) -> recovers grace & stays active
+        for _ in 0..<15 {
+            speed += 0.5
+            read = engine.step(
+                config: cfg, dt: dt, speedKmh: speed, vehiclePowerWatts: 2200.0, longitudinalG: 0.16,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 75.4, bleConnected: true,
+                factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 4.0, isSimulated: false
+            )
+            XCTAssertTrue(read.isActive, "Re-applying throttle after brief feathering must sustain Nitro seamlessly")
+        }
+
+        // 4. Touching regen brakes (-280 W) exits IMMEDIATELY on the very next frame for rider safety!
+        read = engine.step(
+            config: cfg, dt: dt, speedKmh: speed - 0.5, vehiclePowerWatts: -280.0, longitudinalG: -0.22,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 76.8, bleConnected: true,
+            factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 5.0, isSimulated: false
+        )
+        XCTAssertFalse(read.isActive, "Real regen braking must immediately exit Nitro with zero delay")
+        XCTAssertFalse(read.isOpen, "Post-burst 10s cooldown must block immediate re-trigger")
+        let exitLevel = read.levelPercent
+
+        // 5. During 3.0s idle pause (`静置3s`), tank stays flat (no instant recharge), then recharges after 3.0s while 10s cooldown blocks early re-fire
+        for _ in 0..<42 { // 2.8s inside 3.0s pause
+            read = engine.step(
+                config: cfg, dt: dt, speedKmh: 36.0, vehiclePowerWatts: 400.0, longitudinalG: 0.0,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 76.2, bleConnected: true,
+                factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 6.0, isSimulated: false
+            )
+        }
+        XCTAssertEqual(read.levelPercent, exitLevel, accuracy: 0.05)
+
+        for _ in 0..<12 { // +0.8s -> 3.6s total (> 3.0s pause): tank starts recharging!
+            read = engine.step(
+                config: cfg, dt: dt, speedKmh: 36.0, vehiclePowerWatts: 400.0, longitudinalG: 0.0,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 76.2, bleConnected: true,
+                factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 6.5, isSimulated: false
+            )
+        }
+        XCTAssertGreaterThan(read.levelPercent, exitLevel + 1.0)
+
+        var earlyPunch = 36.0
+        for _ in 0..<20 { // Still at ~4.9s < 10s post-burst cooldown
+            earlyPunch += 0.9
+            read = engine.step(
+                config: cfg, dt: dt, speedKmh: earlyPunch, vehiclePowerWatts: 3650.0, longitudinalG: 0.32,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 74.8, bleConnected: true,
+                factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 7.0, isSimulated: false
+            )
+            XCTAssertFalse(read.isActive, "Must not re-trigger inside 10s urban post-burst cooldown")
+        }
     }
 
     func testNitroPureTakeoverFullBleedEdgesAndFrameGate() throws {
@@ -4956,14 +5094,12 @@ final class NinebotDashCoreTests: XCTestCase {
         let pDaylight = CVPixelBufferGetBaseAddress(pbDaylight)!.assumingMemoryBound(to: UInt8.self)
         let bpr = CVPixelBufferGetBytesPerRow(pbCyber)
 
-        // 1. Leftmost (x=1) & rightmost (x=846) strobe strips span full 0..<480 height (ignoring keepouts!)
-        for sampleY in [4, 24, 140, 240, 475] {
+        // 1. Static Stage 3 Pure Nitro takeover: left & right rails stay STEADILY LIT (refined neon rim, zero flashing), dark == light theme 100% identical
+        for sampleY in [4, 240, 475] {
             let oL = sampleY * bpr + 1 * 4
             let oR = sampleY * bpr + 846 * 4
-            XCTAssertGreaterThan(pCyber[oL], 120, "Leftmost edge must be lit at y=\(sampleY)")
-            XCTAssertGreaterThan(pCyber[oL + 2], 120, "Leftmost edge must be lit purple/lavender at y=\(sampleY)")
-            XCTAssertGreaterThan(pCyber[oR], 120, "Rightmost edge must be lit at y=\(sampleY)")
-            XCTAssertGreaterThan(pCyber[oR + 2], 120, "Rightmost edge must be lit purple/lavender at y=\(sampleY)")
+            XCTAssertGreaterThan(pCyber[oL], 130, "Stage 3 pure Nitro must keep left rail steadily lit at y=\(sampleY)")
+            XCTAssertGreaterThan(pCyber[oR], 130, "Stage 3 pure Nitro must keep right rail steadily lit at y=\(sampleY)")
         }
 
         // 2. Pure Nitro takeover completely replaces underlying theme (daylight white == cyberSport dark!)
@@ -4990,46 +5126,58 @@ final class NinebotDashCoreTests: XCTestCase {
         }
         XCTAssertGreaterThan(brightCenterPixels, 800, "Centered giant speed numeral must render prominently")
 
-        // 4. Verify live Two-Stage Entry Choreography:
-        //    Stage 1 (0..0.42s): Shuttle streaks + side strobes over visible original theme (`takeoverMix == 0`)
-        //    Stage 2 (0.42..1.14s): Smooth dissolve into Pure Nitro void (`0 < takeoverMix < 1`)
-        //    Stage 3 (>=1.14s): 100% Pure Nitro takeover (`takeoverMix == 1`)
-        //    Exit: Void lifts faster than shuttle streaks (`shuttleMix > takeoverMix`)
+        // 4. Verify Three-Stage Choreography:
+        //    Stage 1 (0..2.00s): Left/right explosive strobe (`strobeMix == 1, shuttleMix == 0, takeoverMix == 0`)
+        //    Stage 2 (2.00..2.72s): Shuttle warp burst + dissolve (`shuttleMix -> 1, 0 < takeoverMix < 1, strobeMix -> 0`)
+        //    Stage 3 (>=2.72s): Steady Pure Nitro (`takeoverMix == 1, strobeMix == 0` — zero flashing!)
         let fxTest = NitroOverlayFXState()
         var seqSnap = baseSnap
         seqSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_500.0)
         seqSnap.nitro = NitroReading()
         stepNitroOverlayFX(fx: fxTest, s: seqSnap, themeKey: "cyber")
+        XCTAssertEqual(fxTest.strobeMix, 0.0, accuracy: 0.001)
         XCTAssertEqual(fxTest.shuttleMix, 0.0, accuracy: 0.001)
         XCTAssertEqual(fxTest.takeoverMix, 0.0, accuracy: 0.001)
 
-        // Ignite Nitro and advance 0.25s into Stage 1 ("先在原主题穿梭")
+        // Ignite Nitro and advance 1.80s inside Stage 1 ("左右先爆闪 2 秒"), checking real ON/OFF pulse swings
         seqSnap.nitro = NitroReading(isEnabled: true, hasTank: true, isOpen: true, isActive: true, levelPercent: 90, intensity: 1.0, isFactorySource: false)
-        for i in 1...5 {
+        var maxPulse = 0.0
+        var minPulse = 1.0
+        for i in 1...36 { // 36 * 0.05s = 1.80s (< 2.00s)
             seqSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_500.0 + Double(i) * 0.05)
             stepNitroOverlayFX(fx: fxTest, s: seqSnap, themeKey: "cyber")
+            let p = nitroStrobePulseWave(phase: fxTest.strobePhase)
+            if p > maxPulse { maxPulse = p }
+            if p < minPulse { minPulse = p }
         }
-        XCTAssertEqual(fxTest.shuttleMix, 1.0, accuracy: 0.01, "Shuttle lines at full strength in Stage 1")
-        XCTAssertEqual(fxTest.takeoverMix, 0.0, accuracy: 0.001, "Original theme stays 100% uncovered during Stage 1")
+        XCTAssertGreaterThan(maxPulse, 0.95, "Strobe must reach full bright ON peak")
+        XCTAssertEqual(minPulse, 0.0, accuracy: 0.001, "Strobe must turn completely OFF (0%) between flashes")
+        XCTAssertEqual(fxTest.strobeMix, 1.0, accuracy: 0.001)
+        XCTAssertEqual(fxTest.shuttleMix, 0.0, accuracy: 0.001, "No radial shuttle streaks yet during 2s pre-strobe")
+        XCTAssertEqual(fxTest.takeoverMix, 0.0, accuracy: 0.001, "Original theme stays 100% uncovered during 2s pre-strobe")
 
-        // Advance to +0.78s (Stage 2 mid-dissolve: "渐渐进入纯氮气模式")
-        for i in 6...15 {
+        // Advance to +2.35s (Stage 2 mid-dissolve: "后再穿梭进入氮气")
+        for i in 37...48 {
             seqSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_500.0 + Double(i) * 0.05)
             stepNitroOverlayFX(fx: fxTest, s: seqSnap, themeKey: "cyber")
         }
+        XCTAssertEqual(fxTest.shuttleMix, 1.0, accuracy: 0.01, "Shuttle streaks active during Stage 2 warp entry")
+        XCTAssertEqual(fxTest.strobeMix, 0.0, accuracy: 0.01, "Left/right strobe extinguished during warp entry")
         XCTAssertGreaterThan(fxTest.takeoverMix, 0.25)
         XCTAssertLessThan(fxTest.takeoverMix, 0.85)
 
-        // Advance to +1.25s (Stage 3: 100% Pure Nitro Mode)
-        for i in 16...25 {
+        // Advance to +2.90s (Stage 3: 100% Steady Pure Nitro Mode — side rails steadily lit, zero flashing)
+        for i in 49...60 {
             seqSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_500.0 + Double(i) * 0.05)
             stepNitroOverlayFX(fx: fxTest, s: seqSnap, themeKey: "cyber")
         }
+        XCTAssertEqual(fxTest.strobeMix, 0.0, accuracy: 0.001)
+        XCTAssertEqual(fxTest.edgeSteadyMix, 1.0, accuracy: 0.001, "Side rails locked at 100% steady glow in Stage 3")
         XCTAssertEqual(fxTest.takeoverMix, 1.0, accuracy: 0.001, "Reached 100% Pure Nitro takeover")
 
         // Ease off throttle -> smooth exit reveals original theme while shuttle streaks linger slightly longer
         seqSnap.nitro.isActive = false
-        for i in 26...29 {
+        for i in 61...64 {
             seqSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_500.0 + Double(i) * 0.05)
             stepNitroOverlayFX(fx: fxTest, s: seqSnap, themeKey: "cyber")
         }
@@ -5046,6 +5194,59 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 50.35), "Fade-out tail (<0.85s) must keep full FPS")
         XCTAssertTrue(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 50.80), "Late fade-out tail (0.76s < 0.85s) still keeps full FPS")
         XCTAssertFalse(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 51.05), "After fade-out completes (1.01s > 0.85s) and within 0.5s idle window, gate throttles")
+
+        // 5. Verify all 8 NitroColorPreset palettes default to purple, propagate through NitroBoostEngine,
+        //    render 8 distinct RGB signatures, and maintain 100% theme-independent Stage 3 takeover (including RGB Prism)
+        XCTAssertEqual(NitroBoostConfig.default.colorPreset, .purple)
+        XCTAssertEqual(NitroColorPreset.allCases.count, 8)
+        XCTAssertEqual(NitroColorPreset.fromRaw(nil), .purple)
+        XCTAssertEqual(NitroColorPreset.fromRaw("unknown"), .purple)
+        XCTAssertEqual(NitroColorPreset.fromRaw("PRISM"), .prism)
+
+        let colorEngine = NitroBoostEngine()
+        let cyanOut = colorEngine.step(
+            config: NitroBoostConfig(enabled: true, colorPreset: .cyan),
+            dt: 0.05, speedKmh: 38.0, vehiclePowerWatts: 2200.0, longitudinalG: 0.25,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 76.0, bleConnected: true,
+            factoryNosPercent: 92, factoryNosOpen: true, factoryNosUpdatedUptime: 12.0, isSimulated: false
+        )
+        XCTAssertEqual(cyanOut.colorId, "cyan")
+
+        var paletteSignatures = Set<String>()
+        for preset in NitroColorPreset.allCases {
+            let palRendererA = DashboardRenderer()
+            let palRendererB = DashboardRenderer()
+            var palSnap = baseSnap
+            palSnap.nitro = NitroReading(
+                isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+                levelPercent: 80.0, intensity: 1.0, isFactorySource: false,
+                colorId: preset.rawValue
+            )
+            let pbDark = try XCTUnwrap(palRendererA.renderPixelBuffer(snapshot: palSnap, theme: .cyberSport, screenProfile: .fiveInch, drawKeepoutGuides: false))
+            let pbLight = try XCTUnwrap(palRendererB.renderPixelBuffer(snapshot: palSnap, theme: .daylightClean, screenProfile: .fiveInch, drawKeepoutGuides: false))
+            CVPixelBufferLockBaseAddress(pbDark, .readOnly)
+            CVPixelBufferLockBaseAddress(pbLight, .readOnly)
+            let ptrD = CVPixelBufferGetBaseAddress(pbDark)!.assumingMemoryBound(to: UInt8.self)
+            let ptrL = CVPixelBufferGetBaseAddress(pbLight)!.assumingMemoryBound(to: UInt8.self)
+            let rowB = CVPixelBufferGetBytesPerRow(pbDark)
+            var sumB = 0, sumG = 0, sumR = 0, bleedDiff = 0
+            for y in stride(from: 0, to: 480, by: 8) {
+                for x in stride(from: 0, to: 848, by: 8) {
+                    let o = y * rowB + x * 4
+                    sumB += Int(ptrD[o])
+                    sumG += Int(ptrD[o + 1])
+                    sumR += Int(ptrD[o + 2])
+                    if ptrD[o] != ptrL[o] || ptrD[o + 1] != ptrL[o + 1] || ptrD[o + 2] != ptrL[o + 2] {
+                        bleedDiff += 1
+                    }
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(pbLight, .readOnly)
+            CVPixelBufferUnlockBaseAddress(pbDark, .readOnly)
+            XCTAssertEqual(bleedDiff, 0, "Preset \(preset.rawValue) must replace underlying theme 100% in Stage 3")
+            paletteSignatures.insert("\(sumR)-\(sumG)-\(sumB)")
+        }
+        XCTAssertEqual(paletteSignatures.count, 8, "All 8 Nitro color presets must render distinct visual palettes")
     }
 
     func testLingBoControllerProtocolBondingAdaptivePollAndReverseSpeed() throws {
