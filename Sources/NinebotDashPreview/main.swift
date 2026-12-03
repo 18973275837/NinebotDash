@@ -1200,10 +1200,10 @@ if CommandLine.arguments.contains("--self-test") {
                 )
                 check(!sBrake.isActive, "Factory Nitro cuts off immediately on regen braking")
 
-                // Algorithmic mode with cooldown vs zero-cooldown on 48V commuter e-bike
+                // Algorithmic mode with urban anti-blip commitment & cooldown on 48V commuter e-bike
                 let aEngine = NitroBoostEngine()
                 var lastRead = NitroReading()
-                for i in 0..<12 {
+                for i in 0..<22 {
                     lastRead = aEngine.step(
                         config: NitroBoostConfig(enabled: true, mode: .auto, sensitivity: .standard, algorithmCooldownEnabled: true),
                         dt: 0.05, speedKmh: 16.0 + Double(i) * 1.1, vehiclePowerWatts: 720, longitudinalG: 0.22,
@@ -1211,12 +1211,41 @@ if CommandLine.arguments.contains("--self-test") {
                         factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 20.0 + Double(i) * 0.05, isSimulated: false
                     )
                 }
-                check(lastRead.isActive && !lastRead.isFactorySource, "Auto mode falls back to algorithm when 0x5E is [0,0] and fires on 48V 720W pull")
+                check(lastRead.isActive && !lastRead.isFactorySource, "Auto mode falls back to algorithm when 0x5E is [0,0] and fires on sustained 48V 720W pull")
 
-                // Full-bleed pure Nitro takeover audit: leftmost (x=0) & rightmost (x=847) lit top-to-bottom (0..<480),
-                // and dark & light themes produce the exact same pure Nitro takeover screen!
+                // Three-Stage Nitro Choreography Audit:
+                // 1) Stage 1 (0..2.0s): Left/right edges visibly flash ON and OFF at 15 FPS over uncovered original theme
+                // 2) Stage 3 (>=2.72s): Pure steady Nitro takeover (zero flashing, dark == light theme 100% identical)
+                let stageRenderer = DashboardRenderer()
+                var seqSnap = snap
+                seqSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_100.0)
+                seqSnap.nitro = NitroReading()
+                _ = stageRenderer.renderPixelBuffer(snapshot: seqSnap, theme: .cyberSport, screenProfile: .fiveInch, drawKeepoutGuides: false)!
+
+                seqSnap.nitro = NitroReading(
+                    isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+                    levelPercent: 90.0, intensity: 1.0, isFactorySource: true
+                )
+                var maxEdgeLumaStage1: Int = 0
+                var minEdgeLumaStage1: Int = 255
+                for f in 1...12 { // 0.8s @ 15 FPS inside Stage 1 (2.0s pre-strobe)
+                    seqSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_100.0 + Double(f) / 15.0)
+                    let pb = stageRenderer.renderPixelBuffer(snapshot: seqSnap, theme: .cyberSport, screenProfile: .fiveInch, drawKeepoutGuides: false)!
+                    CVPixelBufferLockBaseAddress(pb, .readOnly)
+                    let p = CVPixelBufferGetBaseAddress(pb)!.assumingMemoryBound(to: UInt8.self)
+                    let rowBytes = CVPixelBufferGetBytesPerRow(pb)
+                    let oL = 240 * rowBytes + 2 * 4
+                    let oR = 240 * rowBytes + 845 * 4
+                    let luma = (Int(p[oL]) + Int(p[oL + 1]) + Int(p[oL + 2]) + Int(p[oR]) + Int(p[oR + 1]) + Int(p[oR + 2])) / 6
+                    if luma > maxEdgeLumaStage1 { maxEdgeLumaStage1 = luma }
+                    if luma < minEdgeLumaStage1 { minEdgeLumaStage1 = luma }
+                    CVPixelBufferUnlockBaseAddress(pb, .readOnly)
+                }
+                check(maxEdgeLumaStage1 > 185 && minEdgeLumaStage1 < 45, "Stage 1 left/right strobe visibly flashes ON (\(maxEdgeLumaStage1)) and OFF (\(minEdgeLumaStage1)) at 15 FPS")
+
+                // Static single-frame snapshot verifies steady Stage 3 Pure Nitro takeover (dark == light theme, zero edge strobe)
                 var nitroSnap = snap
-                nitroSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_100.0)
+                nitroSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_200.0)
                 nitroSnap.nitro = NitroReading(
                     isEnabled: true, hasTank: true, isOpen: true, isActive: true,
                     levelPercent: 74.0, intensity: 1.0, isFactorySource: true
@@ -1232,14 +1261,6 @@ if CommandLine.arguments.contains("--self-test") {
                 let baseC = CVPixelBufferGetBaseAddress(pbCyber)!.assumingMemoryBound(to: UInt8.self)
                 let baseD = CVPixelBufferGetBaseAddress(pbDaylight)!.assumingMemoryBound(to: UInt8.self)
                 let bpr = CVPixelBufferGetBytesPerRow(pbCyber)
-                // Verify top (y=4), middle (y=240), and bottom (y=475) on BOTH leftmost (x=1) and rightmost (x=846) are lit purple/lavender!
-                for sampleY in [4, 240, 475] {
-                    let oL = sampleY * bpr + 1 * 4
-                    let oR = sampleY * bpr + 846 * 4
-                    check(baseC[oL] > 120 && baseC[oL + 2] > 120, "Leftmost edge (x=1, y=\(sampleY)) full-height strobe lit")
-                    check(baseC[oR] > 120 && baseC[oR + 2] > 120, "Rightmost edge (x=846, y=\(sampleY)) full-height strobe lit")
-                }
-                // Verify pure takeover replaces underlying theme completely (daylight white theme produces identical pixels to cyberSport!)
                 var themeDiff = 0
                 for y in stride(from: 0, to: 480, by: 8) {
                     for x in stride(from: 0, to: 848, by: 8) {
@@ -1248,7 +1269,7 @@ if CommandLine.arguments.contains("--self-test") {
                     }
                 }
                 check(themeDiff == 0, "Pure Nitro takeover replaces underlying theme 100% (diff=\(themeDiff))")
-                print("[PASS] 20/20 Nitro Boost (0x01:0x5E EMA + cross-power algorithmic + full-bleed pure Nitro takeover HUD)")
+                print("[PASS] 20/20 Nitro Boost (2s explosive strobe -> warp -> steady pure Nitro + urban algorithm)")
             }
 
             print("ALL 20 SELF-TESTS PASSED!")

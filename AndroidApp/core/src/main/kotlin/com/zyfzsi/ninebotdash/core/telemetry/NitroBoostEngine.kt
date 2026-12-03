@@ -55,13 +55,14 @@ data class NitroBoostConfig(
  */
 class NitroBoostEngine {
     companion object {
-        const val UNLOCK_THRESHOLD_PERCENT = 50.0
-        const val DRAIN_PERCENT_PER_SEC = 20.0
-        const val RECHARGE_DELAY_SEC = 3.0
-        const val POST_BURST_COOLDOWN_SEC = 5.0
-        const val UNLIMITED_REFRACTORY_SEC = 1.5
-        const val CRUISE_RECHARGE_PERCENT_PER_SEC = 4.5
-        const val REGEN_RECHARGE_PERCENT_PER_SEC = 11.0
+        const val UNLOCK_THRESHOLD_PERCENT = 60.0
+        const val DRAIN_PERCENT_PER_SEC = 11.5
+        const val HOLD_DROP_GRACE_LIMIT_SEC = 1.60
+        const val RECHARGE_DELAY_SEC = 4.0
+        const val POST_BURST_COOLDOWN_SEC = 12.0
+        const val UNLIMITED_REFRACTORY_SEC = 3.0
+        const val CRUISE_RECHARGE_PERCENT_PER_SEC = 3.2
+        const val REGEN_RECHARGE_PERCENT_PER_SEC = 8.5
 
         fun inferReferencePowerFloor(nominalVoltage: Int?, voltageVolts: Double?): Double {
             if (nominalVoltage != null && nominalVoltage > 0) {
@@ -404,28 +405,28 @@ class NitroBoostEngine {
         val debounceSec: Double
         when (config.sensitivity) {
             NitroSensitivity.AGGRESSIVE -> {
-                entryPowerRatio = 0.72
-                holdPowerRatio = 0.50
-                entryMinAccelForPower = 1.8
+                entryPowerRatio = 0.74
+                holdPowerRatio = 0.45
+                entryMinAccelForPower = 2.4
                 entryG = 0.16
-                entryAccel = 4.6
-                debounceSec = 0.22
+                entryAccel = 4.5
+                debounceSec = 0.50
             }
             NitroSensitivity.STANDARD -> {
                 entryPowerRatio = 0.82
-                holdPowerRatio = 0.58
-                entryMinAccelForPower = 2.8
+                holdPowerRatio = 0.50
+                entryMinAccelForPower = 3.2
                 entryG = 0.20
-                entryAccel = 5.8
-                debounceSec = 0.30
+                entryAccel = 5.5
+                debounceSec = 0.70
             }
             NitroSensitivity.CONSERVATIVE -> {
-                entryPowerRatio = 0.90
-                holdPowerRatio = 0.66
-                entryMinAccelForPower = 4.0
-                entryG = 0.26
-                entryAccel = 7.2
-                debounceSec = 0.38
+                entryPowerRatio = 0.88
+                holdPowerRatio = 0.56
+                entryMinAccelForPower = 4.2
+                entryG = 0.25
+                entryAccel = 6.8
+                debounceSec = 0.90
             }
         }
 
@@ -433,17 +434,16 @@ class NitroBoostEngine {
         val isRegen: Boolean
         if (powerWatts != null) {
             isRegen = powerWatts < -40.0
-            val lowPowerCutoff = powerWatts < max(200.0, effectiveRefPower * holdPowerRatio * 0.6)
-            brakingOrStopped = speed < 5.0 ||
-                powerWatts < -25.0 ||
-                (powerWatts < 150.0 && longitudinalG < -0.14) ||
-                (lowPowerCutoff && smoothedAccelKmhPerSec < -3.5) ||
-                smoothedAccelKmhPerSec < -6.5
+            brakingOrStopped = speed < 6.0 ||
+                powerWatts < -35.0 ||
+                (powerWatts < 120.0 && longitudinalG < -0.18) ||
+                (powerWatts < 120.0 && smoothedAccelKmhPerSec < -4.5) ||
+                smoothedAccelKmhPerSec < -7.0
         } else {
             isRegen = longitudinalG < -0.12
-            brakingOrStopped = speed < 5.0 ||
-                smoothedAccelKmhPerSec < -3.5 ||
-                longitudinalG < -0.16
+            brakingOrStopped = speed < 6.0 ||
+                smoothedAccelKmhPerSec < -4.2 ||
+                longitudinalG < -0.18
         }
 
         val rawTrigger: Boolean
@@ -452,29 +452,29 @@ class NitroBoostEngine {
 
         if (powerWatts != null) {
             val ratio = powerWatts / max(300.0, effectiveRefPower)
-            val highOutputTrigger = speed >= 10.0 &&
+            val highOutputTrigger = speed >= 12.0 &&
                 ratio >= entryPowerRatio &&
                 smoothedAccelKmhPerSec >= entryMinAccelForPower
-            val punchTrigger = speed >= 8.0 &&
-                ratio >= (entryPowerRatio - 0.10) &&
-                dPowerDt >= 0.55 * effectiveRefPower &&
-                smoothedAccelKmhPerSec >= max(4.2, entryMinAccelForPower + 1.6)
-            rawTrigger = !brakingOrStopped && powerWatts > 80.0 && (highOutputTrigger || punchTrigger)
+            val punchTrigger = speed >= 10.0 &&
+                ratio >= max(0.88, entryPowerRatio) &&
+                dPowerDt >= 0.65 * effectiveRefPower &&
+                smoothedAccelKmhPerSec >= max(4.8, entryMinAccelForPower + 1.6)
+            rawTrigger = !brakingOrStopped && powerWatts > 100.0 && (highOutputTrigger || punchTrigger)
             rawHold = !brakingOrStopped &&
                 powerWatts > 80.0 &&
                 ratio >= holdPowerRatio &&
-                (smoothedAccelKmhPerSec >= 0.4 || (ratio >= 0.86 && smoothedAccelKmhPerSec >= -0.4))
+                smoothedAccelKmhPerSec >= -1.2
             val norm = (ratio - holdPowerRatio) / max(0.20, 1.0 - holdPowerRatio)
             rawIntensity = min(1.0, max(0.72, 0.72 + norm * 0.28))
         } else {
             rawTrigger = !brakingOrStopped &&
-                speed >= 12.0 &&
+                speed >= 14.0 &&
                 (smoothedAccelKmhPerSec >= entryAccel ||
-                    (longitudinalG >= entryG && smoothedAccelKmhPerSec >= entryAccel * 0.55))
+                    (longitudinalG >= entryG && smoothedAccelKmhPerSec >= entryAccel * 0.60))
             rawHold = !brakingOrStopped &&
-                speed >= 8.0 &&
-                (smoothedAccelKmhPerSec >= max(1.5, entryAccel * 0.32) ||
-                    (longitudinalG >= max(0.08, entryG * 0.45) && smoothedAccelKmhPerSec >= 0.8))
+                speed >= 9.0 &&
+                (smoothedAccelKmhPerSec >= max(1.2, entryAccel * 0.25) ||
+                    (longitudinalG >= max(0.07, entryG * 0.40) && smoothedAccelKmhPerSec >= 0.4))
             rawIntensity = min(1.0, max(0.75, longitudinalG / max(0.20, entryG * 1.6)))
         }
 
@@ -496,7 +496,7 @@ class NitroBoostEngine {
                         rechargeDelayRemainingSec = 0.0
                     }
                 } else {
-                    triggerHoldSec = max(0.0, triggerHoldSec - dt * 2.0)
+                    triggerHoldSec = max(0.0, triggerHoldSec - dt * 1.8)
                 }
 
                 if (!algoActive) {
@@ -519,11 +519,11 @@ class NitroBoostEngine {
                     exitAlgoBurst(depleted = false, cooldownEnabled = true)
                 } else if (!rawHold) {
                     holdDropGraceSec += dt
-                    if (holdDropGraceSec >= 0.28) {
+                    if (holdDropGraceSec >= HOLD_DROP_GRACE_LIMIT_SEC) {
                         exitAlgoBurst(depleted = false, cooldownEnabled = true)
                     }
                 } else {
-                    holdDropGraceSec = 0.0
+                    holdDropGraceSec = max(0.0, holdDropGraceSec - dt * 3.0)
                 }
             }
 
@@ -555,17 +555,17 @@ class NitroBoostEngine {
                         holdDropGraceSec = 0.0
                     }
                 } else {
-                    triggerHoldSec = max(0.0, triggerHoldSec - dt * 2.0)
+                    triggerHoldSec = max(0.0, triggerHoldSec - dt * 1.8)
                 }
             } else if (brakingOrStopped) {
                 exitAlgoBurst(depleted = false, cooldownEnabled = false)
             } else if (!rawHold) {
                 holdDropGraceSec += dt
-                if (holdDropGraceSec >= 0.28) {
+                if (holdDropGraceSec >= HOLD_DROP_GRACE_LIMIT_SEC) {
                     exitAlgoBurst(depleted = false, cooldownEnabled = false)
                 }
             } else {
-                holdDropGraceSec = 0.0
+                holdDropGraceSec = max(0.0, holdDropGraceSec - dt * 3.0)
             }
 
             NitroReading(

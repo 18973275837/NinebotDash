@@ -1965,8 +1965,8 @@ private struct SettingsSheet: View {
                                 SettingsLabel(
                                     title: "算法氮气蓄力冷却",
                                     subtitle: controller.nitroAlgorithmCooldownEnabled
-                                        ? "满管约喷 5 秒，停喷冷却后巡航/回收再回充（防频繁误触）"
-                                        : "已关闭冷却：每次猛加速即可触发紫色穿梭",
+                                        ? "先爆闪 2 秒再穿梭进氮气，支持松把续喷与蓄力冷却"
+                                        : "已关闭冷却：持续猛加速爆闪 2 秒后进入纯氮气",
                                     icon: "flame.fill",
                                     tint: DS.purple
                                 )

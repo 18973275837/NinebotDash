@@ -1044,7 +1044,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     fun setNitroAlgorithmCooldownEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("nd_nitro_cooldown", enabled).apply()
         _uiState.update { it.copy(nitroAlgorithmCooldownEnabled = enabled) }
-        appendLog("算法氮气蓄力冷却已${if (enabled) "开启（5秒消耗/停喷3秒后回充/5秒冷却）" else "关闭（无限爆发无冷却）"}", "NOS")
+        appendLog("算法氮气蓄力冷却已${if (enabled) "开启（爆闪2s+纯氮气/松把续喷/冷却回充）" else "关闭（无限爆发模式）"}", "NOS")
     }
 
     fun setGpsLagCompensation(sec: Double) {
