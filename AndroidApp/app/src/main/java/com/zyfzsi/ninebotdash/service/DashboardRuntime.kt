@@ -1504,16 +1504,15 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             _uiState.update { it.copy(isStreamingToNinebot = false) }
             streamer.stop()
             DashboardForegroundService.stop(appContext)
-            // Decision #1: Enqueue graceful 0x23:0x71 [0x00] exit inside streamLifecycleLock so it is
-            // strictly FIFO-ordered before any subsequent session's requestTFTProjectionStart().
+            // Decision #1: Cancel any queued 0x23:0x71 start (even while tftProjectionState is still Idle)
+            // and enqueue graceful [0x00] exit inside streamLifecycleLock so it is strictly FIFO-ordered
+            // before any subsequent session's requestTFTProjectionStart().
             if (sendBleStop &&
                 current.dashboardModel.brand == DashboardBrand.NINEBOT &&
                 current.hasEverConnectedBle &&
-                current.bleProjectionTriggerEnabled &&
-                current.bleState.isConnected &&
-                current.tftProjectionState.isActiveOrStarting
+                current.bleProjectionTriggerEnabled
             ) {
-                bleClient.requestTFTProjectionStop()
+                bleClient.cancelPendingOrStopTFTProjection()
             }
         }
         syncBackgroundPowerState()

@@ -636,6 +636,36 @@ public final class NinebotBLETelemetryClient {
         }
     }
 
+    /// Cancels any queued `0x23:0x71` start command even while `tftProjectionState` is still `.idle`
+    /// (e.g. queued behind an in-flight telemetry read), and only transmits a wire `[0x00]` stop
+    /// command if a start is already in-flight or active.
+    public func cancelPendingOrStopTFTProjection() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.tftRetryWorkItem?.cancel()
+            self.tftRetryWorkItem = nil
+            self.pendingProjectionCommands.removeAll { pending in
+                if case .start = pending.command { return true }
+                return false
+            }
+            let isStartInFlight: Bool = {
+                if case .projectionCommand(let req) = self.inFlight, case .start = req.command { return true }
+                return false
+            }()
+            let needsWireStop = self.tftProjectionState.isActiveOrStarting || isStartInFlight || self.activeProjectionMode != nil
+            guard self.tftProjectionEnabled, self.userWantsConnection, self.session?.isAuthenticated == true else {
+                self.activeProjectionMode = nil
+                self.setTFTProjectionState(.idle)
+                return
+            }
+            if needsWireStop {
+                self.enqueueProjectionCommandOnQueue(.stop, front: false, attempt: 1, maxAttempts: 1)
+            } else {
+                self.setTFTProjectionState(.idle)
+            }
+        }
+    }
+
     /// Configures the opt-in whitelisted 5-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`, default `nil` / OFF).
     /// Updates desired state synchronously under `stateLock` so disabling (`nil`) immediately blocks any concurrent
     /// in-flight auth completion from emitting stale frames. Same-value non-forced updates return early without bumping

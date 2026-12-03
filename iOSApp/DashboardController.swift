@@ -1747,9 +1747,10 @@ final class DashboardController: ObservableObject {
         sensorProvider.setBackgroundLocationEnabled(false)
         syncBackgroundPowerState()
         UIApplication.shared.isIdleTimerDisabled = false
-        // Decision #1: Send graceful 0x23:0x71 [0x00] exit if active, while keeping BLE telemetry connected.
-        if sendBLEStop && dashboardModel.brand == .ninebot && hasEverConnectedBLE && bleProjectionTriggerEnabled && bleState.isConnected && tftProjectionState.isActiveOrStarting {
-            bleClient.requestTFTProjectionStop()
+        // Decision #1: Cancel any queued 0x23:0x71 start and send graceful [0x00] exit if started,
+        // while keeping BLE telemetry connected.
+        if sendBLEStop && dashboardModel.brand == .ninebot && hasEverConnectedBLE && bleProjectionTriggerEnabled {
+            bleClient.cancelPendingOrStopTFTProjection()
         }
         appendLog("已停止\(dashboardModel.shortActionTitle)推流（蓝牙遥测保持当前连接状态）", category: "NINEBOT")
     }

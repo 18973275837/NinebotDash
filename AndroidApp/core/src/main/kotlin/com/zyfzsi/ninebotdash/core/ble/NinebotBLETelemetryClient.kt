@@ -545,6 +545,35 @@ class NinebotBLETelemetryClient(
     }
 
     /**
+     * Cancels any queued `0x23:0x71` start command even while [tftProjectionState] is still `Idle`
+     * (e.g. queued behind an in-flight telemetry read), and only transmits a wire `[0x00]` stop
+     * command if a start is already in-flight or active.
+     */
+    fun cancelPendingOrStopTFTProjection() {
+        executor.execute {
+            tftRetryFuture?.cancel(false); tftRetryFuture = null
+            pendingProjectionCommands.removeAll { it.command is NinebotTFTProjectionCommand.Start }
+            val isStartInFlight = (inFlight as? InFlightTask.ProjectionCommand)?.cmd?.command is NinebotTFTProjectionCommand.Start
+            val needsWireStop = tftProjectionState.isActiveOrStarting || isStartInFlight || activeProjectionMode != null
+            if (!tftProjectionEnabled || !userWantsConnection || session?.isAuthenticated != true) {
+                activeProjectionMode = null
+                setTFTProjectionState(NinebotTFTProjectionState.Idle)
+                return@execute
+            }
+            if (needsWireStop) {
+                enqueueProjectionCommand(
+                    command = NinebotTFTProjectionCommand.Stop,
+                    front = false,
+                    attempt = 1,
+                    maxAttempts = 1
+                )
+            } else {
+                setTFTProjectionState(NinebotTFTProjectionState.Idle)
+            }
+        }
+    }
+
+    /**
      * Configures the opt-in whitelisted 5-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`, default null / OFF).
      * Updates desired state synchronously under `stateLock` so disabling (`null`) immediately blocks any concurrent
      * in-flight auth completion from emitting stale frames. Same-value non-forced updates return early without bumping
