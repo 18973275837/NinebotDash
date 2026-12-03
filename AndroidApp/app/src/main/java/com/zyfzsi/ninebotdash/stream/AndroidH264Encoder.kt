@@ -218,14 +218,11 @@ class AndroidH264Encoder(
             }
             if (plan.enableProfileBaselineL31) {
                 setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
-                val mbW = (w + 15) / 16
-                val mbH = (h + 15) / 16
-                val mbPerFrame = mbW * mbH
-                val mbPerSec = mbPerFrame.toLong() * fps.toLong()
-                val avcLevel = if (mbPerFrame <= 3600 && mbPerSec <= 108_000L) {
-                    MediaCodecInfo.CodecProfileLevel.AVCLevel31
-                } else {
-                    MediaCodecInfo.CodecProfileLevel.AVCLevel4
+                val avcLevel = when (H264CodecSelectionPolicy.recommendedAvcLevel(w, h, fps)) {
+                    H264CodecSelectionPolicy.AvcLevelTier.LEVEL_3_1 -> MediaCodecInfo.CodecProfileLevel.AVCLevel31
+                    H264CodecSelectionPolicy.AvcLevelTier.LEVEL_4_0 -> MediaCodecInfo.CodecProfileLevel.AVCLevel4
+                    H264CodecSelectionPolicy.AvcLevelTier.LEVEL_4_2 -> MediaCodecInfo.CodecProfileLevel.AVCLevel42
+                    H264CodecSelectionPolicy.AvcLevelTier.LEVEL_5_0 -> MediaCodecInfo.CodecProfileLevel.AVCLevel5
                 }
                 setInteger(MediaFormat.KEY_LEVEL, avcLevel)
             }

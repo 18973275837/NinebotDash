@@ -251,4 +251,34 @@ class AndroidH264CodecPolicyTest {
         assertFalse(qtiPlan[0].isMediaTekHardware)
         assertFalse(qtiPlan.any { it.formatTier == H264CodecSelectionPolicy.FormatTier.CBR_LOW_LATENCY })
     }
+
+    @Test
+    fun recommendedAvcLevelScalesUpForHighResZeeho60Fps() {
+        assertEquals(
+            H264CodecSelectionPolicy.AvcLevelTier.LEVEL_3_1,
+            H264CodecSelectionPolicy.recommendedAvcLevel(848, 480, 30)
+        )
+        assertEquals(
+            H264CodecSelectionPolicy.AvcLevelTier.LEVEL_3_1,
+            H264CodecSelectionPolicy.recommendedAvcLevel(1024, 600, 25)
+        )
+        assertEquals(
+            H264CodecSelectionPolicy.AvcLevelTier.LEVEL_4_0,
+            H264CodecSelectionPolicy.recommendedAvcLevel(1024, 480, 60)
+        )
+        assertEquals(
+            H264CodecSelectionPolicy.AvcLevelTier.LEVEL_4_0,
+            H264CodecSelectionPolicy.recommendedAvcLevel(1600, 770, 30)
+        )
+        // 1600x770 @ 60 FPS = 4900 * 60 = 294,000 MB/s (> Level 4.0 245,760 MB/s ceiling)
+        assertEquals(
+            H264CodecSelectionPolicy.AvcLevelTier.LEVEL_4_2,
+            H264CodecSelectionPolicy.recommendedAvcLevel(1600, 770, 60)
+        )
+        // 2048x968 @ 60 FPS = 7808 * 60 = 468,480 MB/s (fits Level 4.2 522,240 MB/s)
+        assertEquals(
+            H264CodecSelectionPolicy.AvcLevelTier.LEVEL_4_2,
+            H264CodecSelectionPolicy.recommendedAvcLevel(2048, 968, 60)
+        )
+    }
 }
