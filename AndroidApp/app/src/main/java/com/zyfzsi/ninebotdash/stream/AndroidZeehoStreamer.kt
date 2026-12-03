@@ -718,10 +718,11 @@ class AndroidZeehoStreamer(private val appContext: Context) {
     ) {
         val clampedFps = fps.coerceIn(8, model.maxFps)
         val cleanedIp = targetIP.trim()
-        val gen = generationCounter.incrementAndGet()
+        val gen: Long
         val prevConn: AndroidZeehoPxcConnection?
         val demandChanged: Boolean
         synchronized(stateLock) {
+            gen = generationCounter.incrementAndGet()
             active = true
             demandChanged = acceptsFrames
             acceptsFrames = false
@@ -837,11 +838,12 @@ class AndroidZeehoStreamer(private val appContext: Context) {
     }
 
     fun stop() {
-        val stopGen = generationCounter.incrementAndGet()
+        val stopGen: Long
         val conn: AndroidZeehoPxcConnection?
         val wasActive: Boolean
         val demandChanged: Boolean
         synchronized(stateLock) {
+            stopGen = generationCounter.incrementAndGet()
             wasActive = active
             active = false
             demandChanged = acceptsFrames

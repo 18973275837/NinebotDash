@@ -399,6 +399,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     private var idle5013Counter: Long = 9000L
     @Volatile
     private var wasStreamHeartbeatConnected: Boolean = false
+    private val streamLifecycleLock = Any()
     private val streamStartGenCounter = AtomicLong(0L)
     @Volatile
     private var activeStreamStartGen: Long = 0L
@@ -1080,17 +1081,21 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     )
                 }
                 streamer.setP2pGroupFormed(p2pState.isGroupFormed)
-                val switchGen = streamStartGenCounter.incrementAndGet()
-                activeStreamStartGen = switchGen
-                streamer.start(
-                    targetIP = targetIp,
-                    preferP2pInterface = zeehoRoute?.preferP2pInterface ?: endpoint.preferP2pInterface,
-                    preferredInterfaceName = zeehoRoute?.preferredInterfaceName ?: endpoint.interfaceName,
-                    allowP2pInterfaceFallback = zeehoRoute?.allowP2pInterfaceFallback ?: true,
-                    model = model,
-                    fps = _uiState.value.targetFps,
-                    sessionGeneration = switchGen
-                )
+                synchronized(streamLifecycleLock) {
+                    if (_uiState.value.isStreamingToNinebot) {
+                        val switchGen = streamStartGenCounter.incrementAndGet()
+                        activeStreamStartGen = switchGen
+                        streamer.start(
+                            targetIP = targetIp,
+                            preferP2pInterface = zeehoRoute?.preferP2pInterface ?: endpoint.preferP2pInterface,
+                            preferredInterfaceName = zeehoRoute?.preferredInterfaceName ?: endpoint.interfaceName,
+                            allowP2pInterfaceFallback = zeehoRoute?.allowP2pInterfaceFallback ?: true,
+                            model = model,
+                            fps = _uiState.value.targetFps,
+                            sessionGeneration = switchGen
+                        )
+                    }
+                }
             }
         }
     }
@@ -1423,26 +1428,30 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         lastNotifStatusText = null
         lastNotifModelTitle = null
         lastNotifUptimeSec = Double.NEGATIVE_INFINITY
-        val startGen = streamStartGenCounter.incrementAndGet()
-        activeStreamStartGen = startGen
-        _uiState.update { it.copy(isStreamingToNinebot = true) }
-        if (_uiState.value.keepAliveEnabled) {
-            val fgsStarted = DashboardForegroundService.start(appContext, "NinebotDash 正在投屏到${model.shortActionTitle}")
-            if (!fgsStarted && !appForeground) {
-                appendLog("⚠️ 后台启动保活服务被系统拒绝，锁屏后系统可能休眠投屏，请先切回前台点一次开始投屏", "SYS")
+        var fgsRejectedInBg = false
+        synchronized(streamLifecycleLock) {
+            val startGen = streamStartGenCounter.incrementAndGet()
+            activeStreamStartGen = startGen
+            _uiState.update { it.copy(isStreamingToNinebot = true) }
+            if (_uiState.value.keepAliveEnabled) {
+                val fgsStarted = DashboardForegroundService.start(appContext, "NinebotDash 正在投屏到${model.shortActionTitle}")
+                fgsRejectedInBg = !fgsStarted && !appForeground
             }
+            streamer.setPowerSavingEnabled(_uiState.value.powerSavingEnabled)
+            streamer.setP2pGroupFormed(_uiState.value.p2pState.isGroupFormed)
+            streamer.start(
+                targetIP = targetIp,
+                preferP2pInterface = zeehoRoute?.preferP2pInterface ?: endpoint.preferP2pInterface,
+                preferredInterfaceName = zeehoRoute?.preferredInterfaceName ?: endpoint.interfaceName,
+                allowP2pInterfaceFallback = zeehoRoute?.allowP2pInterfaceFallback ?: true,
+                model = model,
+                fps = _uiState.value.targetFps,
+                sessionGeneration = startGen
+            )
         }
-        streamer.setPowerSavingEnabled(_uiState.value.powerSavingEnabled)
-        streamer.setP2pGroupFormed(_uiState.value.p2pState.isGroupFormed)
-        streamer.start(
-            targetIP = targetIp,
-            preferP2pInterface = zeehoRoute?.preferP2pInterface ?: endpoint.preferP2pInterface,
-            preferredInterfaceName = zeehoRoute?.preferredInterfaceName ?: endpoint.interfaceName,
-            allowP2pInterfaceFallback = zeehoRoute?.allowP2pInterfaceFallback ?: true,
-            model = model,
-            fps = _uiState.value.targetFps,
-            sessionGeneration = startGen
-        )
+        if (fgsRejectedInBg) {
+            appendLog("⚠️ 后台启动保活服务被系统拒绝，锁屏后系统可能休眠投屏，请先切回前台点一次开始投屏", "SYS")
+        }
         syncBackgroundPowerState()
         // Permanent feature #2: Auto-connect BLE whenever valid credentials exist on cast start.
         autoLinkBleForStreaming()
@@ -1455,33 +1464,42 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     fun stopNinebotStreaming(
         sendBleStop: Boolean = true,
         recordManualStop: Boolean = true,
-        fromDashboardExit: Boolean = false
+        fromDashboardExit: Boolean = false,
+        expectedStartGen: Long? = null
     ) {
-        val current = _uiState.value
-        val p2p = current.p2pState
-        val p2pKey = if (p2p.isGroupFormed && !p2p.groupOwnerAddress.isNullOrBlank()) {
-            "${p2p.groupOwnerAddress}|${p2p.interfaceName ?: ""}"
-        } else {
-            null
-        }
-        if (fromDashboardExit) {
-            stoppedByDashboardExitP2pKey = p2pKey
-        } else if (recordManualStop) {
-            userCancelledBleAutoP2p = true
-            if (p2pKey != null) {
-                userManuallyStoppedP2pKey = p2pKey
-                stoppedByDashboardExitP2pKey = null
+        val current: DashboardUiState
+        synchronized(streamLifecycleLock) {
+            current = _uiState.value
+            if (expectedStartGen != null &&
+                (expectedStartGen != activeStreamStartGen || !current.isStreamingToNinebot)
+            ) {
+                return
             }
+            val p2p = current.p2pState
+            val p2pKey = if (p2p.isGroupFormed && !p2p.groupOwnerAddress.isNullOrBlank()) {
+                "${p2p.groupOwnerAddress}|${p2p.interfaceName ?: ""}"
+            } else {
+                null
+            }
+            if (fromDashboardExit) {
+                stoppedByDashboardExitP2pKey = p2pKey
+            } else if (recordManualStop) {
+                userCancelledBleAutoP2p = true
+                if (p2pKey != null) {
+                    userManuallyStoppedP2pKey = p2pKey
+                    stoppedByDashboardExitP2pKey = null
+                }
+            }
+            wasStreamHeartbeatConnected = false
+            lastNotifStatusText = null
+            lastNotifModelTitle = null
+            lastNotifUptimeSec = Double.NEGATIVE_INFINITY
+            setPendingStreamAfterP2p(false)
+            activeStreamStartGen = streamStartGenCounter.incrementAndGet()
+            _uiState.update { it.copy(isStreamingToNinebot = false) }
+            streamer.stop()
+            DashboardForegroundService.stop(appContext)
         }
-        wasStreamHeartbeatConnected = false
-        lastNotifStatusText = null
-        lastNotifModelTitle = null
-        lastNotifUptimeSec = Double.NEGATIVE_INFINITY
-        setPendingStreamAfterP2p(false)
-        activeStreamStartGen = streamStartGenCounter.incrementAndGet()
-        _uiState.update { it.copy(isStreamingToNinebot = false) }
-        streamer.stop()
-        DashboardForegroundService.stop(appContext)
         syncBackgroundPowerState()
         // Decision #1: Send graceful 0x23:0x71 [0x00] exit if active, while keeping BLE telemetry connected.
         if (sendBleStop && current.dashboardModel.brand == DashboardBrand.NINEBOT && current.hasEverConnectedBle && current.bleProjectionTriggerEnabled && current.bleState.isConnected && current.tftProjectionState.isActiveOrStarting) {
@@ -3028,9 +3046,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
         streamer.onVideoDemandChanged = { _ -> syncBackgroundPowerState() }
         streamer.onFatalStartFailure = { failedGen, _ ->
-            if (failedGen == activeStreamStartGen && _uiState.value.isStreamingToNinebot) {
-                stopNinebotStreaming(sendBleStop = true, recordManualStop = false)
-            }
+            stopNinebotStreaming(sendBleStop = true, recordManualStop = false, expectedStartGen = failedGen)
         }
         streamer.onLog = { msg -> appendLog(msg, "NINEBOT") }
 
