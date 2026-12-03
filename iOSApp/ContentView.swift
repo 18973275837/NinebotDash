@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-03 for the proposed bike connection shortcut.
 
 #if os(iOS)
 import SwiftUI
@@ -1843,6 +1844,11 @@ private struct SettingsSheet: View {
                             tint: DS.blue,
                             action: onOpenBLESettings
                         )
+                        NavigationLink {
+                            BikeLaunchAutomationView { dismiss() }
+                        } label: {
+                            SettingsLabel(title: "连接车辆蓝牙时打开 App", icon: "bolt.circle", tint: DS.blue)
+                        }
                     }
                     SettingsNavRow(
                         title: "外接控制器",
@@ -2116,6 +2122,46 @@ private struct SettingsSheet: View {
                 return "高于 15 FPS 会明显增加仪表画面与车速显示延迟，建议切回 15。"
             }
             return "推荐 15 FPS，延迟最低。"
+        }
+    }
+}
+
+private struct BikeLaunchAutomationView: View {
+    @Environment(\.openURL) private var openURL
+    @State private var showShortcutsUnavailable = false
+    let closeSettings: () -> Void
+
+    var body: some View {
+        Form {
+            Section("选择车辆蓝牙") {
+                Text("在「快捷指令」的「自动化」中轻点 +，选择「蓝牙」，再选择自己的车辆和连接时触发。")
+            }
+            Section("添加打开 App 的操作") {
+                Text("在 iOS 17 或更高版本上选择「立即运行」。添加「打开 NinebotDash」操作并保存。在 iOS 16 上，连接后轻点通知确认运行。")
+            }
+            Section("找不到车辆蓝牙时") {
+                Text("如果车辆没有出现在快捷指令的蓝牙列表中，可将触发条件改为「无线局域网」，选择加入自己仪表的 Wi-Fi 时运行。")
+            }
+            Section {
+                Button("打开快捷指令") {
+                    openURL(URL(string: "shortcuts://")!) { opened in
+                        if opened {
+                            closeSettings()
+                        } else {
+                            showShortcutsUnavailable = true
+                        }
+                    }
+                }
+            } footer: {
+                Text("iPhone 锁定时，系统可能要求先解锁。需要自动投屏时，请在车辆蓝牙配对后启用「连上仪表 Wi-Fi 自动投屏」。")
+            }
+        }
+        .navigationTitle("连接车辆蓝牙时打开 App")
+        .navigationBarTitleDisplayMode(.inline)
+        .alert("无法打开快捷指令", isPresented: $showShortcutsUnavailable) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("请在 iPhone 上安装或打开 Apple 的「快捷指令」，然后在「自动化」中添加车辆。")
         }
     }
 }
