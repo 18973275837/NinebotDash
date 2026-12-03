@@ -79,9 +79,9 @@ public struct NitroBoostConfig: Equatable, Codable, Sendable {
     public var enabled: Bool
     public var mode: NitroTriggerMode
     public var sensitivity: NitroSensitivity
-    /// When `true` (default), algorithmic Nitro uses an urban-tuned `0~100%` virtual NOS tank (~8.7s full cycle:
-    /// 2s pre-strobe + warp + pure Nitro), tolerates brief throttle lifts (`1.6s`) when weaving through traffic,
-    /// pauses `4.0s` before recharging, and enforces a `12.0s` cooldown + `60%` unlock threshold.
+    /// When `true` (default), algorithmic Nitro uses an urban-tuned `0~100%` virtual NOS tank (~12.8s full cycle:
+    /// 2s pre-strobe + 0.72s warp + ~10.1s pure Nitro), sustains through top-speed throttle hold and brief (`1.6s`)
+    /// lane-weaving lifts, pauses `3.0s` before recharging, and enforces a `10.0s` cooldown + `60%` unlock threshold.
     /// When `false`, algorithmic Nitro runs in unlimited mode (with a `3.0s` inter-burst gap).
     public var algorithmCooldownEnabled: Bool
 
@@ -110,10 +110,10 @@ public struct NitroBoostConfig: Equatable, Codable, Sendable {
 ///    to longitudinal `G` + speed climb rate on pure GPS+IMU vehicles, with optional virtual tank cooldown.
 public final class NitroBoostEngine {
     public static let unlockThresholdPercent: Double = 60.0
-    public static let drainPercentPerSec: Double = 11.5
+    public static let drainPercentPerSec: Double = 7.8
     public static let holdDropGraceLimitSec: Double = 1.60
-    public static let rechargeDelaySec: Double = 4.0
-    public static let postBurstCooldownSec: Double = 12.0
+    public static let rechargeDelaySec: Double = 3.0
+    public static let postBurstCooldownSec: Double = 10.0
     public static let unlimitedRefractorySec: Double = 3.0
     public static let cruiseRechargePercentPerSec: Double = 3.2
     public static let regenRechargePercentPerSec: Double = 8.5
@@ -523,24 +523,33 @@ public final class NitroBoostEngine {
                 && dPowerDt >= 0.65 * effectiveRefPower
                 && smoothedAccelKmhPerSec >= max(4.8, entryMinAccelForPower + 1.6)
             rawTrigger = !brakingOrStopped && watts > 100.0 && (highOutputTrigger || punchTrigger)
-            // Once ignited, keep active as long as rider maintains moderate-to-high throttle without decelerating;
-            // brief throttle lifts (< 1.6s) during lane weaving are bridged by `holdDropGraceLimitSec`.
+            // Once ignited in tank-bounded mode, keep active through top-speed steady throttle cruise so Pure Nitro
+            // can run its full ~10s duration; brief throttle lifts (< 1.6s) are bridged by `holdDropGraceLimitSec`.
+            let holdMinWatts = config.algorithmCooldownEnabled
+                ? min(180.0, max(100.0, effectiveRefPower * 0.15))
+                : max(100.0, effectiveRefPower * holdPowerRatio)
             rawHold = !brakingOrStopped
-                && watts > 80.0
-                && ratio >= holdPowerRatio
-                && smoothedAccelKmhPerSec >= -1.2
-            let norm = (ratio - holdPowerRatio) / max(0.20, 1.0 - holdPowerRatio)
-            rawIntensity = min(1.0, max(0.72, 0.72 + norm * 0.28))
+                && speed >= 10.0
+                && watts >= holdMinWatts
+                && smoothedAccelKmhPerSec >= -1.5
+            let norm = max(0.0, (ratio - holdPowerRatio) / max(0.20, 1.0 - holdPowerRatio))
+            rawIntensity = min(1.0, max(0.78, 0.78 + norm * 0.22))
         } else {
             rawTrigger = !brakingOrStopped
                 && speed >= 14.0
                 && (smoothedAccelKmhPerSec >= entryAccel
                     || (longitudinalG >= entryG && smoothedAccelKmhPerSec >= entryAccel * 0.60))
-            rawHold = !brakingOrStopped
-                && speed >= 9.0
-                && (smoothedAccelKmhPerSec >= max(1.2, entryAccel * 0.25)
-                    || (longitudinalG >= max(0.07, entryG * 0.40) && smoothedAccelKmhPerSec >= 0.4))
-            rawIntensity = min(1.0, max(0.75, longitudinalG / max(0.20, entryG * 1.6)))
+            if config.algorithmCooldownEnabled {
+                rawHold = !brakingOrStopped
+                    && speed >= 12.0
+                    && smoothedAccelKmhPerSec >= -1.2
+            } else {
+                rawHold = !brakingOrStopped
+                    && speed >= 9.0
+                    && (smoothedAccelKmhPerSec >= max(1.2, entryAccel * 0.25)
+                        || (longitudinalG >= max(0.07, entryG * 0.40) && smoothedAccelKmhPerSec >= 0.4))
+            }
+            rawIntensity = min(1.0, max(0.78, longitudinalG / max(0.20, entryG * 1.6)))
         }
 
         if config.algorithmCooldownEnabled {

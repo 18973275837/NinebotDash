@@ -367,7 +367,7 @@ fun SettingsSheet(
                         SwitchRow(
                             title = "算法氮气蓄力冷却",
                             subtitle = if (state.nitroAlgorithmCooldownEnabled) {
-                                "先爆闪 2 秒再穿梭进氮气，支持松把续喷与蓄力冷却"
+                                "先爆闪 2 秒再进约 10 秒纯氮气，静置 3 秒后回充"
                             } else {
                                 "已关闭冷却：持续猛加速爆闪 2 秒后进入纯氮气"
                             },

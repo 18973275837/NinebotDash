@@ -854,7 +854,7 @@ final class DashboardController: ObservableObject {
             guard oldValue != nitroAlgorithmCooldownEnabled else { return }
             UserDefaults.standard.set(nitroAlgorithmCooldownEnabled, forKey: "nd_nitro_cooldown")
             syncNitroConfigToPipeline()
-            appendLog("算法氮气蓄力冷却已\(nitroAlgorithmCooldownEnabled ? "开启（爆闪2s+纯氮气/松把续喷/冷却回充）" : "关闭（无限爆发模式）")", category: "NOS")
+            appendLog("算法氮气蓄力冷却已\(nitroAlgorithmCooldownEnabled ? "开启（爆闪2s+10s纯氮气/静置3s回充）" : "关闭（无限爆发模式）")", category: "NOS")
         }
     }
 

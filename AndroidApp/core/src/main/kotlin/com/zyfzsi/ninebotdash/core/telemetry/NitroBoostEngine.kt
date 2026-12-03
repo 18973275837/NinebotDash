@@ -56,10 +56,10 @@ data class NitroBoostConfig(
 class NitroBoostEngine {
     companion object {
         const val UNLOCK_THRESHOLD_PERCENT = 60.0
-        const val DRAIN_PERCENT_PER_SEC = 11.5
+        const val DRAIN_PERCENT_PER_SEC = 7.8
         const val HOLD_DROP_GRACE_LIMIT_SEC = 1.60
-        const val RECHARGE_DELAY_SEC = 4.0
-        const val POST_BURST_COOLDOWN_SEC = 12.0
+        const val RECHARGE_DELAY_SEC = 3.0
+        const val POST_BURST_COOLDOWN_SEC = 10.0
         const val UNLIMITED_REFRACTORY_SEC = 3.0
         const val CRUISE_RECHARGE_PERCENT_PER_SEC = 3.2
         const val REGEN_RECHARGE_PERCENT_PER_SEC = 8.5
@@ -460,22 +460,33 @@ class NitroBoostEngine {
                 dPowerDt >= 0.65 * effectiveRefPower &&
                 smoothedAccelKmhPerSec >= max(4.8, entryMinAccelForPower + 1.6)
             rawTrigger = !brakingOrStopped && powerWatts > 100.0 && (highOutputTrigger || punchTrigger)
+            val holdMinWatts = if (config.algorithmCooldownEnabled) {
+                min(180.0, max(100.0, effectiveRefPower * 0.15))
+            } else {
+                max(100.0, effectiveRefPower * holdPowerRatio)
+            }
             rawHold = !brakingOrStopped &&
-                powerWatts > 80.0 &&
-                ratio >= holdPowerRatio &&
-                smoothedAccelKmhPerSec >= -1.2
-            val norm = (ratio - holdPowerRatio) / max(0.20, 1.0 - holdPowerRatio)
-            rawIntensity = min(1.0, max(0.72, 0.72 + norm * 0.28))
+                speed >= 10.0 &&
+                powerWatts >= holdMinWatts &&
+                smoothedAccelKmhPerSec >= -1.5
+            val norm = max(0.0, (ratio - holdPowerRatio) / max(0.20, 1.0 - holdPowerRatio))
+            rawIntensity = min(1.0, max(0.78, 0.78 + norm * 0.22))
         } else {
             rawTrigger = !brakingOrStopped &&
                 speed >= 14.0 &&
                 (smoothedAccelKmhPerSec >= entryAccel ||
                     (longitudinalG >= entryG && smoothedAccelKmhPerSec >= entryAccel * 0.60))
-            rawHold = !brakingOrStopped &&
-                speed >= 9.0 &&
-                (smoothedAccelKmhPerSec >= max(1.2, entryAccel * 0.25) ||
-                    (longitudinalG >= max(0.07, entryG * 0.40) && smoothedAccelKmhPerSec >= 0.4))
-            rawIntensity = min(1.0, max(0.75, longitudinalG / max(0.20, entryG * 1.6)))
+            rawHold = if (config.algorithmCooldownEnabled) {
+                !brakingOrStopped &&
+                    speed >= 12.0 &&
+                    smoothedAccelKmhPerSec >= -1.2
+            } else {
+                !brakingOrStopped &&
+                    speed >= 9.0 &&
+                    (smoothedAccelKmhPerSec >= max(1.2, entryAccel * 0.25) ||
+                        (longitudinalG >= max(0.07, entryG * 0.40) && smoothedAccelKmhPerSec >= 0.4))
+            }
+            rawIntensity = min(1.0, max(0.78, longitudinalG / max(0.20, entryG * 1.6)))
         }
 
         return if (config.algorithmCooldownEnabled) {

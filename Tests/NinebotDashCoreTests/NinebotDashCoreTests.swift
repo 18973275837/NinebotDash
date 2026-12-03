@@ -4778,24 +4778,37 @@ final class NinebotDashCoreTests: XCTestCase {
         }
         XCTAssertTrue(rGPS.isActive, "Pure GPS+IMU sustained strong acceleration must trigger algorithmic Nitro")
 
-        // E) Cooldown ON (~8.7s full drain -> 0% lock -> 4s recharge pause -> regen + cooldown unlock past 60%) vs Cooldown OFF
+        // E) Cooldown ON (~12.8s full drain = 2s strobe + 0.72s warp + ~10.1s pure Nitro -> 0% lock -> 3s idle pause -> regen unlock past 60%) vs Cooldown OFF
         let eCool = NitroBoostEngine()
         let coolCfg = NitroBoostConfig(enabled: true, mode: .algorithmOnly, sensitivity: .standard, algorithmCooldownEnabled: true)
         var coolState = NitroReading()
-        for i in 0..<210 { // 10.5s sustained full pull -> drains 100% at 11.5%/s and locks at 0%
+        var activeSteps = 0
+        var hadIgnited = false
+        for i in 0..<320 { // Accelerates to 48 km/h then holds steady 260W top-speed throttle through full ~12.8s burst
+            let toppedOut = Double(i) * 0.05 >= 3.2
             coolState = eCool.step(
-                config: coolCfg, dt: 0.05, speedKmh: 20.0 + min(65.0, Double(i) * 0.5),
-                vehiclePowerWatts: 2800.0, longitudinalG: 0.34,
+                config: coolCfg, dt: 0.05, speedKmh: min(48.0, 20.0 + Double(i) * 0.45),
+                vehiclePowerWatts: toppedOut ? 260.0 : 2800.0, longitudinalG: toppedOut ? 0.0 : 0.34,
                 batteryNominalVoltage: 72, batteryVoltageVolts: 75.0, bleConnected: false,
                 factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
             )
+            if coolState.isActive {
+                hadIgnited = true
+                activeSteps += 1
+            } else if hadIgnited {
+                break
+            }
         }
+        let activeBurstSec = Double(activeSteps) * 0.05
+        let pureNitroSec = activeBurstSec - 2.72
+        XCTAssertGreaterThanOrEqual(pureNitroSec, 9.9, "Pure Nitro after 2s strobe + 0.72s warp must last ~10 seconds (got \(pureNitroSec)s)")
+        XCTAssertLessThanOrEqual(pureNitroSec, 10.4)
         XCTAssertFalse(coolState.isActive, "Depleted virtual tank must stop active Nitro")
         XCTAssertFalse(coolState.isOpen, "Depleted virtual tank must enter cooldown lock (<60%)")
-        XCTAssertEqual(coolState.levelPercent, 0.0, accuracy: 0.01, "Tank must wait out 4s post-burst cooling pause before recharging")
+        XCTAssertEqual(coolState.levelPercent, 0.0, accuracy: 0.01, "Tank must wait out 3s post-burst idle pause before recharging")
 
-        // 2.0s of regen braking (still inside the 4.0s pause): remains locked at 0%
-        for _ in 0..<40 {
+        // 2.9s of regen braking (still inside the 3.0s idle pause): remains locked at 0%
+        for _ in 0..<58 {
             coolState = eCool.step(
                 config: coolCfg, dt: 0.05, speedKmh: 42.0,
                 vehiclePowerWatts: -450.0, longitudinalG: -0.22,
@@ -4804,10 +4817,21 @@ final class NinebotDashCoreTests: XCTestCase {
             )
         }
         XCTAssertFalse(coolState.isOpen)
-        XCTAssertEqual(coolState.levelPercent, 0.0, accuracy: 0.01)
+        XCTAssertEqual(coolState.levelPercent, 0.0, accuracy: 0.01, "No recharge before 3.0s idle pause completes")
 
-        // Additional 10.5s of regen braking clears remaining pause, 12s post-burst cooldown, and >=60% unlock threshold
-        for _ in 0..<210 {
+        // +0.5s crosses 3.0s idle pause (`静置3s回充`) -> begins recharging immediately
+        for _ in 0..<10 {
+            coolState = eCool.step(
+                config: coolCfg, dt: 0.05, speedKmh: 40.0,
+                vehiclePowerWatts: -450.0, longitudinalG: -0.22,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 77.5, bleConnected: false,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertGreaterThan(coolState.levelPercent, 1.5, "Must begin recharging right after 3.0s idle pause")
+
+        // Additional 7.5s of regen braking clears 10s post-burst cooldown and >=60% unlock threshold
+        for _ in 0..<150 {
             coolState = eCool.step(
                 config: coolCfg, dt: 0.05, speedKmh: 38.0,
                 vehiclePowerWatts: -450.0, longitudinalG: -0.22,
@@ -4815,7 +4839,7 @@ final class NinebotDashCoreTests: XCTestCase {
                 factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
             )
         }
-        XCTAssertTrue(coolState.isOpen, "Regen recharge past 60% and 12s cooldown must unlock algorithmic Nitro")
+        XCTAssertTrue(coolState.isOpen, "Regen recharge past 60% and 10s cooldown must unlock algorithmic Nitro")
         XCTAssertGreaterThanOrEqual(coolState.levelPercent, NitroBoostEngine.unlockThresholdPercent)
 
         // Zero-cooldown mode stays active across 10 full seconds without ever draining or locking
@@ -4902,11 +4926,11 @@ final class NinebotDashCoreTests: XCTestCase {
             factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 5.0, isSimulated: false
         )
         XCTAssertFalse(read.isActive, "Real regen braking must immediately exit Nitro with zero delay")
-        XCTAssertFalse(read.isOpen, "Post-burst 12s cooldown must block immediate re-trigger")
+        XCTAssertFalse(read.isOpen, "Post-burst 10s cooldown must block immediate re-trigger")
         let exitLevel = read.levelPercent
 
-        // 5. During 4.0s cooling pause, tank stays flat (no instant recharge), and twisting throttle inside 12s cooldown will not re-fire
-        for _ in 0..<45 { // 3.0s inside 4.0s pause
+        // 5. During 3.0s idle pause (`静置3s`), tank stays flat (no instant recharge), then recharges after 3.0s while 10s cooldown blocks early re-fire
+        for _ in 0..<42 { // 2.8s inside 3.0s pause
             read = engine.step(
                 config: cfg, dt: dt, speedKmh: 36.0, vehiclePowerWatts: 400.0, longitudinalG: 0.0,
                 batteryNominalVoltage: 72, batteryVoltageVolts: 76.2, bleConnected: true,
@@ -4915,15 +4939,24 @@ final class NinebotDashCoreTests: XCTestCase {
         }
         XCTAssertEqual(read.levelPercent, exitLevel, accuracy: 0.05)
 
+        for _ in 0..<12 { // +0.8s -> 3.6s total (> 3.0s pause): tank starts recharging!
+            read = engine.step(
+                config: cfg, dt: dt, speedKmh: 36.0, vehiclePowerWatts: 400.0, longitudinalG: 0.0,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 76.2, bleConnected: true,
+                factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 6.5, isSimulated: false
+            )
+        }
+        XCTAssertGreaterThan(read.levelPercent, exitLevel + 1.0)
+
         var earlyPunch = 36.0
-        for _ in 0..<20 { // Still at ~4.3s < 12s post-burst cooldown
+        for _ in 0..<20 { // Still at ~4.9s < 10s post-burst cooldown
             earlyPunch += 0.9
             read = engine.step(
                 config: cfg, dt: dt, speedKmh: earlyPunch, vehiclePowerWatts: 3650.0, longitudinalG: 0.32,
                 batteryNominalVoltage: 72, batteryVoltageVolts: 74.8, bleConnected: true,
                 factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 7.0, isSimulated: false
             )
-            XCTAssertFalse(read.isActive, "Must not re-trigger inside 12s urban post-burst cooldown")
+            XCTAssertFalse(read.isActive, "Must not re-trigger inside 10s urban post-burst cooldown")
         }
     }
 

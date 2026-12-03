@@ -3200,24 +3200,35 @@ class NinebotDashCoreTest {
         assertTrue(r48.isActive)
         assertFalse(r48.isFactorySource)
 
-        // Cooldown depletion (~8.7s drain), 4s cooling pause & regen + 12s cooldown unlock past 60%
+        // Cooldown depletion (~12.8s drain = 2s strobe + 0.72s warp + ~10.1s pure Nitro), 3s idle pause & regen + 10s cooldown unlock past 60%
         val eCool = NitroBoostEngine()
         val coolCfg = NitroBoostConfig(enabled = true, mode = NitroTriggerMode.ALGORITHM_ONLY, sensitivity = NitroSensitivity.STANDARD, algorithmCooldownEnabled = true)
         var coolState = NitroReading()
-        for (i in 0 until 210) {
+        var activeSteps = 0
+        var hadIgnited = false
+        for (i in 0 until 320) {
+            val toppedOut = i * 0.05 >= 3.2
             coolState = eCool.step(
-                config = coolCfg, dt = 0.05, speedKmh = 20.0 + kotlin.math.min(65.0, i * 0.5),
-                vehiclePowerWatts = 2800.0, longitudinalG = 0.34,
+                config = coolCfg, dt = 0.05, speedKmh = kotlin.math.min(48.0, 20.0 + i * 0.45),
+                vehiclePowerWatts = if (toppedOut) 260.0 else 2800.0, longitudinalG = if (toppedOut) 0.0 else 0.34,
                 batteryNominalVoltage = 72, batteryVoltageVolts = 75.0,
                 bleConnected = false, factoryNosPercent = null, factoryNosOpen = null,
                 factoryNosUpdatedUptime = null, isSimulated = false
             )
+            if (coolState.isActive) {
+                hadIgnited = true
+                activeSteps += 1
+            } else if (hadIgnited) {
+                break
+            }
         }
+        val pureNitroSec = activeSteps * 0.05 - 2.72
+        assertTrue(pureNitroSec in 9.9..10.4)
         assertFalse(coolState.isActive)
         assertFalse(coolState.isOpen)
         assertEquals(0.0, coolState.levelPercent, 0.01)
-        // Inside 4s pause: stays locked at 0%
-        repeat(40) {
+        // Inside 3s idle pause (2.9s): stays locked at 0%
+        repeat(58) {
             coolState = eCool.step(
                 config = coolCfg, dt = 0.05, speedKmh = 42.0, vehiclePowerWatts = -450.0,
                 longitudinalG = -0.22, batteryNominalVoltage = 72, batteryVoltageVolts = 77.5,
@@ -3227,8 +3238,18 @@ class NinebotDashCoreTest {
         }
         assertFalse(coolState.isOpen)
         assertEquals(0.0, coolState.levelPercent, 0.01)
-        // Additional 10.5s regen clears 4s pause, 12s cooldown, and >=60% unlock threshold
-        repeat(210) {
+        // +0.5s crosses 3.0s idle pause -> starts recharging immediately
+        repeat(10) {
+            coolState = eCool.step(
+                config = coolCfg, dt = 0.05, speedKmh = 40.0, vehiclePowerWatts = -450.0,
+                longitudinalG = -0.22, batteryNominalVoltage = 72, batteryVoltageVolts = 77.5,
+                bleConnected = false, factoryNosPercent = null, factoryNosOpen = null,
+                factoryNosUpdatedUptime = null, isSimulated = false
+            )
+        }
+        assertTrue(coolState.levelPercent > 1.5)
+        // Additional 7.5s regen clears 10s cooldown and >=60% unlock threshold
+        repeat(150) {
             coolState = eCool.step(
                 config = coolCfg, dt = 0.05, speedKmh = 38.0, vehiclePowerWatts = -450.0,
                 longitudinalG = -0.22, batteryNominalVoltage = 72, batteryVoltageVolts = 77.5,
@@ -3306,8 +3327,8 @@ class NinebotDashCoreTest {
         assertFalse(rideRead.isActive)
         assertFalse(rideRead.isOpen)
         val exitLevel = rideRead.levelPercent
-        // Inside 4s pause: no immediate recharge
-        repeat(45) {
+        // Inside 3s idle pause (2.8s): no immediate recharge
+        repeat(42) {
             rideRead = eRide.step(
                 config = coolCfg, dt = dt15, speedKmh = 36.0, vehiclePowerWatts = 400.0,
                 longitudinalG = 0.0, batteryNominalVoltage = 72, batteryVoltageVolts = 76.2,
@@ -3316,7 +3337,17 @@ class NinebotDashCoreTest {
             )
         }
         assertEquals(exitLevel, rideRead.levelPercent, 0.05)
-        // Inside 12s cooldown: hard pull does not re-ignite
+        // +0.8s crosses 3s idle pause -> starts recharging
+        repeat(12) {
+            rideRead = eRide.step(
+                config = coolCfg, dt = dt15, speedKmh = 36.0, vehiclePowerWatts = 400.0,
+                longitudinalG = 0.0, batteryNominalVoltage = 72, batteryVoltageVolts = 76.2,
+                bleConnected = true, factoryNosPercent = 0, factoryNosOpen = false,
+                factoryNosUpdatedUptime = 6.5, isSimulated = false
+            )
+        }
+        assertTrue(rideRead.levelPercent > exitLevel + 1.0)
+        // Inside 10s cooldown: hard pull does not re-ignite
         var earlyPunch = 36.0
         repeat(20) {
             earlyPunch += 0.9
