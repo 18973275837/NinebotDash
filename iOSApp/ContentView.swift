@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
-// Modified 2026-12-03 for the proposed bike connection shortcut.
 
 #if os(iOS)
 import SwiftUI
@@ -1845,9 +1844,14 @@ private struct SettingsSheet: View {
                             action: onOpenBLESettings
                         )
                         NavigationLink {
-                            BikeLaunchAutomationView { dismiss() }
+                            BikeLaunchAutomationView()
                         } label: {
-                            SettingsLabel(title: "连接车辆蓝牙时打开 App", icon: "bolt.circle", tint: DS.blue)
+                            SettingsLabel(
+                                title: "连接车辆蓝牙时打开 App",
+                                subtitle: "通过系统「快捷指令」上车自动拉起 App",
+                                icon: "bolt.circle.fill",
+                                tint: DS.amber
+                            )
                         }
                     }
                     SettingsNavRow(
@@ -2129,31 +2133,30 @@ private struct SettingsSheet: View {
 private struct BikeLaunchAutomationView: View {
     @Environment(\.openURL) private var openURL
     @State private var showShortcutsUnavailable = false
-    let closeSettings: () -> Void
 
     var body: some View {
         Form {
-            Section("选择车辆蓝牙") {
-                Text("在「快捷指令」的「自动化」中轻点 +，选择「蓝牙」，再选择自己的车辆和连接时触发。")
+            Section("选择车辆的媒体控制蓝牙") {
+                Text("九号车辆有「媒体控制」和「车机控制」两路蓝牙。先确认 iPhone「设置 → 蓝牙」里已配对车辆的媒体控制蓝牙（与本 App 的车机蓝牙互不冲突）。")
+                Text("打开「快捷指令 → 自动化」轻点 +，选择「蓝牙」，选中车辆的媒体控制蓝牙并设为「连接时」触发。")
             }
             Section("添加打开 App 的操作") {
-                Text("在 iOS 17 或更高版本上选择「立即运行」。添加「打开 NinebotDash」操作并保存。在 iOS 16 上，连接后轻点通知确认运行。")
+                Text("在 iOS 17 及以上建议选择「立即运行」（iOS 16 需轻点通知确认）。添加「打开 NinebotDash」操作并保存；自签安装包若暂时搜不到该操作，可直接选用系统自带的「打开 App → NinebotDash」。")
             }
-            Section("找不到车辆蓝牙时") {
-                Text("如果车辆没有出现在快捷指令的蓝牙列表中，可将触发条件改为「无线局域网」，选择加入自己仪表的 Wi-Fi 时运行。")
+            Section("备用：改用仪表 Wi-Fi 触发") {
+                Text("如果未配对媒体控制蓝牙或在列表中找不到车辆，可将触发条件改为「无线局域网」，选择加入仪表 Wi-Fi 时运行。")
             }
             Section {
                 Button("打开快捷指令") {
-                    openURL(URL(string: "shortcuts://")!) { opened in
-                        if opened {
-                            closeSettings()
-                        } else {
+                    guard let url = URL(string: "shortcuts://") else { return }
+                    openURL(url) { opened in
+                        if !opened {
                             showShortcutsUnavailable = true
                         }
                     }
                 }
             } footer: {
-                Text("iPhone 锁定时，系统可能要求先解锁。需要自动投屏时，请在车辆蓝牙配对后启用「连上仪表 Wi-Fi 自动投屏」。")
+                Text("受 iOS 系统限制，手机锁屏时无法直接将 App 拉到前台，需解锁后运行。如需上车自动投屏，请先在「九号车辆蓝牙」成功连接一次车辆，再返回设置开启「连上仪表 Wi-Fi 自动投屏」。")
             }
         }
         .navigationTitle("连接车辆蓝牙时打开 App")

@@ -1,20 +1,23 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
-// Modified 2026-12-03 for the proposed bike connection shortcut.
 
 #if os(iOS)
 import AppIntents
 import Darwin
 import SwiftUI
 
-@available(iOS 16.0, *)
 struct OpenNinebotDashIntent: AppIntent {
-    static let title: LocalizedStringResource = "打开 NinebotDash"
-    static let openAppWhenRun = true
+    static var title: LocalizedStringResource = "打开 NinebotDash"
+    static var description = IntentDescription("打开 NinebotDash，配合系统「快捷指令」实现上车自动拉起 App。")
+    static var openAppWhenRun: Bool = true
+#if compiler(>=6.2)
+    @available(iOS 26.0, *)
+    static var supportedModes: IntentModes = .foreground(.immediate)
+#endif
 
     func perform() async throws -> some IntentResult {
-        // Shortcuts opens the panel. The dashboard controller owns casting and reconnection.
+        // Shortcuts brings the app to foreground; DashboardController owns Wi-Fi/BLE auto-cast.
         .result()
     }
 }
