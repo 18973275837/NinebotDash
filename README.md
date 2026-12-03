@@ -368,6 +368,7 @@ swift run NinebotDashPreview --target 192.168.1.1 --fps 30 --theme motosport
 - **开源许可**：本项目源代码采用 **[GNU General Public License v3.0 (GPL-3.0-only)](LICENSE)** 协议开源，并附带依据 GPL-3.0 第 7 条制定的品牌保护与来源区分条款（详见 **[NOTICE](NOTICE)**）。任何复制、修改或衍生分发均须遵循 GPL-3.0 保留完整版权声明、作者署名、修改日期及相同开源许可。
 - **品牌保护与非混淆要求（GPL-3.0 §7）**：代码开源不代表授予 `NinebotDash` 项目名、`FluxCluster` 标识、官方 App 图标及 `com.zyfzsi.ninebotdash` 包名的使用权。任何第三方修改版或二次打包分发须更换显著不同的应用名称、图标与 Bundle ID / Application ID，并明确标注为非官方衍生版本（详见 [NOTICE](NOTICE)）。本仓库为 NinebotDash 唯一官方发布渠道。
 - **第三方商标与非官方声明**：`Ninebot`、`Segway`、`九号`、`ZEEHO`、`极核` 及相关标识均为各自权利人的注册商标。本项目为独立第三方开源项目，与九号公司（Ninebot / Segway）、极核（ZEEHO / 春风动力）及任何车辆制造商无隶属、合作、授权或背书关系。
+- **同人二创与游戏 IP 归属声明**：内置「流萤 · 萨姆」主题属于基于《崩坏：星穹铁道》的非商业粉丝同人致敬二创，相关角色形象、名称及游戏标识之著作权与商标权均归上海米哈游影铁科技有限公司（miHoYo / HoYoverse）所有，与米哈游官方无隶属、合作或授权关系。仓库 `GPL-3.0-only` 协议仅覆盖原创骨骼动画与仪表渲染源码，不包含或转授 `Resources/Firefly/`（及 Android `assets/themes/firefly/`）下相关美术素材的任何权利；严禁将该主题及相关素材用于商业用途（详见 [NOTICE](NOTICE)）。
 - **骑行安全免责声明**：本软件按「原样（AS IS）」提供，仅作辅助骑行显示用途。实际车速、电量与行车安全请以车辆原厂显示及道路状况为准，骑行途中请遵守交通法规，切勿低头操作手机。
 
 ---
