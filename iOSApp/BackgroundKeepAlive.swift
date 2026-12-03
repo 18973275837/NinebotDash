@@ -32,7 +32,14 @@ final class BackgroundKeepAlive {
             // yet avoids modern iOS zero-silence / volume==0 background audio suspension.
             p.volume = 0.005
             p.prepareToPlay()
-            p.play()
+            guard p.play() else {
+                p.stop()
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                player = nil
+                isRunning = false
+                onLog?("后台保活音频启动失败：AVAudioPlayer.play() 返回 false")
+                return
+            }
             player = p
             isRunning = true
             registerAudioObservers()

@@ -621,25 +621,38 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
     }
 
     @SuppressLint("MissingPermission")
-    private fun applyConnectionPriorityOnWorker() {
+    private fun applyConnectionPriorityOnWorker(allowRetry: Boolean = true) {
         if (!hasPermissions(appContext)) return
-        val targetPriority = if (lowPowerConnectionPriority) {
+        val desiredLowPower = lowPowerConnectionPriority
+        val targetPriority = if (desiredLowPower) {
             BluetoothGatt.CONNECTION_PRIORITY_BALANCED
         } else {
             BluetoothGatt.CONNECTION_PRIORITY_HIGH
         }
+        var needsRetry = false
         val gatt = activeGatt
-        if (gatt != null && connectedDeviceAddress != null && activeGattLowPowerPriorityApplied != lowPowerConnectionPriority) {
-            runCatching { gatt.requestConnectionPriority(targetPriority) }
-            activeGattLowPowerPriorityApplied = lowPowerConnectionPriority
+        if (gatt != null && connectedDeviceAddress != null && activeGattLowPowerPriorityApplied != desiredLowPower) {
+            val accepted = runCatching { gatt.requestConnectionPriority(targetPriority) }.getOrDefault(false)
+            if (accepted) {
+                activeGattLowPowerPriorityApplied = desiredLowPower
+            } else {
+                needsRetry = true
+            }
         }
         val ctrlGatt = controllerGatt
         val skipMtu = controllerProfile?.skipMtuRequest ?: true
         if (ctrlGatt != null && controllerConnectedAddress != null && !skipMtu &&
-            controllerGattLowPowerPriorityApplied != lowPowerConnectionPriority
+            controllerGattLowPowerPriorityApplied != desiredLowPower
         ) {
-            runCatching { ctrlGatt.requestConnectionPriority(targetPriority) }
-            controllerGattLowPowerPriorityApplied = lowPowerConnectionPriority
+            val accepted = runCatching { ctrlGatt.requestConnectionPriority(targetPriority) }.getOrDefault(false)
+            if (accepted) {
+                controllerGattLowPowerPriorityApplied = desiredLowPower
+            } else {
+                needsRetry = true
+            }
+        }
+        if (needsRetry && allowRetry) {
+            worker.schedule({ applyConnectionPriorityOnWorker(allowRetry = false) }, 600L, TimeUnit.MILLISECONDS)
         }
     }
 
@@ -1328,8 +1341,10 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                             "BLE 物理建链成功，请求高优先级连接与 MTU=247…"
                         }
                     )
-                    runCatching { gatt.requestConnectionPriority(priority) }
-                    activeGattLowPowerPriorityApplied = useLowPowerPriority
+                    val accepted = runCatching { gatt.requestConnectionPriority(priority) }.getOrDefault(false)
+                    if (accepted) {
+                        activeGattLowPowerPriorityApplied = useLowPowerPriority
+                    }
                     val mtuRequested = runCatching { gatt.requestMtu(247) }.getOrDefault(false)
                     if (!mtuRequested) {
                         startServiceDiscoveryOnce(gatt)
@@ -1945,8 +1960,10 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                                 "外接控制器物理建链成功，请求高优先级并发现服务…"
                             }
                         )
-                        runCatching { gatt.requestConnectionPriority(priority) }
-                        controllerGattLowPowerPriorityApplied = useLowPowerPriority
+                        val accepted = runCatching { gatt.requestConnectionPriority(priority) }.getOrDefault(false)
+                        if (accepted) {
+                            controllerGattLowPowerPriorityApplied = useLowPowerPriority
+                        }
                         startControllerServiceDiscoveryOnce(gatt)
                     }
                 }

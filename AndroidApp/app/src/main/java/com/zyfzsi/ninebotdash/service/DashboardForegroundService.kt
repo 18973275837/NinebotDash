@@ -85,6 +85,13 @@ class DashboardForegroundService : Service() {
             }
             runCatching {
                 ContextCompat.startForegroundService(context, intent)
+            }.onFailure { t ->
+                runCatching {
+                    DashboardRuntime.get(context).appendLog(
+                        "⚠️ 启动前台保活服务失败（可能受系统后台启动限制）：${t.message ?: t.javaClass.simpleName}",
+                        "SYS"
+                    )
+                }
             }
         }
 
@@ -161,11 +168,22 @@ class DashboardForegroundService : Service() {
             }
 
             else -> {
-                val title = intent?.getStringExtra(EXTRA_TITLE) ?: "NinebotDash 正在投屏到九号仪表"
-                val statusText = intent?.getStringExtra(EXTRA_STATUS_TEXT) ?: "后台锁屏运行中，正在向仪表投屏"
+                if (intent == null) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                val title = intent.getStringExtra(EXTRA_TITLE) ?: "NinebotDash 正在投屏到九号仪表"
+                val statusText = intent.getStringExtra(EXTRA_STATUS_TEXT) ?: "后台锁屏运行中，正在向仪表投屏"
                 startForegroundSafe(buildNotification(this, statusText, title))
+                if (!DashboardRuntime.get(this).uiState.value.isStreamingToNinebot) {
+                    // Satisfy startForegroundService() contract before immediately tearing down so
+                    // we never keep wake/Wi-Fi locks alive when racing with stop().
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 acquireLocks()
-                return START_STICKY
+                return START_NOT_STICKY
             }
         }
     }

@@ -166,6 +166,7 @@ class NinebotBLETelemetryClient(
     private var pollsSinceLastLowFreq = 0
     private var externalControllerYieldMode = false
     private var backgroundStandbyMode = false
+    private var standbyPollStep = 0
     private var nitroPollingEnabled = false
     private var lastNosPollUptime = 0.0
     private var consecutiveZeroNosReads = 0
@@ -1444,13 +1445,41 @@ class NinebotBLETelemetryClient(
         }
 
         if (backgroundStandbyMode) {
-            // Scheme A low-power background standby: poll ONLY vehicle power/lock status registers
-            // so auto-cast on vehicle power-on still triggers within ~2s with minimal radio wakeups.
-            val standbyOrder = listOf(
-                NinebotTelemetryField.DIS_STATUS,
-                NinebotTelemetryField.MAIN_POWER,
-                NinebotTelemetryField.BATTERY
-            )
+            // Scheme A low-power background standby: poll power/lock status registers so auto-cast
+            // on vehicle power-on still triggers within ~2s with minimal radio wakeups.
+            // If DIS (0x01:0xB2) has not yet succeeded on this scooter, alternate DIS & VCU mainPower
+            // so models without 0x01:0xB2 hit VCU immediately instead of waiting for cooldown.
+            val step = standbyPollStep
+            standbyPollStep += 1
+            val standbyOrder = if (everSucceededFields.contains(NinebotTelemetryField.DIS_STATUS)) {
+                if (step % 6 == 5) {
+                    listOf(
+                        NinebotTelemetryField.BATTERY,
+                        NinebotTelemetryField.DIS_STATUS,
+                        NinebotTelemetryField.MAIN_POWER
+                    )
+                } else {
+                    listOf(
+                        NinebotTelemetryField.DIS_STATUS,
+                        NinebotTelemetryField.MAIN_POWER,
+                        NinebotTelemetryField.BATTERY
+                    )
+                }
+            } else {
+                if (step % 2 == 0) {
+                    listOf(
+                        NinebotTelemetryField.DIS_STATUS,
+                        NinebotTelemetryField.MAIN_POWER,
+                        NinebotTelemetryField.BATTERY
+                    )
+                } else {
+                    listOf(
+                        NinebotTelemetryField.MAIN_POWER,
+                        NinebotTelemetryField.DIS_STATUS,
+                        NinebotTelemetryField.BATTERY
+                    )
+                }
+            }
             for (candidate in standbyOrder) {
                 if (isReady(candidate)) return candidate
             }

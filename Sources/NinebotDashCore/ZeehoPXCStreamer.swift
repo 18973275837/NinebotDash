@@ -896,6 +896,7 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
     private var encoderNeedsRebuild = false
     private var latestFrame: CVPixelBuffer?
     private var latestFrameSerial: UInt64 = 0
+    private var latestFrameGeneration: UInt64 = 0
     private var activeConnection: ZeehoPXCConnection?
     private var currentStats = NinebotStreamStats()
     private var _acceptsVideoFrames = false
@@ -957,6 +958,11 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
         stateLock.unlock()
 
         prevConn?.close()
+        frameCondition.lock()
+        latestFrame = nil
+        latestFrameGeneration = 0
+        frameCondition.broadcast()
+        frameCondition.unlock()
         wakeWaiters()
         if demandChanged {
             notifyVideoDemand(false)
@@ -994,11 +1000,13 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
 
     public func submitFrame(_ pixelBuffer: CVPixelBuffer) {
         frameCondition.lock()
-        guard stateLock.withLock({ active && _acceptsVideoFrames }) else {
+        let (ready, gen) = stateLock.withLock { (active && _acceptsVideoFrames, generation) }
+        guard ready else {
             frameCondition.unlock()
             return
         }
         latestFrame = pixelBuffer
+        latestFrameGeneration = gen
         latestFrameSerial &+= 1
         frameCondition.signal()
         frameCondition.unlock()
@@ -1194,23 +1202,23 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
         var nextFrameDeadline = sessionStart
         var sentFirstFrame = false
 
-        let demandBecameTrue: Bool = stateLock.withLock {
-            guard active && generation == gen else { return false }
-            let changed = !_acceptsVideoFrames
-            _acceptsVideoFrames = true
+        stateLock.withLock {
+            guard active && generation == gen else { return }
             currentStats.isConnected = true
             currentStats.targetIP = negotiated.targetIP
             currentStats.localIP = localIP
             currentStats.portConflictDetected = false
             currentStats.portConflictMessage = nil
-            currentStats.statusText = "极核已连接 (\(size)) · 等待首帧…"
-            return changed
-        }
-        if demandBecameTrue {
-            notifyVideoDemand(true)
+            currentStats.statusText = "极核已连接 (\(size)) · 等待仪表拉帧…"
         }
         publishStats()
         defer {
+            frameCondition.lock()
+            if latestFrameGeneration == gen {
+                latestFrame = nil
+                latestFrameGeneration = 0
+            }
+            frameCondition.unlock()
             let demandCleared: Bool = stateLock.withLock {
                 guard generation == gen, _acceptsVideoFrames else { return false }
                 _acceptsVideoFrames = false
@@ -1224,27 +1232,36 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
         while isCurrent(gen) {
             try connection.checkHealth()
 
-            // Wait for at least one rendered pixel buffer (latest-frame-wins).
-            guard let pixelBuffer = waitForLatestFrame(generation: gen) else {
-                continue
-            }
-            guard isCurrent(gen) else { break }
-
-            // Fixed-phase pacing to configured target FPS (12/15/20/25/30/60 FPS) without cumulative sleep/encode drift.
-            let nowBeforePull = ProcessInfo.processInfo.systemUptime
-            let remaining = nextFrameDeadline - nowBeforePull
-            if remaining > 0.0005 {
-                let sleepTime = remaining > 0.003 ? min(remaining - 0.001, 0.025) : remaining
-                Thread.sleep(forTimeInterval: sleepTime)
-                continue
+            // Fixed-phase pacing to configured target FPS (12/15/20/25/30/60 FPS) after first pull.
+            if sentFirstFrame {
+                let nowBeforePull = ProcessInfo.processInfo.systemUptime
+                let remaining = nextFrameDeadline - nowBeforePull
+                if remaining > 0.0005 {
+                    let sleepTime = remaining > 0.003 ? min(remaining - 0.001, 0.025) : remaining
+                    Thread.sleep(forTimeInterval: sleepTime)
+                    continue
+                }
             }
 
-            // Wait for the instrument's 0x0072 frame pull request on TCP video channel.
+            // Wait for the instrument's 0x0072 frame pull request BEFORE activating upstream rendering,
+            // so a dashboard that handshook without entering the projection screen incurs 0 render cost.
             let pullWait = try connection.waitForH264Request(timeout: 5.0)
             guard isCurrent(gen) else { break }
 
-            // Grab the absolute newest rendered frame right after pull arrives to minimize end-to-end latency.
-            let freshestBuffer = currentLatestFrame() ?? pixelBuffer
+            let demandActivated: Bool = stateLock.withLock {
+                guard active && generation == gen, !_acceptsVideoFrames else { return false }
+                _acceptsVideoFrames = true
+                return true
+            }
+            if demandActivated {
+                notifyVideoDemand(true)
+            }
+
+            // Grab or wait for a fresh same-generation rendered pixel buffer (latest-frame-wins).
+            guard let freshestBuffer = waitForLatestFrame(generation: gen, connection: connection) else {
+                continue
+            }
+            guard isCurrent(gen) else { break }
             let now = ProcessInfo.processInfo.systemUptime
             let (curFps, curOverride, needsRebuild) = stateLock.withLock { () -> (Int, Int?, Bool) in
                 defer { encoderNeedsRebuild = false }
@@ -1389,21 +1406,21 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
         }
     }
 
-    private func waitForLatestFrame(generation gen: UInt64) -> CVPixelBuffer? {
-        frameCondition.lock()
-        defer { frameCondition.unlock() }
-        if let existing = latestFrame {
-            return existing
+    private func waitForLatestFrame(generation gen: UInt64, connection: ZeehoPXCConnection) -> CVPixelBuffer? {
+        let deadline = Date().addingTimeInterval(2.0)
+        while isCurrent(gen) && Date() < deadline {
+            frameCondition.lock()
+            if latestFrameGeneration == gen, let existing = latestFrame {
+                frameCondition.unlock()
+                return existing
+            }
+            _ = frameCondition.wait(until: min(deadline, Date().addingTimeInterval(0.2)))
+            let found = (latestFrameGeneration == gen) ? latestFrame : nil
+            frameCondition.unlock()
+            if let found { return found }
+            if (try? connection.checkHealth()) == nil { return nil }
         }
-        _ = frameCondition.wait(until: Date().addingTimeInterval(0.2))
-        guard isCurrent(gen) else { return nil }
-        return latestFrame
-    }
-
-    private func currentLatestFrame() -> CVPixelBuffer? {
-        frameCondition.lock()
-        defer { frameCondition.unlock() }
-        return latestFrame
+        return nil
     }
 
     private func updateStatus(
@@ -1416,9 +1433,11 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
     ) {
         let (changed, demandUpdate): (Bool, Bool?) = stateLock.withLock {
             guard active && generation == gen else { return (false, nil) }
-            let prevDemand = _acceptsVideoFrames
-            let nextDemand = isConnected
-            _acceptsVideoFrames = nextDemand
+            var demandCleared: Bool?
+            if !isConnected && _acceptsVideoFrames {
+                _acceptsVideoFrames = false
+                demandCleared = false
+            }
             currentStats.isConnected = isConnected
             currentStats.statusText = statusText
             currentStats.localIP = localIP
@@ -1429,7 +1448,7 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
                 currentStats.currentKbps = 0
                 currentStats.currentRttMs = 0
             }
-            return (true, prevDemand != nextDemand ? nextDemand : nil)
+            return (true, demandCleared)
         }
         if let nextDemand = demandUpdate {
             notifyVideoDemand(nextDemand)

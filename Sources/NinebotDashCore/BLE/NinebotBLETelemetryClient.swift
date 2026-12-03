@@ -202,6 +202,7 @@ public final class NinebotBLETelemetryClient {
     private var pollsSinceLastLowFreq = 0
     private var externalControllerYieldMode = false
     private var backgroundStandbyMode = false
+    private var standbyPollStep = 0
     private var nitroPollingEnabled = false
     private var lastNosPollUptime: TimeInterval = 0
     private var consecutiveZeroNosReads: Int = 0
@@ -1537,9 +1538,22 @@ public final class NinebotBLETelemetryClient {
         }
 
         if backgroundStandbyMode {
-            // Scheme A low-power background standby: poll ONLY vehicle power/lock status registers
-            // so auto-cast on vehicle power-on still triggers within ~2s with minimal radio wakeups.
-            let standbyOrder: [NinebotTelemetryField] = [.disStatus, .mainPower, .battery]
+            // Scheme A low-power background standby: poll power/lock status registers so auto-cast
+            // on vehicle power-on still triggers within ~2s with minimal radio wakeups.
+            // If DIS (0x01:0xB2) has not yet been confirmed on this scooter, alternate DIS & VCU
+            // mainPower so models without 0x01:0xB2 hit VCU immediately instead of waiting for cooldown.
+            let step = standbyPollStep
+            standbyPollStep &+= 1
+            let standbyOrder: [NinebotTelemetryField]
+            if everSucceededFields.contains(.disStatus) {
+                standbyOrder = (step % 6 == 5)
+                    ? [.battery, .disStatus, .mainPower]
+                    : [.disStatus, .mainPower, .battery]
+            } else {
+                standbyOrder = (step % 2 == 0)
+                    ? [.disStatus, .mainPower, .battery]
+                    : [.mainPower, .disStatus, .battery]
+            }
             for candidate in standbyOrder where isReady(candidate) {
                 return candidate
             }

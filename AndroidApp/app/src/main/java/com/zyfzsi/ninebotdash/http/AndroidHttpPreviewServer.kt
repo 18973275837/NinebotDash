@@ -17,8 +17,13 @@ import java.net.Socket
 import java.net.URLDecoder
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 data class PreviewStatusPayload(
@@ -122,11 +127,16 @@ class AndroidHttpPreviewServer {
     private val acceptExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "NinebotDash-HttpAccept").apply { isDaemon = true }
     }
-    private val clientPool = Executors.newCachedThreadPool { r ->
+    private val clientPool = Executors.newFixedThreadPool(8) { r ->
         Thread(r, "NinebotDash-HttpClient").apply { isDaemon = true }
+    }
+    private val writeWatchdog = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "NinebotDash-HttpWatchdog").apply { isDaemon = true }
     }
 
     private val running = AtomicBoolean(false)
+    private val serverGeneration = AtomicLong(0L)
+    private val streamCachePrimed = AtomicBoolean(false)
     @Volatile
     private var serverSocket: ServerSocket? = null
     @Volatile
@@ -151,42 +161,121 @@ class AndroidHttpPreviewServer {
     var onLog: ((String) -> Unit)? = null
     var onReady: ((Int) -> Unit)? = null
 
+    /**
+     * Bounded single-in-flight MJPEG stream client: at most 1 writer task runs per client,
+     * intermediate frames collapse via latest-frame-wins, and any write blocked > 4.5s
+     * triggers socket close & removal so sleeping/slow browsers never pile up threads or RAM.
+     */
     private class MjpegClient(val socket: Socket, val out: OutputStream) {
-        val lock = Any()
+        private val stateLock = Any()
+        private var pendingFrame: ByteArray? = null
+        private var writing = false
+        private var writeTimeoutFuture: ScheduledFuture<*>? = null
         @Volatile
         var closed = false
 
-        fun writeFrame(jpeg: ByteArray): Boolean {
-            if (closed || socket.isClosed) return false
-            synchronized(lock) {
-                return try {
-                    val hdr = "--ninebotframe\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.size}\r\n\r\n"
+        fun offerFrame(
+            jpeg: ByteArray,
+            executor: ExecutorService,
+            watchdog: ScheduledExecutorService,
+            onClosed: (MjpegClient) -> Unit
+        ) {
+            val shouldStartDrain: Boolean
+            synchronized(stateLock) {
+                if (closed || socket.isClosed) return
+                pendingFrame = jpeg
+                if (writing) return
+                writing = true
+                shouldStartDrain = true
+            }
+            if (!shouldStartDrain) return
+            runCatching {
+                executor.execute { drainLoop(watchdog, onClosed) }
+            }.onFailure {
+                close()
+                onClosed(this)
+            }
+        }
+
+        private fun drainLoop(watchdog: ScheduledExecutorService, onClosed: (MjpegClient) -> Unit) {
+            while (true) {
+                val frame: ByteArray? = synchronized(stateLock) {
+                    if (closed || socket.isClosed) {
+                        pendingFrame = null
+                        writing = false
+                        null
+                    } else {
+                        val next = pendingFrame
+                        pendingFrame = null
+                        if (next == null) {
+                            writing = false
+                        }
+                        next
+                    }
+                }
+                if (frame == null) {
+                    if (closed || socket.isClosed) {
+                        onClosed(this)
+                    }
+                    return
+                }
+                val timeoutTask = runCatching {
+                    watchdog.schedule({ close() }, 4_500L, TimeUnit.MILLISECONDS)
+                }.getOrNull()
+                synchronized(stateLock) { writeTimeoutFuture = timeoutTask }
+                val ok = try {
+                    val hdr = "--ninebotframe\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.size}\r\n\r\n"
                     out.write(hdr.toByteArray(Charsets.US_ASCII))
-                    out.write(jpeg)
+                    out.write(frame)
                     out.write("\r\n".toByteArray(Charsets.US_ASCII))
                     out.flush()
                     true
                 } catch (_: Throwable) {
-                    closed = true
-                    runCatching { socket.close() }
                     false
+                } finally {
+                    timeoutTask?.cancel(false)
+                    synchronized(stateLock) {
+                        if (writeTimeoutFuture === timeoutTask) {
+                            writeTimeoutFuture = null
+                        }
+                    }
+                }
+                if (!ok || closed) {
+                    close()
+                    synchronized(stateLock) {
+                        pendingFrame = null
+                        writing = false
+                    }
+                    onClosed(this)
+                    return
                 }
             }
         }
 
         fun close() {
             closed = true
+            synchronized(stateLock) {
+                pendingFrame = null
+                writeTimeoutFuture?.cancel(false)
+                writeTimeoutFuture = null
+            }
             runCatching { socket.close() }
         }
     }
 
     fun start(requestedPort: Int = 9888) {
         stop()
+        val expectedGen = serverGeneration.incrementAndGet()
         acceptExecutor.execute {
+            if (serverGeneration.get() != expectedGen) return@execute
             try {
                 val ss = ServerSocket().apply {
                     reuseAddress = true
                     bind(InetSocketAddress(requestedPort))
+                }
+                if (serverGeneration.get() != expectedGen) {
+                    runCatching { ss.close() }
+                    return@execute
                 }
                 serverSocket = ss
                 port = ss.localPort
@@ -195,13 +284,17 @@ class AndroidHttpPreviewServer {
                 emitLog("HTTP 预览服务已就绪：http://$ip:$port")
                 mainHandler.post { onReady?.invoke(port) }
 
-                while (running.get() && !ss.isClosed) {
+                while (running.get() && serverGeneration.get() == expectedGen && !ss.isClosed) {
                     val client = try {
                         ss.accept()
                     } catch (_: Throwable) {
                         break
                     }
-                    clientPool.execute { handleClient(client) }
+                    runCatching {
+                        clientPool.execute { handleClient(client, expectedGen) }
+                    }.onFailure {
+                        runCatching { client.close() }
+                    }
                 }
             } catch (t: Throwable) {
                 running.set(false)
@@ -210,12 +303,23 @@ class AndroidHttpPreviewServer {
         }
     }
 
+    private fun removeStreamClient(client: MjpegClient) {
+        if (streamClients.remove(client)) {
+            if (streamClients.isEmpty()) {
+                streamCachePrimed.set(false)
+            }
+            notifyStreamClientCountChanged(streamClients.size)
+        }
+    }
+
     private fun notifyStreamClientCountChanged(count: Int) {
         mainHandler.post { onStreamClientCountChanged?.invoke(count) }
     }
 
     fun stop() {
+        serverGeneration.incrementAndGet()
         running.set(false)
+        streamCachePrimed.set(false)
         runCatching { serverSocket?.close() }
         serverSocket = null
         val hadClients = streamClients.isNotEmpty()
@@ -228,17 +332,10 @@ class AndroidHttpPreviewServer {
         latestJpeg.set(jpeg)
         latestStatus.set(status)
         if (streamClients.isNotEmpty()) {
-            clientPool.execute {
-                var removedAny = false
-                for (client in streamClients) {
-                    if (!client.writeFrame(jpeg)) {
-                        if (streamClients.remove(client)) {
-                            removedAny = true
-                        }
-                    }
-                }
-                if (removedAny) {
-                    notifyStreamClientCountChanged(streamClients.size)
+            streamCachePrimed.set(true)
+            for (client in streamClients) {
+                client.offerFrame(jpeg, clientPool, writeWatchdog) { closedClient ->
+                    removeStreamClient(closedClient)
                 }
             }
         }
@@ -246,11 +343,15 @@ class AndroidHttpPreviewServer {
 
     fun updateStatus(status: PreviewStatusPayload) {
         latestStatus.set(status)
+        if (streamClients.isNotEmpty()) {
+            streamCachePrimed.set(true)
+        }
     }
 
-    private fun handleClient(socket: Socket) {
+    private fun handleClient(socket: Socket, expectedGen: Long) {
         var keepOpenForMjpeg = false
         try {
+            if (!running.get() || serverGeneration.get() != expectedGen) return
             socket.soTimeout = 5_000
             val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
             val requestLine = reader.readLine() ?: return
@@ -280,10 +381,11 @@ class AndroidHttpPreviewServer {
                 "/frame.jpg", "/snapshot.jpg" -> {
                     val reqKeepout = query["keepout"] == "1" || query["keepout"] == "true"
                     val reqTheme = query["theme"]?.let { DashboardTheme.fromRaw(it) }
-                    val jpg = if (reqKeepout || reqTheme != null || !hasActiveStreamClients) {
-                        onRenderSnapshot?.invoke(reqTheme, reqKeepout) ?: latestJpeg.get()
+                    val useStreamCache = !reqKeepout && reqTheme == null && hasActiveStreamClients && streamCachePrimed.get()
+                    val jpg = if (useStreamCache) {
+                        latestJpeg.get() ?: onRenderSnapshot?.invoke(reqTheme, reqKeepout)
                     } else {
-                        latestJpeg.get()
+                        onRenderSnapshot?.invoke(reqTheme, reqKeepout) ?: latestJpeg.get()
                     }
                     if (jpg != null) {
                         sendResponse(out, "200 OK", "image/jpeg", jpg)
@@ -293,6 +395,7 @@ class AndroidHttpPreviewServer {
                 }
 
                 "/stream" -> {
+                    if (!running.get() || serverGeneration.get() != expectedGen) return
                     socket.soTimeout = 0
                     val hdr = "HTTP/1.1 200 OK\r\n" +
                         "Content-Type: multipart/x-mixed-replace; boundary=ninebotframe\r\n" +
@@ -302,21 +405,28 @@ class AndroidHttpPreviewServer {
                     out.write(hdr.toByteArray(Charsets.US_ASCII))
                     out.flush()
                     val client = MjpegClient(socket, out)
+                    if (!running.get() || serverGeneration.get() != expectedGen) {
+                        client.close()
+                        return
+                    }
                     streamClients.add(client)
                     notifyStreamClientCountChanged(streamClients.size)
-                    latestJpeg.get()?.let { first ->
-                        if (!client.writeFrame(first)) {
-                            if (streamClients.remove(client)) {
-                                notifyStreamClientCountChanged(streamClients.size)
-                            }
-                            return
+                    val firstFrame = if (streamCachePrimed.get()) {
+                        latestJpeg.get() ?: onRenderSnapshot?.invoke(null, false)
+                    } else {
+                        onRenderSnapshot?.invoke(null, false) ?: latestJpeg.get()
+                    }
+                    if (firstFrame != null) {
+                        client.offerFrame(firstFrame, clientPool, writeWatchdog) { closedClient ->
+                            removeStreamClient(closedClient)
                         }
                     }
                     keepOpenForMjpeg = true
                 }
 
                 "/api/status" -> {
-                    val status = if (hasActiveStreamClients) {
+                    val useStreamCache = hasActiveStreamClients && streamCachePrimed.get()
+                    val status = if (useStreamCache) {
                         latestStatus.get()
                     } else {
                         onRequestStatus?.invoke() ?: latestStatus.get()

@@ -344,9 +344,12 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     @Volatile
     private var appForeground = true
+    private val powerStateLock = Any()
     private val renderTimerLock = Any()
     private var renderTimer: ScheduledFuture<*>? = null
     private var renderPaused = false
+    @Volatile
+    private var wasStreamerReady = false
     private var configuredRenderFps = 15
     private var lastTickUptime = uptimeSec()
     private var lastNotifStatusText: String? = null
@@ -371,6 +374,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     @Volatile
     private var lastRenderedSnapshot: TelemetrySnapshot? = null
     @Volatile
+    private var lastRenderedSnapshotUptime: Double = Double.NEGATIVE_INFINITY
+    @Volatile
     private var userManuallyStoppedP2pKey: String? = null
     @Volatile
     private var stoppedByDashboardExitP2pKey: String? = null
@@ -382,6 +387,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     private var lastObservedDisStatusRaw: Int? = null
     @Volatile
     private var lastObservedVehiclePoweredOn: Boolean? = null
+    @Volatile
+    private var lastObservedVehicleSn: String? = null
     private val idle5013ProbeExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "NinebotDash-Idle5013").apply { isDaemon = true }
     }
@@ -697,16 +704,22 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         appForeground = foreground
         syncBackgroundPowerState()
         if (foreground) {
+            refreshLocalIp()
             refreshLocationPermissionState(upgradeRunningServiceIfNeeded = true)
             maybeAutoConnectBleOnForeground("应用进入前台")
         } else {
-            if (changed && _uiState.value.isStreamingToNinebot) {
+            val cur = _uiState.value
+            if (changed && cur.isStreamingToNinebot) {
                 appendLog(
-                    "应用切入后台/锁屏（投屏保持运行，省电模式=${if (_uiState.value.powerSavingEnabled) "开" else "关"}）",
+                    "应用切入后台/锁屏（投屏保持运行，省电模式=${if (cur.powerSavingEnabled) "开" else "关"}）",
                     "SYS"
                 )
             }
-            if (autoBleConnectInFlight && !_uiState.value.bleState.isConnected && !_uiState.value.isStreamingToNinebot) {
+            if (!cur.p2pState.isGroupFormed && cur.p2pState.isDiscovering && !pendingStreamStartAfterP2pReconnect) {
+                linkManager.p2pManager.stopDiscovery()
+                appendLog("应用切入后台，已暂停 Wi-Fi Direct 设备搜索", "P2P")
+            }
+            if (autoBleConnectInFlight && !cur.bleState.isConnected && !cur.isStreamingToNinebot) {
                 autoBleConnectInFlight = false
                 bleClient.disconnect()
                 appendLog("应用切入后台且尚未连上车辆，已暂停前台自动蓝牙搜索", "BLE")
@@ -715,39 +728,44 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     }
 
     private fun syncBackgroundPowerState() {
-        val state = _uiState.value
-        val isFg = appForeground
-        val isStreaming = state.isStreamingToNinebot
-        val hasHttpClients = previewServer.hasActiveStreamClients
-        val streamerReady = isStreaming && streamer.acceptsVideoFrames
+        synchronized(powerStateLock) {
+            val state = _uiState.value
+            val isFg = appForeground
+            val isStreaming = state.isStreamingToNinebot
+            val hasHttpClients = previewServer.hasActiveStreamClients
+            val streamerReady = isStreaming && streamer.acceptsVideoFrames
 
-        val needRender = BackgroundPowerPolicy.shouldRunRenderLoop(
-            appForeground = isFg,
-            isStreaming = isStreaming,
-            streamerAcceptsVideoFrames = streamerReady,
-            hasHttpStreamClients = hasHttpClients
-        )
-        setRenderPaused(!needRender)
+            val needRender = BackgroundPowerPolicy.shouldRunRenderLoop(
+                appForeground = isFg,
+                isStreaming = isStreaming,
+                streamerAcceptsVideoFrames = streamerReady,
+                hasHttpStreamClients = hasHttpClients
+            )
+            setRenderPaused(!needRender)
 
-        if (BackgroundPowerPolicy.shouldPauseSensorsInBackground(appForeground = isFg, isStreaming = isStreaming)) {
-            sensorProvider.pauseForBackground()
-        } else {
-            sensorProvider.resumeFromBackgroundIfNeeded()
+            if (BackgroundPowerPolicy.shouldPauseSensorsInBackground(appForeground = isFg, isStreaming = isStreaming)) {
+                sensorProvider.pauseForBackground()
+            } else {
+                sensorProvider.resumeFromBackgroundIfNeeded()
+            }
+
+            val bleStandby = BackgroundPowerPolicy.shouldUseBleBackgroundStandby(
+                appForeground = isFg,
+                isStreaming = isStreaming,
+                hasHttpStreamClients = hasHttpClients,
+                powerSavingEnabled = state.powerSavingEnabled
+            )
+            bleClient.setBackgroundStandbyMode(bleStandby)
+            externalControllerClient.setBackgroundStandbyMode(bleStandby)
+            smartBMSClient.setBackgroundStandbyMode(bleStandby)
+            val pauseXiaoha = !isFg && (!isStreaming || (state.powerSavingEnabled && !streamerReady))
+            bleTransport.setAppBackgroundState(
+                inBackground = !isFg,
+                pauseXiaoha = pauseXiaoha,
+                allowBackgroundConnectScan = !bleStandby,
+                lowPowerConnectionPriority = bleStandby
+            )
         }
-
-        val bleStandby = BackgroundPowerPolicy.shouldUseBleBackgroundStandby(
-            appForeground = isFg,
-            isStreaming = isStreaming,
-            hasHttpStreamClients = hasHttpClients,
-            powerSavingEnabled = state.powerSavingEnabled
-        )
-        bleClient.setBackgroundStandbyMode(bleStandby)
-        bleTransport.setAppBackgroundState(
-            inBackground = !isFg,
-            pauseXiaoha = !isFg && !isStreaming,
-            allowBackgroundConnectScan = !bleStandby,
-            lowPowerConnectionPriority = bleStandby
-        )
     }
 
     fun onPermissionsUpdated() {
@@ -2316,6 +2334,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val state = _uiState.value
         val hasHttpStream = previewServer.hasActiveStreamClients
         val streamerReady = state.isStreamingToNinebot && streamer.acceptsVideoFrames
+        if (streamerReady && !wasStreamerReady) {
+            frameGate.reset()
+        }
+        wasStreamerReady = streamerReady
         if (!BackgroundPowerPolicy.shouldRunRenderLoop(
                 appForeground = appForeground,
                 isStreaming = state.isStreamingToNinebot,
@@ -2635,6 +2657,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
 
         lastRenderedSnapshot = snap
+        lastRenderedSnapshotUptime = now
 
         val isCtrlDiag = snap.telemetrySource == TelemetrySource.EXTERNAL_CONTROLLER
         val diagInterval = if (isCtrlDiag) 1.0 else 5.0
@@ -2985,6 +3008,11 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             }
         }
         streamer.onVideoDemandChanged = { _ -> syncBackgroundPowerState() }
+        streamer.onFatalStartFailure = { _ ->
+            if (_uiState.value.isStreamingToNinebot) {
+                stopNinebotStreaming(sendBleStop = false, recordManualStop = false)
+            }
+        }
         streamer.onLog = { msg -> appendLog(msg, "NINEBOT") }
 
         linkManager.p2pManager.onLog = { msg -> appendLog(msg, "P2P") }
@@ -3010,6 +3038,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             } else if (cur.dashboardModel.brand != DashboardBrand.NINEBOT) {
                 streamer.setP2pGroupFormed(true)
             } else if (cur.isStreamingToNinebot && cur.linkMode == LinkMode.WIFI_DIRECT_P2P) {
+                streamer.setP2pGroupFormed(true)
                 streamer.updateRoute(
                     targetIP = goIp,
                     preferP2pInterface = true,
@@ -3092,6 +3121,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 val connectedMac = bleTransport.connectedDeviceAddress
                 var stillValidAfterLock = false
                 val connectedSN = (st as? NinebotBLEConnectionState.Connected)?.sn?.uppercase(Locale.US).orEmpty()
+                if (connectedSN.isNotEmpty() && lastObservedVehicleSn != connectedSN) {
+                    lastObservedVehicleSn = connectedSN
+                    lastObservedVehiclePoweredOn = null
+                }
                 synchronized(bleCredentialLock) {
                     val snap = _uiState.value
                     val activeSource = bleClient.activeCredentialSource
@@ -3167,8 +3200,11 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 }
             } else if (!st.isConnected) {
                 lastObservedDisStatusRaw = null
-                lastObservedVehiclePoweredOn = null
                 if (!st.isActive) {
+                    // Preserve lastObservedVehiclePoweredOn across transient BLE auto-reconnects so
+                    // an off->on power transition after link recovery still triggers auto-cast.
+                    lastObservedVehiclePoweredOn = null
+                    lastObservedVehicleSn = null
                     autoBleConnectInFlight = false
                     disableDemoOnceBleConnects = false
                     userCancelledBleAutoP2p = false
@@ -3251,14 +3287,21 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 probeIdleDashboard5013(goIp, idle5013Counter)
             }
         }
-        bleClient.onTFTProjectionStateChanged = { tftState -> _uiState.update { it.copy(tftProjectionState = tftState) } }
+        bleClient.onTFTProjectionStateChanged = { tftState ->
+            _uiState.update { it.copy(tftProjectionState = tftState) }
+            if (tftState is NinebotTFTProjectionState.Active && _uiState.value.isStreamingToNinebot) {
+                streamer.notifyExternalWakeTrigger()
+            }
+        }
         bleClient.onTFTDashboardExited = {
-            if (_uiState.value.dashboardModel.brand == DashboardBrand.NINEBOT && _uiState.value.isStreamingToNinebot) {
-                confirmedPowerOffSinceDashboardExit = (_uiState.value.bleTelemetry.effectiveVehiclePoweredOn == false)
-                lastIdle5013Reachable = null
-                lastIdle5013ProbeUptime = 0.0
-                appendLog("收到车机 0x23:0x71/0xFF 退出通知，已回空载荷 ACK 并自动停止推流（保留蓝牙遥测）", "BLE")
-                stopNinebotStreaming(sendBleStop = false, recordManualStop = false, fromDashboardExit = true)
+            mainHandler.post {
+                if (_uiState.value.dashboardModel.brand == DashboardBrand.NINEBOT && _uiState.value.isStreamingToNinebot) {
+                    confirmedPowerOffSinceDashboardExit = (_uiState.value.bleTelemetry.effectiveVehiclePoweredOn == false)
+                    lastIdle5013Reachable = null
+                    lastIdle5013ProbeUptime = 0.0
+                    appendLog("收到车机 0x23:0x71/0xFF 退出通知，已回空载荷 ACK 并自动停止推流（保留蓝牙遥测）", "BLE")
+                    stopNinebotStreaming(sendBleStop = false, recordManualStop = false, fromDashboardExit = true)
+                }
             }
         }
         bleClient.onLog = { msg -> appendLog(msg, "BLE") }
@@ -3439,12 +3482,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         previewServer.onStreamClientCountChanged = { _ -> syncBackgroundPowerState() }
         previewServer.onRenderSnapshot = { reqTheme, keepout ->
             val state = _uiState.value
-            val snap = lastRenderedSnapshot ?: sensorProvider.currentSnapshot(
-                dashboardConnected = streamer.stats.isConnected,
-                maxScaleKmh = state.maxScaleKmh,
-                batteryLevel = cachedBatteryLevel,
-                isCharging = cachedBatteryCharging
-            )
+            val snap = resolveOnDemandSnapshot(state, streamer.stats)
             val theme = reqTheme ?: state.selectedTheme
             val local = AndroidDashboardRenderer(appContext)
             val bmp = local.renderStandaloneBitmap(
@@ -3463,18 +3501,156 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             }
             val state = _uiState.value
             val stats = streamer.stats
-            val snap = (lastRenderedSnapshot ?: sensorProvider.currentSnapshot(
+            val snap = resolveOnDemandSnapshot(state, stats)
+            buildPreviewStatusPayload(snap, state, stats)
+        }
+        previewServer.onRunSelfTest = { runOnDeviceSelfTest() }
+    }
+
+    private fun resolveOnDemandSnapshot(
+        state: DashboardUiState,
+        stats: NinebotStreamStats
+    ): TelemetrySnapshot {
+        val now = uptimeSec()
+        val cached = lastRenderedSnapshot
+        val isPaused = synchronized(renderTimerLock) { renderPaused }
+        if (!isPaused &&
+            cached != null &&
+            (now - lastRenderedSnapshotUptime) <= 0.5 &&
+            cached.isSimulated == state.isDemoMode
+        ) {
+            return cached.copy(
+                dashboardConnected = stats.isConnected,
+                bleConnected = if (state.isDemoMode) false else bleClient.state.isConnected
+            )
+        }
+        return runCatching {
+            renderExecutor.submit<TelemetrySnapshot> {
+                synthesizeOnDemandSnapshotOnRenderThread(state, stats)
+            }.get(1500, TimeUnit.MILLISECONDS)
+        }.getOrElse {
+            sensorProvider.currentSnapshot(
                 dashboardConnected = stats.isConnected,
                 maxScaleKmh = state.maxScaleKmh,
                 batteryLevel = cachedBatteryLevel,
                 isCharging = cachedBatteryCharging
-            )).copy(
-                dashboardConnected = stats.isConnected,
+            ).copy(
                 bleConnected = if (state.isDemoMode) false else bleClient.state.isConnected
             )
-            buildPreviewStatusPayload(snap, state, stats)
         }
-        previewServer.onRunSelfTest = { runOnDeviceSelfTest() }
+    }
+
+    private fun synthesizeOnDemandSnapshotOnRenderThread(
+        state: DashboardUiState,
+        stats: NinebotStreamStats
+    ): TelemetrySnapshot {
+        val now = uptimeSec()
+        if (now - lastBatteryPollUptime >= 10.0) {
+            lastBatteryPollUptime = now
+            refreshBatteryCache()
+        }
+        var snap: TelemetrySnapshot
+        val resolvedBat: ResolvedBatteryState
+        if (state.isDemoMode) {
+            snap = simulator.advance(
+                dt = 0.016,
+                dashboardConnected = stats.isConnected,
+                batteryLevel = if (cachedBatteryLevel >= 0.0) cachedBatteryLevel else 0.85,
+                navSimpleMode = state.navSimpleModeEnabled,
+                includeNavigation = state.demoNavigationEnabled,
+                includeTirePressure = state.demoTirePressureEnabled
+            ).copy(
+                maxScaleKmh = state.maxScaleKmh,
+                isCharging = cachedBatteryCharging
+            )
+            resolvedBat = batteryResolver.resolve(
+                isDemoMode = true,
+                demoPercent = snap.vehicleBatteryPercent,
+                demoVoltage = snap.vehicleBatteryVoltage,
+                bleConnected = false,
+                bleBatteryPercent = null,
+                bleVoltageVolts = null,
+                blePowerWatts = null,
+                xiaohaReading = null,
+                config = state.batterySettings,
+                uptimeSec = now
+            )
+        } else {
+            val base = sensorProvider.currentSnapshot(
+                dashboardConnected = stats.isConnected,
+                maxScaleKmh = state.maxScaleKmh,
+                batteryLevel = cachedBatteryLevel,
+                isCharging = cachedBatteryCharging
+            )
+            val bleConnected = bleClient.state.isConnected
+            val ble = bleClient.telemetry
+            val ctrlConnected = externalControllerClient.state.isConnected
+            val ctrl = externalControllerClient.telemetry
+            val bmsStateSnapshot = smartBMSClient.state
+            val bmsConnected = bmsStateSnapshot.isConnected
+            val bmsTel = smartBMSClient.telemetry
+            val bmsPowerFallback = if (state.bmsConfig.enabled &&
+                state.bmsConfig.usePowerFallbackWhenNoVehicleOrController &&
+                bmsConnected
+            ) {
+                bmsTel.dischargePowerWatts
+            } else {
+                null
+            }
+            val arb = TelemetrySourceArbiter.merge(
+                baseGpsSnapshot = base,
+                nowUptimeSec = now,
+                preferNinebotBLE = state.preferBleTelemetry,
+                ninebotConnected = bleConnected,
+                ninebotTelemetry = ble,
+                ninebotSpeedHz = bleClient.speedPollHz,
+                ninebotRangeMode = state.vehicleProfile.rangeMode,
+                controllerEnabled = state.externalControllerConfig.enabled,
+                useControllerSpeed = state.externalControllerConfig.useControllerSpeed,
+                controllerConnected = ctrlConnected,
+                controllerTelemetry = ctrl,
+                controllerSpeedHz = externalControllerClient.speedPollHz,
+                controllerImuDeltaKmh = 0.0,
+                bmsPowerFallbackWatts = bmsPowerFallback,
+                bmsPeakPowerWatts = if (bmsPowerFallback != null) bmsTel.peakPowerWatts else 0.0,
+                bmsPeakRegenWatts = if (bmsPowerFallback != null) bmsTel.peakRegenWatts else 0.0,
+                speedHistory = bleSpeedHistory,
+                lastHistoryUptimeSec = lastBleHistoryUptime
+            )
+            snap = arb.snapshot
+            lastBleHistoryUptime = arb.updatedLastHistoryUptimeSec
+            val bmsDevName = (bmsStateSnapshot as? BMSConnectionState.Connected)?.deviceName
+                ?.takeIf { it.isNotBlank() }
+                ?: state.bmsConfig.deviceNameHint.takeIf { it.isNotBlank() }
+            resolvedBat = batteryResolver.resolve(
+                isDemoMode = false,
+                demoPercent = null,
+                demoVoltage = null,
+                bleConnected = arb.effectiveBleConnectedForBattery,
+                bleBatteryPercent = arb.effectiveBleBatteryPercent,
+                bleVoltageVolts = arb.effectiveBleVoltageVolts,
+                blePowerWatts = arb.effectiveBlePowerWatts,
+                xiaohaReading = latestXiaohaReadingRef,
+                config = state.batterySettings,
+                uptimeSec = now,
+                bmsEnabled = state.bmsConfig.enabled,
+                bmsConnected = bmsConnected,
+                bmsTelemetry = bmsTel,
+                bmsDeviceName = bmsDevName
+            )
+        }
+        snap = snap.copy(
+            vehicleBatteryPercent = resolvedBat.percent,
+            vehicleBatteryVoltage = resolvedBat.voltageVolts,
+            batterySourceKind = resolvedBat.sourceKind,
+            batteryNominalVoltage = resolvedBat.nominalVoltage,
+            batteryIsEstimated = resolvedBat.isEstimated,
+            dashboardConnected = stats.isConnected,
+            bleConnected = if (state.isDemoMode) false else bleClient.state.isConnected
+        )
+        lastRenderedSnapshot = snap
+        lastRenderedSnapshotUptime = now
+        return snap
     }
 
     private fun refreshBatteryCache() {
@@ -3636,6 +3812,17 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 } else if (!p2p.isGroupFormed) {
                     maybeAutoReconnectP2pAfterBleConnected("检测到车辆开机")
                 }
+            } else if (cur.dashboardModel.brand == DashboardBrand.NINEBOT &&
+                cur.isStreamingToNinebot &&
+                cur.linkMode == LinkMode.WIFI_DIRECT_P2P &&
+                !p2p.isGroupFormed &&
+                !p2p.isConnecting &&
+                !userCancelledBleAutoP2p &&
+                p2p.savedDashboard != null &&
+                NinebotP2pManager.hasPermissions(appContext)
+            ) {
+                appendLog("检测到车辆重新开机，正在自动重连上次仪表 ${p2p.savedDashboard.name} 以恢复待命中的投屏", "P2P")
+                linkManager.p2pManager.reconnectLastSaved()
             }
         }
     }

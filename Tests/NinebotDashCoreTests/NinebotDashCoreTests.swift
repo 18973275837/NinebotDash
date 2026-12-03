@@ -5846,6 +5846,56 @@ final class NinebotDashCoreTests: XCTestCase {
             elapsedSinceStartSec: 10.0, hasKcpSession: false, zeehoConnected: true
         ))
 
+        // Round-2 gates: missing videoSocket blocks UDP/KCP; explicit 5" grace overrides elapsed; 7" KCP unacked pauses at 2.0s
+        XCTAssertFalse(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264UDP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: true, portConflictDetected: false, powerSavingEnabled: false,
+            elapsedSinceStartSec: 1.0, hasKcpSession: false, zeehoConnected: false,
+            hasVideoSocket: false
+        ))
+        XCTAssertFalse(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .jpegUDP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: true, portConflictDetected: false, powerSavingEnabled: false,
+            elapsedSinceStartSec: 1.0, hasKcpSession: false, zeehoConnected: false,
+            hasVideoSocket: false
+        ))
+        XCTAssertFalse(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264KCP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: false, portConflictDetected: false, powerSavingEnabled: false,
+            elapsedSinceStartSec: 1.0, hasKcpSession: true, zeehoConnected: false,
+            hasVideoSocket: false
+        ))
+        XCTAssertTrue(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264UDP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: false, portConflictDetected: false, powerSavingEnabled: true,
+            elapsedSinceStartSec: 25.0, hasKcpSession: false, zeehoConnected: false,
+            hasVideoSocket: true, inFiveInchGraceWindow: true
+        ))
+        XCTAssertFalse(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264UDP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: false, portConflictDetected: false, powerSavingEnabled: true,
+            elapsedSinceStartSec: 1.0, hasKcpSession: false, zeehoConnected: false,
+            hasVideoSocket: true, inFiveInchGraceWindow: false
+        ))
+        XCTAssertTrue(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264KCP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: false, portConflictDetected: false, powerSavingEnabled: true,
+            elapsedSinceStartSec: 10.0, hasKcpSession: true, zeehoConnected: false,
+            hasVideoSocket: true, kcpAcknowledged: false, kcpElapsedSec: 1.5
+        ))
+        XCTAssertFalse(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264KCP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: false, portConflictDetected: false, powerSavingEnabled: true,
+            elapsedSinceStartSec: 10.0, hasKcpSession: true, zeehoConnected: false,
+            hasVideoSocket: true, kcpAcknowledged: false, kcpElapsedSec: 2.0
+        ))
+        XCTAssertTrue(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264KCP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: false, portConflictDetected: false, powerSavingEnabled: true,
+            elapsedSinceStartSec: 10.0, hasKcpSession: true, zeehoConnected: false,
+            hasVideoSocket: true, kcpAcknowledged: true, kcpElapsedSec: 12.0
+        ))
+
         // 4. NinebotBLETelemetryClient Scheme-A background standby mode
         XCTAssertEqual(NinebotBLETelemetryClient.TimingConfig.standard.backgroundStandbyPollIntervalSec, 2.0, accuracy: 0.001)
 
@@ -5891,8 +5941,16 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(standbyReads.count, 1, "Standby must keep polling power/lock register")
         XCTAssertLessThanOrEqual(standbyReads.count, 4, "Standby must throttle cadence instead of 25Hz polling")
         XCTAssertTrue(
-            standbyReads.allSatisfy { $0.board == 0x01 && $0.register == 0xB2 },
-            "Standby must only poll DIS status (0x01:0xB2), got: \(standbyReads.map { String(format: "0x%02X:0x%02X", $0.board, $0.register) })"
+            standbyReads.allSatisfy {
+                ($0.board == 0x01 && $0.register == 0xB2) ||
+                ($0.board == 0x09 && $0.register == 0x03) ||
+                ($0.board == 0x01 && $0.register == 0xB5)
+            },
+            "Standby must only poll power/battery registers, got: \(standbyReads.map { String(format: "0x%02X:0x%02X", $0.board, $0.register) })"
+        )
+        XCTAssertFalse(
+            standbyReads.contains { ($0.board == 0x01 && $0.register == 0x26) || ($0.board == 0x01 && $0.register == 0xBD) },
+            "Standby must never poll high-frequency speed or power registers"
         )
         XCTAssertEqual(client.telemetry.effectiveVehiclePoweredOn, true)
 
@@ -5974,6 +6032,106 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(decodedStatus.speedKmh, 42.5, accuracy: 0.01)
         XCTAssertEqual(decodedStatus.ninebotStatus, "按需状态")
         XCTAssertEqual(cbLock.withLock { statusCalls }, 1)
+
+        // Pre-existing cached frame with 0 /stream clients must not bypass on-demand callback
+        server.updateFrame(jpeg: Data([0x01, 0x02]), status: PreviewStatusPayload(
+            theme: DashboardTheme.cyberSport.rawValue, demoMode: false, speedKmh: 99.0,
+            maxSpeedKmh: 99.0, tripDistanceKm: 0, ninebotRunning: false, ninebotConnected: false,
+            ninebotStatus: "旧缓存", ninebotTargetIP: "192.168.1.1", currentFps: 0, currentKbps: 0,
+            framesSent: 0, localIP: "127.0.0.1", httpPort: boundPort
+        ))
+        let jpegExp2 = expectation(description: "GET /frame.jpg ignores unprimed cache")
+        var fetchedJpeg2: Data?
+        URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1:\(boundPort)/frame.jpg")!) { data, _, _ in
+            fetchedJpeg2 = data
+            jpegExp2.fulfill()
+        }.resume()
+        wait(for: [jpegExp2], timeout: 3.0)
+        XCTAssertEqual(fetchedJpeg2, Data([0xFF, 0xD8, 0xFF, 0xD9]))
+        XCTAssertEqual(cbLock.withLock { snapshotCalls }, 2)
+
+        // 6. NinebotBLETelemetryClient standby falls back immediately to VCU 0x09:0x03 when 0x01:0xB2 is unsupported
+        let noB2Transport = MockBLETransport()
+        let noB2Vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        noB2Vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 120)
+        noB2Vehicle.dropRegister(board: 0x01, register: 0xB2)
+        noB2Vehicle.setRegister(board: 0x09, register: 0x03, uint16LE: 1)
+        noB2Vehicle.attach(to: noB2Transport)
+        let noB2Timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.04,
+            pollIntervalSec: 0.01,
+            backgroundStandbyPollIntervalSec: 0.08,
+            registerCooldownSec: 5.0,
+            maxRegisterCooldownSec: 30.0,
+            maxConsecutiveTimeouts: 4,
+            maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.1,
+            reconnectMaxDelaySec: 0.2
+        )
+        let noB2Client = NinebotBLETelemetryClient(transport: noB2Transport, timing: noB2Timing)
+        noB2Client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+        let waitNoB2Conn = Date().addingTimeInterval(2.0)
+        while Date() < waitNoB2Conn && !noB2Client.state.isConnected {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertTrue(noB2Client.state.isConnected)
+        noB2Client.setBackgroundStandbyMode(true)
+        let waitMainPower = Date().addingTimeInterval(1.0)
+        while Date() < waitMainPower && noB2Client.telemetry.mainPowerRaw == nil {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        noB2Client.syncBarrier()
+        XCTAssertEqual(noB2Client.telemetry.mainPowerRaw, 1)
+        XCTAssertEqual(noB2Client.telemetry.effectiveVehiclePoweredOn, true)
+        noB2Client.disconnect()
+        noB2Client.syncBarrier()
+
+        // 7. ExternalControllerBLEClient background standby pauses writes & defers reconnect until exit
+        let ctrlTransport = MockControllerBLETransport()
+        let ctrlClient = ExternalControllerBLEClient(
+            transport: ctrlTransport,
+            timing: ExternalControllerBLEClient.TimingConfig(
+                staleFrameTimeoutSec: 5.0,
+                watchdogTickSec: 0.04,
+                reconnectBaseDelaySec: 0.04,
+                reconnectMaxDelaySec: 0.08,
+                writeModeFlipTimeoutSec: 2.0
+            )
+        )
+        ctrlClient.connect(config: ExternalControllerConfig(
+            enabled: true,
+            kind: .lingbo,
+            deviceNameHint: "LingBo_Standby",
+            preferredDeviceID: "LB-STANDBY-01",
+            lingboBondPassword: "012345"
+        ))
+        ctrlClient.syncBarrier()
+        Thread.sleep(forTimeInterval: 0.12)
+        ctrlClient.syncBarrier()
+        XCTAssertGreaterThan(ctrlTransport.writtenFrames.count, 0)
+
+        ctrlClient.setBackgroundStandbyMode(true)
+        ctrlClient.syncBarrier()
+        let writesAtStandby = ctrlTransport.writtenFrames.count
+        Thread.sleep(forTimeInterval: 0.2)
+        ctrlClient.syncBarrier()
+        XCTAssertEqual(ctrlTransport.writtenFrames.count, writesAtStandby, "Controller must not emit BLE writes in standby")
+
+        let connectsBeforeDrop = ctrlTransport.connectCount
+        ctrlTransport.simulateUnexpectedDisconnect(reason: "后台断链")
+        Thread.sleep(forTimeInterval: 0.18)
+        ctrlClient.syncBarrier()
+        XCTAssertEqual(ctrlTransport.connectCount, connectsBeforeDrop, "Controller must defer reconnect during standby")
+
+        ctrlClient.setBackgroundStandbyMode(false)
+        let waitCtrlReconn = Date().addingTimeInterval(1.0)
+        while Date() < waitCtrlReconn && ctrlTransport.connectCount <= connectsBeforeDrop {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertGreaterThan(ctrlTransport.connectCount, connectsBeforeDrop, "Exiting standby must trigger deferred reconnect")
+        ctrlClient.disconnect()
+        ctrlClient.syncBarrier()
     }
 }
 #endif

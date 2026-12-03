@@ -118,8 +118,10 @@ public final class HTTPPreviewServer {
     private let lock = NSLock()
 
     private var listener: NWListener?
+    private var serverGeneration: UInt64 = 0
     private var streamClients: [UUID: StreamClient] = [:]
     private var activeStreamClientCount: Int = 0
+    private var streamCachePrimed: Bool = false
     private var latestJPEG: Data?
     private var latestStatus = PreviewStatusPayload(
         theme: DashboardTheme.cyberSport.rawValue,
@@ -160,6 +162,7 @@ public final class HTTPPreviewServer {
         let id: UUID
         let connection: NWConnection
         var inFlight = false
+        var inFlightSince: TimeInterval = 0
 
         init(id: UUID, connection: NWConnection) {
             self.id = id
@@ -183,12 +186,14 @@ public final class HTTPPreviewServer {
     public func stop() {
         queue.async { [weak self] in
             guard let self else { return }
+            self.serverGeneration &+= 1
             self.listener?.cancel()
             self.listener = nil
             for client in self.streamClients.values {
                 client.connection.cancel()
             }
             self.streamClients.removeAll()
+            self.lock.withLock { self.streamCachePrimed = false }
             self.syncStreamClientCountOnQueue()
             self.isRunning = false
         }
@@ -198,6 +203,9 @@ public final class HTTPPreviewServer {
         lock.withLock {
             latestJPEG = jpeg
             latestStatus = status
+            if activeStreamClientCount > 0 {
+                streamCachePrimed = true
+            }
         }
         queue.async { [weak self] in
             self?.broadcastFrameOnQueue(jpeg)
@@ -207,10 +215,15 @@ public final class HTTPPreviewServer {
     public func updateStatus(_ status: PreviewStatusPayload) {
         lock.withLock {
             latestStatus = status
+            if activeStreamClientCount > 0 {
+                streamCachePrimed = true
+            }
         }
     }
 
     private func startOnQueue(port requestedPort: UInt16) {
+        serverGeneration &+= 1
+        let expectedGen = serverGeneration
         do {
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
@@ -219,7 +232,7 @@ public final class HTTPPreviewServer {
             self.listener = listener
 
             listener.stateUpdateHandler = { [weak self] state in
-                guard let self else { return }
+                guard let self, self.serverGeneration == expectedGen else { return }
                 switch state {
                 case .ready:
                     let actualPort = listener.port?.rawValue ?? requestedPort
@@ -238,7 +251,11 @@ public final class HTTPPreviewServer {
             }
 
             listener.newConnectionHandler = { [weak self] connection in
-                self?.handleConnection(connection)
+                guard let self, self.serverGeneration == expectedGen else {
+                    connection.cancel()
+                    return
+                }
+                self.handleConnection(connection, generation: expectedGen)
             }
             listener.start(queue: queue)
         } catch {
@@ -246,15 +263,15 @@ public final class HTTPPreviewServer {
         }
     }
 
-    private func handleConnection(_ connection: NWConnection) {
+    private func handleConnection(_ connection: NWConnection, generation: UInt64) {
         connection.start(queue: queue)
-        receiveRequest(connection, buffer: Data())
+        receiveRequest(connection, buffer: Data(), generation: generation)
     }
 
-    private func receiveRequest(_ connection: NWConnection, buffer: Data) {
+    private func receiveRequest(_ connection: NWConnection, buffer: Data, generation: UInt64) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, isComplete, error in
             guard let self else { return }
-            if error != nil {
+            if error != nil || self.serverGeneration != generation {
                 connection.cancel()
                 return
             }
@@ -264,7 +281,7 @@ public final class HTTPPreviewServer {
             if let headerEnd = accum.range(of: Data("\r\n\r\n".utf8)) {
                 let headerData = accum[..<headerEnd.lowerBound]
                 let headerStr = String(data: headerData, encoding: .utf8) ?? ""
-                self.route(headerStr, on: connection)
+                self.route(headerStr, on: connection, generation: generation)
                 return
             }
 
@@ -272,11 +289,11 @@ public final class HTTPPreviewServer {
                 connection.cancel()
                 return
             }
-            self.receiveRequest(connection, buffer: accum)
+            self.receiveRequest(connection, buffer: accum, generation: generation)
         }
     }
 
-    private func route(_ rawHeader: String, on connection: NWConnection) {
+    private func route(_ rawHeader: String, on connection: NWConnection, generation: UInt64) {
         let firstLine = rawHeader.components(separatedBy: "\r\n").first ?? ""
         let parts = firstLine.split(separator: " ")
         guard parts.count >= 2 else {
@@ -299,10 +316,9 @@ public final class HTTPPreviewServer {
             sendResponse(connection, status: "200 OK", contentType: "text/html; charset=utf-8", body: html)
 
         case "/frame.jpg", "/snapshot.jpg":
-            let hasClients = hasActiveStreamClients
-            let cached = lock.withLock { latestJPEG }
+            let (useStreamCache, cached) = lock.withLock { (activeStreamClientCount > 0 && streamCachePrimed, latestJPEG) }
             let jpeg: Data?
-            if hasClients, let cached {
+            if useStreamCache, let cached {
                 jpeg = cached
             } else if let onDemand = onRequestSnapshot?() {
                 jpeg = onDemand
@@ -317,11 +333,12 @@ public final class HTTPPreviewServer {
             }
 
         case "/stream":
-            startMJPEGStream(on: connection)
+            startMJPEGStream(on: connection, generation: generation)
 
         case "/api/status":
+            let useStreamCache = lock.withLock { activeStreamClientCount > 0 && streamCachePrimed }
             let payload: PreviewStatusPayload
-            if hasActiveStreamClients {
+            if useStreamCache {
                 payload = lock.withLock { latestStatus }
             } else {
                 payload = onRequestStatus?() ?? lock.withLock { latestStatus }
@@ -414,6 +431,9 @@ public final class HTTPPreviewServer {
         let changed: Bool = lock.withLock {
             let prev = activeStreamClientCount
             activeStreamClientCount = count
+            if count == 0 {
+                streamCachePrimed = false
+            }
             return prev != count
         }
         if changed {
@@ -423,7 +443,27 @@ public final class HTTPPreviewServer {
         }
     }
 
-    private func startMJPEGStream(on connection: NWConnection) {
+    private func monitorStreamClientDisconnect(_ connection: NWConnection, clientID: UUID) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 256) { [weak self] _, _, isComplete, error in
+            guard let self else { return }
+            if isComplete || error != nil {
+                if let removed = self.streamClients.removeValue(forKey: clientID) {
+                    removed.connection.cancel()
+                    self.syncStreamClientCountOnQueue()
+                }
+                return
+            }
+            if self.streamClients[clientID] != nil {
+                self.monitorStreamClientDisconnect(connection, clientID: clientID)
+            }
+        }
+    }
+
+    private func startMJPEGStream(on connection: NWConnection, generation: UInt64) {
+        guard serverGeneration == generation && isRunning else {
+            connection.cancel()
+            return
+        }
         let id = UUID()
         let client = StreamClient(id: id, connection: connection)
         streamClients[id] = client
@@ -439,6 +479,7 @@ public final class HTTPPreviewServer {
                 self.syncStreamClientCountOnQueue()
             }
         }
+        monitorStreamClientDisconnect(connection, clientID: id)
 
         let header = """
         HTTP/1.1 200 OK\r
@@ -449,6 +490,7 @@ public final class HTTPPreviewServer {
         \r\n
         """
         client.inFlight = true
+        client.inFlightSince = ProcessInfo.processInfo.systemUptime
         connection.send(content: Data(header.utf8), completion: .contentProcessed { [weak self, weak client] error in
             guard let self, let client else { return }
             if error != nil {
@@ -458,7 +500,16 @@ public final class HTTPPreviewServer {
                 return
             }
             client.inFlight = false
-            if let jpeg = self.lock.withLock({ self.latestJPEG }) {
+            let (isPrimed, cached) = self.lock.withLock { (self.streamCachePrimed, self.latestJPEG) }
+            let firstFrame: Data?
+            if isPrimed, let cached {
+                firstFrame = cached
+            } else if let fresh = self.onRequestSnapshot?() {
+                firstFrame = fresh
+            } else {
+                firstFrame = cached
+            }
+            if let jpeg = firstFrame, self.streamClients[id] != nil {
                 self.sendFrameChunk(jpeg, to: client)
             }
         })
@@ -466,13 +517,28 @@ public final class HTTPPreviewServer {
 
     private func broadcastFrameOnQueue(_ jpeg: Data) {
         guard !streamClients.isEmpty else { return }
-        for client in streamClients.values where !client.inFlight {
+        let now = ProcessInfo.processInfo.systemUptime
+        var stalledIDs: [UUID] = []
+        for client in streamClients.values {
+            if client.inFlight {
+                if client.inFlightSince > 0 && (now - client.inFlightSince) >= 4.5 {
+                    stalledIDs.append(client.id)
+                }
+                continue
+            }
             sendFrameChunk(jpeg, to: client)
+        }
+        if !stalledIDs.isEmpty {
+            for id in stalledIDs {
+                streamClients.removeValue(forKey: id)?.connection.cancel()
+            }
+            syncStreamClientCountOnQueue()
         }
     }
 
     private func sendFrameChunk(_ jpeg: Data, to client: StreamClient) {
         client.inFlight = true
+        client.inFlightSince = ProcessInfo.processInfo.systemUptime
         let partHeader = "--ninebotframe\r\nContent-Type: image/jpeg\r\nContent-Length: \(jpeg.count)\r\n\r\n"
         var chunk = Data(capacity: partHeader.utf8.count + jpeg.count + 2)
         chunk.append(contentsOf: partHeader.utf8)

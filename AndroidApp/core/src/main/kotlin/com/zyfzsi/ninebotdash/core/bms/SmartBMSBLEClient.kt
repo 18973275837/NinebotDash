@@ -45,6 +45,8 @@ class SmartBMSBLEClient(
     private var activeConfig: BMSConfig = BMSConfig.DEFAULT
 
     private var userWantsConnection = false
+    private var backgroundStandbyMode = false
+    private var deferredReconnectAfterStandby = false
     private var isReconnectingDisconnect = false
     private var reconnectAttempt = 0
     private var connectedAtUptimeSec = 0.0
@@ -197,6 +199,64 @@ class SmartBMSBLEClient(
         worker.shutdown()
     }
 
+    /**
+     * Suspends periodic BMS polling, watchdog timers, and reconnect loops while the app is
+     * backgrounded without active projection or HTTP preview clients.
+     */
+    fun setBackgroundStandbyMode(enabled: Boolean) {
+        worker.execute {
+            if (backgroundStandbyMode == enabled) return@execute
+            backgroundStandbyMode = enabled
+            if (enabled) {
+                val hadPendingReconnect = (reconnectFuture != null)
+                cancelTimers()
+                if (userWantsConnection && !state.isConnected && hadPendingReconnect) {
+                    deferredReconnectAfterStandby = true
+                }
+                if (userWantsConnection) {
+                    emitLog("未推流退入后台，蓝牙 BMS 已进入低功耗待机（暂停轮询与后台重连）")
+                }
+            } else {
+                if (!userWantsConnection) {
+                    deferredReconnectAfterStandby = false
+                    return@execute
+                }
+                val now = clockSec()
+                if (state.isConnected) {
+                    connectedAtUptimeSec = now
+                    if (lastValidFrameUptimeSec != null) {
+                        lastValidFrameUptimeSec = now
+                    }
+                    lastPollUptimeSec = null
+                    emitLog("回到前台或开始推流，蓝牙 BMS 已恢复电量采集")
+                    startWatchdogOnWorker()
+                    val pollFrames = driver.nextPollFrames(
+                        uptimeSec = now,
+                        connectedAtUptimeSec = connectedAtUptimeSec,
+                        lastValidFrameUptimeSec = lastValidFrameUptimeSec,
+                        lastPollUptimeSec = null,
+                        pollIntervalSec = activeConfig.pollIntervalSec
+                    )
+                    if (pollFrames.isNotEmpty()) {
+                        sendFramesOnWorker(pollFrames, now)
+                    }
+                } else if (deferredReconnectAfterStandby || reconnectFuture == null) {
+                    deferredReconnectAfterStandby = false
+                    if (state is BMSConnectionState.Connecting) return@execute
+                    reconnectAttempt = 0
+                    isReconnectingDisconnect = false
+                    setState(BMSConnectionState.Connecting)
+                    emitLog("回到前台或开始推流，蓝牙 BMS 恢复重连…")
+                    transport.connect(
+                        deviceID = activeConfig.preferredDeviceID,
+                        nameHint = activeConfig.deviceNameHint,
+                        profile = driver.bleProfileForDeviceNameHint(activeConfig.deviceNameHint)
+                    )
+                }
+            }
+        }
+    }
+
     fun syncBarrier() {
         runCatching { worker.submit {}.get(3, TimeUnit.SECONDS) }
     }
@@ -234,9 +294,11 @@ class SmartBMSBLEClient(
         emitLog("蓝牙 BMS 已建链（$displayLabel · 服务=${activeServiceUUID ?: "默认"}），开始只读采集电量…")
         onConnectedDeviceUpdated?.invoke(displayLabel, deviceID)
 
-        val handshake = driver.initialHandshakeFrames()
-        sendFramesOnWorker(handshake, now)
-        startWatchdogOnWorker()
+        if (!backgroundStandbyMode) {
+            val handshake = driver.initialHandshakeFrames()
+            sendFramesOnWorker(handshake, now)
+            startWatchdogOnWorker()
+        }
     }
 
     private fun handleDisconnectedOnWorker(reason: String?) {
@@ -268,7 +330,7 @@ class SmartBMSBLEClient(
     }
 
     private fun handleNotificationOnWorker(chunk: ByteArray) {
-        if (!userWantsConnection) return
+        if (!userWantsConnection || backgroundStandbyMode) return
         val nowUptime = clockSec()
         val nowWall = System.currentTimeMillis()
         var decodeResult = BMSDecodeResult()
@@ -395,6 +457,11 @@ class SmartBMSBLEClient(
     private fun scheduleReconnectOnWorker(reason: String) {
         reconnectFuture?.cancel(false)
         if (!userWantsConnection) return
+        if (backgroundStandbyMode) {
+            deferredReconnectAfterStandby = true
+            setState(BMSConnectionState.Reconnecting(reconnectAttempt, "后台低功耗待机暂停重连"))
+            return
+        }
         reconnectAttempt += 1
         val expFactor = 1.6.pow(min(reconnectAttempt - 1, 6))
         val delaySec = min(timing.reconnectMaxDelaySec, timing.reconnectBaseDelaySec * expFactor)

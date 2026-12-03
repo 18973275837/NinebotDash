@@ -121,6 +121,7 @@ public final class NinebotStreamer {
     private var powerSavingEnabled: Bool = true
     private var _acceptsVideoFrames: Bool = false
     private var loggedFiveInchPowerPause: Bool = false
+    private var fiveInchGraceUntil: Double = -.infinity
     private var currentStats = NinebotStreamStats()
     private let zeehoStreamer = ZeehoPXCStreamer()
     private var usingZeeho: Bool = false
@@ -128,6 +129,7 @@ public final class NinebotStreamer {
     public var onStats: ((NinebotStreamStats) -> Void)?
     public var onLog: ((String) -> Void)?
     public var onVideoDemandChanged: ((Bool) -> Void)?
+    public var onFatalStartFailure: ((String) -> Void)?
 
     public init() {
         zeehoStreamer.onStats = { [weak self] stats in
@@ -183,11 +185,30 @@ public final class NinebotStreamer {
         }
     }
 
+    /// Re-opens a brief 4.0s startup/recovery grace window for 5-inch H.264/UDP when an external
+    /// wake trigger occurs (e.g. BLE `0x23:0x71` projection ACK) so initial IDR frames reach the screen immediately.
+    public func notifyExternalWakeTrigger() {
+        queue.async { [weak self] in
+            guard let self, self.lock.withLock({ self.active && !self.usingZeeho }) else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            self.fiveInchGraceUntil = max(self.fiveInchGraceUntil, now + 4.0)
+            self.lastKeyframeTime = -.infinity
+            self.framesSinceLastKeyframe = 0
+            self.syncVideoDemandOnQueue(now: now)
+        }
+    }
+
     /// 4.3-inch JPEG/RTP dashboard heartbeat validity window (aligned with CarWithin PR #78).
     public static let jpegReplyTimeoutSec: Double = 4.0
 
     /// Startup grace window during which 5-inch H.264/UDP may send initial frames before the first 5013 reply.
     public static let fiveInchStartupGraceSec: Double = 5.0
+
+    /// 5-inch H.264/UDP video-pause heartbeat silence tolerance (6.0s prevents transient 2.4 GHz hiccups from pausing active video).
+    public static let fiveInchVideoSilencePauseSec: Double = 6.0
+
+    /// 7-inch KCP initial unacked probe window before pausing video demand until peer ACK arrives.
+    public static let sevenInchKcpUnackedGraceSec: Double = 2.0
 
     /// Pure decision function governing whether the streamer currently needs rendered video frames.
     public static func shouldAcceptVideoFrame(
@@ -200,19 +221,28 @@ public final class NinebotStreamer {
         powerSavingEnabled: Bool,
         elapsedSinceStartSec: Double,
         hasKcpSession: Bool,
-        zeehoConnected: Bool = false
+        zeehoConnected: Bool = false,
+        hasVideoSocket: Bool = true,
+        inFiveInchGraceWindow: Bool? = nil,
+        kcpAcknowledged: Bool = true,
+        kcpElapsedSec: Double = 0.0
     ) -> Bool {
         guard active, !awaitingLink, !unsupportedDashboardDetected else { return false }
         switch codec {
         case .h264ZeehoTCP:
             return zeehoConnected
         case .jpegUDP:
-            return isConnected
+            return hasVideoSocket && isConnected
         case .h264KCP:
-            return hasKcpSession
+            guard hasVideoSocket && hasKcpSession else { return false }
+            return kcpAcknowledged || (kcpElapsedSec >= 0 && kcpElapsedSec < sevenInchKcpUnackedGraceSec)
         case .h264UDP:
+            guard hasVideoSocket else { return false }
             if !powerSavingEnabled { return true }
             if isConnected || portConflictDetected { return true }
+            if let explicitGrace = inFiveInchGraceWindow {
+                return explicitGrace
+            }
             return elapsedSinceStartSec >= 0 && elapsedSinceStartSec < fiveInchStartupGraceSec
         }
     }
@@ -546,6 +576,7 @@ public final class NinebotStreamer {
 
             let now = ProcessInfo.processInfo.systemUptime
             startedAt = now
+            fiveInchGraceUntil = now + Self.fiveInchStartupGraceSec
             // Match CarWithin: 4.3-inch JPEG heartbeat starts counter at 0 (UInt32.max &+ 1 == 0)
             heartbeatCounter = (model.codec == .jpegUDP) ? .max : 0
             heartbeatSentAt.removeAll(keepingCapacity: true)
@@ -626,15 +657,19 @@ public final class NinebotStreamer {
             }
             publishStats()
         } catch {
-            emitLog("启动九号推流失败：\(error.localizedDescription)")
+            let errMsg = error.localizedDescription
+            emitLog("启动九号推流失败：\(errMsg)")
             lock.withLock {
                 active = false
                 currentStats.isRunning = false
                 currentStats.isConnected = false
-                currentStats.statusText = "推流失败：\(error.localizedDescription)"
+                currentStats.statusText = "推流失败：\(errMsg)"
             }
             publishStats()
             stopOnQueue(publishFinalStats: true)
+            DispatchQueue.main.async { [weak self] in
+                self?.onFatalStartFailure?(errMsg)
+            }
         }
     }
 
@@ -729,6 +764,7 @@ public final class NinebotStreamer {
         if !force {
             consecutiveNoReplyRecoveries += 1
         }
+        let wasAwaitingLink = awaitingWiFiLink
         awaitingWiFiLink = false
 
         // Reset KCP on socket rebuild so next 24B heartbeat re-establishes cleanly
@@ -754,7 +790,11 @@ public final class NinebotStreamer {
             self.controlSocket = opened.cSock
             self.socketRecoveryCount += 1
             self.lastKeyframeTime = -.infinity
+            self.framesSinceLastKeyframe = 0
             self.heartbeatSentAt.removeAll(keepingCapacity: true)
+            if wasAwaitingLink || force {
+                self.fiveInchGraceUntil = max(self.fiveInchGraceUntil, now + 4.0)
+            }
 
             lock.withLock {
                 currentStats.portConflictDetected = opened.conflict
@@ -787,6 +827,7 @@ public final class NinebotStreamer {
             publishStats()
         } catch {
             emitLog("UDP Socket 自愈重建失败（\(reason)）：\(error.localizedDescription)")
+            syncVideoDemandOnQueue(now: now)
         }
     }
 
@@ -964,6 +1005,11 @@ public final class NinebotStreamer {
         kcpRapidResyncWindowStart = -.infinity
         kcpRapidResyncCount = 0
         lastKcpConcurrentWarnTime = -.infinity
+        // Force a fresh IDR keyframe on the new KCP session and discard any stale queued frame.
+        lock.withLock { pendingFrame = nil }
+        lastKeyframeTime = -.infinity
+        framesSinceLastKeyframe = 0
+        pendingLossRecoveryIDR = true
 
         let session = NinebotKCP(conversation: conversation) { [weak self] datagram in
             guard let self, let vSock = self.videoSocket, self.lock.withLock({ self.active }) else { return }
@@ -1341,13 +1387,18 @@ public final class NinebotStreamer {
     private func syncVideoDemandOnQueue(now: Double) {
         let isActive = lock.withLock { active && !usingZeeho }
         let isFourThree = activeModel.codec == .jpegUDP
-        let isConnectedNow: Bool = isFourThree
-            ? Self.canSendFourThreeJpegFrame(
+        let isConnectedNow: Bool
+        if isFourThree {
+            isConnectedNow = Self.canSendFourThreeJpegFrame(
                 lastHeartbeatReply: lastHeartbeatReply,
                 now: now,
                 unsupportedDashboardDetected: unsupportedDashboardDetected
             )
-            : (!unsupportedDashboardDetected && (lastHeartbeatReply != nil && (now - lastHeartbeatReply!) < 4.0))
+        } else if activeModel.codec == .h264UDP {
+            isConnectedNow = !unsupportedDashboardDetected && (lastHeartbeatReply != nil && (now - lastHeartbeatReply!) < Self.fiveInchVideoSilencePauseSec)
+        } else {
+            isConnectedNow = !unsupportedDashboardDetected && (lastHeartbeatReply != nil && (now - lastHeartbeatReply!) < 4.0)
+        }
         let (hasConflict, isPowerSaving) = lock.withLock { (currentStats.portConflictDetected, powerSavingEnabled) }
         let next = Self.shouldAcceptVideoFrame(
             active: isActive,
@@ -1358,7 +1409,11 @@ public final class NinebotStreamer {
             portConflictDetected: hasConflict,
             powerSavingEnabled: isPowerSaving,
             elapsedSinceStartSec: now - startedAt,
-            hasKcpSession: kcpSession != nil
+            hasKcpSession: kcpSession != nil,
+            hasVideoSocket: videoSocket != nil,
+            inFiveInchGraceWindow: now < fiveInchGraceUntil,
+            kcpAcknowledged: kcpAcknowledged,
+            kcpElapsedSec: max(0.0, now - kcpSessionStartedAt)
         )
         let prev = lock.withLock { () -> Bool in
             let old = _acceptsVideoFrames
