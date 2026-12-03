@@ -12,7 +12,8 @@ data class NinebotBLECredentials(
     val bleKeyHex: String,
     val protocolKind: NinebotBLEProtocolKind = NinebotBLEProtocolKind.V2_AUTH,
     val preferredDeviceAddress: String? = null,
-    val preferredDeviceName: String? = null
+    val preferredDeviceName: String? = null,
+    val advertisedSNLength: Int? = null
 ) {
     val normalizedSN: String get() = sn.trim().uppercase(Locale.US)
     val normalizedBLEKeyHex: String get() = bleKeyHex.trim().lowercase(Locale.US)
@@ -82,16 +83,64 @@ object NinebotBLECredentialParser {
     }
 }
 
+/** Origin of a stored Ninebot BLE credential, defining strict read priority (MANUAL_OFFLINE > ONE_CLICK_PAIRED). */
+enum class NinebotBLECredentialSource(val rawValue: String, val displayName: String) {
+    MANUAL_OFFLINE("manual_offline", "离线凭证"),
+    ONE_CLICK_PAIRED("one_click_paired", "本机配对密钥")
+}
+
+/** Source + credentials entry fed in strict priority order to [NinebotBLETelemetryClient]. */
+data class NinebotBLECredentialCandidate(
+    val source: NinebotBLECredentialSource,
+    val credentials: NinebotBLECredentials
+)
+
+/**
+ * Resolves the deterministic BLE credential read order:
+ * 1. Manually imported offline credential ([NinebotBLECredentialSource.MANUAL_OFFLINE]) ALWAYS takes top priority.
+ * 2. One-click paired credential ([NinebotBLECredentialSource.ONE_CLICK_PAIRED]) is tried as fallback if absent or rejected.
+ */
+object NinebotBLECredentialPriorityResolver {
+    fun orderedCandidates(
+        manual: NinebotBLECredentials?,
+        paired: NinebotBLECredentials?
+    ): List<NinebotBLECredentialCandidate> {
+        val result = ArrayList<NinebotBLECredentialCandidate>(2)
+        if (manual != null && manual.isConfigured) {
+            result.add(NinebotBLECredentialCandidate(NinebotBLECredentialSource.MANUAL_OFFLINE, manual))
+        }
+        if (paired != null && paired.isConfigured) {
+            val duplicate = result.any {
+                it.credentials.normalizedSN == paired.normalizedSN &&
+                    it.credentials.normalizedBLEKeyHex == paired.normalizedBLEKeyHex
+            }
+            if (!duplicate) {
+                result.add(NinebotBLECredentialCandidate(NinebotBLECredentialSource.ONE_CLICK_PAIRED, paired))
+            }
+        }
+        return result
+    }
+
+    fun primaryCandidate(
+        manual: NinebotBLECredentials?,
+        paired: NinebotBLECredentials?
+    ): NinebotBLECredentialCandidate? = orderedCandidates(manual, paired).firstOrNull()
+}
+
 interface NinebotCredentialStoreProtocol {
     fun loadCredentials(): NinebotBLECredentials?
     fun saveCredentials(credentials: NinebotBLECredentials)
     fun deleteCredentials()
+    fun loadPairedCredentials(): NinebotBLECredentials? = null
+    fun savePairedCredentials(credentials: NinebotBLECredentials) {}
+    fun deletePairedCredentials() {}
     fun loadProfile(): NinebotVehicleProfile?
     fun saveProfile(profile: NinebotVehicleProfile)
 }
 
 class InMemoryNinebotCredentialStore(
     private var credentials: NinebotBLECredentials? = null,
+    private var pairedCredentials: NinebotBLECredentials? = null,
     private var profile: NinebotVehicleProfile? = null
 ) : NinebotCredentialStoreProtocol {
     private val lock = Any()
@@ -102,6 +151,13 @@ class InMemoryNinebotCredentialStore(
     }
     override fun deleteCredentials() {
         synchronized(lock) { this.credentials = null }
+    }
+    override fun loadPairedCredentials(): NinebotBLECredentials? = synchronized(lock) { pairedCredentials }
+    override fun savePairedCredentials(credentials: NinebotBLECredentials) {
+        synchronized(lock) { this.pairedCredentials = credentials }
+    }
+    override fun deletePairedCredentials() {
+        synchronized(lock) { this.pairedCredentials = null }
     }
     override fun loadProfile(): NinebotVehicleProfile? = synchronized(lock) { profile }
     override fun saveProfile(profile: NinebotVehicleProfile) {

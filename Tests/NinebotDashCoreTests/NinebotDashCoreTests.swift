@@ -1082,11 +1082,12 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(DashboardTheme.fromSaved("warp"), .warpTunnel)
         XCTAssertEqual(DashboardTheme.fromSaved("apex"), .apexDial)
         XCTAssertTrue(DashboardTheme.warpTunnel.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.firefly.isContinuousDynamic)
         XCTAssertFalse(DashboardTheme.hyperdrive.isContinuousDynamic)
         XCTAssertFalse(DashboardTheme.apexDial.isContinuousDynamic)
-        XCTAssertNil(DashboardTheme.fromSaved("firefly"))
+        XCTAssertEqual(DashboardTheme.fromSaved("firefly"), .firefly)
         XCTAssertNil(DashboardTheme.fromSaved(""))
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 11)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 12)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -1662,7 +1663,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertFalse(gate.shouldSend(snapshot: parked, theme: .warpTunnel, uptime: 300.04))
         XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .warpTunnel, uptime: 300.09))
 
-        // 5. Strict 0-pixel keepout enforcement across all key visual states
+        // 5. Spec v3.3: Continuous dynamic warp tunnel expands FX full-screen across keep-out zones
         let renderer = DashboardRenderer()
         let redline = TelemetrySnapshot(
             speedKmh: 76, maxSpeedKmh: 78, avgSpeedKmh: 50, tripDistanceKm: 28.9,
@@ -1694,7 +1695,7 @@ final class NinebotDashCoreTests: XCTestCase {
                     if Int(base[o]) + Int(base[o + 1]) + Int(base[o + 2]) > 12 { lit += 1 }
                 }
             }
-            XCTAssertEqual(lit, 0, "warp tunnel theme drew into a native keep-out zone")
+            XCTAssertGreaterThan(lit, 0, "continuousDynamic warp tunnel must spread FX full-screen across keep-out zones per Spec v3.3")
         }
     }
 
@@ -1738,6 +1739,16 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(NinebotDashboardModel.isKnownDefaultIP("192.168.1.1"))
         XCTAssertTrue(NinebotDashboardModel.isKnownDefaultIP("192.168.169.1"))
         XCTAssertFalse(NinebotDashboardModel.isKnownDefaultIP("192.168.50.99"))
+
+        let brandGroups = NinebotDashboardModel.groupedByBrand
+        XCTAssertEqual(brandGroups.map(\.brand), [.ninebot, .zeeho])
+        XCTAssertEqual(brandGroups[0].models, [.fiveInch, .fourThreeInch, .sevenInch])
+        XCTAssertEqual(brandGroups[1].models, [.zeehoSixTwoInch, .zeehoAE3FiveInch])
+        XCTAssertEqual(brandGroups.flatMap(\.models), NinebotDashboardModel.allCases)
+        for m in NinebotDashboardModel.allCases {
+            XCTAssertFalse(m.compactTitle.isEmpty)
+            XCTAssertTrue(m.pickerSubtitle.hasPrefix(m.resolutionText))
+        }
 
         let fit43 = NinebotDashboardModel.aspectFitRect(sourceWidth: 848, sourceHeight: 480, targetWidth: 480, targetHeight: 272)
         XCTAssertEqual(fit43.width, 480.0, accuracy: 0.5)
@@ -3848,8 +3859,9 @@ final class NinebotDashCoreTests: XCTestCase {
         let yadea = BLEDiscoveredDevice(id: "6", name: "YD_2353", rssi: -70, advertisesNUS: false, advertisedServiceUUIDs: ["FFE0"])
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: fdDevice), .fardriver)
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: yqDevice), .fardriver)
+        XCTAssertFalse(FarDriverControllerDriver().matchesDiscoveredDevice(aptCtrl))
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: aptCtrl), .aptLegacy)
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: antBms))
-        XCTAssertNil(ExternalControllerRegistry.matchedKind(for: aptCtrl))
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: ledStrip))
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: yadea))
 
@@ -4044,7 +4056,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(stageMirrored.workRect.maxY, 540.0 - 34.0, accuracy: 0.01, "Bottom dock inset must lift lower slots automatically")
 
         // 3. Auto-Registry & Full Matrix Pixel Audit: All Registered Themes x Declared Screen Topologies x (Cruise + GPS-Only + Nav+TPMS)
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 11)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 12)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -4063,7 +4075,7 @@ final class NinebotDashCoreTests: XCTestCase {
             XCTAssertTrue(theme.capabilities.supportsNavigation, "\(theme.rawValue) must support pluggable navigation")
             XCTAssertTrue(theme.capabilities.usesMapBackdrop, "\(theme.rawValue) must advertise map backdrop support")
             if theme.tier == .official {
-                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel)
+                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel || theme == .firefly)
             }
             XCTAssertLessThanOrEqual(theme.styleTags.count, 3, "\(theme.rawValue) may declare at most 3 style tags")
             XCTAssertEqual(Set(theme.styleTags).count, theme.styleTags.count, "\(theme.rawValue) styleTags must be unique")
@@ -4080,6 +4092,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(DashboardTheme.moon.primaryStyleLabel, "极简")
         XCTAssertEqual(DashboardTheme.navHud.primaryStyleLabel, "导航")
         XCTAssertEqual(DashboardTheme.warpTunnel.primaryStyleLabel, "科幻")
+        XCTAssertEqual(DashboardTheme.firefly.primaryStyleLabel, "科幻")
         XCTAssertEqual(DashboardTheme.trackPro.primaryStyleLabel, "竞速")
 
         // Verify explicit brand & screen compatibility matching matrix (future-proofing Ninebot / ZEEHO / X-inch)
@@ -4121,15 +4134,17 @@ final class NinebotDashCoreTests: XCTestCase {
                     let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
                     let bpr = CVPixelBufferGetBytesPerRow(pb)
 
-                    // Reference backdrop pixel inside keepout (0,0,0 for dark themes; flat light canvas for light themes)
+                    // Spec v3.3: Static themes keep pure backdrop inside keepouts; continuousDynamic themes spread FX full-screen!
                     let refB = Int(base[0])
                     let refG = Int(base[1])
                     let refR = Int(base[2])
-                    if !theme.isLightAppearance && (sp.topInset > 0 || sp.leftInset > 0) {
+                    let hasKeepoutZones = sp.topInset > 0 || sp.bottomInset > 0 || sp.leftInset > 0 || sp.rightInset > 0 || sp.floatingKeepout != nil || !sp.extraKeepouts.isEmpty
+                    if !theme.isContinuousDynamic && !theme.isLightAppearance && (sp.topInset > 0 || sp.leftInset > 0) {
                         XCTAssertEqual(refR + refG + refB, 0, "\(theme.rawValue) must paint pure black in keepouts")
                     }
 
                     var keepoutLeaks = 0
+                    var keepoutLit = 0
                     let topLim = Int(sp.topInset.rounded())
                     let botStart = expectedH - Int(sp.bottomInset.rounded())
                     let leftLim = Int(sp.leftInset.rounded())
@@ -4157,9 +4172,18 @@ final class NinebotDashCoreTests: XCTestCase {
                             if diff > 6 {
                                 keepoutLeaks += 1
                             }
+                            if Int(base[off]) + Int(base[off + 1]) + Int(base[off + 2]) > 10 {
+                                keepoutLit += 1
+                            }
                         }
                     }
-                    XCTAssertEqual(keepoutLeaks, 0, "Keepout leak (\(keepoutLeaks) px) in theme=\(theme.rawValue) screen=\(sp.id)")
+                    if theme.isContinuousDynamic {
+                        if hasKeepoutZones {
+                            XCTAssertGreaterThan(keepoutLit, 0, "Dynamic theme \(theme.rawValue) must spread full-screen FX across keepouts on screen=\(sp.id)")
+                        }
+                    } else {
+                        XCTAssertEqual(keepoutLeaks, 0, "Keepout leak (\(keepoutLeaks) px) in theme=\(theme.rawValue) screen=\(sp.id)")
+                    }
                 }
             }
         }
@@ -4265,21 +4289,35 @@ final class NinebotDashCoreTests: XCTestCase {
             var glassCards = 0
             var borderedPills = 0
             var tpmsSizes: [Double] = []
+            var texts: [String] = []
+            var clipStack: [Bool] = [false]
+            var unclippedTexts: [String] = []
 
             func reset() {
                 solidCards = 0
                 glassCards = 0
                 borderedPills = 0
                 tpmsSizes.removeAll()
+                texts.removeAll()
+                clipStack = [false]
+                unclippedTexts.removeAll()
             }
-            func save() {}
-            func restore() {}
+            func save() {
+                clipStack.append(clipStack.last ?? false)
+            }
+            func restore() {
+                if clipStack.count > 1 {
+                    clipStack.removeLast()
+                }
+            }
             func translate(dx: Double, dy: Double) {}
             func scale(sx: Double, sy: Double) {}
             func clipRect(rect: DashRect) {}
             func clipPath(path: DashPath, evenOdd: Bool) {}
             func clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
-            func clipOutKeepouts() {}
+            func clipOutKeepouts() {
+                clipStack[clipStack.count - 1] = true
+            }
             func setShadow(blur: Double, color: DashColor) {}
             func clearShadow() {}
             func fillRect(rect: DashRect, color: DashColor) {}
@@ -4303,11 +4341,20 @@ final class NinebotDashCoreTests: XCTestCase {
             func drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {}
             func drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: [DashColor], locations: [Double]) {}
             func drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Bool, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {
+                texts.append(text)
+                if !(clipStack.last ?? false) {
+                    unclippedTexts.append(text)
+                }
                 if text == "2.4" || text == "2.6" {
                     tpmsSizes.append(size)
                 }
             }
-            func drawGradientText(text: String, x: Double, y: Double, size: Double, colors: [DashColor], glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Bool) {}
+            func drawGradientText(text: String, x: Double, y: Double, size: Double, colors: [DashColor], glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Bool) {
+                texts.append(text)
+                if !(clipStack.last ?? false) {
+                    unclippedTexts.append(text)
+                }
+            }
             func drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Bool) {}
         }
 
@@ -4323,14 +4370,70 @@ final class NinebotDashCoreTests: XCTestCase {
         for theme in DashboardTheme.allCases {
             canvas.reset()
             dispatchRegisteredTheme(theme: theme, canvas: canvas, powerFX: PowerFXState(), reactiveFX: ReactiveThemeState(), snapshot: snap)
-            XCTAssertEqual(canvas.solidCards, 0, "\(theme.rawValue) must not draw web-style solidCards in Spec v3.2")
-            XCTAssertEqual(canvas.glassCards, 0, "\(theme.rawValue) must not draw web-style glassCards in Spec v3.2")
-            XCTAssertEqual(canvas.borderedPills, 0, "\(theme.rawValue) must not draw bordered pills in Spec v3.2")
-            XCTAssertEqual(canvas.tpmsSizes.count, 2, "\(theme.rawValue) must render compact F/R 2.4 & 2.6 bar TPMS")
+            XCTAssertEqual(canvas.solidCards, 0, "\(theme.rawValue) must not draw web-style solidCards in Spec v3.3")
+            XCTAssertEqual(canvas.glassCards, 0, "\(theme.rawValue) must not draw web-style glassCards in Spec v3.3")
+            XCTAssertEqual(canvas.borderedPills, 0, "\(theme.rawValue) must not draw bordered pills in Spec v3.3")
+            XCTAssertTrue(canvas.unclippedTexts.isEmpty, "\(theme.rawValue) must draw all readable text inside clipOutKeepouts() (unclipped: \(canvas.unclippedTexts))")
+            XCTAssertFalse(
+                canvas.texts.contains { $0.lowercased() == "bar" || $0.lowercased().contains(" bar") || $0.lowercased().hasSuffix("bar") },
+                "\(theme.rawValue) must omit all 'bar' units from TPMS per Spec v3.3 (texts: \(canvas.texts))"
+            )
+            XCTAssertEqual(canvas.tpmsSizes.count, 2, "\(theme.rawValue) must render F/R 2.4 & 2.6 TPMS")
             for sz in canvas.tpmsSizes {
-                XCTAssertLessThanOrEqual(sz, 16.0, "\(theme.rawValue) TPMS font size (\(sz)pt) must stay compact (<= 16pt) per Spec v3.2")
+                XCTAssertGreaterThanOrEqual(sz, 16.0, "\(theme.rawValue) TPMS font size (\(sz)pt) must be enlarged (>= 16pt) per Spec v3.3")
+                XCTAssertLessThanOrEqual(sz, 19.0, "\(theme.rawValue) TPMS font size (\(sz)pt) must stay subordinate (<= 19pt) per Spec v3.3")
             }
         }
+    }
+
+    func testFireflyThemeLive2DAnimationDualModeAndIdleCadence() throws {
+        let renderer = DashboardRenderer()
+        let baseDate = Date(timeIntervalSinceReferenceDate: 1000.0)
+
+        var jpegSizes: [Int] = []
+        for step in 0..<20 {
+            let t = baseDate.addingTimeInterval(Double(step) * 0.18)
+            let spd = Double(step) * 3.5
+            let snap = TelemetrySnapshot(
+                speedKmh: spd,
+                maxSpeedKmh: max(spd, 60.0),
+                avgSpeedKmh: 38.5,
+                tripDistanceKm: 12.4 + Double(step) * 0.02,
+                tripDurationSec: 900.0 + Double(step) * 0.18,
+                altitudeMeters: 52.0,
+                headingDegrees: 145.0,
+                gpsAccuracyMeters: 3.0,
+                hasGPSFix: true,
+                longitudinalG: step < 10 ? 0.45 : -0.35,
+                telemetrySource: .vehicleBLE,
+                vehiclePowerWatts: step < 10 ? 2600.0 : -520.0,
+                peakPowerWatts: 3200.0,
+                peakRegenWatts: -720.0,
+                vehicleBatteryPercent: 80,
+                vehicleRangeKm: 56.0,
+                vehicleMainPowerOn: true,
+                bleConnected: true,
+                batteryLevel: 0.85,
+                speedHistory: [12, 24, 38, 48, spd],
+                timestamp: t,
+                isSimulated: false,
+                dashboardConnected: true,
+                maxScaleKmh: 80
+            )
+            let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: snap, theme: .firefly))
+            let cg = try XCTUnwrap(renderer.makeCGImage(from: pb))
+            let jpg = try XCTUnwrap(renderer.encodeJPEG(from: cg, quality: 0.85))
+            XCTAssertGreaterThan(jpg.count, 20_000)
+            jpegSizes.append(jpg.count)
+        }
+        XCTAssertGreaterThan(Set(jpegSizes).count, 5, "Live2D motion & SAM awakening must produce distinct animated frames")
+
+        // Continuous dynamic theme keeps smooth ~12.5 FPS idle cadence when parked
+        let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        let idleSnap = TelemetrySnapshot(speedKmh: 0, longitudinalG: 0.01, vehiclePowerWatts: 0, isSimulated: false)
+        XCTAssertTrue(gate.shouldSend(snapshot: idleSnap, theme: .firefly, uptime: 10.0))
+        XCTAssertFalse(gate.shouldSend(snapshot: idleSnap, theme: .firefly, uptime: 10.04))
+        XCTAssertTrue(gate.shouldSend(snapshot: idleSnap, theme: .firefly, uptime: 10.09))
     }
 
     func testDiagnosticLogDefaultRedactionAndOptOut() {
@@ -5144,6 +5247,761 @@ final class NinebotDashCoreTests: XCTestCase {
             paletteSignatures.insert("\(sumR)-\(sumG)-\(sumB)")
         }
         XCTAssertEqual(paletteSignatures.count, 8, "All 8 Nitro color presets must render distinct visual palettes")
+    }
+
+    func testLingBoControllerProtocolBondingAdaptivePollAndReverseSpeed() throws {
+        // 1. Checksum & request frame byte-exact verification
+        XCTAssertTrue(LingBoChecksum.isValidFrame(Array(LingBoBLEConstants.readParamSlotPacket)))
+        XCTAssertTrue(LingBoChecksum.isValidFrame(Array(LingBoBLEConstants.readMotorCoeffPacket)))
+        XCTAssertTrue(LingBoChecksum.isValidFrame(Array(LingBoBLEConstants.readRealtimePacket)))
+
+        // 2. Optional 6-digit bonding password attaches FFC0 + AT+BOND=<6>\r\n before subscribe
+        let driver = LingBoControllerDriver()
+        let noPwdProfile = driver.bleProfile(for: ExternalControllerConfig(enabled: true, kind: .lingbo, lingboBondPassword: ""))
+        XCTAssertNil(noPwdProfile.preSubscribeAuxiliaryPayload)
+        XCTAssertTrue(noPwdProfile.auxiliaryWriteServiceUUIDs.isEmpty)
+
+        let shortPwdProfile = driver.bleProfile(for: ExternalControllerConfig(enabled: true, kind: .lingbo, lingboBondPassword: "1234"))
+        XCTAssertNil(shortPwdProfile.preSubscribeAuxiliaryPayload)
+
+        let pwdCfg = ExternalControllerConfig(
+            enabled: true,
+            kind: .lingbo,
+            deviceNameHint: "LingBo_72182",
+            wheelCircumferenceMeters: 1.42,
+            gearRatio: 1.0,
+            speedCalibrationFactor: 1.0,
+            lingboBondPassword: "123456"
+        )
+        let bondProfile = driver.bleProfile(for: pwdCfg)
+        XCTAssertEqual(bondProfile.auxiliaryWriteServiceUUIDs, [LingBoBLEConstants.atBondServiceUUID])
+        XCTAssertEqual(bondProfile.preSubscribeAuxiliaryPayload, Data("AT+BOND=123456\r\n".utf8))
+
+        // 3. Stream resync with garbage + split packet + discarded error bit7=1 + motor coeff 0x20 + long/short 0x22
+        let coeffFrame = MockLingBoFrameBuilder.motorCoeffReply(iBase: 640)
+        let errFrame = MockLingBoFrameBuilder.buildReplyFrame(cmd: 0x22, payload: [UInt8](repeating: 0, count: 18), errorFlag: true)
+        let longRealtime = MockLingBoFrameBuilder.realtimeReply(
+            rpm: 500,
+            phaseCurrentSq: 10_000, // sqrt=100 -> 100 * 640 / 1024 = 62.5 A
+            voltageVolts: 73.25,
+            busCurrentAmps: 42.5,
+            mosTempC: 46,
+            motorTempC: 68,
+            faultBits: 0x0001_0004,
+            gear: 3,
+            longFrame: true
+        )
+        var mixed = Data([0x11, 0xAA, 0x00, 0xFF]) // leading noise
+        mixed.append(errFrame)
+        mixed.append(coeffFrame)
+        mixed.append(longRealtime)
+
+        var tel = ExternalControllerTelemetry()
+        let now = Date()
+        let part1 = driver.ingestNotification(mixed.prefix(15), into: &tel, config: pwdCfg, now: now, uptime: 10.0)
+        let part2 = driver.ingestNotification(mixed.dropFirst(15), into: &tel, config: pwdCfg, now: now, uptime: 10.1)
+        XCTAssertEqual(part1.validFrames + part2.validFrames, 2) // 0x20 + 0x22 (error frame ignored)
+        XCTAssertTrue(part2.speedUpdated)
+        // 500 rpm * 1.42m * 60 / 1000 = 42.60 km/h
+        XCTAssertEqual(tel.motorRpm ?? 0, 500.0, accuracy: 0.01)
+        XCTAssertEqual(tel.speedKmh ?? 0, 42.60, accuracy: 0.02)
+        XCTAssertEqual(tel.packVoltageVolts ?? 0, 73.25, accuracy: 0.02)
+        XCTAssertEqual(tel.lineCurrentAmps ?? 0, 42.5, accuracy: 0.05)
+        XCTAssertEqual(tel.powerWatts ?? 0, 73.25 * 42.5, accuracy: 2.0)
+        XCTAssertEqual(tel.phaseACurrentAmps ?? 0, 62.5, accuracy: 0.1)
+        XCTAssertEqual(tel.controllerTempC, 46)
+        XCTAssertEqual(tel.motorTempC, 68)
+        XCTAssertEqual(tel.gear, 3)
+        XCTAssertEqual(tel.faultFlags, 0x8004) // preserves upper-16-bit fault via bit15
+
+        // 4. Short frame (18B) + reverse negative RPM displays positive speed magnitude + regen negative power
+        let shortReverse = MockLingBoFrameBuilder.realtimeReply(
+            rpm: -120,
+            phaseCurrentSq: 2_500,
+            voltageVolts: 74.0,
+            busCurrentAmps: -10.0,
+            mosTempC: -5,
+            motorTempC: 30,
+            faultBits: 0,
+            gear: nil,
+            longFrame: false
+        )
+        let revRes = driver.ingestNotification(shortReverse, into: &tel, config: pwdCfg, now: now, uptime: 11.0)
+        XCTAssertEqual(revRes.validFrames, 1)
+        XCTAssertEqual(tel.motorRpm ?? 0, 120.0, accuracy: 0.01)
+        XCTAssertEqual(tel.speedKmh ?? 0, 120.0 * 1.42 * 60.0 / 1000.0, accuracy: 0.02)
+        XCTAssertEqual(tel.powerWatts ?? 0, -740.0, accuracy: 1.0)
+        XCTAssertEqual(tel.controllerTempC, -5)
+
+        // 5. Adaptive poll cadence: 100 ms moving vs 300 ms when < 3 km/h
+        let idleTel = ExternalControllerTelemetry()
+        let planTooSoonIdle = driver.nextReadOnlyFrames(
+            uptime: 11.15, connectedAtUptime: 10.0, lastValidFrameUptime: 11.0,
+            lastWriteUptime: 11.0, currentTelemetry: idleTel, config: pwdCfg
+        )
+        XCTAssertTrue(planTooSoonIdle.frames.isEmpty, "Idle (<3 km/h) must wait ~300 ms")
+        let planDueIdle = driver.nextReadOnlyFrames(
+            uptime: 11.30, connectedAtUptime: 10.0, lastValidFrameUptime: 11.0,
+            lastWriteUptime: 11.0, currentTelemetry: idleTel, config: pwdCfg
+        )
+        XCTAssertEqual(planDueIdle.frames.first?.data, LingBoBLEConstants.readRealtimePacket)
+
+        let planDueMoving = driver.nextReadOnlyFrames(
+            uptime: 11.10, connectedAtUptime: 10.0, lastValidFrameUptime: 11.0,
+            lastWriteUptime: 11.0, currentTelemetry: tel, config: pwdCfg
+        )
+        XCTAssertEqual(planDueMoving.frames.first?.data, LingBoBLEConstants.readRealtimePacket)
+
+        // 6. End-to-end client initial burst + write-mode auto-flip when controller stays silent
+        let transport = MockControllerBLETransport()
+        var mockClock: TimeInterval = 50.0
+        let clockLock = NSLock()
+        let client = ExternalControllerBLEClient(
+            transport: transport,
+            timing: ExternalControllerBLEClient.TimingConfig(
+                staleFrameTimeoutSec: 5.0,
+                watchdogTickSec: 0.05,
+                reconnectBaseDelaySec: 0.1,
+                reconnectMaxDelaySec: 0.2,
+                writeModeFlipTimeoutSec: 0.2
+            ),
+            uptimeProvider: { clockLock.withLock { mockClock } }
+        )
+        client.connect(config: pwdCfg)
+        client.syncBarrier()
+        client.syncBarrier()
+        XCTAssertEqual(transport.lastConnectedProfile?.preSubscribeAuxiliaryPayload, Data("AT+BOND=123456\r\n".utf8))
+        XCTAssertEqual(transport.writtenFrames.first, LingBoBLEConstants.readParamSlotPacket)
+        XCTAssertEqual(transport.writtenPreferWithResponseModes.first, false)
+
+        // Advance past writeModeFlipTimeoutSec -> client flips to Write With Response automatically
+        clockLock.withLock { mockClock = 50.35 }
+        let deadline = Date().addingTimeInterval(1.0)
+        while Date() < deadline && !transport.writtenPreferWithResponseModes.contains(true) {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertTrue(transport.writtenPreferWithResponseModes.contains(true), "Client must auto-flip write mode when silent")
+        client.disconnect()
+        client.syncBarrier()
+    }
+
+    func testAPTAllVariantsLegacyAusiA8CSVAndRegressionChecks() throws {
+        // 1. APT Legacy (FD4855 / FD4860): warmup drops first 3 frames, sign-magnitude, reverse speed, brake bits, tier switch
+        let legacyCfg = ExternalControllerConfig(
+            enabled: true,
+            kind: .aptLegacy,
+            deviceNameHint: "APTNeoPolo",
+            wheelCircumferenceMeters: 1.42,
+            gearRatio: 1.0,
+            speedCalibrationFactor: 1.0
+        )
+        let legacyDriver = APTControllerDriver(kind: .aptLegacy)
+        XCTAssertEqual(legacyDriver.initialReadOnlyFrames(config: legacyCfg).first?.data, APTBLEConstants.cmdRealtimeV5)
+
+        // Verify 1.8s tier switch FD4855 -> FD4860
+        let switchPlan = legacyDriver.nextReadOnlyFrames(
+            uptime: 11.9, connectedAtUptime: 10.0, lastValidFrameUptime: nil,
+            lastWriteUptime: 11.8, currentTelemetry: ExternalControllerTelemetry(), config: legacyCfg
+        )
+        XCTAssertEqual(switchPlan.frames.first?.data, APTBLEConstants.cmdRealtimeV6)
+
+        let sampleLegacy = MockAPTFrameBuilder.buildLegacyRealtimeFrame(
+            head: 0xDF,
+            voltageVolts: 72.45,
+            busCurrentAmps: -18.5, // sign-magnitude negative regen
+            rpm: -400,             // reverse negative RPM -> positive speed magnitude!
+            mosTempC: 42,
+            motorTempC: 64,
+            brakeInControl: true,
+            nowError: 0x0010,
+            iqAct: -120,
+            gear: 3
+        )
+        var tel = ExternalControllerTelemetry()
+        let now = Date()
+        // Feed garbage + 3 warmup frames: validFrames increments, live telemetry stays nil during warmup
+        let warmupChunk = Data([0x01, 0x02, 0xDF, 0xFF, 0xFF]) + sampleLegacy + sampleLegacy + sampleLegacy
+        let warmRes = legacyDriver.ingestNotification(warmupChunk, into: &tel, config: legacyCfg, now: now, uptime: 12.0)
+        XCTAssertEqual(warmRes.validFrames, 3)
+        XCTAssertFalse(warmRes.telemetryUpdated, "First 3 APT legacy frames after connect must be discarded for warmup")
+        XCTAssertNil(tel.speedKmh)
+
+        // 4th valid frame updates live telemetry
+        let liveRes = legacyDriver.ingestNotification(sampleLegacy, into: &tel, config: legacyCfg, now: now, uptime: 12.1)
+        XCTAssertEqual(liveRes.validFrames, 1)
+        XCTAssertTrue(liveRes.speedUpdated)
+        XCTAssertEqual(tel.packVoltageVolts ?? 0, 72.45, accuracy: 0.02)
+        XCTAssertEqual(tel.lineCurrentAmps ?? 0, -18.5, accuracy: 0.05)
+        XCTAssertEqual(tel.powerWatts ?? 0, 72.45 * -18.5, accuracy: 2.0)
+        XCTAssertEqual(tel.motorRpm ?? 0, 400.0, accuracy: 0.01)
+        XCTAssertEqual(tel.speedKmh ?? 0, 400.0 * 1.42 * 60.0 / 1000.0, accuracy: 0.02)
+        XCTAssertEqual(tel.controllerTempC, 42)
+        XCTAssertEqual(tel.motorTempC, 64)
+        XCTAssertEqual(tel.brakeActive, true)
+        XCTAssertEqual(tel.faultFlags, 0x0010)
+        XCTAssertEqual(tel.phaseACurrentAmps ?? 0, 120.0, accuracy: 0.1)
+        XCTAssertEqual(tel.gear, 3)
+
+        // 2. APT AUSI (FD4856): starts on FD4856 and falls back to FD4855 -> FD4860
+        let ausiCfg = ExternalControllerConfig(enabled: true, kind: .aptAusi, deviceNameHint: "APT_AUSI_01")
+        let ausiDriver = APTControllerDriver(kind: .aptAusi)
+        XCTAssertEqual(ausiDriver.initialReadOnlyFrames(config: ausiCfg).first?.data, APTBLEConstants.cmdRealtimeAusi)
+        let ausiFallback1 = ausiDriver.nextReadOnlyFrames(
+            uptime: 21.9, connectedAtUptime: 20.0, lastValidFrameUptime: nil,
+            lastWriteUptime: 21.8, currentTelemetry: ExternalControllerTelemetry(), config: ausiCfg
+        )
+        XCTAssertEqual(ausiFallback1.frames.first?.data, APTBLEConstants.cmdRealtimeV5)
+
+        // 3. APT New (A8 CSV): exact init checksum, concatenated & 20B split frames, and apt.mjs bug regressions!
+        XCTAssertEqual(APTBLEConstants.a8InitFrameString, "A8,02,01,22,0A,2A,59,A6")
+        let a8Cfg = ExternalControllerConfig(
+            enabled: true,
+            kind: .aptA8,
+            deviceNameHint: "APT_A8_01",
+            wheelCircumferenceMeters: 1.42,
+            gearRatio: 1.0,
+            speedCalibrationFactor: 1.0
+        )
+        let a8Driver = APTControllerDriver(kind: .aptA8)
+        XCTAssertEqual(a8Driver.initialReadOnlyFrames(config: a8Cfg).first?.data, APTBLEConstants.a8InitPacket)
+
+        // Regression test #1 & #2: prefix [0x01, 0x02, 0x24, 0x01, 0x00, 0x00] (off = 6) with tight 27B payload.
+        // Verifies NO double-offset `has(off + 25)` bug and NO false lock onto `24,01` (LE = 29.2V) at off = 2!
+        let a8Frame1 = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes: [0x01, 0x02, 0x24, 0x01, 0x00, 0x00],
+            littleEndian: false,
+            voltageVolts: 76.8,
+            busCurrentAmps: 52.0,
+            rpm: 600,
+            mosTempC: 48,
+            motorTempC: 72,
+            phasePeakAmps: 0.0, // forces fallback to |iqActRaw|/10 to prove tail iqActRaw at off+21 wasn't zeroed!
+            throttleVolts: 2.15,
+            gear: 3,
+            statusBits: (1 << 4), // brake
+            faultBits: (1 << 2),
+            portBits: 0,
+            iqRefRaw: 900,
+            iqActRaw: -855, // -> 85.5 A
+            idRefRaw: -120,
+            idActRaw: -115,
+            appendNewline: false // no newline -> test concatenated A8,...A8,... splitting!
+        )
+        let a8Frame2 = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes: [0x24, 0x01],
+            littleEndian: true,
+            voltageVolts: 75.5,
+            busCurrentAmps: -12.0,
+            rpm: -250, // reverse negative RPM -> positive speed!
+            mosTempC: 49,
+            motorTempC: 73,
+            phasePeakAmps: 112.5,
+            throttleVolts: 0.85,
+            gear: 1,
+            statusBits: 0,
+            faultBits: 0,
+            portBits: (1 << 5), // IO brake
+            iqRefRaw: 0,
+            iqActRaw: 0,
+            idRefRaw: 0,
+            idActRaw: 0,
+            appendNewline: true
+        )
+
+        // Direct payload unit check verifying off=6 & tail fields (iqActRaw/idRefRaw/idActRaw) intact
+        let parsedFrame1 = try XCTUnwrap(APTA8Codec.parseFrame(String(decoding: a8Frame1, as: UTF8.self)))
+        let sample1 = try XCTUnwrap(APTA8Codec.parseRealtimePayload(parsedFrame1.payload))
+        XCTAssertEqual(sample1.offset, 6)
+        XCTAssertFalse(sample1.isLittleEndian)
+        XCTAssertEqual(sample1.voltageVolts, 76.8, accuracy: 0.05)
+        XCTAssertEqual(sample1.iqActRaw, -855)
+        XCTAssertEqual(sample1.idRefRaw, -120)
+        XCTAssertEqual(sample1.idActRaw, -115)
+        XCTAssertEqual(sample1.phaseCurrentAmps, 85.5, accuracy: 0.05)
+
+        // Regression test #3: payload shorter than 12 bytes must safely return nil
+        XCTAssertNil(APTA8Codec.parseRealtimePayload([0x24, 0x01, 0x02, 0xBC, 0x00, 0x64, 0x01, 0x90]))
+
+        // Regression test #4: payload containing literal byte 0xA8 (e.g. 42.4V -> 0x01A8 -> ",A8,") must NOT false-split
+        let a8WithLiteralA8Byte = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes: [0x24, 0x01],
+            littleEndian: false,
+            voltageVolts: 42.4, // 424 = 0x01A8 -> produces ",01,A8," inside CSV payload!
+            busCurrentAmps: 15.0,
+            rpm: 300,
+            mosTempC: 35,
+            motorTempC: 45,
+            phasePeakAmps: 42.4,
+            appendNewline: true
+        )
+        let litAcc = APTA8FrameAccumulator()
+        let litRes = litAcc.feed(a8WithLiteralA8Byte)
+        XCTAssertEqual(litRes.frames.count, 1, "Literal 0xA8 byte inside CSV payload must not split the frame")
+        XCTAssertEqual(APTA8Codec.parseRealtimePayload(litRes.frames[0].payload)?.voltageVolts ?? 0, 42.4, accuracy: 0.05)
+
+        // Verify BE off=6 frame in its own session (each controller uses a consistent layout per session)
+        let a8BeDriver = APTControllerDriver(kind: .aptA8)
+        var a8BeTel = ExternalControllerTelemetry()
+        let beRes = a8BeDriver.ingestNotification(a8Frame1 + Data("\r\n".utf8), into: &a8BeTel, config: a8Cfg, now: now, uptime: 29.0)
+        XCTAssertEqual(beRes.validFrames, 1)
+        XCTAssertEqual(a8BeTel.packVoltageVolts ?? 0, 76.8, accuracy: 0.05)
+        XCTAssertEqual(a8BeTel.phaseACurrentAmps ?? 0, 85.5, accuracy: 0.05)
+
+        // Stream two concatenated same-layout (LE off=2) frames split into 20-byte BLE notifications
+        let a8Frame1LE = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes: [0x24, 0x01],
+            littleEndian: true,
+            voltageVolts: 76.2,
+            busCurrentAmps: 28.0,
+            rpm: 480,
+            mosTempC: 46,
+            motorTempC: 68,
+            phasePeakAmps: 75.0,
+            throttleVolts: 1.95,
+            gear: 2,
+            statusBits: 0,
+            faultBits: 0,
+            portBits: 0,
+            appendNewline: false
+        )
+        let combinedA8 = a8Frame1LE + a8Frame2
+        var a8Tel = ExternalControllerTelemetry()
+        var totalA8Frames = 0
+        var offset = 0
+        while offset < combinedA8.count {
+            let end = min(offset + 20, combinedA8.count)
+            let r = a8Driver.ingestNotification(combinedA8.subdata(in: offset..<end), into: &a8Tel, config: a8Cfg, now: now, uptime: 30.0)
+            totalA8Frames += r.validFrames
+            offset = end
+        }
+        XCTAssertEqual(totalA8Frames, 2, "Must cleanly split concatenated A8,...A8,... across 20B BLE chunks")
+        XCTAssertEqual(a8Tel.packVoltageVolts ?? 0, 75.5, accuracy: 0.05)
+        XCTAssertEqual(a8Tel.lineCurrentAmps ?? 0, -12.0, accuracy: 0.05)
+        XCTAssertEqual(a8Tel.motorRpm ?? 0, 250.0, accuracy: 0.01)
+        XCTAssertEqual(a8Tel.speedKmh ?? 0, 250.0 * 1.42 * 60.0 / 1000.0, accuracy: 0.02)
+        XCTAssertEqual(a8Tel.phaseACurrentAmps ?? 0, 112.5, accuracy: 0.05)
+        XCTAssertEqual(a8Tel.brakeActive, true)
+
+        // Passive A8 mode must NOT keep polling once valid frames are flowing
+        let passivePlan = a8Driver.nextReadOnlyFrames(
+            uptime: 31.0, connectedAtUptime: 29.0, lastValidFrameUptime: 30.0,
+            lastWriteUptime: 29.0, currentTelemetry: a8Tel, config: a8Cfg
+        )
+        XCTAssertTrue(passivePlan.frames.isEmpty)
+
+        // 4. Discovery matching & Ninebot NUS isolation
+        let lbDev = BLEDiscoveredDevice(id: "lb", name: "LingBo_72182", rssi: -62, advertisesNUS: false, advertisedServiceUUIDs: ["FFF0"])
+        let aptA8Dev = BLEDiscoveredDevice(id: "a8", name: "APT_A8_Controller", rssi: -64, advertisesNUS: false, advertisedServiceUUIDs: ["FFF0"])
+        let aptAusiDev = BLEDiscoveredDevice(id: "au", name: "APT_AUSI_72", rssi: -65, advertisesNUS: false, advertisedServiceUUIDs: ["FFF0"])
+        let ninebotNUS = BLEDiscoveredDevice(id: "nb", name: "N4GSD2501A1234", rssi: -55, advertisesNUS: true, advertisedServiceUUIDs: [NinebotNUSConstants.serviceUUID])
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: lbDev), .lingbo)
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: aptA8Dev), .aptA8)
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: aptAusiDev), .aptAusi)
+        XCTAssertNil(ExternalControllerRegistry.matchedKind(for: ninebotNUS))
+        XCTAssertFalse(ExternalControllerRegistry.allCandidateServiceUUIDs.contains(NinebotNUSConstants.serviceUUID.uppercased()))
+
+        // 5. Backward-compatible ExternalControllerConfig JSON without lingboBondPassword
+        let oldJson = #"{"enabled":true,"kind":"lingbo","deviceNameHint":"LingBo_72182"}"#
+        let decoded = try JSONDecoder().decode(ExternalControllerConfig.self, from: Data(oldJson.utf8))
+        XCTAssertEqual(decoded.kind, .lingbo)
+        XCTAssertEqual(decoded.lingboBondPassword, "")
+    }
+
+    func testLingBoAndAPTCodexReviewRegressions() throws {
+        let now = Date()
+
+        // P1 #1: A8 ambiguous LE frame withheld on cold start; once session layout locks, exact same frame decodes cleanly
+        let a8Cfg = ExternalControllerConfig(
+            enabled: true,
+            kind: .aptA8,
+            deviceNameHint: "APT_A8_LE",
+            wheelCircumferenceMeters: 1.42,
+            gearRatio: 1.0,
+            speedCalibrationFactor: 1.0
+        )
+        let ambiguousParkedLE = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes: [0x24, 0x01],
+            littleEndian: true,
+            voltageVolts: 77.0, // 0x0302 -> LE bytes 02,03; BE reads 0x0203 = 51.5V (symmetric score!)
+            busCurrentAmps: 0.0,
+            rpm: 0,
+            mosTempC: 30,
+            motorTempC: 35,
+            phasePeakAmps: 0.0,
+            throttleVolts: 0.0,
+            appendNewline: true
+        )
+        let ambParsed = try XCTUnwrap(APTA8Codec.parseFrame(String(decoding: ambiguousParkedLE, as: UTF8.self)))
+        XCTAssertNil(
+            APTA8Codec.parseRealtimePayload(ambParsed.payload),
+            "Cold-start ambiguous LE/BE frame must be withheld rather than guessing BE"
+        )
+        // Codex counterexample (77V, 1A, 5RPM, peak=0, thrV=0): BE reads 256A with peak=0 & iqAct=0 -> penalized, LE wins!
+        let codexLE = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes: [0x24, 0x01],
+            littleEndian: true,
+            voltageVolts: 77.0,
+            busCurrentAmps: 1.0,
+            rpm: 5,
+            mosTempC: 30,
+            motorTempC: 35,
+            phasePeakAmps: 0.0,
+            throttleVolts: 0.0,
+            appendNewline: true
+        )
+        let codexParsed = try XCTUnwrap(APTA8Codec.parseFrame(String(decoding: codexLE, as: UTF8.self)))
+        if let codexSample = APTA8Codec.parseRealtimePayload(codexParsed.payload) {
+            XCTAssertTrue(codexSample.isLittleEndian, "Must NEVER decode LE 77V/1A/5RPM as BE 51.5V/256A/1280RPM")
+            XCTAssertEqual(codexSample.voltageVolts, 77.0, accuracy: 0.05)
+            XCTAssertEqual(codexSample.busCurrentAmps, 1.0, accuracy: 0.05)
+            XCTAssertEqual(codexSample.rawRpm, 5)
+        }
+        // Session lock progression: withheld cold-start -> unambiguous LE locks session -> exact same frame now decodes!
+        let lockDriver = APTControllerDriver(kind: .aptA8)
+        var lockTel = ExternalControllerTelemetry()
+        let withheldRes = lockDriver.ingestNotification(ambiguousParkedLE, into: &lockTel, config: a8Cfg, now: now, uptime: 1.0)
+        XCTAssertFalse(withheldRes.telemetryUpdated)
+        XCTAssertNil(lockTel.packVoltageVolts)
+
+        let unambiguousLE = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes: [0x24, 0x01],
+            littleEndian: true,
+            voltageVolts: 76.5,
+            busCurrentAmps: 14.0,
+            rpm: 180,
+            mosTempC: 34,
+            motorTempC: 42,
+            phasePeakAmps: 45.0,
+            throttleVolts: 1.25,
+            appendNewline: true
+        )
+        let lockedRes = lockDriver.ingestNotification(unambiguousLE, into: &lockTel, config: a8Cfg, now: now, uptime: 1.1)
+        XCTAssertTrue(lockedRes.telemetryUpdated)
+        XCTAssertEqual(lockTel.packVoltageVolts ?? 0, 76.5, accuracy: 0.05)
+
+        let unlockedAfterConfirm = lockDriver.ingestNotification(ambiguousParkedLE, into: &lockTel, config: a8Cfg, now: now, uptime: 1.2)
+        XCTAssertTrue(unlockedAfterConfirm.telemetryUpdated)
+        XCTAssertEqual(lockTel.packVoltageVolts ?? 0, 77.0, accuracy: 0.05)
+        XCTAssertEqual(lockTel.lineCurrentAmps ?? 0, 0.0, accuracy: 0.05)
+
+        // P1 #2: Exhaustive byte-split invariance for APTA8FrameAccumulator across ALL split positions
+        // Case A: Frame whose early prefix satisfies [sum, 255-sum]
+        let earlyPrefixBytes: [UInt8] = [0x02, 0x01, 0x22, 0x0A, 0x2A, 0x59, 0xA6, 0x11, 0x22, 0x33]
+        let earlyPrefixFrame = Data((APTA8Codec.buildFrame(fields: earlyPrefixBytes.map { String(format: "%02X", $0) }) + "\r\n").utf8)
+        // Case B: Frame containing literal `,A8,` inside payload (42.4V = 0x01A8)
+        let literalA8Frame = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes: [0x24, 0x01],
+            littleEndian: false,
+            voltageVolts: 42.4,
+            busCurrentAmps: 15.0,
+            rpm: 300,
+            mosTempC: 35,
+            motorTempC: 45,
+            phasePeakAmps: 42.4,
+            appendNewline: true
+        )
+        // Case C: Truncated frame ending in `,` immediately followed by real A8 frame
+        let truncatedThenReal = Data("A8,24,01,02,FF,".utf8) + literalA8Frame
+
+        for (label, stream) in [("earlyPrefix", earlyPrefixFrame), ("literalA8", literalA8Frame), ("truncatedComma", truncatedThenReal)] {
+            let baselineAcc = APTA8FrameAccumulator()
+            let baseline = baselineAcc.feed(stream).frames
+            XCTAssertEqual(baseline.count, 1, "Baseline for \(label) must yield exactly 1 frame")
+            for splitAt in 1..<stream.count {
+                let acc = APTA8FrameAccumulator()
+                let r1 = acc.feed(stream.subdata(in: 0..<splitAt))
+                let r2 = acc.feed(stream.subdata(in: splitAt..<stream.count))
+                let all = r1.frames + r2.frames
+                XCTAssertEqual(all, baseline, "Split at byte \(splitAt) diverged for \(label)")
+            }
+        }
+
+        // P1 #3: Legacy APT strict 0xDF framing, parameter-header rejection, misaligned 0xF2 recovery, and warmup tier lock
+        let legacyCfg = ExternalControllerConfig(enabled: true, kind: .aptLegacy, deviceNameHint: "APTNeoPolo")
+        let paramHeaderF2 = MockAPTFrameBuilder.buildLegacyRealtimeFrame(head: 0xF2, voltageVolts: 72.0, busCurrentAmps: 10.0, rpm: 300, mosTempC: 40, motorTempC: 55)
+        let paramHeaderF0 = MockAPTFrameBuilder.buildLegacyRealtimeFrame(head: 0xF0, voltageVolts: 72.0, busCurrentAmps: 10.0, rpm: 300, mosTempC: 40, motorTempC: 55)
+        let accLegacy = APTLegacyFrameAccumulator()
+        XCTAssertTrue(accLegacy.feed(paramHeaderF2 + paramHeaderF0).frames.isEmpty, "Parameter-table headers 0xF2/0xF0 must never decode as realtime")
+
+        // Misaligned stream (first 4 bytes lost, 0xF2 byte inside current field) followed by 2 valid 0xDF frames
+        let goodDF = MockAPTFrameBuilder.buildLegacyRealtimeFrame(
+            head: 0xDF,
+            voltageVolts: 72.0,
+            busCurrentAmps: 24.2, // 242 = 0x00F2 -> byte[4] = 0xF2!
+            rpm: 300,
+            mosTempC: 40,
+            motorTempC: 55
+        )
+        let misaligned = goodDF.dropFirst(4) + goodDF + goodDF
+        let resynced = accLegacy.feed(Data(misaligned))
+        XCTAssertEqual(resynced.frames.count, 2, "Must skip misaligned 0xF2 and recover onto 0xDF frames with boundary confirmation")
+        XCTAssertTrue(resynced.frames.allSatisfy { $0[0] == 0xDF })
+
+        // Warmup frames (< 3) must NOT prematurely lock tier
+        let tierDriver = APTControllerDriver(kind: .aptLegacy)
+        var tierTel = ExternalControllerTelemetry()
+        _ = tierDriver.initialReadOnlyFrames(config: legacyCfg)
+        _ = tierDriver.ingestNotification(goodDF + goodDF, into: &tierTel, config: legacyCfg, now: now, uptime: 10.2)
+        let afterWarmupStall = tierDriver.nextReadOnlyFrames(
+            uptime: 12.1, connectedAtUptime: 10.0, lastValidFrameUptime: nil,
+            lastWriteUptime: 12.0, currentTelemetry: tierTel, config: legacyCfg
+        )
+        XCTAssertEqual(afterWarmupStall.frames.first?.data, APTBLEConstants.cmdRealtimeV6, "Must still advance tier when only warmup frames arrived")
+
+        // P1 #7: Ninebot NUS isolation on matching AND client connect
+        let aptWithNus = BLEDiscoveredDevice(
+            id: "fake-apt",
+            name: "APT-72V",
+            rssi: -60,
+            advertisesNUS: true,
+            advertisedServiceUUIDs: [NinebotNUSConstants.serviceUUID]
+        )
+        XCTAssertNil(ExternalControllerRegistry.matchedKind(for: aptWithNus), "NUS-advertising device must never match APT")
+        let nbTransport = MockControllerBLETransport()
+        let nbClient = ExternalControllerBLEClient(transport: nbTransport)
+        nbClient.connect(config: ExternalControllerConfig(enabled: true, kind: .aptLegacy, deviceNameHint: "N4GSD2501A1234"))
+        nbClient.syncBarrier()
+        XCTAssertEqual(nbTransport.connectCount, 0, "Client must refuse connecting to a Ninebot SN")
+        if case .error = nbClient.state {
+            // expected
+        } else {
+            XCTFail("Expected .error state when connecting to Ninebot SN, got \(nbClient.state)")
+        }
+
+        // P1 #8: Info-only A8 frame & 0x20-only LingBo reply must NOT count as realtime liveness (still triggers write-mode flip!)
+        let a8SilentTransport = MockControllerBLETransport()
+        var a8Clock: TimeInterval = 100.0
+        let a8ClockLock = NSLock()
+        let a8Client = ExternalControllerBLEClient(
+            transport: a8SilentTransport,
+            timing: ExternalControllerBLEClient.TimingConfig(
+                staleFrameTimeoutSec: 6.0,
+                watchdogTickSec: 0.04,
+                reconnectBaseDelaySec: 0.2,
+                reconnectMaxDelaySec: 0.4,
+                writeModeFlipTimeoutSec: 0.2
+            ),
+            uptimeProvider: { a8ClockLock.withLock { a8Clock } }
+        )
+        a8Client.connect(config: a8Cfg)
+        a8Client.syncBarrier()
+        a8Client.syncBarrier()
+        // Feed non-realtime info reply only -> increments validFrames but NOT lastRealtimeUptime
+        a8SilentTransport.simulateNotification(Data((APTBLEConstants.a8InitFrameString + "\r\n").utf8))
+        a8Client.syncBarrier()
+        XCTAssertGreaterThanOrEqual(a8Client.frameStats.valid, 1)
+        // Advance past writeModeFlipTimeoutSec + extraHandshakeGraceSec (0.2 + 0.0 for A8)
+        a8ClockLock.withLock { a8Clock = 101.6 }
+        let flipDeadline = Date().addingTimeInterval(1.0)
+        while Date() < flipDeadline && !a8SilentTransport.writtenPreferWithResponseModes.contains(true) {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertTrue(a8SilentTransport.writtenPreferWithResponseModes.contains(true), "Info-only A8 reply must not suppress write-mode flip")
+        a8Client.disconnect()
+        a8Client.syncBarrier()
+
+        // P1 #9: Atomic updateConfig switching kind / device reconnects cleanly and never writes new-driver frames to old link
+        let switchTransport = MockControllerBLETransport()
+        let switchClient = ExternalControllerBLEClient(transport: switchTransport)
+        switchClient.connect(config: ExternalControllerConfig(enabled: true, kind: .aptLegacy, deviceNameHint: "APT_OLD"))
+        switchClient.syncBarrier()
+        switchClient.syncBarrier()
+        XCTAssertEqual(switchTransport.connectCount, 1)
+        XCTAssertEqual(switchTransport.lastConnectedNameHint, "APT_OLD")
+        switchTransport.clearRecordedWrites()
+        switchClient.updateConfig(ExternalControllerConfig(enabled: true, kind: .lingbo, deviceNameHint: "LingBo_NEW", lingboBondPassword: "012345"))
+        switchClient.syncBarrier()
+        switchClient.syncBarrier()
+        XCTAssertEqual(switchTransport.connectCount, 2, "Switching kind/target while active must reconnect atomically")
+        XCTAssertEqual(switchTransport.lastConnectedNameHint, "LingBo_NEW")
+        XCTAssertEqual(switchTransport.lastConnectedProfile?.preSubscribeAuxiliaryPayload, Data("AT+BOND=012345\r\n".utf8))
+        switchClient.disconnect()
+        switchClient.syncBarrier()
+
+        // P2 #11: APT write-mode flip resets tier dwell so new mode gets full 1.8s on tier 0
+        let flipTierDriver = APTControllerDriver(kind: .aptLegacy)
+        _ = flipTierDriver.initialReadOnlyFrames(config: legacyCfg)
+        _ = flipTierDriver.nextReadOnlyFrames(uptime: 10.1, connectedAtUptime: 10.0, lastValidFrameUptime: nil, lastWriteUptime: 10.0, currentTelemetry: ExternalControllerTelemetry(), config: legacyCfg)
+        flipTierDriver.onWriteModeFlipped(uptime: 11.5)
+        let afterFlip = flipTierDriver.nextReadOnlyFrames(uptime: 12.2, connectedAtUptime: 10.0, lastValidFrameUptime: nil, lastWriteUptime: 11.5, currentTelemetry: ExternalControllerTelemetry(), config: legacyCfg)
+        XCTAssertEqual(afterFlip.frames.first?.data, APTBLEConstants.cmdRealtimeV5, "Write-mode flip must reset tier dwell back to tier 0")
+
+        // P2 #12: LingBo iBase=0 keeps default 512 & retries 0x20; out-of-range voltage/temp clears live fields & power; short frame clears gear
+        let lbCfg = ExternalControllerConfig(enabled: true, kind: .lingbo, deviceNameHint: "LingBo_72")
+        let lbDriver = LingBoControllerDriver()
+        var lbTel = ExternalControllerTelemetry()
+        let zeroIBase = MockLingBoFrameBuilder.motorCoeffReply(iBase: 0)
+        _ = lbDriver.ingestNotification(zeroIBase, into: &lbTel, config: lbCfg, now: now, uptime: 10.0)
+        // Because iBase=0 was rejected, 0x20 should still be retried after 3.0s
+        let retryCoeff = lbDriver.nextReadOnlyFrames(uptime: 13.5, connectedAtUptime: 10.0, lastValidFrameUptime: 10.0, lastWriteUptime: 10.0, currentTelemetry: lbTel, config: lbCfg)
+        XCTAssertEqual(retryCoeff.frames.first?.data, LingBoBLEConstants.readMotorCoeffPacket, "Zero iBase must NOT mark motor coeffs as loaded")
+
+        let validLong = MockLingBoFrameBuilder.realtimeReply(rpm: 400, phaseCurrentSq: 10_000, voltageVolts: 72.0, busCurrentAmps: 20.0, mosTempC: 40, motorTempC: 55, gear: 3, longFrame: true)
+        _ = lbDriver.ingestNotification(validLong, into: &lbTel, config: lbCfg, now: now, uptime: 14.0)
+        XCTAssertEqual(lbTel.gear, 3)
+        XCTAssertEqual(lbTel.packVoltageVolts ?? 0, 72.0, accuracy: 0.05)
+        // Out-of-range voltage (155V > 150V) and mosTemp (170°C > 160°C) on short frame must clear stale voltage/power/mosTemp/gear!
+        let badRangeShort = MockLingBoFrameBuilder.realtimeReply(rpm: 400, phaseCurrentSq: 10_000, voltageVolts: 155.0, busCurrentAmps: 25.0, mosTempC: 170, motorTempC: 55, gear: nil, longFrame: false)
+        _ = lbDriver.ingestNotification(badRangeShort, into: &lbTel, config: lbCfg, now: now, uptime: 14.1)
+        XCTAssertNil(lbTel.packVoltageVolts, "Out-of-range voltage must clear stale voltage")
+        XCTAssertNil(lbTel.powerWatts, "Out-of-range voltage must clear power rather than mixing stale voltage with new current")
+        XCTAssertNil(lbTel.controllerTempC, "Out-of-range MOS temp must clear stale temp")
+        XCTAssertNil(lbTel.gear, "Short frame without gear byte must clear stale gear")
+
+        // P2 #13: Strict APT token boundaries & neutral scanner badge
+        let usbAdapter = BLEDiscoveredDevice(id: "usb", name: "USB Adapter", rssi: -60, advertisesNUS: false)
+        let hexSuffixAPT = BLEDiscoveredDevice(id: "hex", name: "APT-72-7FA8", rssi: -60, advertisesNUS: false)
+        let realA8 = BLEDiscoveredDevice(id: "a8", name: "APT_A8_72", rssi: -60, advertisesNUS: false)
+        XCTAssertNil(ExternalControllerRegistry.matchedKind(for: usbAdapter), "'USB Adapter' must not false-match APT")
+        XCTAssertNil(ExternalControllerRegistry.scannerBadgeText(for: usbAdapter))
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: hexSuffixAPT), .aptLegacy)
+        XCTAssertFalse(APTControllerDriver.hasExplicitVariantHint(deviceName: hexSuffixAPT.name))
+        XCTAssertEqual(ExternalControllerRegistry.scannerBadgeText(for: hexSuffixAPT), "APT 控制器")
+        XCTAssertTrue(APTControllerDriver.hasExplicitVariantHint(deviceName: realA8.name))
+        XCTAssertEqual(ExternalControllerRegistry.scannerBadgeText(for: realA8), "APT 新版控制器")
+
+        // P2 #14: Strict 6-digit LingBo PIN normalization
+        XCTAssertEqual(ExternalControllerConfig(lingboBondPassword: "012345").normalized().lingboBondPassword, "012345")
+        XCTAssertEqual(ExternalControllerConfig(lingboBondPassword: "1234567").normalized().lingboBondPassword, "")
+        XCTAssertEqual(ExternalControllerConfig(lingboBondPassword: "12ab56").normalized().lingboBondPassword, "")
+        XCTAssertNil(LingBoBLEConstants.makeBondPayload(password: "12ab3456"))
+
+        // --- Codex Round-2 Repro Regression Guards ---
+
+        // Repro #1: Valid 25.8V / 5 RPM LE frame must NEVER lock BE (51.3V / 1280 RPM / 109.1 km/h)!
+        let lowVolt5RpmLE = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes: [0x24, 0x01],
+            littleEndian: true,
+            voltageVolts: 25.8, // 0x0102 -> LE 02,01; BE reads 0x0201 = 51.3V
+            busCurrentAmps: 0.0,
+            rpm: 5,             // LE 05,00; BE reads 1280 RPM (109.1 km/h!)
+            mosTempC: 30,
+            motorTempC: 35,
+            phasePeakAmps: 0.0,
+            throttleVolts: 0.0,
+            appendNewline: true
+        )
+        let r2Driver = APTControllerDriver(kind: .aptA8)
+        var r2Tel = ExternalControllerTelemetry()
+        let r2First = r2Driver.ingestNotification(lowVolt5RpmLE, into: &r2Tel, config: a8Cfg, now: now, uptime: 50.0)
+        XCTAssertFalse(r2First.telemetryUpdated, "25.8V/5RPM LE frame does not eliminate BE -> must withhold rather than locking BE")
+        XCTAssertNil(r2Tel.speedKmh)
+        let r2Confirm = r2Driver.ingestNotification(unambiguousLE, into: &r2Tel, config: a8Cfg, now: now, uptime: 50.1)
+        XCTAssertTrue(r2Confirm.telemetryUpdated)
+        XCTAssertEqual(r2Tel.packVoltageVolts ?? 0, 76.5, accuracy: 0.05)
+        let r2Second = r2Driver.ingestNotification(lowVolt5RpmLE, into: &r2Tel, config: a8Cfg, now: now, uptime: 50.2)
+        XCTAssertTrue(r2Second.telemetryUpdated)
+        XCTAssertEqual(r2Tel.packVoltageVolts ?? 0, 25.8, accuracy: 0.05)
+        XCTAssertEqual(r2Tel.motorRpm ?? 0, 5.0, accuracy: 0.01)
+
+        // Repro #2: Truncated `A8,02,01,` prefix + 3 valid A8 frames WITHOUT newlines must resync & emit 2 closed frames immediately!
+        let nf1 = MockAPTFrameBuilder.buildA8RealtimeFrame(prefixBytes: [0x24, 0x01], littleEndian: true, voltageVolts: 72.1, busCurrentAmps: 10.0, rpm: 100, mosTempC: 30, motorTempC: 35, phasePeakAmps: 20.0, throttleVolts: 1.0, appendNewline: false)
+        let nf2 = MockAPTFrameBuilder.buildA8RealtimeFrame(prefixBytes: [0x24, 0x01], littleEndian: true, voltageVolts: 72.2, busCurrentAmps: 11.0, rpm: 110, mosTempC: 30, motorTempC: 35, phasePeakAmps: 22.0, throttleVolts: 1.1, appendNewline: false)
+        let nf3 = MockAPTFrameBuilder.buildA8RealtimeFrame(prefixBytes: [0x24, 0x01], littleEndian: true, voltageVolts: 72.3, busCurrentAmps: 12.0, rpm: 120, mosTempC: 30, motorTempC: 35, phasePeakAmps: 24.0, throttleVolts: 1.2, appendNewline: false)
+        let nfAcc = APTA8FrameAccumulator()
+        let nfRes = nfAcc.feed(Data("A8,02,01,".utf8) + nf1 + nf2 + nf3)
+        XCTAssertEqual(nfRes.frames.count, 2, "Must recover past truncated prefix and emit 2 closed frames without waiting for newline")
+        let nfFinal = nfAcc.feed(Data("\n".utf8))
+        XCTAssertEqual(nfFinal.frames.count, 1, "Trailing 3rd frame emits upon newline")
+
+        // Repro #3: Legacy APT boundary confirmation must be 100% chunk-size invariant!
+        let badSecondFrame = Data([0xDF] + [UInt8](repeating: 0xFF, count: 31))
+        let legacyStreamBad2 = Data([0x01, 0x02, 0x03]) + goodDF + badSecondFrame
+        let wholeBadRes = APTLegacyFrameAccumulator().feed(legacyStreamBad2).frames.count
+        XCTAssertEqual(wholeBadRes, 0)
+        // Splitting immediately after the 0xDF byte of badSecondFrame MUST yield the exact same 0 frames!
+        let splitAtNextHead = 3 + 32 + 1
+        let splitBadAcc = APTLegacyFrameAccumulator()
+        let splitBadCount = splitBadAcc.feed(legacyStreamBad2.subdata(in: 0..<splitAtNextHead)).frames.count
+            + splitBadAcc.feed(legacyStreamBad2.subdata(in: splitAtNextHead..<legacyStreamBad2.count)).frames.count
+        XCTAssertEqual(splitBadCount, wholeBadRes, "Legacy boundary confirmation must never depend on chunk split point")
+
+        // Repro #6: Stale `onConnected` from previous attemptToken queued behind target change is dropped!
+        let staleTransport = MockControllerBLETransport()
+        let staleClient = ExternalControllerBLEClient(transport: staleTransport)
+        var reportedDeviceIDs: [String] = []
+        let reportedLock = NSLock()
+        staleClient.onConnectedDeviceUpdated = { _, devID in
+            reportedLock.withLock { reportedDeviceIDs.append(devID) }
+        }
+        staleClient.connect(config: ExternalControllerConfig(enabled: true, kind: .aptLegacy, deviceNameHint: "APT_OLD", preferredDeviceID: "OLD-ID"))
+        staleClient.syncBarrier()
+        staleClient.syncBarrier()
+        let oldAttempt = staleTransport.lastAttemptToken
+        staleTransport.clearRecordedWrites()
+        staleClient.updateConfig(ExternalControllerConfig(enabled: true, kind: .aptA8, deviceNameHint: "APT_A8_NEW", preferredDeviceID: "NEW-ID"))
+        // Immediately inject a stale onConnected from oldAttempt
+        staleTransport.simulateStaleConnected(attemptToken: oldAttempt, deviceName: "APT_OLD", deviceID: "OLD-ID")
+        staleClient.syncBarrier()
+        staleClient.syncBarrier()
+        let idsSnapshot = reportedLock.withLock { reportedDeviceIDs }
+        XCTAssertEqual(idsSnapshot, ["OLD-ID", "NEW-ID"], "Stale onConnected from replaced attempt must NOT re-emit OLD-ID")
+        XCTAssertEqual(staleTransport.writtenFrames.filter { $0 == APTBLEConstants.a8InitPacket }.count, 1, "New driver init must be sent exactly once")
+        staleClient.disconnect()
+        staleClient.syncBarrier()
+
+        // Repro #7 & #11: Zero Ninebot NUS UUID in APT/LingBo profiles + exact 20ms binary APT tick for 100ms/120ms
+        XCTAssertFalse(APTBLEConstants.fallbackServiceUUIDs.contains(NinebotNUSConstants.serviceUUID))
+        XCTAssertFalse(LingBoBLEConstants.fallbackServiceUUIDs.contains(NinebotNUSConstants.serviceUUID))
+        XCTAssertEqual(APTControllerDriver(kind: .aptLegacy).preferredTickIntervalSec, 0.02, accuracy: 0.001)
+        XCTAssertEqual(APTControllerDriver(kind: .aptAusi).preferredTickIntervalSec, 0.02, accuracy: 0.001)
+        XCTAssertEqual(APTControllerDriver(kind: .aptA8).preferredTickIntervalSec, 0.25, accuracy: 0.001)
+
+        // --- Codex Round-3 Repro Regression Guards ---
+
+        // Repro #1b: Valid LE frame (37.8V, 2.3A, -77 RPM) at offset 6 with prefix [01,02,24,01,03,02]
+        // must NEVER lock onto offset 4 (51.5V, 37.8A, 23 RPM) via marker bonus!
+        let offsetAmbiguousLE = MockAPTFrameBuilder.buildA8RealtimeFrame(
+            prefixBytes: [0x01, 0x02, 0x24, 0x01, 0x03, 0x02],
+            littleEndian: true,
+            voltageVolts: 37.8,
+            busCurrentAmps: 2.3,
+            rpm: -77,
+            mosTempC: 35,
+            motorTempC: 40,
+            phasePeakAmps: 45.0,
+            throttleVolts: 0.90,
+            appendNewline: true
+        )
+        let offParsed = try XCTUnwrap(APTA8Codec.parseFrame(String(decoding: offsetAmbiguousLE, as: UTF8.self)))
+        if let parsedSample = APTA8Codec.parseRealtimePayload(offParsed.payload) {
+            XCTAssertEqual(parsedSample.offset, 6, "Must NEVER lock onto wrong offset 4")
+            XCTAssertEqual(parsedSample.voltageVolts, 37.8, accuracy: 0.05)
+        }
+
+        // Repro #14b: Name-only LingBo connection pins resolved peripheral ID in activeConfig before automatic reconnect!
+        let pinTransport = MockControllerBLETransport()
+        pinTransport.simulatedDeviceID = "LB-RESOLVED-01"
+        let pinClient = ExternalControllerBLEClient(
+            transport: pinTransport,
+            timing: ExternalControllerBLEClient.TimingConfig(
+                staleFrameTimeoutSec: 5.0,
+                watchdogTickSec: 0.05,
+                reconnectBaseDelaySec: 0.05,
+                reconnectMaxDelaySec: 0.1,
+                writeModeFlipTimeoutSec: 2.0
+            )
+        )
+        pinClient.connect(config: ExternalControllerConfig(
+            enabled: true,
+            kind: .lingbo,
+            deviceNameHint: "LingBo_Generic",
+            preferredDeviceID: nil,
+            lingboBondPassword: "012345"
+        ))
+        pinClient.syncBarrier()
+        pinClient.syncBarrier()
+        XCTAssertNil(pinTransport.lastConnectedDeviceID)
+        // Unexpected disconnect triggers automatic reconnect which MUST now carry resolved "LB-RESOLVED-01"
+        pinTransport.simulateUnexpectedDisconnect(reason: "瞬断")
+        let pinReconnectDeadline = Date().addingTimeInterval(1.0)
+        while Date() < pinReconnectDeadline && pinTransport.connectCount < 2 {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertGreaterThanOrEqual(pinTransport.connectCount, 2)
+        XCTAssertEqual(pinTransport.lastConnectedDeviceID, "LB-RESOLVED-01", "Automatic reconnect must pin resolved ID to protect LingBo PIN")
+        pinClient.disconnect()
+        pinClient.syncBarrier()
     }
 }
 #endif

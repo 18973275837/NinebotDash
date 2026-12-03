@@ -23,6 +23,7 @@ fun dispatchGeneratedTheme(
         DashboardTheme.DAYLIGHT_CLEAN -> drawDaylightCleanTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.MOTO_SPORT -> drawMotoSportTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.HYPERDRIVE -> drawHyperdriveTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
+        DashboardTheme.FIREFLY -> drawFireflyRegisteredTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.BLADE_SPORT -> drawBladeSportTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.KINETIK_RACE -> drawKinetikRaceTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.VIRTUAL_COCKPIT -> drawVirtualCockpitTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)

@@ -16,6 +16,7 @@ public enum BMSKind: String, CaseIterable, Codable, Sendable, Identifiable {
     case tianpower = "tianpower"
     case yanyang = "yanyang"
     case lanbao = "lanbao"
+    case luxing = "luxing"
 
     public var id: String { rawValue }
 
@@ -29,6 +30,7 @@ public enum BMSKind: String, CaseIterable, Codable, Sendable, Identifiable {
         case .tianpower: return "天邦达 (TianPower)"
         case .yanyang: return "彦阳 BMS (YYBMS)"
         case .lanbao: return "蓝宝计量板 (Lanbao)"
+        case .luxing: return "陆行电量计 (LuXing)"
         }
     }
 
@@ -42,12 +44,13 @@ public enum BMSKind: String, CaseIterable, Codable, Sendable, Identifiable {
         case .tianpower: return "天邦达"
         case .yanyang: return "彦阳"
         case .lanbao: return "蓝宝"
+        case .luxing: return "陆行"
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .auto: return "建链后自动探测极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳 / 蓝宝协议（改蓝牙名亦可识别）"
+        case .auto: return "建链后自动探测极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳 / 蓝宝 / 陆行协议（改蓝牙名亦可识别）"
         case .jikong: return "支持极空 JK02 24S 与 32S 主动均衡板（自动识别固件版本偏移）"
         case .jbd: return "支持嘉佰达 / 小象 / LLT Power / Overkill 保护板（兼容 0.01A/0.1A 量纲）"
         case .ant: return "自动兼容新蚂蚁（7E A1）与老蚂蚁（AA 55 AA FF 140B）双代协议"
@@ -55,11 +58,12 @@ public enum BMSKind: String, CaseIterable, Codable, Sendable, Identifiable {
         case .tianpower: return "支持天邦达（TP_*）智能锂电保护板"
         case .yanyang: return "支持武汉彦阳 YYBMS / Heltec 智能保护板（BLE Modbus RTU 只读协议）"
         case .lanbao: return "支持蓝宝（BLUEBABE）FA50 双表蓝牙计量模块（兼容中继 BMS 单体/压差，支持自定义匹配码）"
+        case .luxing: return "支持陆行（EM2APP / EM02）蓝牙电量计（Modbus RTU 只读协议，兼容中继 BMS 单体与温度）"
         }
     }
 
     public static var concreteKinds: [BMSKind] {
-        [.jikong, .jbd, .ant, .daly, .tianpower, .yanyang, .lanbao]
+        [.jikong, .jbd, .ant, .daly, .tianpower, .yanyang, .lanbao, .luxing]
     }
 }
 
@@ -239,12 +243,16 @@ public struct BMSTelemetry: Sendable, Equatable {
     }
 
     /// Returns a copy with `currentAmps` and `dischargePowerWatts` flipped when `invert == true`,
-    /// without mutating raw driver telemetry (prevents double-inversion across multi-frame protocols).
+    /// without mutating raw driver telemetry or clobbering driver-provided cell voltage extremes.
     public func applyingCurrentPolarity(invert: Bool) -> BMSTelemetry {
         guard invert, let cur = currentAmps else { return self }
         var copy = self
-        copy.currentAmps = (cur == 0.0) ? 0.0 : -cur
-        copy.refreshDerivedMetrics()
+        let flipped = (cur == 0.0) ? 0.0 : -cur
+        copy.currentAmps = flipped
+        if let v = copy.packVoltageVolts {
+            let p = -(v * flipped)
+            copy.dischargePowerWatts = abs(p) < 0.05 ? 0.0 : p
+        }
         return copy
     }
 

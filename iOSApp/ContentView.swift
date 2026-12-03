@@ -666,11 +666,11 @@ struct ContentView: View {
                     HStack(spacing: 8) {
                         if d.tirePressure.hasSamples {
                             let fp = d.tirePressure.frontPressureBar.map { String(format: "%.1f", $0) } ?? "--"
-                            let ft = d.tirePressure.frontTemperatureC.map { String(format: " · %.0f℃", $0) } ?? ""
+                            let ft = d.tirePressure.frontTemperatureC.map { String(format: "%.0f℃", $0) } ?? ""
                             let rp = d.tirePressure.rearPressureBar.map { String(format: "%.1f", $0) } ?? "--"
-                            let rt = d.tirePressure.rearTemperatureC.map { String(format: " · %.0f℃", $0) } ?? ""
-                            MetricTile(label: "前轮胎压", value: fp, unit: "bar\(ft)", accent: DS.accentText)
-                            MetricTile(label: "后轮胎压", value: rp, unit: "bar\(rt)", accent: DS.accentText)
+                            let rt = d.tirePressure.rearTemperatureC.map { String(format: "%.0f℃", $0) } ?? ""
+                            MetricTile(label: "前轮胎压", value: fp, unit: ft, accent: DS.accentText)
+                            MetricTile(label: "后轮胎压", value: rp, unit: rt, accent: DS.accentText)
                         }
                         if let gDist = d.tripDistanceKm {
                             MetricTile(label: "原车里程", value: String(format: "%.1f", gDist), unit: "km", accent: DS.green)
@@ -1635,10 +1635,10 @@ private struct WelcomeNoticeOverlay: View {
     let onConfirm: () -> Void
 
     private let steps: [(number: String, title: String, detail: String)] = [
-        ("1", "连接仪表 Wi-Fi", "手机先连上九号仪表发出的 Wi-Fi 热点。"),
-        ("2", "先打开 NinebotDash", "保持官方「九号出行」处于完全关闭状态，先打开本 App。"),
-        ("3", "打开九号出行进投屏", "再打开「九号出行」进入仪表投屏，等待仪表屏幕出现画面。"),
-        ("4", "划掉九号出行并投屏", "仪表出画后，立即在后台彻底划掉「九号出行」，切回本 App 点击「开始投屏」。")
+        ("1", "一键配对车辆蓝牙（推荐 · 免开九号出行）", "彻底关闭官方「九号出行」后台，车辆通电靠近车头；在首页进入「九号车辆蓝牙 → 扫描并一键配对」，等提示车机就绪后短按车上 P 键确认，会自动开启「投屏时自动开启仪表画面」。"),
+        ("2", "连接仪表 Wi-Fi", "手机连上仪表发出的 Wi-Fi 热点。"),
+        ("3", "点击「开始投屏」自动开屏", "回到首页点「开始投屏」，仪表会自动进入投屏画面，并同步读取实车车速、功率与电量。"),
+        ("4", "暂不配对蓝牙也能用（备用）", "若不想配对蓝牙，可先连仪表 Wi-Fi，用「九号出行」开启仪表投屏出画后彻底划掉其后台，再切回本 App 点「开始投屏」（极核仪表连上仪表 Wi-Fi 后可直接投屏）。")
     ]
 
     var body: some View {
@@ -1843,6 +1843,16 @@ private struct SettingsSheet: View {
                             tint: DS.blue,
                             action: onOpenBLESettings
                         )
+                        NavigationLink {
+                            BikeLaunchAutomationView()
+                        } label: {
+                            SettingsLabel(
+                                title: "连接车辆蓝牙时打开 App",
+                                subtitle: "通过系统「快捷指令」上车自动拉起 App",
+                                icon: "bolt.circle.fill",
+                                tint: DS.amber
+                            )
+                        }
                     }
                     SettingsNavRow(
                         title: "外接控制器",
@@ -1856,21 +1866,46 @@ private struct SettingsSheet: View {
                 }
 
                 Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("仪表尺寸")
-                        Picker("仪表尺寸", selection: $controller.dashboardModel) {
-                            ForEach(NinebotDashboardModel.allCases) { model in
-                                Text(model.shortBadge).tag(model)
+                    Menu {
+                        ForEach(NinebotDashboardModel.groupedByBrand) { group in
+                            Section(group.brand.displayName) {
+                                ForEach(group.models) { model in
+                                    Button {
+                                        controller.dashboardModel = model
+                                    } label: {
+                                        Text(model.compactTitle)
+                                        Text(model.pickerSubtitle)
+                                        if model == controller.dashboardModel {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
                             }
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        Text(controller.dashboardModel.specSummary)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                    } label: {
+                        HStack(spacing: 12) {
+                            SettingsLabel(
+                                title: "仪表尺寸",
+                                subtitle: controller.dashboardModel.pickerSubtitle,
+                                icon: "display",
+                                tint: DS.accent
+                            )
+                            Spacer(minLength: 8)
+                            HStack(spacing: 4) {
+                                Text(controller.dashboardModel.compactTitle)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(DS.accentText)
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.vertical, 4)
+                    .tint(.primary)
 
                     HStack {
                         Text("仪表地址")
@@ -2136,7 +2171,7 @@ private struct SettingsSheet: View {
     }
 
     private var fpsHintIsWarning: Bool {
-        if controller.dashboardModel == .zeehoSixTwoInch {
+        if controller.dashboardModel.brand == .zeeho {
             return controller.targetFps >= 60
         }
         return controller.targetFps > 15
@@ -2149,6 +2184,11 @@ private struct SettingsSheet: View {
                 return "60 FPS 为极核实验高帧率，实际帧率取决于仪表拉帧上限与 Wi-Fi 稳定性。"
             }
             return "极核 6.2 寸支持最高 60 FPS（常用 25 / 30 FPS，可切换 60 FPS 测试）。"
+        case .zeehoAE3FiveInch:
+            if controller.targetFps >= 60 {
+                return "60 FPS 为极核实验高帧率，实际帧率取决于仪表拉帧上限与 Wi-Fi 稳定性。"
+            }
+            return "极核 AE3 支持最高 60 FPS（推荐 30 FPS，1600×770 原生渲染）。"
         case .fourThreeInch:
             if controller.targetFps > 15 {
                 return "高于 15 FPS 会明显增加仪表画面与车速显示延迟；4.3 寸仪表最高自动限制为 10 FPS。"
@@ -2164,6 +2204,45 @@ private struct SettingsSheet: View {
                 return "高于 15 FPS 会明显增加仪表画面与车速显示延迟，建议切回 15。"
             }
             return "推荐 15 FPS，延迟最低。"
+        }
+    }
+}
+
+private struct BikeLaunchAutomationView: View {
+    @Environment(\.openURL) private var openURL
+    @State private var showShortcutsUnavailable = false
+
+    var body: some View {
+        Form {
+            Section("选择车辆的媒体控制蓝牙") {
+                Text("九号车辆有「媒体控制」和「车机控制」两路蓝牙。先确认 iPhone「设置 → 蓝牙」里已配对车辆的媒体控制蓝牙（与本 App 的车机蓝牙互不冲突）。")
+                Text("打开「快捷指令 → 自动化」轻点 +，选择「蓝牙」，选中车辆的媒体控制蓝牙并设为「连接时」触发。")
+            }
+            Section("添加打开 App 的操作") {
+                Text("在 iOS 17 及以上建议选择「立即运行」（iOS 16 需轻点通知确认）。添加「打开 NinebotDash」操作并保存；自签安装包若暂时搜不到该操作，可直接选用系统自带的「打开 App → NinebotDash」。")
+            }
+            Section("备用：改用仪表 Wi-Fi 触发") {
+                Text("如果未配对媒体控制蓝牙或在列表中找不到车辆，可将触发条件改为「无线局域网」，选择加入仪表 Wi-Fi 时运行。")
+            }
+            Section {
+                Button("打开快捷指令") {
+                    guard let url = URL(string: "shortcuts://") else { return }
+                    openURL(url) { opened in
+                        if !opened {
+                            showShortcutsUnavailable = true
+                        }
+                    }
+                }
+            } footer: {
+                Text("受 iOS 系统限制，手机锁屏时无法直接将 App 拉到前台，需解锁后运行。如需上车自动投屏，请先在「九号车辆蓝牙」成功连接一次车辆，再返回设置开启「连上仪表 Wi-Fi 自动投屏」。")
+            }
+        }
+        .navigationTitle("连接车辆蓝牙时打开 App")
+        .navigationBarTitleDisplayMode(.inline)
+        .alert("无法打开快捷指令", isPresented: $showShortcutsUnavailable) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("请在 iPhone 上安装或打开 Apple 的「快捷指令」，然后在「自动化」中添加车辆。")
         }
     }
 }

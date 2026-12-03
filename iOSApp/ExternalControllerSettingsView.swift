@@ -16,12 +16,15 @@ struct ExternalControllerSettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var deviceNameDraft: String = ""
+    @State private var lingboPasswordDraft: String = ""
     @State private var wheelCircText: String = "1.42"
     @State private var polePairsText: String = "20"
     @State private var gearRatioText: String = "1.0"
     @State private var calibrationPercent: Double = 100.0
     @State private var feedbackText: String?
     @State private var feedbackIsError: Bool = false
+    @State private var pinFeedbackText: String?
+    @State private var pinFeedbackIsError: Bool = false
     @State private var showScannerSheet = false
     @State private var showGuide = false
 
@@ -97,12 +100,66 @@ struct ExternalControllerSettingsView: View {
                 Text(cfg.kind.subtitle)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+
+                if cfg.kind == .lingbo {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("连接密码（可选）")
+                            Text("6 位数字，无密码车型留空即可")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        SecureField("留空跳过", text: $lingboPasswordDraft)
+                            .multilineTextAlignment(.trailing)
+                            .keyboardType(.numberPad)
+                            .autocorrectionDisabled()
+                            .textContentType(.oneTimeCode)
+                            .frame(width: 96)
+                            .font(.body.monospacedDigit())
+                            .onChange(of: lingboPasswordDraft) { newVal in
+                                if newVal.count > 16 {
+                                    lingboPasswordDraft = String(newVal.prefix(16))
+                                }
+                            }
+                    }
+                    HStack {
+                        Button("保存密码") {
+                            let trimmed = lingboPasswordDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let isExactSixDigits = trimmed.count == 6 && trimmed.allSatisfy { $0 >= "0" && $0 <= "9" }
+                            guard trimmed.isEmpty || isExactSixDigits else {
+                                pinFeedbackText = "密码必须为精确 6 位数字（当前输入 \(trimmed.count) 位），或留空表示无密码"
+                                pinFeedbackIsError = true
+                                return
+                            }
+                            var next = cfg
+                            next.lingboBondPassword = trimmed
+                            controller.updateExternalControllerConfig(next)
+                            pinFeedbackText = trimmed.isEmpty ? "已清除凌博连接密码" : "已保存凌博连接密码"
+                            pinFeedbackIsError = false
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(DS.accentText)
+
+                        if !cfg.lingboBondPassword.isEmpty {
+                            Spacer()
+                            Text("已设置 6 位密码")
+                                .font(.caption)
+                                .foregroundStyle(DS.green)
+                        }
+                    }
+                    if let pinFb = pinFeedbackText {
+                        Text(pinFb)
+                            .font(.caption)
+                            .foregroundStyle(pinFeedbackIsError ? DS.red : DS.green)
+                    }
+                }
             }
         } header: {
             Text("基础开关")
         } footer: {
             if !cfg.enabled {
-                Text("适用于加装或改装第三方控制器（如远驱等）的车辆；关闭后不会扫描或占用蓝牙资源。")
+                Text("适用于加装或改装第三方控制器（如远驱、凌博、APT 等）的车辆；关闭后不会扫描或占用蓝牙资源。")
             }
         }
     }
@@ -207,10 +264,17 @@ struct ExternalControllerSettingsView: View {
                         feedbackIsError = true
                         return
                     }
+                    if BLEDiscoveredDevice(id: "", name: trimmed, rssi: 0, advertisesNUS: false).looksLikeNinebotSN {
+                        feedbackText = "不可将九号车辆主蓝牙 SN 作为外接控制器设备"
+                        feedbackIsError = true
+                        return
+                    }
                     var next = cfg
                     if next.deviceNameHint.caseInsensitiveCompare(trimmed) != .orderedSame {
                         next.preferredDeviceID = nil
+                        next.lingboBondPassword = ""
                         next.lastAutoSyncedSummary = nil
+                        lingboPasswordDraft = ""
                     }
                     next.deviceNameHint = trimmed
                     controller.updateExternalControllerConfig(next)
@@ -229,9 +293,12 @@ struct ExternalControllerSettingsView: View {
                         var next = cfg
                         next.deviceNameHint = ""
                         next.preferredDeviceID = nil
+                        next.lingboBondPassword = ""
                         next.lastAutoSyncedSummary = nil
                         controller.updateExternalControllerConfig(next)
                         deviceNameDraft = ""
+                        lingboPasswordDraft = ""
+                        pinFeedbackText = nil
                         feedbackText = "已清除已保存的控制器设备"
                         feedbackIsError = false
                     }
@@ -317,14 +384,20 @@ struct ExternalControllerSettingsView: View {
                     .font(.body.monospacedDigit())
             }
 
-            HStack {
-                Text("电机极对数")
-                Spacer()
-                TextField("20", text: $polePairsText)
-                    .multilineTextAlignment(.trailing)
-                    .keyboardType(.numberPad)
-                    .frame(width: 80)
-                    .font(.body.monospacedDigit())
+            if cfg.kind.usesPolePairsForSpeed {
+                HStack {
+                    Text("电机极对数")
+                    Spacer()
+                    TextField("20", text: $polePairsText)
+                        .multilineTextAlignment(.trailing)
+                        .keyboardType(.numberPad)
+                        .frame(width: 80)
+                        .font(.body.monospacedDigit())
+                }
+            } else {
+                Text("当前控制器直接输出电机转速，车速按轮胎周长、传动比与微调比例换算，无需设置极对数。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
 
             HStack {
@@ -410,6 +483,7 @@ struct ExternalControllerSettingsView: View {
 
     private func syncDraftsFromConfig() {
         deviceNameDraft = cfg.deviceNameHint
+        lingboPasswordDraft = cfg.lingboBondPassword
         wheelCircText = String(format: "%.2f", cfg.wheelCircumferenceMeters)
         polePairsText = "\(cfg.motorPolePairs)"
         gearRatioText = String(format: "%.2f", cfg.gearRatio)
@@ -423,11 +497,17 @@ struct ExternalControllerSettingsView: View {
             feedbackIsError = true
             return
         }
-        guard let poles = Int(polePairsText.trimmingCharacters(in: .whitespaces)),
-              poles >= 1 && poles <= 64 else {
-            feedbackText = "请输入 1 ~ 64 之间的有效电机极对数"
-            feedbackIsError = true
-            return
+        let poles: Int
+        if cfg.kind.usesPolePairsForSpeed {
+            guard let parsed = Int(polePairsText.trimmingCharacters(in: .whitespaces)),
+                  parsed >= 1 && parsed <= 64 else {
+                feedbackText = "请输入 1 ~ 64 之间的有效电机极对数"
+                feedbackIsError = true
+                return
+            }
+            poles = parsed
+        } else {
+            poles = cfg.motorPolePairs
         }
         guard let ratio = Double(gearRatioText.trimmingCharacters(in: .whitespaces)),
               ratio >= 0.2 && ratio <= 20.0 else {
@@ -473,7 +553,7 @@ private struct ExternalControllerScannerSheet: View {
                     .padding(.vertical, 12)
                 } else {
                     ForEach(controller.discoveredControllerDevices) { device in
-                        let matched = ExternalControllerRegistry.matchedKind(for: device)
+                        let badgeText = ExternalControllerRegistry.scannerBadgeText(for: device)
                         Button {
                             onSelect(device)
                         } label: {
@@ -483,8 +563,8 @@ private struct ExternalControllerScannerSheet: View {
                                         Text(device.name)
                                             .font(.subheadline.weight(.bold).monospaced())
                                             .foregroundStyle(.primary)
-                                        if let kind = matched {
-                                            Text(kind.displayName)
+                                        if let badgeText {
+                                            Text(badgeText)
                                                 .font(.caption2.weight(.bold))
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)

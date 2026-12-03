@@ -73,7 +73,7 @@
 
 ## 简介
 
-**NinebotDash** 是面向九号智能全彩 TFT 仪表（主力支持 5 寸 `848×480`，实验性支持 4.3 寸与 7 寸）及 **极核（ZEEHO）6.2 寸 TFT 仪表（实验性支持，最高 `60 FPS`）** 的开源仪表盘投屏工具，包含 **iOS App**、**Android App** 以及 **macOS 本地预览与直推命令行工具**。底层搭载自研的 **FluxCluster（流光座舱引擎）**，双端均采用原生系统图形与硬编框架直绘推流，无 WebView 或第三方业务依赖，手机连接仪表热点（Android 支持 Wi-Fi Direct 直连）即可将低延迟车机级仪表实时投屏至车机屏幕。
+**NinebotDash** 是面向九号智能全彩 TFT 仪表（主力支持 5 寸 `848×480`，实验性支持 4.3 寸与 7 寸）及 **极核（ZEEHO）6.2 寸 / AE3 5 寸 TFT 仪表（实验性支持，最高 `60 FPS`）** 的开源仪表盘投屏工具，包含 **iOS App**、**Android App** 以及 **macOS 本地预览与直推命令行工具**。底层搭载自研的 **FluxCluster（流光座舱引擎）**，双端均采用原生系统图形与硬编框架直绘推流，无 WebView 或第三方业务依赖，手机连接仪表热点（Android 支持 Wi-Fi Direct 直连）即可将低延迟车机级仪表实时投屏至车机屏幕。
 
 ### 两种数据模式
 
@@ -84,7 +84,7 @@
 
 - **双端一致与单文件主题注册**：仪表主题以 Swift（`DashCanvas`）为单一真源，支持单文件 `@ninebot-theme` 声明式零样板自动注册，经 `Tools/sync_themes.py` 自动同步生成 Android Kotlin 与 Xcode 工程索引，保证双端 11 套主题渲染一致；支持锁屏后台持续推流与非投屏状态休眠；内置静默版本检查（仅提示前往 Releases 手动下载，离线静默跳过）。
 - **全主题可插拔高德骑行导航**：配置个人免费高德「Web服务」Key 后，**全部 11 套内置主题**均原生支持高德导航视口动态热插拔与无框暗角融合（支持电动车 / 自行车路线规划、偏航重算、路口转向提示与暗黑街景底图），并提供适合 4.3 寸小屏或强光环境的 **简易导航模式**（纯黑背景大号转向箭头、转向距离与剩余里程）；投屏走仪表 Wi-Fi、导航走手机蜂窝数据，纯视觉显示不打断音频。
-- **跨车型响应式座舱与多尺寸联动**：主力支持 **九号 5 寸屏（`848×480` H.264/UDP）**，实验性支持 **九号 4.3 寸（`480×272` JPEG/UDP）**、**九号 7 寸（`1024×600` H.264/KCP）** 以及 **极核 6.2 寸（`1024×480` / AE6 `1024×484` / 高分 `2048×968` PXC/TCP 自动发现，支持 Full-Range 黑场优化、等比视口与独立 `60 FPS` 选项）**；全部主题遵循无框车机座舱 HMI 架构（[设计规范 v3.2](docs/DASHBOARD_DESIGN_SPEC.md)），可根据不同尺寸及原生状态栏/悬浮窗位置自动重排安全区与导航镜像；支持仪表网段识别、Wi-Fi 自动联动、可选实验性 **BLE 投屏开屏（`0x23:0x71` 白名单）** 与热开关机重连。
+- **跨车型响应式座舱与多尺寸联动**：主力支持 **九号 5 寸屏（`848×480` H.264/UDP）**，实验性支持 **九号 4.3 寸（`480×272` JPEG/UDP）**、**九号 7 寸（`1024×600` H.264/KCP）** 以及 **极核 6.2 寸（`1024×480` / AE6 `1024×484` / 高分 `2048×968`）与极核 AE3 5 寸（`1600×770` 原生渲染，PXC/TCP 自动发现，支持 Full-Range 黑场优化、等比视口与独立 `60 FPS` 选项）**；全部主题遵循无框车机座舱 HMI 架构（[设计规范 v3.2](docs/DASHBOARD_DESIGN_SPEC.md)），可根据不同尺寸及原生状态栏/悬浮窗位置自动重排安全区与导航镜像；支持仪表网段识别、Wi-Fi 自动联动、可选实验性 **BLE 投屏开屏（`0x23:0x71` 白名单）** 与热开关机重连。
 - **低延迟与链路保护**：默认 `15 FPS` 低延迟档位，内置 `5013` 心跳积压排空、动态关键帧画质保护与静止低帧保活；支持端口占用检测、防抢屏保活以及 Android Wi-Fi Direct 蓝牙 MAC 同号段核验与断线重连。
 - **多来源电量与原厂胎压优显**：支持原厂电量、蓝牙智能 BMS / 计量模块直连、无库仑计车型 **48V / 60V / 72V 实时电压 + 容量估算** 以及 **小哈锂电 BLE 广播读取**（支持绑定防串台与锁屏保持）；连入带原厂胎压车型（`0x04:0x8A`）时，全量主题优先以紧凑无框副状态栏呈现前后胎压与胎温并支持高低压/高温异常告警变色，无胎压车型自动零像素折叠不留空白。
 - **动态功率 / 纵向 G 同组件切换与界面避让**：蓝牙获取功率时（支持九号车机、外置控制器与蓝牙 BMS 三路），实时功率以整瓦（`W`）显示，输出/回收量程上限随本次骑行实测最高功率自动浮动（输出 `500 W` 起步至 `20 kW+`，回收 `200 W` 起步，行程「清零」重置）并带分级变色与峰值保持标记；纯 GPS 模式无功率源时同组件自动切换为纵向加减速 `±G` 显示，严格避让九号顶部原生状态栏与右上角悬浮卡片。
@@ -240,7 +240,7 @@ NinebotDash 已在 iOS / Android 双端内置独立的 **「仪表主题画廊�
 
 ### 2. 电量显示方案
 
-- **蓝牙智能 BMS / 计量模块（推荐改装锂电使用）**：在 **「电量设置」** 中开启 **蓝牙 BMS / 计量模块直连**（独立蓝牙通道，可与九号车机及远驱控制器同时在线、锁屏持续刷新，全程严格只读）。支持 **自动识别** 以及 **极空 JK（24S / 32S）**、**嘉佰达 / 小象 JBD（含 LLT / Overkill）**、**蚂蚁 ANT（新旧双代协议）**、**达锂 / 百衡 Daly（Modbus `0xD2`/`0x81` 与经典 `0xA5`）**、**天邦达 TianPower**、**彦阳 YYBMS（BLE Modbus RTU，兼容 Heltec SmartBMS OEM）** 与 **蓝宝计量板 Lanbao（BLUEBABE FA50 双表，支持中继 BMS 压差及自定义 6 位匹配码）**，实时读取真实库仑计 SOC、总电压、充放电电流、单体压差、温度与告警状态；未连车机/控制器时支持 BMS / 计量功率回退与整趟峰值累计（配合功率上限自适应），并提供 **「反转电流 / 功率方向」** 实时开关以兼容分流器/霍尔反接或特殊固件批次。
+- **蓝牙智能 BMS / 计量模块（推荐改装锂电使用）**：在 **「电量设置」** 中开启 **蓝牙 BMS / 计量模块直连**（独立蓝牙通道，可与九号车机及远驱控制器同时在线、锁屏持续刷新，全程严格只读）。支持 **自动识别** 以及 **极空 JK（24S / 32S）**、**嘉佰达 / 小象 JBD（含 LLT / Overkill）**、**蚂蚁 ANT（新旧双代协议）**、**达锂 / 百衡 Daly（Modbus `0xD2`/`0x81` 与经典 `0xA5`）**、**天邦达 TianPower**、**彦阳 YYBMS（BLE Modbus RTU，兼容 Heltec SmartBMS OEM）**、**蓝宝计量板 Lanbao（BLUEBABE FA50 双表，支持中继 BMS 压差及自定义 6 位匹配码）** 与 **陆行电量计 LuXing（EM02 / `EM2APP` BLE Modbus RTU，兼容中继 BMS 单体与温度）**，实时读取真实库仑计 SOC、总电压、充放电电流、单体压差、温度与告警状态；未连车机/控制器时支持 BMS / 计量功率回退与整趟峰值累计（配合功率上限自适应），并提供 **「反转电流 / 功率方向」** 实时开关以兼容分流器/霍尔反接或特殊固件批次。
 - **原厂带库仑计车型**：连接车辆蓝牙后直接显示原厂电量与续航。
 - **改装锂电 / 无库仑计车型（仪表显示 0%）**：在 **「电量设置」** 中选择电压平台（自动 48V / 60V / 72V）、电池类型（三元锂 / 磷酸铁锂 / 铅酸）与容量（Ah），根据实车电压估算电量。
 - **小哈锂电**：在 **「电量设置」** 中开启 **小哈锂电广播读取**，支持绑定单块电池防串台与锁屏刷新。
@@ -357,9 +357,9 @@ swift run NinebotDashPreview --target 192.168.1.1 --fps 30 --theme motosport
 - **[xmz28/ninebot_pro](https://github.com/xmz28/ninebot_pro)**：参考其 Android 仪表 Wi-Fi Direct (P2P) 连接、心跳节拍与重连防抖实践。
 - **[NinebotEnhance](https://github.com/lzl20110/NinebotEnhance)**：参考其 Android 高版本蓝牙（API 26–35）适配与投屏交互思路。
 - **[skywind3000/kcp](https://github.com/skywind3000/kcp)**：参考 KCP 线协议规范实现 7 寸仪表零依赖 Swift / Kotlin 兼容客户端。
-- **[patman15/aiobmsble](https://github.com/patman15/aiobmsble)**（Apache-2.0）、**[syssi/esphome-jk-bms](https://github.com/syssi/esphome-jk-bms)** 系列（Apache-2.0）、**[yosle/ant-bms-ble](https://github.com/yosle/ant-bms-ble)**、**[gunnicom/NIUyy](https://github.com/gunnicom/NIUyy)**、**[mr-manuel/venus-os_dbus-serialbattery](https://github.com/mr-manuel/venus-os_dbus-serialbattery)**（`heltecmodbus.py`）与 **maibms / [xmz28/CarWithin](https://github.com/xmz28/CarWithin)**（MIT，`LanBaoProtocol`）：参考其开源 BLE/Modbus BMS 及计量模块只读协议帧格式、UUID、寄存器映射、校验算法、电流符号约定与测试向量，实现极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳 / 蓝宝计量板双端只读接入。
+- **[patman15/aiobmsble](https://github.com/patman15/aiobmsble)**（Apache-2.0）、**[syssi/esphome-jk-bms](https://github.com/syssi/esphome-jk-bms)** 系列（Apache-2.0）、**[yosle/ant-bms-ble](https://github.com/yosle/ant-bms-ble)**、**[gunnicom/NIUyy](https://github.com/gunnicom/NIUyy)**、**[mr-manuel/venus-os_dbus-serialbattery](https://github.com/mr-manuel/venus-os_dbus-serialbattery)**（`heltecmodbus.py`）与 **[lswlc33/maibms](https://github.com/lswlc33/maibms)**（MIT，`LanBaoProtocol` / `LuXingProtocol`）：参考其开源 BLE/Modbus BMS 及计量模块只读协议帧格式、UUID、寄存器映射、校验算法、电流符号约定与测试向量，实现极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳 / 蓝宝计量板 / 陆行电量计双端只读接入（感谢 [@deanwu333](https://github.com/deanwu333) 在 [#45](https://github.com/zyfzsi/NinebotDash/issues/45) 提供陆行 EM2APP 接入方案与实车验证，以及 [@502134796](https://github.com/502134796) 在 [#48](https://github.com/zyfzsi/NinebotDash/pull/48) 贡献极核 AE3 5 寸 `1600×770` 实车适配与陆行 EM02 实机测试）。
 - **[liberty322/NinebotKey](https://github.com/liberty322/NinebotKey)**：仅作蓝牙离线凭证获取的第三方免费开源项目指路参考（与本项目无隶属关系，获取与使用风险自负）。
-- **参与实车测试与日志反馈的车友**：感谢在九号 5 寸 / 4.3 寸 / 7 寸、极核 6.2 寸仪表、iOS / Android / 鸿蒙真机及小哈锂电上的实测反馈。
+- **参与实车测试与日志反馈的车友**：感谢在九号 5 寸 / 4.3 寸 / 7 寸、极核 6.2 寸 / AE3 5 寸仪表、iOS / Android / 鸿蒙真机、小哈锂电及陆行 EM02 电量计上的实测反馈。
 
 ---
 

@@ -27,6 +27,7 @@ data class PreviewStatusPayload(
     val demoNavEnabled: Boolean = false,
     val demoTirePressureEnabled: Boolean = true,
     val demoNitroState: String = "auto",
+    val nitroColor: String = "purple",
     val nitroActive: Boolean = false,
     val speedKmh: Double = 0.0,
     val maxSpeedKmh: Double = 0.0,
@@ -70,6 +71,7 @@ data class PreviewStatusPayload(
             append("\"demoNavEnabled\":").append(demoNavEnabled).append(',')
             append("\"demoTirePressureEnabled\":").append(demoTirePressureEnabled).append(',')
             append("\"demoNitroState\":\"").append(esc(demoNitroState)).append("\",")
+            append("\"nitroColor\":\"").append(esc(nitroColor)).append("\",")
             append("\"nitroActive\":").append(nitroActive).append(',')
             append("\"speedKmh\":").append(String.format(Locale.US, "%.2f", speedKmh)).append(',')
             append("\"maxSpeedKmh\":").append(String.format(Locale.US, "%.2f", maxSpeedKmh)).append(',')
@@ -496,6 +498,17 @@ class AndroidHttpPreviewServer {
       <a class="btn" href="/frame.jpg" download="ninebot-dash-848x480.jpg">下载截图</a>
       <a class="btn" href="/logs.txt" download="NinebotDash-logs.txt">导出日志</a>
     </div>
+    <div class="group">
+      <span style="font-size:12px;color:#94a3b8;align-self:center;margin-right:2px;">氮气配色：</span>
+      <button id="nc-purple" onclick="sendAction('nitro_color_purple')"><span style="color:#b054ff;">●</span> 幻影紫</button>
+      <button id="nc-cyan" onclick="sendAction('nitro_color_cyan')"><span style="color:#22d3ff;">●</span> 液氮蓝</button>
+      <button id="nc-crimson" onclick="sendAction('nitro_color_crimson')"><span style="color:#ff3b5c;">●</span> 赤焰红</button>
+      <button id="nc-gold" onclick="sendAction('nitro_color_gold')"><span style="color:#ffbe24;">●</span> 流金焰</button>
+      <button id="nc-emerald" onclick="sendAction('nitro_color_emerald')"><span style="color:#2ef284;">●</span> 量子绿</button>
+      <button id="nc-pink" onclick="sendAction('nitro_color_pink')"><span style="color:#ff4cbc;">●</span> 霓虹粉</button>
+      <button id="nc-ice" onclick="sendAction('nitro_color_ice')"><span style="color:#d8eeff;">●</span> 极光银</button>
+      <button id="nc-prism" onclick="sendAction('nitro_color_prism')">🌈 幻彩光</button>
+    </div>
   </div>
   <div class="stats">
     <div class="stat"><div class="k">实时车速</div><div class="v" id="v-speed">-- km/h</div></div>
@@ -520,7 +533,7 @@ class AndroidHttpPreviewServer {
     async function toggleDemo(){ await fetch('/api/demo?enabled='+(currentDemo?'0':'1'),{method:'POST'}); refreshStatus(); }
     async function sendAction(n){ await fetch('/api/action?name='+encodeURIComponent(n),{method:'POST'}); refreshStatus(); }
     async function refreshLogs(){ try{ const r=await fetch('/api/logs',{cache:'no-store'}); const t=await r.text(); const b=document.getElementById('logBox'); const atB=b.scrollHeight-b.scrollTop-b.clientHeight<40; b.textContent=t; if(atB)b.scrollTop=b.scrollHeight; }catch(e){} }
-    async function refreshStatus(){ try{ const r=await fetch('/api/status',{cache:'no-store'}); const d=await r.json(); currentDemo=!!d.demoMode; document.getElementById('statusText').textContent=d.ninebotStatus||'运行中'; document.getElementById('statusDot').classList.toggle('ok',!!d.ninebotConnected); [$themeIdsJs].forEach(t=>{const el=document.getElementById('btn-'+t);if(el)el.classList.toggle('active',d.theme===t);}); const db=document.getElementById('btn-demo'); db.textContent='模拟骑行：'+(currentDemo?'开':'关'); db.classList.toggle('active',currentDemo); const ntb=document.getElementById('btn-nitro'); if(ntb){const ns=d.demoNitroState||'auto';const na=!!d.nitroActive; ntb.textContent=ns==='force'?'氮气预览：常开爆发 ⚡':(ns==='off'?'氮气预览：关':(na?'氮气预览：自动（爆发中⚡）':'氮气预览：自动')); ntb.classList.toggle('nitro-on',ns==='force'||na); ntb.classList.toggle('active',ns==='auto'&&!na);} const nb=document.getElementById('btn-nav'); if(nb){const non=!!d.demoNavEnabled; nb.textContent='模拟导航：'+(non?'开':'关'); nb.classList.toggle('active',non);} const tb=document.getElementById('btn-tpms'); if(tb){const ton=d.demoTirePressureEnabled!==false; tb.textContent='模拟胎压：'+(ton?'开':'关'); tb.classList.toggle('active',ton);} document.getElementById('v-speed').textContent=d.speedKmh.toFixed(1)+' km/h'; document.getElementById('v-power').textContent=typeof d.vehiclePowerWatts==='number'?(Math.round(d.vehiclePowerWatts)+' W'):'-- W'; const bp=d.batterySource==='xiaoha_ble'?'小哈 ':(d.batteryEstimated?'~':''); const bat=typeof d.vehicleBatteryPercent==='number'?bp+d.vehicleBatteryPercent+'%':'--'; const volt=typeof d.vehicleBatteryVoltage==='number'?d.vehicleBatteryVoltage.toFixed(1)+'V':''; const rng=typeof d.vehicleRangeKm==='number'?d.vehicleRangeKm.toFixed(1)+' km':''; const parts=[volt,bat,rng].filter(Boolean); document.getElementById('v-veh').textContent=parts.length?parts.join(' | '):'--'; const tpe=document.getElementById('v-tpms'); if(tpe){tpe.textContent=(typeof d.frontTireBar==='number'||typeof d.rearTireBar==='number')?((typeof d.frontTireBar==='number'?'F '+d.frontTireBar.toFixed(1)+'bar':'F --')+' · '+(typeof d.rearTireBar==='number'?'R '+d.rearTireBar.toFixed(1)+'bar':'R --')):'未接入（已拔出）';} document.getElementById('v-stream').textContent=d.ninebotRunning?(d.currentFps.toFixed(1)+' FPS | '+Math.round(d.currentKbps)+' kbps'):'仅预览中'; }catch(e){} }
+    async function refreshStatus(){ try{ const r=await fetch('/api/status',{cache:'no-store'}); const d=await r.json(); currentDemo=!!d.demoMode; document.getElementById('statusText').textContent=d.ninebotStatus||'运行中'; document.getElementById('statusDot').classList.toggle('ok',!!d.ninebotConnected); [$themeIdsJs].forEach(t=>{const el=document.getElementById('btn-'+t);if(el)el.classList.toggle('active',d.theme===t);}); const db=document.getElementById('btn-demo'); db.textContent='模拟骑行：'+(currentDemo?'开':'关'); db.classList.toggle('active',currentDemo); const ntb=document.getElementById('btn-nitro'); if(ntb){const ns=d.demoNitroState||'auto';const na=!!d.nitroActive; ntb.textContent=ns==='force'?'氮气预览：常开爆发 ⚡':(ns==='off'?'氮气预览：关':(na?'氮气预览：自动（爆发中⚡）':'氮气预览：自动')); ntb.classList.toggle('nitro-on',ns==='force'||na); ntb.classList.toggle('active',ns==='auto'&&!na);} const curNc=d.nitroColor||'purple'; ['purple','cyan','crimson','gold','emerald','pink','ice','prism'].forEach(c=>{const el=document.getElementById('nc-'+c);if(el)el.classList.toggle('active',curNc===c);}); const nb=document.getElementById('btn-nav'); if(nb){const non=!!d.demoNavEnabled; nb.textContent='模拟导航：'+(non?'开':'关'); nb.classList.toggle('active',non);} const tb=document.getElementById('btn-tpms'); if(tb){const ton=d.demoTirePressureEnabled!==false; tb.textContent='模拟胎压：'+(ton?'开':'关'); tb.classList.toggle('active',ton);} document.getElementById('v-speed').textContent=d.speedKmh.toFixed(1)+' km/h'; document.getElementById('v-power').textContent=typeof d.vehiclePowerWatts==='number'?(Math.round(d.vehiclePowerWatts)+' W'):'-- W'; const bp=d.batterySource==='xiaoha_ble'?'小哈 ':(d.batteryEstimated?'~':''); const bat=typeof d.vehicleBatteryPercent==='number'?bp+d.vehicleBatteryPercent+'%':'--'; const volt=typeof d.vehicleBatteryVoltage==='number'?d.vehicleBatteryVoltage.toFixed(1)+'V':''; const rng=typeof d.vehicleRangeKm==='number'?d.vehicleRangeKm.toFixed(1)+' km':''; const parts=[volt,bat,rng].filter(Boolean); document.getElementById('v-veh').textContent=parts.length?parts.join(' | '):'--'; const tpe=document.getElementById('v-tpms'); if(tpe){tpe.textContent=(typeof d.frontTireBar==='number'||typeof d.rearTireBar==='number')?((typeof d.frontTireBar==='number'?'F '+d.frontTireBar.toFixed(1):'F --')+' · '+(typeof d.rearTireBar==='number'?'R '+d.rearTireBar.toFixed(1):'R --')):'未接入（已拔出）';} document.getElementById('v-stream').textContent=d.ninebotRunning?(d.currentFps.toFixed(1)+' FPS | '+Math.round(d.currentKbps)+' kbps'):'仅预览中'; }catch(e){} }
     refreshStatus(); refreshLogs(); setInterval(refreshStatus,1000); setInterval(refreshLogs,2500);
   </script>
 </body>

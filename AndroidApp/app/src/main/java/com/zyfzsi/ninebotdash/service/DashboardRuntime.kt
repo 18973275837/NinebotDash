@@ -24,8 +24,15 @@ import com.zyfzsi.ninebotdash.core.battery.XiaohaBatteryReading
 import com.zyfzsi.ninebotdash.core.ble.BLEAdapterState
 import com.zyfzsi.ninebotdash.core.ble.BLEDiscoveredDevice
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLEConnectionState
+import com.zyfzsi.ninebotdash.core.ble.NinebotBLECredentialCandidate
+import com.zyfzsi.ninebotdash.core.ble.NinebotBLECredentialPriorityResolver
+import com.zyfzsi.ninebotdash.core.ble.NinebotBLECredentialSource
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLECredentials
+import com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingClient
+import com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingState
+import com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingTarget
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLETelemetryClient
+import com.zyfzsi.ninebotdash.core.ble.NinebotBLETransportSwitch
 import com.zyfzsi.ninebotdash.core.ble.NinebotTFTNaviThemeAppearance
 import com.zyfzsi.ninebotdash.core.ble.NinebotTFTNaviThemeMode
 import com.zyfzsi.ninebotdash.core.ble.NinebotTFTProjectionMode
@@ -38,6 +45,7 @@ import com.zyfzsi.ninebotdash.core.bms.BMSDriverRegistry
 import com.zyfzsi.ninebotdash.core.bms.BMSKind
 import com.zyfzsi.ninebotdash.core.bms.BMSTelemetry
 import com.zyfzsi.ninebotdash.core.bms.SmartBMSBLEClient
+import com.zyfzsi.ninebotdash.core.controller.APTControllerDriver
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerAutoParams
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerBLEClient
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerConfig
@@ -63,6 +71,7 @@ import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.stream.NinebotPacketizer
 import com.zyfzsi.ninebotdash.core.stream.NinebotStreamStats
 import com.zyfzsi.ninebotdash.core.stream.NinebotTransportCodec
+import com.zyfzsi.ninebotdash.core.stream.ZeehoPxcDiscovery
 import com.zyfzsi.ninebotdash.core.whatsnew.WhatsNewCatalog
 import com.zyfzsi.ninebotdash.core.whatsnew.WhatsNewPolicy
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
@@ -175,8 +184,11 @@ data class DashboardUiState(
     val p2pState: P2pState = P2pState(),
     val activeTelemetrySource: TelemetrySource = TelemetrySource.GPS_IMU,
     val bleCredentials: NinebotBLECredentials? = null,
+    val pairedBleCredentials: NinebotBLECredentials? = null,
+    val activeBleCredentialSource: NinebotBLECredentialSource? = null,
     val vehicleProfile: NinebotVehicleProfile = NinebotVehicleProfile.DEFAULT_TWO_WHEELER,
     val bleState: NinebotBLEConnectionState = NinebotBLEConnectionState.Disconnected,
+    val blePairingState: NinebotBLEPairingState = NinebotBLEPairingState.Idle,
     val bleTelemetry: VehicleBLETelemetry = VehicleBLETelemetry(),
     val discoveredBleDevices: List<BLEDiscoveredDevice> = emptyList(),
     val externalControllerConfig: ExternalControllerConfig = ExternalControllerConfig.DEFAULT,
@@ -214,8 +226,13 @@ data class DashboardUiState(
     val appVersionLabel: String = "${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})"
 ) {
     val httpPreviewUrl: String get() = "http://$localIp:$activeHttpPort"
-    val hasValidBleCredentials: Boolean get() = bleCredentials?.isConfigured == true
+    val orderedBleCandidates: List<NinebotBLECredentialCandidate>
+        get() = NinebotBLECredentialPriorityResolver.orderedCandidates(bleCredentials, pairedBleCredentials)
+    val primaryBleCandidate: NinebotBLECredentialCandidate?
+        get() = orderedBleCandidates.firstOrNull()
+    val hasValidBleCredentials: Boolean get() = orderedBleCandidates.isNotEmpty()
     val isBleActive: Boolean get() = bleState.isActive
+    val isBlePairingActive: Boolean get() = blePairingState.isActive
     val isControllerActive: Boolean get() = controllerState.isActive
     val isBmsActive: Boolean get() = bmsState.isActive
     val effectiveTFTNaviThemeAppearance: NinebotTFTNaviThemeAppearance?
@@ -300,8 +317,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     private val logStore = DiagnosticLogStore(maxEntries = 1500)
     private val credentialStore = AndroidKeystoreCredentialStore(appContext)
     private val bleTransport = AndroidBleTransport(appContext)
+    private val bleTransportSwitch = NinebotBLETransportSwitch(bleTransport)
     private val bleClient = NinebotBLETelemetryClient(
-        transport = bleTransport,
+        transport = bleTransportSwitch.telemetryPort,
+        clockSec = { uptimeSec() }
+    )
+    private val blePairingClient = NinebotBLEPairingClient(
+        transport = bleTransportSwitch.pairingPort,
         clockSec = { uptimeSec() }
     )
     private val externalControllerClient = ExternalControllerBLEClient(
@@ -583,7 +605,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 motorPolePairs = j.optInt("motorPolePairs", 20),
                 gearRatio = j.optDouble("gearRatio", 1.0),
                 speedCalibrationFactor = j.optDouble("speedCalibrationFactor", 1.0),
-                lastAutoSyncedSummary = j.optString("lastAutoSyncedSummary", "").takeIf { it.isNotBlank() }
+                lastAutoSyncedSummary = j.optString("lastAutoSyncedSummary", "").takeIf { it.isNotBlank() },
+                lingboBondPassword = j.optString("lingboBondPassword", "")
             ).normalized()
         }.getOrElse { ExternalControllerConfig.DEFAULT }
     }
@@ -606,6 +629,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             put("gearRatio", cfg.gearRatio)
             put("speedCalibrationFactor", cfg.speedCalibrationFactor)
             put("lastAutoSyncedSummary", cfg.lastAutoSyncedSummary ?: "")
+            put("lingboBondPassword", cfg.lingboBondPassword)
         }
         prefs.edit().putString("nd_ext_controller_config", j.toString()).apply()
     }
@@ -901,13 +925,25 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             val cur = _uiState.value
             streamer.setP2pGroupFormed(cur.p2pState.isGroupFormed)
             val endpoint = linkManager.resolveEndpoint()
-            val useZeehoWifi = cur.dashboardModel.brand == DashboardBrand.ZEEHO &&
-                (endpoint.mode != LinkMode.WIFI_DIRECT_P2P || !cur.p2pState.isGroupFormed || cur.p2pState.isVerifiedNinebotGo)
-            if (useZeehoWifi) {
+            if (cur.dashboardModel.brand == DashboardBrand.ZEEHO) {
+                val zeehoRoute = ZeehoPxcDiscovery.resolveStreamRoute(
+                    isP2pLinkMode = endpoint.mode == LinkMode.WIFI_DIRECT_P2P,
+                    isGroupFormed = cur.p2pState.isGroupFormed,
+                    isGroupOwner = cur.p2pState.isGroupOwner,
+                    isVerifiedDashboardGo = cur.p2pState.isVerifiedNinebotGo,
+                    groupOwnerAddress = cur.p2pState.groupOwnerAddress,
+                    p2pInterfaceName = cur.p2pState.interfaceName,
+                    connectedPeerName = cur.p2pState.connectedDeviceName,
+                    manualTargetIp = cur.manualTargetIp
+                )
+                zeehoRoute.ignoredUnverifiedPeerName?.let { peer ->
+                    appendLog("当前 Wi-Fi Direct 直连设备（$peer）未识别为极核仪表，已忽略该 P2P 链路（仅使用普通 Wi-Fi）", "P2P")
+                }
                 streamer.updateRoute(
-                    targetIP = cur.manualTargetIp.trim().ifEmpty { cur.dashboardModel.defaultIp },
-                    preferP2pInterface = false,
-                    preferredInterfaceName = null
+                    targetIP = zeehoRoute.targetIp.ifEmpty { cur.dashboardModel.defaultIp },
+                    preferP2pInterface = zeehoRoute.preferP2pInterface,
+                    preferredInterfaceName = zeehoRoute.preferredInterfaceName,
+                    allowP2pInterfaceFallback = zeehoRoute.allowP2pInterfaceFallback
                 )
             } else {
                 val canApply = endpoint.targetIp.isNotBlank() &&
@@ -967,9 +1003,21 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         if (current.isStreamingToNinebot) {
             val endpoint = linkManager.resolveEndpoint()
             val p2pState = _uiState.value.p2pState
-            val useWifiFallback = model.brand == DashboardBrand.ZEEHO &&
-                (endpoint.mode != LinkMode.WIFI_DIRECT_P2P || !p2pState.isGroupFormed || p2pState.isVerifiedNinebotGo)
-            val targetIp = if (useWifiFallback) _uiState.value.manualTargetIp.trim() else endpoint.targetIp.trim()
+            val zeehoRoute = if (model.brand == DashboardBrand.ZEEHO) {
+                ZeehoPxcDiscovery.resolveStreamRoute(
+                    isP2pLinkMode = endpoint.mode == LinkMode.WIFI_DIRECT_P2P,
+                    isGroupFormed = p2pState.isGroupFormed,
+                    isGroupOwner = p2pState.isGroupOwner,
+                    isVerifiedDashboardGo = p2pState.isVerifiedNinebotGo,
+                    groupOwnerAddress = p2pState.groupOwnerAddress,
+                    p2pInterfaceName = p2pState.interfaceName,
+                    connectedPeerName = p2pState.connectedDeviceName,
+                    manualTargetIp = _uiState.value.manualTargetIp
+                )
+            } else {
+                null
+            }
+            val targetIp = zeehoRoute?.targetIp ?: endpoint.targetIp.trim()
             if (targetIp.isNotEmpty() || model.brand == DashboardBrand.ZEEHO) {
                 renderExecutor.execute { frameGate.reset() }
                 if (current.keepAliveEnabled) {
@@ -982,8 +1030,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 streamer.setP2pGroupFormed(p2pState.isGroupFormed)
                 streamer.start(
                     targetIP = targetIp,
-                    preferP2pInterface = if (useWifiFallback) false else endpoint.preferP2pInterface,
-                    preferredInterfaceName = if (useWifiFallback) null else endpoint.interfaceName,
+                    preferP2pInterface = zeehoRoute?.preferP2pInterface ?: endpoint.preferP2pInterface,
+                    preferredInterfaceName = zeehoRoute?.preferredInterfaceName ?: endpoint.interfaceName,
+                    allowP2pInterfaceFallback = zeehoRoute?.allowP2pInterfaceFallback ?: true,
                     model = model,
                     fps = _uiState.value.targetFps
                 )
@@ -1255,8 +1304,23 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val model = _uiState.value.dashboardModel
         val endpoint = linkManager.resolveEndpoint()
         val p2pState = _uiState.value.p2pState
-        val useZeehoWifiDirectCast = model.brand == DashboardBrand.ZEEHO &&
-            (endpoint.mode != LinkMode.WIFI_DIRECT_P2P || !p2pState.isGroupFormed || p2pState.isVerifiedNinebotGo)
+        val zeehoRoute = if (model.brand == DashboardBrand.ZEEHO) {
+            ZeehoPxcDiscovery.resolveStreamRoute(
+                isP2pLinkMode = endpoint.mode == LinkMode.WIFI_DIRECT_P2P,
+                isGroupFormed = p2pState.isGroupFormed,
+                isGroupOwner = p2pState.isGroupOwner,
+                isVerifiedDashboardGo = p2pState.isVerifiedNinebotGo,
+                groupOwnerAddress = p2pState.groupOwnerAddress,
+                p2pInterfaceName = p2pState.interfaceName,
+                connectedPeerName = p2pState.connectedDeviceName,
+                manualTargetIp = _uiState.value.manualTargetIp
+            )
+        } else {
+            null
+        }
+        zeehoRoute?.ignoredUnverifiedPeerName?.let { peer ->
+            appendLog("当前 Wi-Fi Direct 直连设备（$peer）未识别为极核仪表，已忽略该 P2P 链路（仅使用普通 Wi-Fi）；如需直连极核请先在连接面板断开", "P2P")
+        }
 
         if (model.brand == DashboardBrand.NINEBOT && !endpoint.ready && !forceUnverifiedP2p) {
             if (endpoint.mode == LinkMode.WIFI_DIRECT_P2P && !_uiState.value.p2pState.isGroupFormed) {
@@ -1274,11 +1338,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             appendLog(endpoint.warningMessage ?: "仪表连接未就绪", "NINEBOT")
         }
         setPendingStreamAfterP2p(false)
-        val targetIp = if (useZeehoWifiDirectCast) {
-            _uiState.value.manualTargetIp.trim()
-        } else {
-            endpoint.targetIp.trim()
-        }
+        val targetIp = zeehoRoute?.targetIp ?: endpoint.targetIp.trim()
         if (targetIp.isEmpty() && model.brand != DashboardBrand.ZEEHO) {
             appendLog("请先填写有效的仪表 IP 地址（默认 ${model.defaultIp}）", "NINEBOT")
             return
@@ -1291,7 +1351,11 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         userCancelledStreamP2pRecovery = false
         needsTftReopenAfterP2pRecovery = false
         cancelStreamP2pRecovery(resetAttempt = true)
-        val linkDesc = if (useZeehoWifiDirectCast) "极核 Wi-Fi 直投（自动查找）" else endpoint.mode.displayName
+        val linkDesc = if (zeehoRoute != null) {
+            if (zeehoRoute.preferP2pInterface) "极核 Wi-Fi Direct 直连" else "极核 Wi-Fi 直投（自动查找）"
+        } else {
+            endpoint.mode.displayName
+        }
         logEnvironmentSnapshot("启动仪表投屏 (${model.displayName} · $linkDesc -> ${targetIp.ifEmpty { "自动查找" }})")
         renderExecutor.execute { frameGate.reset() }
         _uiState.update { it.copy(isStreamingToNinebot = true) }
@@ -1302,8 +1366,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         streamer.setP2pGroupFormed(_uiState.value.p2pState.isGroupFormed)
         streamer.start(
             targetIP = targetIp,
-            preferP2pInterface = if (useZeehoWifiDirectCast) false else endpoint.preferP2pInterface,
-            preferredInterfaceName = if (useZeehoWifiDirectCast) null else endpoint.interfaceName,
+            preferP2pInterface = zeehoRoute?.preferP2pInterface ?: endpoint.preferP2pInterface,
+            preferredInterfaceName = zeehoRoute?.preferredInterfaceName ?: endpoint.interfaceName,
+            allowP2pInterfaceFallback = zeehoRoute?.allowP2pInterfaceFallback ?: true,
             model = model,
             fps = _uiState.value.targetFps
         )
@@ -1431,15 +1496,19 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     }
 
     fun connectBle(disableDemoImmediately: Boolean = true, isAutoInitiated: Boolean = false) {
-        val creds = _uiState.value.bleCredentials
-        if (creds == null || !creds.isConfigured) {
-            appendLog("尚未配置有效的车辆 SN / 离线蓝牙凭证，请先在蓝牙设置页导入", "BLE")
+        val candidates = _uiState.value.orderedBleCandidates
+        if (candidates.isEmpty()) {
+            appendLog("尚未配置有效的车辆 SN / 离线蓝牙凭证，请先完成一键配对或导入凭证", "BLE")
             return
         }
         if (!AndroidBleTransport.hasPermissions(appContext)) {
             appendLog("缺少蓝牙权限，无法连接车辆蓝牙（请在蓝牙卡片点击连接授予权限）", "BLE")
             return
         }
+        if (blePairingClient.state.isActive) {
+            blePairingClient.cancelPairing()
+        }
+        bleTransportSwitch.setActiveMode(NinebotBLETransportSwitch.Mode.TELEMETRY)
         if (!isAutoInitiated) {
             userManuallyDisconnectedBle = false
             autoBleConnectInFlight = false
@@ -1453,25 +1522,98 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 disableDemoOnceBleConnects = true
             }
         }
-        bleClient.connect(creds, _uiState.value.vehicleProfile)
+        bleClient.connect(candidates, _uiState.value.vehicleProfile)
+    }
+
+    /** Starts explicit, owner-confirmed Ninebot BLE one-click pairing (`0x5B -> 0x5C -> P button -> 0x5D`). */
+    fun startOneClickBlePairing(device: BLEDiscoveredDevice) {
+        if (!AndroidBleTransport.hasPermissions(appContext)) {
+            appendLog("缺少蓝牙扫描/连接权限，无法发起一键配对", "BLE")
+            _uiState.update { it.copy(blePairingState = NinebotBLEPairingState.Failed("请先授予蓝牙权限后再发起一键配对")) }
+            return
+        }
+        val rawName = device.name.trim()
+        if (!device.supportsOneClickPairing || rawName.isEmpty()) {
+            _uiState.update {
+                it.copy(blePairingState = NinebotBLEPairingState.Failed("当前设备暂不支持一键蓝牙配对，请重新扫描并选择九号车辆"))
+            }
+            return
+        }
+        bleTransport.stopScan()
+        userManuallyDisconnectedBle = false
+        autoBleConnectInFlight = false
+        bleClient.disconnect()
+        bleTransportSwitch.setActiveMode(NinebotBLETransportSwitch.Mode.PAIRING)
+        val target = NinebotBLEPairingTarget(
+            deviceID = device.id,
+            bleName = rawName,
+            fallbackSN = if (device.looksLikeNinebotSN) rawName.uppercase(Locale.US) else null,
+            bleBoard = _uiState.value.vehicleProfile.bleBoard,
+            advertisedSNLength = device.ninebotAdvertisement?.advertisedSNLength
+        )
+        blePairingClient.startPairing(target)
+    }
+
+    /** Re-pairs the currently saved Ninebot vehicle without deleting credentials or rescanning. */
+    fun rePairSavedBleVehicle() {
+        if (!AndroidBleTransport.hasPermissions(appContext)) {
+            appendLog("缺少蓝牙扫描/连接权限，无法发起一键重新配对", "BLE")
+            _uiState.update { it.copy(blePairingState = NinebotBLEPairingState.Failed("请先授予蓝牙权限后再发起一键重新配对")) }
+            return
+        }
+        val stateSnap = _uiState.value
+        val creds = stateSnap.pairedBleCredentials ?: stateSnap.bleCredentials
+        if (creds == null) {
+            _uiState.update { it.copy(blePairingState = NinebotBLEPairingState.Failed("尚无已保存车辆，请先扫描并选择九号车辆配对")) }
+            return
+        }
+        bleTransport.stopScan()
+        userManuallyDisconnectedBle = false
+        autoBleConnectInFlight = false
+        bleClient.disconnect()
+        bleTransportSwitch.setActiveMode(NinebotBLETransportSwitch.Mode.PAIRING)
+        val target = NinebotBLEPairingTarget(
+            deviceID = creds.preferredDeviceAddress,
+            bleName = creds.effectiveBLEName,
+            fallbackSN = creds.normalizedSN,
+            bleBoard = _uiState.value.vehicleProfile.bleBoard,
+            advertisedSNLength = creds.advertisedSNLength
+        )
+        blePairingClient.startPairing(target)
+    }
+
+    fun cancelBlePairing() {
+        val wasActive = _uiState.value.isBlePairingActive || blePairingClient.state.isActive
+        blePairingClient.cancelPairing()
+        bleTransportSwitch.setActiveMode(NinebotBLETransportSwitch.Mode.TELEMETRY)
+        if (wasActive) {
+            _uiState.update { it.copy(blePairingState = NinebotBLEPairingState.Idle) }
+        }
+    }
+
+    fun clearBlePairingTerminalState() {
+        blePairingClient.clearTerminalState()
+        if (!blePairingClient.state.isActive) {
+            _uiState.update { it.copy(blePairingState = NinebotBLEPairingState.Idle) }
+        }
     }
 
     private fun maybeAutoConnectBleOnForeground(triggerReason: String) {
         if (!appForeground) return
         val cur = _uiState.value
         if (cur.dashboardModel.brand != DashboardBrand.NINEBOT) return
+        if (cur.isBlePairingActive || blePairingClient.state.isActive) return
         if (!cur.hasEverConnectedBle || !cur.autoConnectAndCastOnP2p) return
         if (cur.isDemoMode) return
         if (userManuallyDisconnectedBle) return
         if (cur.isBleActive) return
         if (cur.bleState is NinebotBLEConnectionState.KeyInvalid) return
-        val creds = cur.bleCredentials
-        if (creds == null || !creds.isConfigured) return
+        val primary = cur.primaryBleCandidate ?: return
         if (!AndroidBleTransport.hasPermissions(appContext)) return
         if (bleTransport.adapterState != BLEAdapterState.POWERED_ON) return
 
         autoBleConnectInFlight = true
-        appendLog("$triggerReason，已开启自动联动，自动连接车辆蓝牙（SN=${creds.normalizedSN}）", "BLE")
+        appendLog("$triggerReason，已开启自动联动，自动连接车辆蓝牙（SN=${primary.credentials.normalizedSN} · 优先${primary.source.displayName}）", "BLE")
         connectBle(disableDemoImmediately = false, isAutoInitiated = true)
     }
 
@@ -1484,10 +1626,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     private fun autoLinkNinebotBleForStreaming() {
         val s = _uiState.value
         if (s.dashboardModel.brand != DashboardBrand.NINEBOT) return
-        val creds = s.bleCredentials ?: return
-        if (!creds.isConfigured) return
+        if (s.isBlePairingActive || blePairingClient.state.isActive) return
+        val primary = s.primaryBleCandidate ?: return
         if (s.bleState is NinebotBLEConnectionState.KeyInvalid) {
-            appendLog("离线蓝牙凭证此前被车机拒绝，本次仅启动仪表投屏（请在蓝牙设置页核对凭证）", "BLE")
+            appendLog("蓝牙密钥此前被车机拒绝，本次仅启动仪表投屏（请在蓝牙设置页核对凭证或重新配对）", "BLE")
             return
         }
         if (s.bleState.isConnected) {
@@ -1504,10 +1646,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
         if (!s.isBleActive) {
             if (!AndroidBleTransport.hasPermissions(appContext)) {
-                appendLog("已保存蓝牙凭证但缺少蓝牙权限，已跳过自动连蓝牙并继续仪表投屏", "BLE")
+                appendLog("已保存蓝牙密钥但缺少蓝牙权限，已跳过自动连蓝牙并继续仪表投屏", "BLE")
                 return
             }
-            appendLog("检测到已保存蓝牙凭证（SN=${creds.normalizedSN}），开启投屏时自动同步连接车辆蓝牙", "BLE")
+            appendLog("检测到已保存蓝牙密钥（SN=${primary.credentials.normalizedSN} · 优先${primary.source.displayName}），开启投屏时自动同步连接车辆蓝牙", "BLE")
             connectBle(disableDemoImmediately = false)
         }
     }
@@ -1627,21 +1769,38 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         saveExternalControllerConfig(next)
         _uiState.update { it.copy(externalControllerConfig = next) }
         externalControllerClient.updateConfig(next)
-        if (prev.enabled && !next.enabled && _uiState.value.isControllerActive) {
-            externalControllerClient.disconnect()
+        if (prev.enabled && !next.enabled) {
+            appendLog("已关闭外接控制器连接并断开链路", "CTRL")
         }
     }
 
     fun selectExternalControllerDevice(device: BLEDiscoveredDevice) {
+        if (device.looksLikeNinebotSN || device.advertisesNUS) {
+            appendLog("已忽略九号车辆主蓝牙设备（不可作为外接控制器）：${device.name}", "CTRL")
+            return
+        }
         val matched = ExternalControllerRegistry.matchedKind(device)
         val cur = _uiState.value.externalControllerConfig
-        val deviceChanged = !cur.deviceNameHint.equals(device.name, ignoreCase = true)
+        val resolvedKind = if (matched != null) {
+            val keepChosenAPTVariant = cur.kind.isAPTVariant &&
+                matched.isAPTVariant &&
+                !APTControllerDriver.hasExplicitVariantHint(device.name)
+            if (keepChosenAPTVariant) cur.kind else matched
+        } else {
+            cur.kind
+        }
+        val deviceChanged = !cur.deviceNameHint.equals(device.name, ignoreCase = true) ||
+            cur.preferredDeviceID != device.id
         val next = cur.copy(
             enabled = true,
-            kind = matched ?: cur.kind,
+            kind = resolvedKind,
             deviceNameHint = device.name,
             preferredDeviceID = device.id,
-            lastAutoSyncedSummary = if (deviceChanged) null else cur.lastAutoSyncedSummary
+            lingboBondPassword = if (deviceChanged) "" else cur.lingboBondPassword,
+            lastAutoSyncedSummary = if (deviceChanged) null else cur.lastAutoSyncedSummary,
+            manualOverridePolePairs = if (deviceChanged) false else cur.manualOverridePolePairs,
+            manualOverrideWheelCircumference = if (deviceChanged) false else cur.manualOverrideWheelCircumference,
+            manualOverrideGearRatio = if (deviceChanged) false else cur.manualOverrideGearRatio
         ).normalized()
         updateExternalControllerConfig(next)
         appendLog("已选择外接控制器：${device.name} (${device.id} · ${next.kind.displayName})", "CTRL")
@@ -1708,9 +1867,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         if (s.isStreamingToNinebot) return
         if (userManuallyStoppedP2pKey == goKey || stoppedByDashboardExitP2pKey == goKey || autoTriggeredP2pKey == goKey) return
 
-        val creds = s.bleCredentials
-        if (creds == null || !creds.isConfigured) {
-            appendLog("Wi-Fi Direct 已连 $name，但尚未配置蓝牙凭证，已跳过自动连蓝牙并投屏", "P2P")
+        if (!s.hasValidBleCredentials) {
+            appendLog("Wi-Fi Direct 已连 $name，但尚未配置蓝牙密钥，已跳过自动连蓝牙并投屏", "P2P")
             return
         }
         if (s.bleState is NinebotBLEConnectionState.KeyInvalid) return
@@ -1719,7 +1877,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             setLinkMode(LinkMode.WIFI_DIRECT_P2P)
         }
         autoTriggeredP2pKey = goKey
-        appendLog("检测到已连接九号 Wi-Fi Direct（$name · $goIp）且存在有效蓝牙凭证，自动连接蓝牙并开启投屏", "P2P")
+        appendLog("检测到已连接九号 Wi-Fi Direct（$name · $goIp）且存在有效蓝牙密钥，自动连接蓝牙并开启投屏", "P2P")
         startNinebotStreaming()
     }
 
@@ -1730,16 +1888,21 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             var switchedVehicle = false
             var resetNaviTheme = false
             synchronized(bleCredentialLock) {
-                val previousSN = _uiState.value.bleCredentials?.normalizedSN
+                val curSnap = _uiState.value
+                val previousSN = curSnap.bleCredentials?.normalizedSN
                 switchedVehicle = !previousSN.isNullOrEmpty() && previousSN != credentials.normalizedSN
-                if (switchedVehicle) {
-                    // Invalidate any in-flight connection to the previous vehicle so its stale callbacks
-                    // cannot write the old MAC into the new vehicle's credentials.
-                    bleClient.configureTFTNaviTheme(null)
+                val shouldDisconnectExisting = switchedVehicle ||
+                    (curSnap.isBleActive && curSnap.activeBleCredentialSource == NinebotBLECredentialSource.ONE_CLICK_PAIRED)
+                if (shouldDisconnectExisting) {
+                    // Invalidate any in-flight connection so stale callbacks cannot cross-contaminate slots,
+                    // and allow the higher-priority offline credential to take effect on next connect.
+                    if (switchedVehicle) {
+                        bleClient.configureTFTNaviTheme(null)
+                    }
                     bleClient.disconnect()
                 }
                 credentialStore.saveCredentials(credentials)
-                if (switchedVehicle && _uiState.value.bleTFTNaviThemeMode.isEnabled) {
+                if (switchedVehicle && curSnap.bleTFTNaviThemeMode.isEnabled) {
                     prefs.edit().putString("nd_ble_tft_navi_theme_mode", NinebotTFTNaviThemeMode.OFF.rawValue).apply()
                     bleClient.configureTFTNaviTheme(null)
                     resetNaviTheme = true
@@ -1761,8 +1924,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             } else if (switchedVehicle) {
                 appendLog("检测到更换车辆凭证，已断开旧车辆蓝牙连接", "BLE")
             }
-            appendLog("已保存车辆离线蓝牙凭证到 Android Keystore：SN=${credentials.normalizedSN} | 状态=${credentials.authorizationStatusSummary()}", "BLE")
-            linkManager.p2pManager.setKnownVehicleBleMac(credentials.preferredDeviceAddress)
+            appendLog("已保存手动离线蓝牙凭证到 Android Keystore（优先读取）：SN=${credentials.normalizedSN} | 状态=${credentials.authorizationStatusSummary()}", "BLE")
+            val primaryMac = _uiState.value.primaryBleCandidate?.credentials?.preferredDeviceAddress
+                ?: credentials.preferredDeviceAddress
+            linkManager.p2pManager.setKnownVehicleBleMac(primaryMac)
             val p2p = _uiState.value.p2pState
             val goIp = p2p.groupOwnerAddress
             if (_uiState.value.autoConnectAndCastOnP2p && p2p.isVerifiedNinebotGo && !goIp.isNullOrBlank()) {
@@ -1773,36 +1938,158 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
     }
 
-    fun clearBleCredentials() {
-        userManuallyDisconnectedBle = false
-        autoBleConnectInFlight = false
-        // Synchronously revoke write authorization and connection request BEFORE deleting credentials
-        // so any concurrent in-flight auth callback cannot emit a stale 0x06 frame or write credentials back.
-        bleClient.configureTFTNaviTheme(null)
-        bleClient.configureTFTProjection(false, _uiState.value.bleProjectionMode)
-        bleClient.disconnect()
-        synchronized(bleCredentialLock) {
-            prefs.edit()
-                .putBoolean("nd_has_ever_connected_ble", false)
-                .putBoolean("nd_auto_cast_on_p2p", false)
-                .putBoolean("nd_ble_tft_trigger", false)
-                .putString("nd_ble_tft_navi_theme_mode", NinebotTFTNaviThemeMode.OFF.rawValue)
-                .apply()
-            linkManager.p2pManager.setKnownVehicleBleMac(null)
-            try {
-                credentialStore.deleteCredentials()
-                _uiState.update {
-                    it.copy(
-                        bleCredentials = null,
-                        hasEverConnectedBle = false,
-                        autoConnectAndCastOnP2p = false,
-                        bleProjectionTriggerEnabled = false,
-                        bleTFTNaviThemeMode = NinebotTFTNaviThemeMode.OFF
+    fun savePairedBleCredentials(credentials: NinebotBLECredentials) {
+        try {
+            var switchedVehicle = false
+            var resetNaviTheme = false
+            synchronized(bleCredentialLock) {
+                val curSnap = _uiState.value
+                val previousSN = curSnap.pairedBleCredentials?.normalizedSN
+                switchedVehicle = !previousSN.isNullOrEmpty() && previousSN != credentials.normalizedSN
+                credentialStore.savePairedCredentials(credentials)
+                if (switchedVehicle && curSnap.bleTFTNaviThemeMode.isEnabled) {
+                    prefs.edit().putString("nd_ble_tft_navi_theme_mode", NinebotTFTNaviThemeMode.OFF.rawValue).apply()
+                    bleClient.configureTFTNaviTheme(null)
+                    resetNaviTheme = true
+                }
+                _uiState.update { cur ->
+                    cur.copy(
+                        pairedBleCredentials = credentials,
+                        bleTFTNaviThemeMode = if (resetNaviTheme) NinebotTFTNaviThemeMode.OFF else cur.bleTFTNaviThemeMode,
+                        bleState = if (cur.bleState is NinebotBLEConnectionState.KeyInvalid) {
+                            NinebotBLEConnectionState.Disconnected
+                        } else {
+                            cur.bleState
+                        }
                     )
                 }
-                appendLog("已清除 Android Keystore 中的离线蓝牙凭证（已重新锁定自动联动与仪表显示实验设置）", "BLE")
+            }
+            if (resetNaviTheme) {
+                appendLog("检测到一键配对更换车辆，已自动关闭 5 寸仪表字体颜色同步，连上新车后请按需重新开启", "BLE")
+            }
+            val priorityHint = if (_uiState.value.bleCredentials?.isConfigured == true) "（备用，离线凭证优先）" else ""
+            appendLog("已保存本机一键配对密钥到 Android Keystore$priorityHint：SN=${credentials.normalizedSN}", "BLE")
+            val primaryMac = _uiState.value.primaryBleCandidate?.credentials?.preferredDeviceAddress
+                ?: credentials.preferredDeviceAddress
+            linkManager.p2pManager.setKnownVehicleBleMac(primaryMac)
+            val p2p = _uiState.value.p2pState
+            val goIp = p2p.groupOwnerAddress
+            if (_uiState.value.autoConnectAndCastOnP2p && p2p.isVerifiedNinebotGo && !goIp.isNullOrBlank()) {
+                maybeAutoConnectAndCastOnP2p(goIp, p2p.connectedDeviceName ?: "Ninebot-P2P", p2p.interfaceName)
+            }
+        } catch (t: Throwable) {
+            appendLog("保存本机配对密钥失败：${t.message}", "BLE")
+        }
+    }
+
+    fun clearBleCredentials() {
+        val hasRemainingPaired = _uiState.value.pairedBleCredentials?.isConfigured == true
+        if (!hasRemainingPaired) {
+            userManuallyDisconnectedBle = false
+            autoBleConnectInFlight = false
+            // Synchronously revoke write authorization and connection request BEFORE deleting the last credentials
+            // so any concurrent in-flight auth callback cannot emit a stale 0x06 frame or write credentials back.
+            blePairingClient.cancelPairing()
+            bleTransportSwitch.setActiveMode(NinebotBLETransportSwitch.Mode.TELEMETRY)
+            bleClient.configureTFTNaviTheme(null)
+            bleClient.configureTFTProjection(false, _uiState.value.bleProjectionMode)
+            bleClient.disconnect()
+        } else if (_uiState.value.isBleActive &&
+            _uiState.value.activeBleCredentialSource != NinebotBLECredentialSource.ONE_CLICK_PAIRED
+        ) {
+            bleClient.disconnect()
+        }
+        synchronized(bleCredentialLock) {
+            val stillHasPaired = _uiState.value.pairedBleCredentials?.isConfigured == true
+            if (!stillHasPaired) {
+                prefs.edit()
+                    .putBoolean("nd_has_ever_connected_ble", false)
+                    .putBoolean("nd_auto_cast_on_p2p", false)
+                    .putBoolean("nd_ble_tft_trigger", false)
+                    .putString("nd_ble_tft_navi_theme_mode", NinebotTFTNaviThemeMode.OFF.rawValue)
+                    .apply()
+            }
+            try {
+                credentialStore.deleteCredentials()
+                _uiState.update { cur ->
+                    cur.copy(
+                        bleCredentials = null,
+                        bleState = if (cur.bleState is NinebotBLEConnectionState.KeyInvalid) {
+                            NinebotBLEConnectionState.Disconnected
+                        } else {
+                            cur.bleState
+                        },
+                        blePairingState = if (!stillHasPaired) NinebotBLEPairingState.Idle else cur.blePairingState,
+                        hasEverConnectedBle = if (!stillHasPaired) false else cur.hasEverConnectedBle,
+                        autoConnectAndCastOnP2p = if (!stillHasPaired) false else cur.autoConnectAndCastOnP2p,
+                        bleProjectionTriggerEnabled = if (!stillHasPaired) false else cur.bleProjectionTriggerEnabled,
+                        bleTFTNaviThemeMode = if (!stillHasPaired) NinebotTFTNaviThemeMode.OFF else cur.bleTFTNaviThemeMode
+                    )
+                }
+                val remainingMac = _uiState.value.primaryBleCandidate?.credentials?.preferredDeviceAddress
+                linkManager.p2pManager.setKnownVehicleBleMac(remainingMac)
+                if (stillHasPaired) {
+                    appendLog("已清除手动离线蓝牙凭证（保留本机一键配对密钥）", "BLE")
+                } else {
+                    appendLog("已清除 Android Keystore 中的离线蓝牙凭证（已重新锁定自动联动与仪表显示实验设置）", "BLE")
+                }
             } catch (t: Throwable) {
                 appendLog("清除离线蓝牙凭证失败：${t.message}", "BLE")
+            }
+        }
+    }
+
+    fun clearPairedBleCredentials() {
+        blePairingClient.cancelPairing()
+        bleTransportSwitch.setActiveMode(NinebotBLETransportSwitch.Mode.TELEMETRY)
+        val hasRemainingOffline = _uiState.value.bleCredentials?.isConfigured == true
+        if (!hasRemainingOffline) {
+            userManuallyDisconnectedBle = false
+            autoBleConnectInFlight = false
+            bleClient.configureTFTNaviTheme(null)
+            bleClient.configureTFTProjection(false, _uiState.value.bleProjectionMode)
+            bleClient.disconnect()
+        } else if (_uiState.value.isBleActive &&
+            _uiState.value.activeBleCredentialSource == NinebotBLECredentialSource.ONE_CLICK_PAIRED
+        ) {
+            bleClient.disconnect()
+        }
+        synchronized(bleCredentialLock) {
+            val stillHasOffline = _uiState.value.bleCredentials?.isConfigured == true
+            if (!stillHasOffline) {
+                prefs.edit()
+                    .putBoolean("nd_has_ever_connected_ble", false)
+                    .putBoolean("nd_auto_cast_on_p2p", false)
+                    .putBoolean("nd_ble_tft_trigger", false)
+                    .putString("nd_ble_tft_navi_theme_mode", NinebotTFTNaviThemeMode.OFF.rawValue)
+                    .apply()
+            }
+            try {
+                credentialStore.deletePairedCredentials()
+                _uiState.update { cur ->
+                    cur.copy(
+                        pairedBleCredentials = null,
+                        blePairingState = NinebotBLEPairingState.Idle,
+                        bleState = if (cur.bleState is NinebotBLEConnectionState.KeyInvalid) {
+                            NinebotBLEConnectionState.Disconnected
+                        } else {
+                            cur.bleState
+                        },
+                        hasEverConnectedBle = if (!stillHasOffline) false else cur.hasEverConnectedBle,
+                        autoConnectAndCastOnP2p = if (!stillHasOffline) false else cur.autoConnectAndCastOnP2p,
+                        bleProjectionTriggerEnabled = if (!stillHasOffline) false else cur.bleProjectionTriggerEnabled,
+                        bleTFTNaviThemeMode = if (!stillHasOffline) NinebotTFTNaviThemeMode.OFF else cur.bleTFTNaviThemeMode
+                    )
+                }
+                val remainingMac = _uiState.value.primaryBleCandidate?.credentials?.preferredDeviceAddress
+                linkManager.p2pManager.setKnownVehicleBleMac(remainingMac)
+                if (stillHasOffline) {
+                    appendLog("已删除本机一键配对密钥（保留手动离线凭证）", "BLE")
+                } else {
+                    appendLog("已删除本机一键配对密钥（已重新锁定自动联动与仪表显示实验设置）", "BLE")
+                }
+            } catch (t: Throwable) {
+                appendLog("删除本机配对密钥失败：${t.message}", "BLE")
             }
         }
     }
@@ -2364,6 +2651,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 demoNavEnabled = state.demoNavigationEnabled,
                 demoTirePressureEnabled = state.demoTirePressureEnabled,
                 demoNitroState = state.demoNitroState,
+                nitroColor = state.nitroColorPreset.rawValue,
                 nitroActive = snap.nitro.isActive,
                 speedKmh = snap.speedKmh,
                 maxSpeedKmh = snap.maxSpeedKmh,
@@ -2566,10 +2854,19 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     private fun loadStoredBleConfig() {
         runCatching {
             val creds = credentialStore.loadCredentials()
+            val pairedCreds = credentialStore.loadPairedCredentials()
             val profile = credentialStore.loadProfile() ?: NinebotVehicleProfile.DEFAULT_TWO_WHEELER
             bleClient.updateProfile(profile)
-            linkManager.p2pManager.setKnownVehicleBleMac(creds?.preferredDeviceAddress)
-            _uiState.update { it.copy(bleCredentials = creds, vehicleProfile = profile) }
+            val primaryMac = NinebotBLECredentialPriorityResolver.primaryCandidate(creds, pairedCreds)
+                ?.credentials?.preferredDeviceAddress
+            linkManager.p2pManager.setKnownVehicleBleMac(primaryMac)
+            _uiState.update {
+                it.copy(
+                    bleCredentials = creds,
+                    pairedBleCredentials = pairedCreds,
+                    vehicleProfile = profile
+                )
+            }
         }.onFailure {
             appendLog("读取 Keystore BLE 配置失败：${it.message}", "BLE")
         }
@@ -2648,11 +2945,21 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         linkManager.p2pManager.onGoReady = { goIp, name, ifaceName ->
             cancelStreamP2pRecovery(resetAttempt = true)
             val ifaceNote = ifaceName?.let { " / $it" } ?: ""
-            appendLog("Wi-Fi Direct 已直连九号仪表 $name ($goIp$ifaceNote)", "P2P")
+            appendLog("Wi-Fi Direct 已直连仪表 $name ($goIp$ifaceNote)", "P2P")
             val cur = _uiState.value
             val startFromPendingTap = pendingStreamStartAfterP2pReconnect
             setPendingStreamAfterP2p(false)
-            if (cur.dashboardModel.brand != DashboardBrand.NINEBOT) {
+            if (cur.dashboardModel.brand == DashboardBrand.ZEEHO) {
+                streamer.setP2pGroupFormed(true)
+                if (cur.isStreamingToNinebot && cur.linkMode == LinkMode.WIFI_DIRECT_P2P) {
+                    streamer.updateRoute(
+                        targetIP = goIp,
+                        preferP2pInterface = true,
+                        preferredInterfaceName = ifaceName,
+                        allowP2pInterfaceFallback = true
+                    )
+                }
+            } else if (cur.dashboardModel.brand != DashboardBrand.NINEBOT) {
                 streamer.setP2pGroupFormed(true)
             } else if (cur.isStreamingToNinebot && cur.linkMode == LinkMode.WIFI_DIRECT_P2P) {
                 streamer.updateRoute(
@@ -2714,6 +3021,45 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
         sensorProvider.onLog = { msg -> appendLog(msg, "GPS") }
 
+        blePairingClient.connectedDeviceIDProvider = { bleTransport.connectedDeviceAddress }
+        blePairingClient.onStateChanged = {
+            val liveState = blePairingClient.state
+            _uiState.update { cur -> cur.copy(blePairingState = liveState) }
+            if (!liveState.isActive) {
+                bleTransportSwitch.setActiveMode(NinebotBLETransportSwitch.Mode.TELEMETRY)
+            }
+        }
+        blePairingClient.onPairingSucceeded = { creds ->
+            if (!blePairingClient.state.isActive) {
+                bleTransportSwitch.setActiveMode(NinebotBLETransportSwitch.Mode.TELEMETRY)
+            }
+            savePairedBleCredentials(creds)
+            prefs.edit()
+                .putBoolean("nd_has_ever_connected_ble", true)
+                .putBoolean("nd_ble_tft_trigger", true)
+                .apply()
+            _uiState.update { cur ->
+                cur.copy(
+                    hasEverConnectedBle = true,
+                    bleProjectionTriggerEnabled = true
+                )
+            }
+            bleClient.configureTFTProjection(true, _uiState.value.bleProjectionMode)
+            appendLog("一键蓝牙配对成功（SN=${creds.normalizedSN}），已保存为本机配对密钥并自动开启「投屏时自动开启仪表画面」，即将自动建立蓝牙连接", "BLE")
+            renderExecutor.schedule({
+                if (!blePairingClient.state.isActive &&
+                    _uiState.value.pairedBleCredentials == creds &&
+                    !_uiState.value.isBleActive
+                ) {
+                    connectBle(disableDemoImmediately = false)
+                }
+            }, 350L, TimeUnit.MILLISECONDS)
+        }
+        blePairingClient.onLog = { msg -> appendLog(msg, "BLE") }
+
+        bleClient.onActiveCredentialSourceChanged = { source ->
+            _uiState.update { it.copy(activeBleCredentialSource = source) }
+        }
         bleClient.onStateChanged = onBleState@{ st ->
             if (st.isConnected && !bleClient.isConnectionRequested) {
                 // Discard stale connected callback from a session that was already disconnected or cleared.
@@ -2727,24 +3073,56 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 var stillValidAfterLock = false
                 val connectedSN = (st as? NinebotBLEConnectionState.Connected)?.sn?.uppercase(Locale.US).orEmpty()
                 synchronized(bleCredentialLock) {
-                    val currentCreds = _uiState.value.bleCredentials
-                    if (currentCreds != null && bleClient.isConnectionRequested) {
+                    val snap = _uiState.value
+                    val activeSource = bleClient.activeCredentialSource
+                        ?: snap.activeBleCredentialSource
+                        ?: snap.primaryBleCandidate?.source
+                    if (snap.hasValidBleCredentials && bleClient.isConnectionRequested && activeSource != null) {
                         stillValidAfterLock = true
-                        if (!connectedMac.isNullOrBlank() &&
-                            (connectedSN.isEmpty() || currentCreds.normalizedSN == connectedSN) &&
-                            currentCreds.preferredDeviceAddress != connectedMac
-                        ) {
-                            val updatedCreds = currentCreds.copy(preferredDeviceAddress = connectedMac)
-                            runCatching { credentialStore.saveCredentials(updatedCreds) }
-                                .onSuccess {
-                                    _uiState.update { it.copy(bleCredentials = updatedCreds) }
-                                    bleClient.updatePreferredDeviceAddress(connectedMac)
-                                    linkManager.p2pManager.setKnownVehicleBleMac(connectedMac)
-                                    appendLog("已自动记住车辆蓝牙 MAC ($connectedMac)，后续重启将免扫描直连", "BLE")
+                        if (snap.activeBleCredentialSource != activeSource) {
+                            _uiState.update { it.copy(activeBleCredentialSource = activeSource) }
+                        }
+                        if (!connectedMac.isNullOrBlank()) {
+                            when (activeSource) {
+                                NinebotBLECredentialSource.MANUAL_OFFLINE -> {
+                                    val currentCreds = _uiState.value.bleCredentials
+                                    if (currentCreds != null &&
+                                        (connectedSN.isEmpty() || currentCreds.normalizedSN == connectedSN) &&
+                                        currentCreds.preferredDeviceAddress != connectedMac
+                                    ) {
+                                        val updatedCreds = currentCreds.copy(preferredDeviceAddress = connectedMac)
+                                        runCatching { credentialStore.saveCredentials(updatedCreds) }
+                                            .onSuccess {
+                                                _uiState.update { it.copy(bleCredentials = updatedCreds) }
+                                                bleClient.updatePreferredDeviceAddress(connectedMac)
+                                                linkManager.p2pManager.setKnownVehicleBleMac(connectedMac)
+                                                appendLog("已自动记住离线凭证对应的车辆蓝牙 MAC ($connectedMac)，后续重启将免扫描直连", "BLE")
+                                            }
+                                            .onFailure {
+                                                appendLog("自动保存车辆蓝牙 MAC 失败：${it.message}", "BLE")
+                                            }
+                                    }
                                 }
-                                .onFailure {
-                                    appendLog("自动保存车辆蓝牙 MAC 失败：${it.message}", "BLE")
+                                NinebotBLECredentialSource.ONE_CLICK_PAIRED -> {
+                                    val currentCreds = _uiState.value.pairedBleCredentials
+                                    if (currentCreds != null &&
+                                        (connectedSN.isEmpty() || currentCreds.normalizedSN == connectedSN) &&
+                                        currentCreds.preferredDeviceAddress != connectedMac
+                                    ) {
+                                        val updatedCreds = currentCreds.copy(preferredDeviceAddress = connectedMac)
+                                        runCatching { credentialStore.savePairedCredentials(updatedCreds) }
+                                            .onSuccess {
+                                                _uiState.update { it.copy(pairedBleCredentials = updatedCreds) }
+                                                bleClient.updatePreferredDeviceAddress(connectedMac)
+                                                linkManager.p2pManager.setKnownVehicleBleMac(connectedMac)
+                                                appendLog("已自动记住本机配对密钥对应的车辆蓝牙 MAC ($connectedMac)，后续重启将免扫描直连", "BLE")
+                                            }
+                                            .onFailure {
+                                                appendLog("自动保存本机配对蓝牙 MAC 失败：${it.message}", "BLE")
+                                            }
+                                    }
                                 }
+                            }
                         }
                         if (!_uiState.value.hasEverConnectedBle) {
                             prefs.edit().putBoolean("nd_has_ever_connected_ble", true).apply()
@@ -2898,7 +3276,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 val idx = list.indexOfFirst { it.id == dev.id }
                 if (idx >= 0) list[idx] = dev else list.add(dev)
                 list.sortWith(
-                    compareByDescending<BLEDiscoveredDevice> { it.looksLikeNinebotSN || it.advertisesNUS }
+                    compareByDescending<BLEDiscoveredDevice> { it.ninebotAdvertisement?.supportsLocalPairing == true }
+                        .thenByDescending { it.looksLikeNinebotSN }
+                        .thenByDescending { it.advertisesNUS }
                         .thenByDescending { it.rssi }
                 )
                 val xhList = if (xh != null) {
@@ -3043,6 +3423,12 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     }
                     _uiState.update { it.copy(demoNitroState = next) }
                 }
+                else -> {
+                    if (action.startsWith("nitro_color_")) {
+                        val key = action.removePrefix("nitro_color_")
+                        setNitroColorPreset(NitroColorPreset.fromRaw(key))
+                    }
+                }
             }
         }
         previewServer.onRenderSnapshot = { reqTheme, keepout ->
@@ -3081,9 +3467,12 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val stats = s.streamStats
         val allIps = AndroidNetworkAddress.allIPv4Summary().joinToString(", ")
         val (okReads, failReads) = bleClient.readStats
-        val bleMeta = s.bleCredentials?.let { c ->
-            "${s.bleState.statusText} | SN=${c.normalizedSN} | 凭证=${c.authorizationStatusSummary()} | 读成功=$okReads/失败=$failReads | 功率解析=${s.vehicleProfile.powerDecodingMode.diagnosticLabel}"
-        } ?: "未配置离线凭证"
+        val bleCandidates = s.orderedBleCandidates
+        val bleMeta = bleCandidates.firstOrNull()?.let { primary ->
+            val slotSummary = bleCandidates.joinToString(" → ") { "${it.source.displayName}(${it.credentials.normalizedSN})" }
+            val activeTag = s.activeBleCredentialSource?.let { " | 当前=${it.displayName}" } ?: ""
+            "${s.bleState.statusText} | 顺序=$slotSummary$activeTag | 凭证=${primary.credentials.authorizationStatusSummary()} | 读成功=$okReads/失败=$failReads | 功率解析=${s.vehicleProfile.powerDecodingMode.diagnosticLabel}"
+        } ?: "未配置蓝牙密钥"
         val (ctrlFrames, ctrlDropped) = externalControllerClient.frameStats
         val extCfg = s.externalControllerConfig
         val ctrlMeta = if (extCfg.enabled) {

@@ -645,6 +645,7 @@ private final class RenderPipeline {
                 demoNavEnabled: curDemoNav,
                 demoTirePressureEnabled: curDemoTire,
                 demoNitroState: curDemoNitroState,
+                nitroColor: curNitroCfg.colorPreset.rawValue,
                 nitroActive: snap.nitro.isActive,
                 speedKmh: snap.speedKmh,
                 maxSpeedKmh: snap.maxSpeedKmh,
@@ -1026,8 +1027,11 @@ final class DashboardController: ObservableObject {
     let previewStore = DashboardPreviewStore()
 
     @Published var bleCredentials: NinebotBLECredentials?
+    @Published var pairedBLECredentials: NinebotBLECredentials?
+    @Published var activeBLECredentialSource: NinebotBLECredentialSource?
     @Published var vehicleProfile: NinebotVehicleProfile = .defaultTwoWheeler
     @Published var bleState: NinebotBLEConnectionState = .disconnected
+    @Published var blePairingState: NinebotBLEPairingState = .idle
     @Published var bleTelemetry = VehicleBLETelemetry()
     @Published var tftProjectionState: NinebotTFTProjectionState = .idle
     @Published var discoveredBLEDevices: [BLEDiscoveredDevice] = []
@@ -1044,7 +1048,7 @@ final class DashboardController: ObservableObject {
     @Published var controllerTelemetry = ExternalControllerTelemetry()
     @Published var discoveredControllerDevices: [BLEDiscoveredDevice] = []
 
-    // Independent Bluetooth Smart BMS / metering module (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao)
+    // Independent Bluetooth Smart BMS / metering module (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao / LuXing)
     @Published var bmsConfig: BMSConfig = .default
     @Published var bmsState: BMSConnectionState = .disconnected
     @Published var bmsTelemetry = BMSTelemetry()
@@ -1133,7 +1137,9 @@ final class DashboardController: ObservableObject {
     private var disableDemoOnceControllerConnects: Bool = false
     private var isInBackgroundState: Bool = false
     private var hasTriggeredInitialUpdateCheck: Bool = false
-    private lazy var bleClient = NinebotBLETelemetryClient(transport: bleTransport)
+    private lazy var bleTransportSwitch = NinebotBLETransportSwitch(underlying: bleTransport)
+    private lazy var bleClient = NinebotBLETelemetryClient(transport: bleTransportSwitch.telemetryPort)
+    private lazy var blePairingClient = NinebotBLEPairingClient(transport: bleTransportSwitch.pairingPort)
     private lazy var externalControllerClient = ExternalControllerBLEClient(transport: bleTransport.controllerChannel)
     private lazy var smartBMSClient = SmartBMSBLEClient(transport: bleTransport.bmsChannel)
     private lazy var pipeline = RenderPipeline(
@@ -1534,8 +1540,20 @@ final class DashboardController: ObservableObject {
 
     // MARK: - Offline Read-Only BLE Controls
 
+    /// Ordered BLE credential candidates: manual offline credential ALWAYS takes priority over one-click paired key.
+    var orderedBLECandidates: [NinebotBLECredentialCandidate] {
+        NinebotBLECredentialPriorityResolver.orderedCandidates(
+            manual: bleCredentials,
+            paired: pairedBLECredentials
+        )
+    }
+
+    var primaryBLECandidate: NinebotBLECredentialCandidate? {
+        orderedBLECandidates.first
+    }
+
     var hasValidBLECredentials: Bool {
-        bleCredentials?.isConfigured == true
+        !orderedBLECandidates.isEmpty
     }
 
     var isBLEActive: Bool {
@@ -1547,6 +1565,10 @@ final class DashboardController: ObservableObject {
         }
     }
 
+    var isBLEPairingActive: Bool {
+        blePairingState.isActive
+    }
+
     func toggleBLEConnection() {
         if isBLEActive {
             bleClient.disconnect()
@@ -1556,10 +1578,15 @@ final class DashboardController: ObservableObject {
     }
 
     func connectBLE(disableDemoImmediately: Bool = true) {
-        guard let creds = bleCredentials, creds.isConfigured else {
-            appendLog("尚未配置有效的车辆 SN / 离线蓝牙凭证，请先在蓝牙设置页导入", category: "BLE")
+        let candidates = orderedBLECandidates
+        guard !candidates.isEmpty else {
+            appendLog("尚未配置有效的车辆 SN / 离线蓝牙凭证，请先完成一键配对或导入凭证", category: "BLE")
             return
         }
+        if isBLEPairingActive {
+            blePairingClient.cancelPairing()
+        }
+        bleTransportSwitch.setActiveMode(.telemetry)
         if isDemoMode {
             if disableDemoImmediately {
                 isDemoMode = false
@@ -1569,7 +1596,62 @@ final class DashboardController: ObservableObject {
                 disableDemoOnceBLEConnects = true
             }
         }
-        bleClient.connect(credentials: creds, profile: vehicleProfile)
+        bleClient.connect(candidates: candidates, profile: vehicleProfile)
+    }
+
+    /// Starts explicit, owner-confirmed Ninebot BLE one-click pairing (`0x5B -> 0x5C -> P button -> 0x5D`).
+    func startOneClickBLEPairing(device: BLEDiscoveredDevice) {
+        let rawName = device.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard device.supportsOneClickPairing, !rawName.isEmpty else {
+            blePairingState = .failed(message: "当前设备暂不支持一键蓝牙配对，请重新扫描并选择九号车辆")
+            return
+        }
+        bleTransport.stopScan()
+        bleClient.disconnect()
+        bleTransportSwitch.setActiveMode(.pairing)
+        let target = NinebotBLEPairingTarget(
+            deviceID: device.id,
+            bleName: rawName,
+            fallbackSN: device.looksLikeNinebotSN ? rawName.uppercased() : nil,
+            bleBoard: vehicleProfile.bleBoard,
+            advertisedSNLength: device.ninebotAdvertisement?.advertisedSNLength
+        )
+        blePairingClient.startPairing(target: target)
+    }
+
+    /// Re-pairs the currently saved Ninebot vehicle without deleting credentials or rescanning.
+    func rePairSavedBLEVehicle() {
+        guard let creds = pairedBLECredentials ?? bleCredentials else {
+            blePairingState = .failed(message: "尚无已保存车辆，请先扫描并选择九号车辆配对")
+            return
+        }
+        bleTransport.stopScan()
+        bleClient.disconnect()
+        bleTransportSwitch.setActiveMode(.pairing)
+        let target = NinebotBLEPairingTarget(
+            deviceID: creds.preferredPeripheralID,
+            bleName: creds.effectiveBLEName,
+            fallbackSN: creds.sn,
+            bleBoard: vehicleProfile.bleBoard,
+            advertisedSNLength: creds.advertisedSNLength
+        )
+        blePairingClient.startPairing(target: target)
+    }
+
+    func cancelBLEPairing() {
+        let wasActive = blePairingState.isActive
+        blePairingClient.cancelPairing()
+        bleTransportSwitch.setActiveMode(.telemetry)
+        if wasActive {
+            blePairingState = .idle
+        }
+    }
+
+    func clearBLEPairingTerminalState() {
+        blePairingClient.clearTerminalState()
+        if !blePairingState.isActive {
+            blePairingState = .idle
+        }
     }
 
     /// Permanent feature #2: Auto-connect BLE whenever valid non-expired credentials exist on cast start,
@@ -1595,9 +1677,10 @@ final class DashboardController: ObservableObject {
         }
 
         guard dashboardModel.brand == .ninebot else { return }
-        guard let creds = bleCredentials, creds.isConfigured else { return }
+        guard !isBLEPairingActive else { return }
+        guard let primary = primaryBLECandidate else { return }
         if case .keyInvalid = bleState {
-            appendLog("离线蓝牙凭证此前被车机拒绝，本次仅启动仪表投屏（请在蓝牙设置页核对凭证）", category: "BLE")
+            appendLog("蓝牙密钥此前被车机拒绝，本次仅启动仪表投屏（请在蓝牙设置页核对凭证或重新配对）", category: "BLE")
             return
         }
         if bleState.isConnected {
@@ -1613,7 +1696,7 @@ final class DashboardController: ObservableObject {
             return
         }
         if !isBLEActive {
-            appendLog("检测到已保存蓝牙凭证（SN=\(creds.sn)），开启投屏时自动同步连接车辆蓝牙", category: "BLE")
+            appendLog("检测到已保存蓝牙密钥（SN=\(primary.credentials.sn) · 优先\(primary.source.displayName)），开启投屏时自动同步连接车辆蓝牙", category: "BLE")
             connectBLE(disableDemoImmediately: false)
         }
     }
@@ -1658,10 +1741,13 @@ final class DashboardController: ObservableObject {
     func saveBLECredentials(_ credentials: NinebotBLECredentials) {
         let previousSN = bleCredentials?.sn
         let switchedVehicle = (previousSN != nil && !previousSN!.isEmpty && previousSN != credentials.sn)
-        if switchedVehicle {
-            // Invalidate any in-flight connection to the previous vehicle so its stale callbacks
-            // cannot write the old peripheral UUID into the new vehicle's credentials.
-            bleClient.configureTFTNaviTheme(nil)
+        let shouldDisconnectExisting = switchedVehicle || (isBLEActive && activeBLECredentialSource == .oneClickPaired)
+        if shouldDisconnectExisting {
+            // Invalidate any in-flight connection so stale callbacks cannot cross-contaminate slots,
+            // and allow the higher-priority offline credential to take effect on next connect.
+            if switchedVehicle {
+                bleClient.configureTFTNaviTheme(nil)
+            }
             bleClient.disconnect()
         }
         do {
@@ -1678,32 +1764,105 @@ final class DashboardController: ObservableObject {
             if case .keyInvalid = bleState {
                 bleState = .disconnected
             }
-            appendLog("已保存车辆离线蓝牙凭证到钥匙串：SN=\(credentials.sn) | 状态=\(credentials.authorizationStatusSummary())", category: "BLE")
+            appendLog("已保存手动离线蓝牙凭证到钥匙串（优先读取）：SN=\(credentials.sn) | 状态=\(credentials.authorizationStatusSummary())", category: "BLE")
             evaluateDashboardWiFiAutoTrigger(reason: "已保存离线蓝牙凭证")
         } catch {
             appendLog("保存离线蓝牙凭证到钥匙串失败：\(error.localizedDescription)", category: "BLE")
         }
     }
 
+    func savePairedBLECredentials(_ credentials: NinebotBLECredentials) {
+        let previousSN = pairedBLECredentials?.sn
+        let switchedVehicle = (previousSN != nil && !previousSN!.isEmpty && previousSN != credentials.sn)
+        do {
+            try credentialStore.savePairedCredentials(credentials)
+            pairedBLECredentials = credentials
+            if switchedVehicle && bleTFTNaviThemeMode.isEnabled {
+                bleTFTNaviThemeMode = .off
+                UserDefaults.standard.set(NinebotTFTNaviThemeMode.off.rawValue, forKey: "nd_ble_tft_navi_theme_mode")
+                bleClient.configureTFTNaviTheme(nil)
+                appendLog("检测到一键配对更换车辆，已自动关闭 5 寸仪表字体颜色同步，连上新车后请按需重新开启", category: "BLE")
+            }
+            if case .keyInvalid = bleState {
+                bleState = .disconnected
+            }
+            let priorityHint = (bleCredentials?.isConfigured == true) ? "（备用，离线凭证优先）" : ""
+            appendLog("已保存本机一键配对密钥到钥匙串\(priorityHint)：SN=\(credentials.sn)", category: "BLE")
+            evaluateDashboardWiFiAutoTrigger(reason: "已保存本机配对密钥")
+        } catch {
+            appendLog("保存本机配对密钥到钥匙串失败：\(error.localizedDescription)", category: "BLE")
+        }
+    }
+
     func clearBLECredentials() {
-        // Synchronously revoke write authorization and connection request BEFORE deleting credentials
-        // so any concurrent in-flight auth callback cannot emit a stale 0x06 frame or resurrect state.
-        bleClient.configureTFTNaviTheme(nil)
-        bleClient.configureTFTProjection(enabled: false, mode: bleProjectionMode)
-        bleClient.disconnect()
-        hasEverConnectedBLE = false
-        UserDefaults.standard.set(false, forKey: "nd_has_ever_connected_ble")
-        autoConnectAndCastOnDashboardWiFi = false
-        bleProjectionTriggerEnabled = false
-        bleTFTNaviThemeMode = .off
-        UserDefaults.standard.set(NinebotTFTNaviThemeMode.off.rawValue, forKey: "nd_ble_tft_navi_theme_mode")
-        pendingAutoCastWiFiKey = nil
+        let hasRemainingPaired = pairedBLECredentials?.isConfigured == true
+        if !hasRemainingPaired {
+            // Synchronously revoke write authorization and connection request BEFORE deleting the last credentials
+            // so any concurrent in-flight auth callback cannot emit a stale 0x06 frame or resurrect state.
+            blePairingClient.cancelPairing()
+            bleTransportSwitch.setActiveMode(.telemetry)
+            blePairingState = .idle
+            bleClient.configureTFTNaviTheme(nil)
+            bleClient.configureTFTProjection(enabled: false, mode: bleProjectionMode)
+            bleClient.disconnect()
+            hasEverConnectedBLE = false
+            UserDefaults.standard.set(false, forKey: "nd_has_ever_connected_ble")
+            autoConnectAndCastOnDashboardWiFi = false
+            bleProjectionTriggerEnabled = false
+            bleTFTNaviThemeMode = .off
+            UserDefaults.standard.set(NinebotTFTNaviThemeMode.off.rawValue, forKey: "nd_ble_tft_navi_theme_mode")
+            pendingAutoCastWiFiKey = nil
+        } else if isBLEActive && activeBLECredentialSource != .oneClickPaired {
+            bleClient.disconnect()
+        }
         do {
             try credentialStore.deleteCredentials()
             bleCredentials = nil
-            appendLog("已清除钥匙串中的离线蓝牙凭证（已重新锁定自动联动与仪表显示实验设置）", category: "BLE")
+            if case .keyInvalid = bleState {
+                bleState = .disconnected
+            }
+            if hasRemainingPaired {
+                appendLog("已清除手动离线蓝牙凭证（保留本机一键配对密钥）", category: "BLE")
+            } else {
+                appendLog("已清除钥匙串中的离线蓝牙凭证（已重新锁定自动联动与仪表显示实验设置）", category: "BLE")
+            }
         } catch {
             appendLog("清除离线蓝牙凭证失败：\(error.localizedDescription)", category: "BLE")
+        }
+    }
+
+    func clearPairedBLECredentials() {
+        blePairingClient.cancelPairing()
+        bleTransportSwitch.setActiveMode(.telemetry)
+        blePairingState = .idle
+        let hasRemainingOffline = bleCredentials?.isConfigured == true
+        if !hasRemainingOffline {
+            bleClient.configureTFTNaviTheme(nil)
+            bleClient.configureTFTProjection(enabled: false, mode: bleProjectionMode)
+            bleClient.disconnect()
+            hasEverConnectedBLE = false
+            UserDefaults.standard.set(false, forKey: "nd_has_ever_connected_ble")
+            autoConnectAndCastOnDashboardWiFi = false
+            bleProjectionTriggerEnabled = false
+            bleTFTNaviThemeMode = .off
+            UserDefaults.standard.set(NinebotTFTNaviThemeMode.off.rawValue, forKey: "nd_ble_tft_navi_theme_mode")
+            pendingAutoCastWiFiKey = nil
+        } else if isBLEActive && activeBLECredentialSource == .oneClickPaired {
+            bleClient.disconnect()
+        }
+        do {
+            try credentialStore.deletePairedCredentials()
+            pairedBLECredentials = nil
+            if case .keyInvalid = bleState {
+                bleState = .disconnected
+            }
+            if hasRemainingOffline {
+                appendLog("已删除本机一键配对密钥（保留手动离线凭证）", category: "BLE")
+            } else {
+                appendLog("已删除本机一键配对密钥（已重新锁定自动联动与仪表显示实验设置）", category: "BLE")
+            }
+        } catch {
+            appendLog("删除本机配对密钥失败：\(error.localizedDescription)", category: "BLE")
         }
     }
 
@@ -1782,23 +1941,30 @@ final class DashboardController: ObservableObject {
         pipeline.update(controllerConfig: normalized)
         externalControllerClient.updateConfig(normalized)
         if prev.enabled && !normalized.enabled {
-            externalControllerClient.disconnect()
             appendLog("已关闭外接控制器连接并断开链路", category: "CTRL")
-        } else if prev.kind != normalized.kind && isControllerActive {
-            externalControllerClient.connect(config: normalized)
         }
     }
 
     func selectExternalControllerDevice(_ device: BLEDiscoveredDevice) {
+        guard !device.looksLikeNinebotSN && !device.advertisesNUS else {
+            appendLog("已忽略九号车辆主蓝牙设备（不可作为外接控制器）：\(device.name)", category: "CTRL")
+            return
+        }
         var next = externalControllerConfig
-        let matched = ExternalControllerRegistry.matchedKind(for: device)
-        if let matched {
-            next.kind = matched
+        if let matched = ExternalControllerRegistry.matchedKind(for: device) {
+            let keepChosenAPTVariant = next.kind.isAPTVariant
+                && matched.isAPTVariant
+                && !APTControllerDriver.hasExplicitVariantHint(deviceName: device.name)
+            if !keepChosenAPTVariant {
+                next.kind = matched
+            }
         }
         let changedDevice = next.deviceNameHint.caseInsensitiveCompare(device.name) != .orderedSame
+            || next.preferredDeviceID != device.id
         next.deviceNameHint = device.name
         next.preferredDeviceID = device.id
         if changedDevice {
+            next.lingboBondPassword = ""
             next.lastAutoSyncedSummary = nil
             next.manualOverridePolePairs = false
             next.manualOverrideWheelCircumference = false
@@ -1836,7 +2002,7 @@ final class DashboardController: ObservableObject {
         }
     }
 
-    // MARK: - Bluetooth Smart BMS / Metering Module (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao)
+    // MARK: - Bluetooth Smart BMS / Metering Module (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao / LuXing)
 
     var isBMSActive: Bool {
         bmsState.isActive
@@ -2004,6 +2170,7 @@ final class DashboardController: ObservableObject {
     private func loadStoredBLEConfig() {
         do {
             bleCredentials = try credentialStore.loadCredentials()
+            pairedBLECredentials = try credentialStore.loadPairedCredentials()
             if let savedProfile = try credentialStore.loadProfile() {
                 vehicleProfile = savedProfile
                 bleClient.updateProfile(savedProfile)
@@ -2175,7 +2342,8 @@ final class DashboardController: ObservableObject {
         }
         guard autoTriggeredForWiFiKey != key else { return }
         guard dashboardModel.brand == .ninebot else { return }
-        guard let creds = bleCredentials, creds.isConfigured else { return }
+        guard !isBLEPairingActive else { return }
+        guard hasValidBLECredentials else { return }
         if case .keyInvalid = bleState { return }
 
         if NinebotDashboardModel.isKnownDefaultIP(targetIP) && targetIP != detected.gatewayIP {
@@ -2224,10 +2392,13 @@ final class DashboardController: ObservableObject {
         let device = UIDevice.current
         let bleStats = bleClient.readStats
         let bleMeta: String
-        if let c = bleCredentials {
-            bleMeta = "\(bleState.statusText) | SN=\(c.sn) | 凭证=\(c.authorizationStatusSummary()) | 读成功=\(bleStats.ok)/失败=\(bleStats.fail) | 功率解析=\(vehicleProfile.powerDecodingMode.diagnosticLabel)"
+        let candidates = orderedBLECandidates
+        if let primary = candidates.first {
+            let slotSummary = candidates.map { "\($0.source.displayName)(\($0.credentials.sn))" }.joined(separator: " → ")
+            let activeTag = activeBLECredentialSource.map { " | 当前=\($0.displayName)" } ?? ""
+            bleMeta = "\(bleState.statusText) | 顺序=\(slotSummary)\(activeTag) | 凭证=\(primary.credentials.authorizationStatusSummary()) | 读成功=\(bleStats.ok)/失败=\(bleStats.fail) | 功率解析=\(vehicleProfile.powerDecodingMode.diagnosticLabel)"
         } else {
-            bleMeta = "未配置离线凭证"
+            bleMeta = "未配置蓝牙密钥"
         }
         let ctrlStats = externalControllerClient.frameStats
         let ctrlMeta: String
@@ -2345,10 +2516,60 @@ final class DashboardController: ObservableObject {
                 self?.appendLog(msg, category: "GPS")
             }
         }
+        blePairingClient.connectedDeviceIDProvider = { [weak self] in
+            self?.bleTransport.connectedPeripheralID
+        }
+        blePairingClient.onStateChanged = { [weak self] newState in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let liveState = self.blePairingClient.state
+                self.blePairingState = liveState
+                if !liveState.isActive {
+                    self.bleTransportSwitch.setActiveMode(.telemetry)
+                }
+            }
+        }
+        blePairingClient.onReadyForButtonPress = {
+            Task { @MainActor in
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            }
+        }
+        blePairingClient.onPairingSucceeded = { [weak self] creds in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if !self.blePairingClient.state.isActive {
+                    self.bleTransportSwitch.setActiveMode(.telemetry)
+                }
+                self.savePairedBLECredentials(creds)
+                if !self.hasEverConnectedBLE {
+                    self.hasEverConnectedBLE = true
+                    UserDefaults.standard.set(true, forKey: "nd_has_ever_connected_ble")
+                }
+                self.bleProjectionTriggerEnabled = true
+                UserDefaults.standard.set(true, forKey: "nd_ble_tft_trigger")
+                self.bleClient.configureTFTProjection(enabled: true, mode: self.bleProjectionMode)
+                self.appendLog("一键蓝牙配对成功（SN=\(creds.sn)），已保存为本机配对密钥并自动开启「投屏时自动开启仪表画面」，即将自动建立蓝牙连接", category: "BLE")
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                guard !self.blePairingClient.state.isActive,
+                      self.pairedBLECredentials == creds,
+                      !self.isBLEActive else { return }
+                self.connectBLE(disableDemoImmediately: false)
+            }
+        }
+        blePairingClient.onLog = { [weak self] msg in
+            Task { @MainActor in
+                self?.appendLog(msg, category: "BLE")
+            }
+        }
+        bleClient.onActiveCredentialSourceChanged = { [weak self] source in
+            Task { @MainActor [weak self] in
+                self?.activeBLECredentialSource = source
+            }
+        }
         bleClient.onStateChanged = { [weak self] newState in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if newState.isConnected && (self.bleCredentials == nil || !self.bleClient.isConnectionRequested) {
+                if newState.isConnected && (!self.hasValidBLECredentials || !self.bleClient.isConnectionRequested) {
                     // Discard stale connected callback from a session that was already disconnected or cleared.
                     return
                 }
@@ -2359,19 +2580,44 @@ final class DashboardController: ObservableObject {
                         if case .connected(let sn, _) = newState { return sn.uppercased() }
                         return ""
                     }()
+                    let activeSource = self.bleClient.activeCredentialSource
+                        ?? self.activeBLECredentialSource
+                        ?? self.primaryBLECandidate?.source
+                    if self.activeBLECredentialSource != activeSource {
+                        self.activeBLECredentialSource = activeSource
+                    }
                     if let connectedID = self.bleTransport.connectedPeripheralID,
                        !connectedID.isEmpty,
-                       var creds = self.bleCredentials,
-                       (connectedSN.isEmpty || creds.sn == connectedSN),
-                       creds.preferredPeripheralID != connectedID {
-                        creds.preferredPeripheralID = connectedID
-                        self.bleCredentials = creds
-                        self.bleClient.updatePreferredPeripheralID(connectedID)
-                        do {
-                            try self.credentialStore.saveCredentials(creds)
-                            self.appendLog("已自动记住车辆蓝牙设备 UUID，后续重启将免扫描直连", category: "BLE")
-                        } catch {
-                            self.appendLog("自动保存车辆蓝牙 UUID 到钥匙串失败：\(error.localizedDescription)", category: "BLE")
+                       let activeSource {
+                        switch activeSource {
+                        case .manualOffline:
+                            if var creds = self.bleCredentials,
+                               (connectedSN.isEmpty || creds.sn == connectedSN),
+                               creds.preferredPeripheralID != connectedID {
+                                creds.preferredPeripheralID = connectedID
+                                self.bleCredentials = creds
+                                self.bleClient.updatePreferredPeripheralID(connectedID)
+                                do {
+                                    try self.credentialStore.saveCredentials(creds)
+                                    self.appendLog("已自动记住离线凭证对应的车辆蓝牙设备 UUID，后续重启将免扫描直连", category: "BLE")
+                                } catch {
+                                    self.appendLog("自动保存车辆蓝牙 UUID 到钥匙串失败：\(error.localizedDescription)", category: "BLE")
+                                }
+                            }
+                        case .oneClickPaired:
+                            if var creds = self.pairedBLECredentials,
+                               (connectedSN.isEmpty || creds.sn == connectedSN),
+                               creds.preferredPeripheralID != connectedID {
+                                creds.preferredPeripheralID = connectedID
+                                self.pairedBLECredentials = creds
+                                self.bleClient.updatePreferredPeripheralID(connectedID)
+                                do {
+                                    try self.credentialStore.savePairedCredentials(creds)
+                                    self.appendLog("已自动记住本机配对密钥对应的车辆蓝牙设备 UUID，后续重启将免扫描直连", category: "BLE")
+                                } catch {
+                                    self.appendLog("自动保存本机配对蓝牙 UUID 到钥匙串失败：\(error.localizedDescription)", category: "BLE")
+                                }
+                            }
                         }
                     }
                     if !self.hasEverConnectedBLE {
@@ -2656,6 +2902,9 @@ final class DashboardController: ObservableObject {
                     self.discoveredBLEDevices.append(device)
                 }
                 self.discoveredBLEDevices.sort { lhs, rhs in
+                    let lPair = lhs.ninebotAdvertisement?.supportsLocalPairing == true
+                    let rPair = rhs.ninebotAdvertisement?.supportsLocalPairing == true
+                    if lPair != rPair { return lPair }
                     if lhs.looksLikeNinebotSN != rhs.looksLikeNinebotSN {
                         return lhs.looksLikeNinebotSN
                     }
@@ -2742,6 +2991,9 @@ final class DashboardController: ObservableObject {
                     default: self.demoNitroPreviewState = "auto"
                     }
                     self.pipeline.update(demoNitroState: self.demoNitroPreviewState)
+                } else if action.hasPrefix("nitro_color_") {
+                    let key = String(action.dropFirst("nitro_color_".count))
+                    self.nitroColorPreset = NitroColorPreset.fromRaw(key)
                 }
             }
         }

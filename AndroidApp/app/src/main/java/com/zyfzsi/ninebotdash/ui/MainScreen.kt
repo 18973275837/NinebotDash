@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -109,14 +110,13 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.zyfzsi.ninebotdash.BuildConfig
 import com.zyfzsi.ninebotdash.ble.AndroidBleTransport
 import com.zyfzsi.ninebotdash.core.battery.BatterySourceKind
@@ -416,7 +416,11 @@ fun MainScreen(
             onDismissRequest = { confirmResetTrip = false },
             containerColor = DashColors.CardSurfaceHigh,
             title = { Text("清零本次里程？", fontWeight = FontWeight.SemiBold) },
-            text = { Text("将重置本次骑行的里程、用时等统计数据，此操作无法撤销。") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text("将重置本次骑行的里程、用时等统计数据，此操作无法撤销。")
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     runtime.resetTrip()
@@ -436,10 +440,12 @@ fun MainScreen(
             onDismissRequest = { runtime.dismissP2pConflict() },
             title = { Text("检测到已有其他设备直连", fontWeight = FontWeight.Bold) },
             text = {
-                Text(
-                    "当前手机正连接到「${conflict.existingOwnerName}」。\n\n" +
-                        "是否断开旧连接并切换到九号仪表「${conflict.targetPeer.deviceName}」？"
-                )
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "当前手机正连接到「${conflict.existingOwnerName}」。\n\n" +
+                            "是否断开旧连接并切换到九号仪表「${conflict.targetPeer.deviceName}」？"
+                    )
+                }
             },
             confirmButton = {
                 Button(onClick = { runtime.connectP2pPeer(conflict.targetPeer, forceReplaceGroup = true) }) {
@@ -580,6 +586,7 @@ fun MainScreen(
             state = state,
             onDismiss = {
                 runtime.stopBleScan()
+                runtime.cancelBlePairing()
                 showBleSettings = false
             },
             onToggleBle = {
@@ -589,6 +596,21 @@ fun MainScreen(
                     runtime.toggleBleConnection()
                 }
             },
+            onStartOneClickPair = { device ->
+                if (!AndroidBleTransport.hasPermissions(context)) {
+                    onRequestBlePermissions()
+                } else {
+                    runtime.startOneClickBlePairing(device)
+                }
+            },
+            onRePairSavedVehicle = {
+                if (!AndroidBleTransport.hasPermissions(context)) {
+                    onRequestBlePermissions()
+                } else {
+                    runtime.rePairSavedBleVehicle()
+                }
+            },
+            onCancelPairing = { runtime.cancelBlePairing() },
             onPreferBleChange = { runtime.setPreferBleTelemetry(it) },
             onBleProjectionTriggerChange = { runtime.setBleProjectionTriggerEnabled(it) },
             onBleProjectionModeChange = { runtime.setBleProjectionMode(it) },
@@ -598,6 +620,7 @@ fun MainScreen(
             onManualTftStop = { runtime.triggerTFTProjectionStopNow() },
             onSaveCredentials = { runtime.saveBleCredentials(it) },
             onClearCredentials = { runtime.clearBleCredentials() },
+            onClearPairedCredentials = { runtime.clearPairedBleCredentials() },
             onUpdateProfile = { runtime.updateVehicleProfile(it) },
             onStartScan = {
                 if (!AndroidBleTransport.hasPermissions(context)) {
@@ -1230,11 +1253,11 @@ private fun LiveTelemetrySection(state: DashboardUiState) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (d.tirePressure.hasSamples) {
                     val fp = d.tirePressure.frontPressureBar?.let { String.format(Locale.US, "%.1f", it) } ?: "--"
-                    val ft = d.tirePressure.frontTemperatureC?.let { String.format(Locale.US, " · %.0f℃", it) } ?: ""
+                    val ft = d.tirePressure.frontTemperatureC?.let { String.format(Locale.US, "%.0f℃", it) } ?: ""
                     val rp = d.tirePressure.rearPressureBar?.let { String.format(Locale.US, "%.1f", it) } ?: "--"
-                    val rt = d.tirePressure.rearTemperatureC?.let { String.format(Locale.US, " · %.0f℃", it) } ?: ""
-                    MetricTile("前轮胎压", fp, Modifier.weight(1f), unit = "bar$ft", accent = DashColors.Cyan)
-                    MetricTile("后轮胎压", rp, Modifier.weight(1f), unit = "bar$rt", accent = DashColors.Cyan)
+                    val rt = d.tirePressure.rearTemperatureC?.let { String.format(Locale.US, "%.0f℃", it) } ?: ""
+                    MetricTile("前轮胎压", fp, Modifier.weight(1f), unit = ft, accent = DashColors.Cyan)
+                    MetricTile("后轮胎压", rp, Modifier.weight(1f), unit = rt, accent = DashColors.Cyan)
                 }
                 d.tripDistanceKm?.let { gDist ->
                     MetricTile("原车里程", String.format(Locale.US, "%.1f", gDist), Modifier.weight(1f), unit = "km", accent = DashColors.Green)
@@ -1707,115 +1730,122 @@ private fun WelcomeNoticeDialog(
 ) {
     val steps = remember {
         listOf(
-            Triple("1", "连接仪表 Wi-Fi", "手机先连接九号仪表 Wi-Fi（也可先建立 Wi-Fi Direct 直连）。"),
-            Triple("2", "先打开 NinebotDash", "保持官方「九号出行」处于完全关闭状态，先打开本 App。"),
-            Triple("3", "打开九号出行进投屏", "再打开「九号出行」进入仪表投屏，等待仪表屏幕出现画面。"),
-            Triple("4", "划掉九号出行并投屏", "仪表出画后，立即在后台彻底划掉「九号出行」，切回本 App 点击「开始投屏」。")
+            Triple("1", "一键配对车辆蓝牙（推荐 · 免开九号出行）", "彻底关闭官方「九号出行」后台，车辆通电靠近车头；在首页进入「九号车辆蓝牙 → 扫描并一键配对」，等提示车机就绪后短按车上 P 键确认，会自动开启「投屏时自动开启仪表画面」。"),
+            Triple("2", "连接仪表 Wi-Fi 或直连", "手机连上仪表 Wi-Fi，或在首页直接通过 Wi-Fi Direct 直连仪表。"),
+            Triple("3", "点击「开始投屏」自动开屏", "回到首页点「开始投屏」，仪表会自动进入投屏画面，并同步读取实车车速、功率与电量。"),
+            Triple("4", "暂不配对蓝牙也能用（备用）", "若不想配对蓝牙，可先连仪表 Wi-Fi，用「九号出行」开启仪表投屏出画后彻底划掉其后台，再切回本 App 点「开始投屏」（极核仪表连上仪表 Wi-Fi 后可直接投屏）。")
         )
     }
 
-    Dialog(
-        onDismissRequest = {},
-        properties = DialogProperties(
-            dismissOnBackPress = false,
-            dismissOnClickOutside = false,
-            usePlatformDefaultWidth = false
-        )
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            color = DashColors.CardSurface,
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, DashColors.CardBorder)
-        ) {
-            Column(
+    ModalCardDialog(
+        onDismissRequest = onConfirm,
+        dismissOnBackPress = true,
+        dismissOnClickOutside = true,
+        footer = {
+            Button(
+                onClick = onConfirm,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    IconTile(Icons.Default.VerifiedUser, DashColors.Cyan, size = 40.dp)
-                    Column {
-                        Text("欢迎使用 NinebotDash", color = DashColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Text("开源免费，首次使用请花 30 秒看完", color = DashColors.TextSecondary, fontSize = 12.5.sp)
-                    }
-                }
-
-                Surface(
-                    color = DashColors.Amber.copy(alpha = 0.12f),
-                    shape = DashShapes.Inner,
-                    border = BorderStroke(1.dp, DashColors.Amber.copy(alpha = 0.40f))
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Default.Warning, null, tint = DashColors.Amber, modifier = Modifier.size(18.dp).padding(top = 1.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("免费声明，谨防被骗", color = DashColors.Amber, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                            Text(
-                                "本软件完全免费开源，不收取任何费用！如您通过付费购买或他人倒卖渠道获取，请提高警惕谨防被骗。",
-                                color = DashColors.TextPrimary.copy(alpha = 0.9f),
-                                fontSize = 12.5.sp,
-                                lineHeight = 18.sp
-                            )
-                        }
-                    }
-                }
-
-                Text("推荐投屏步骤", color = DashColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    steps.forEach { (num, title, detail) ->
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(DashColors.CyanMuted),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(num, color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(title, color = DashColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                Text(detail, color = DashColors.TextSecondary, fontSize = 12.5.sp, lineHeight = 18.sp)
-                            }
-                        }
-                    }
-                }
-
-                Text(
-                    "模拟骑行默认关闭，如需在家预览仪表效果，可在首页「工具」中开启。",
-                    color = DashColors.TextTertiary,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp
+                    .heightIn(min = 50.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = DashColors.Cyan,
+                    contentColor = DashColors.OnCyan
                 )
+            ) {
+                Text(
+                    "我已知晓，开始使用",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            IconTile(Icons.Default.VerifiedUser, DashColors.Cyan, size = 40.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text("欢迎使用 NinebotDash", color = DashColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("开源免费，首次使用请花 30 秒看完", color = DashColors.TextSecondary, fontSize = 12.5.sp)
+            }
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(DashColors.CardSurfaceHigh)
+                    .clickable(role = Role.Button, onClick = onConfirm),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "关闭",
+                    tint = DashColors.TextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
 
-                Button(
-                    onClick = onConfirm,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = DashColors.Cyan,
-                        contentColor = DashColors.OnCyan
+        Surface(
+            color = DashColors.Amber.copy(alpha = 0.12f),
+            shape = DashShapes.Inner,
+            border = BorderStroke(1.dp, DashColors.Amber.copy(alpha = 0.40f))
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Default.Warning, null, tint = DashColors.Amber, modifier = Modifier.size(18.dp).padding(top = 1.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("免费声明，谨防被骗", color = DashColors.Amber, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text(
+                        "本软件完全免费开源，不收取任何费用！如您通过付费购买或他人倒卖渠道获取，请提高警惕谨防被骗。",
+                        color = DashColors.TextPrimary.copy(alpha = 0.9f),
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp
                     )
-                ) {
-                    Text("我已知晓，开始使用", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 }
             }
         }
+
+        Text("推荐投屏步骤", color = DashColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            steps.forEach { (num, title, detail) ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 24.dp, minHeight = 24.dp)
+                            .clip(CircleShape)
+                            .background(DashColors.CyanMuted)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(num, color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(title, color = DashColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(detail, color = DashColors.TextSecondary, fontSize = 12.5.sp, lineHeight = 18.sp)
+                    }
+                }
+            }
+        }
+
+        Text(
+            "模拟骑行默认关闭，如需在家预览仪表效果，可在首页「工具」中开启。",
+            color = DashColors.TextTertiary,
+            fontSize = 12.sp,
+            lineHeight = 17.sp
+        )
     }
 }

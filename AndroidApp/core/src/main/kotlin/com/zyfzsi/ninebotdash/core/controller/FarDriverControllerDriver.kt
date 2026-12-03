@@ -49,7 +49,8 @@ object FarDriverBLEConstants {
     )
 
     val EXCLUDED_NAME_KEYWORDS = listOf(
-        "ANT@", "ANT-", "ANT_", "ANTBLE", "APT", "JK-", "JK_", "JBD", "DALY",
+        "ANT@", "ANT-", "ANT_", "ANTBLE", "APT", "ANPEI", "LINGBO", "LBMC",
+        "JK-", "JK_", "JBD", "DALY",
         "HBB", "LEDDMX", "LEDLIKE", "NINEBOT", "SEGWAY", "AIMA", "YADEA", "YD_", "TCL_"
     )
 }

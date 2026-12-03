@@ -8,35 +8,33 @@ import Foundation
 
 public enum WhatsNewCatalog {
     public static let current = WhatsNewRelease(
-        version: "1.6.3",
-        releaseKey: "1.6.3",
+        version: "1.6.4",
+        releaseKey: "1.6.4",
         title: "版本更新",
-        subtitle: "来看看这次的新作品和新功能",
+        subtitle: "来看看这次的新贡献和新功能",
         authorWorks: [
             WhatsNewAuthorWork(
-                author: "cixiangtao",
-                authorURL: "https://github.com/cixiangtao",
-                thanks: "非常感谢 cixiangtao 带来两套新主题，还贡献了主题页交互思路并修了纯手机测速问题！",
+                author: "deanwu333",
+                authorURL: "https://github.com/deanwu333",
+                thanks: "非常感谢 deanwu333 提供陆行电量计接入方案并参与实车验证！",
                 works: [
-                    WhatsNewWorkItem(title: "风切线", summary: "弯线赛道风格，动感利落。", themeID: "windline"),
-                    WhatsNewWorkItem(title: "星轨邮局", summary: "深夜星兔主题，治愈好看。", themeID: "orbitalpost")
+                    WhatsNewWorkItem(title: "陆行电量计", summary: "支持蓝牙连接陆行 EM2APP / EM02 电量计，实时查看电量、电压与功率。", themeID: nil)
                 ]
             ),
             WhatsNewAuthorWork(
-                author: "NineKi97",
-                authorURL: "https://github.com/NineKi97",
-                thanks: "感谢 NineKi97 实车测出 5 寸仪表日夜字色方案，白天黑夜都能看清！",
+                author: "502134796",
+                authorURL: "https://github.com/502134796",
+                thanks: "感谢 502134796 贡献极核 AE3 5 寸仪表实车适配并完成陆行 EM02 实机测试！",
                 works: [
-                    WhatsNewWorkItem(title: "5 寸仪表日夜字色", summary: "支持跟随主题自动切换，也可手动选白字或黑字。", themeID: nil)
+                    WhatsNewWorkItem(title: "极核 AE3 5 寸仪表", summary: "新增极核 AE3 5 寸屏投屏支持，所有主题自动满屏适配。", themeID: nil)
                 ]
             )
         ],
         features: [
-            WhatsNewFeatureItem(icon: .palette, title: "主题页与收藏", summary: "顶部直接切主题页，支持按风格筛选和收藏常用主题。"),
-            WhatsNewFeatureItem(icon: .bolt, title: "氮气加速特效", summary: "设置里可开启，触发氮气或猛加速时亮起紫色穿梭特效。"),
-            WhatsNewFeatureItem(icon: .battery, title: "蓝宝计量板", summary: "支持蓝牙连接蓝宝计量模块，随时看电量和功率。"),
-            WhatsNewFeatureItem(icon: .sparkles, title: "版本更新提示", summary: "以后每次更新打开就能看到社区新作品和新功能。")
+            WhatsNewFeatureItem(icon: .bluetooth, title: "九号一键蓝牙配对", summary: "无需折腾提取凭证，车旁按一下 P 键即可完成配对，并自动打开「投屏时自动开启仪表画面」。"),
+            WhatsNewFeatureItem(icon: .sparkles, title: "离线优先与配对密钥管理", summary: "同时存在离线凭证和本机配对密钥时优先读取离线凭证，配对密钥支持左滑单独删除。"),
+            WhatsNewFeatureItem(icon: .bolt, title: "凌博 / APT 控制器支持", summary: "外接控制器新增凌博与 APT 协议直连，车速、功率和温度直接上屏。")
         ],
-        bugfixSummary: "修复了若干 bug（笑），用起来更稳了。"
+        bugfixSummary: "修复了若干 bug（笑），弹窗显示和蓝牙重连更稳了。"
     )
 }

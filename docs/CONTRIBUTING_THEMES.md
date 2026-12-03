@@ -3,7 +3,7 @@
 欢迎为 **NinebotDash** 创作自定义仪表盘主题！  
 基于自研的 **FluxCluster（流光座舱引擎）**，你只需编写 **1 个纯矢量 Swift 主题文件**，经由 `Tools/sync_themes.py` 自动转译与注册后，即可原生运行在 **iOS / Android / macOS** 全平台，并在 App 内的 **「仪表主题画廊 → 社区主题」** 中展示你的署名、简介、适配范围与实时预览效果。
 
-> 阅读本指南前，请务必先通读核心设计规范：[仪表盘设计规范 v3.2](DASHBOARD_DESIGN_SPEC.md)（包含 5 寸实车人因字高底线、车机无框铁律、原生遮挡红线、胎压紧凑优显及功率 ↔ 纵向 G 同组件契约）。
+> 阅读本指南前，请务必先通读核心设计规范：[仪表盘设计规范 v3.3](DASHBOARD_DESIGN_SPEC.md)（包含 5 寸实车人因字高底线、车机无框铁律、原生遮挡红线与动态主题全屏扩散动效规范、胎压去 `bar` 适度放大优显及功率 ↔ 纵向 G 同组件契约）。
 
 ---
 
@@ -95,14 +95,14 @@ import Foundation
 | `description` | 是 | **主题画廊完整描述**，`10..220` 字符，说明视觉风格、信息布局与适用场景 |
 | `author` | 是 | 创作者署名（如 `@alice`），`<= 24` 字符 |
 | `authorUrl` | 否 | 仅允许 `https://github.com/<username>` 格式链接，留空则不显示跳转按钮 |
-| `appearance` | 是 | `dark`（深色座舱，遮挡区纯黑 `R+G+B == 0`）或 `light`（浅色强光底，如日间白底主题） |
+| `appearance` | 是 | `dark`（深色座舱；静态主题遮挡区纯黑 `R+G+B == 0`，动态主题允许背景动效扩散全屏）或 `light`（浅色强光底，如日间白底主题） |
 | `brands` | 是 | 显式声明适配品牌：`all`（全品牌自适应，随项目扩展自动覆盖九号、极核等），或显式逗号分隔如 `ninebot` / `ninebot, zeeho` |
 | `screens` | 是 | 显式声明适配尺寸：`all`（全尺寸自适应），或显式逗号分隔如 `5inch` / `4.3inch, 5inch, 7inch` |
 | `tags` | 否 | 风格与用途标签（逗号分隔，最多 3 个，第 1 个作为缩略图卡片主风格显示）：可选 `racing`（竞速）、`mechanical`（机械）、`scifi`（科幻）、`minimal`（极简）、`pixel`（像素）、`navigation`（导航） |
 | `entry` | 是 | 顶层公开绘制函数名（必须匹配 `public func <entry>(canvas:powerFX:reactiveFX:s:)`） |
 | `reactive` | 是 | 声明 `brands: all`、`screens: all`、多尺寸或跨品牌时**强制为 `true`** |
 | `navigation` / `mapBackdrop` | 是 | 社区主题强制 `true`，支持高德无框导航热插拔 |
-| `continuousDynamic` | 否 | 默认 `false`（停车降频 2 FPS 省电）；仅当有连续待机动画需求时设为 `true` 并在 PR 中说明 |
+| `continuousDynamic` | 否 | 默认 `false`（停车降频 2 FPS 省电，遮挡区保持纯净底色）；有连续/扩散动效时设为 `true`，且**背景动态效果应无视禁止显示区做到扩散全屏**（在 `clipOutKeepouts()` 之前绘制动效层，之后再裁剪绘制读数） |
 
 ---
 
@@ -113,11 +113,13 @@ NinebotDash 的主题层与数据源完全解耦：你只需从 `TelemetrySnapsh
 #### 关键适配要点
 
 1. **严禁写死 `848×480` 绝对坐标**：统一基于 `ctx.screen`、`stage.*Slot`（`workRect` / `upperHeroSlot` / `navSlot` / `midLoadSlot` / `lowerLeftSlot` / `lowerRightSlot`）以及缩放函数 `mPx`、`mWx`、`mHy`、`mSp`、`mLine` 排版。
-2. **原生遮挡 0 像素越界**：先用纯黑（浅色主题用浅底色）铺满 `ctx.screen`，再执行 `canvas.save()` + `canvas.clipOutKeepouts()` 后开始绘制内容，最后 `canvas.restore()`。
+2. **原生遮挡分层裁剪（静态 0 越界 vs 动态主题动效扩散全屏）**：
+   - **常规静态主题（`continuousDynamic: false`）**：先用纯黑（浅色主题用浅底色）铺满 `ctx.screen`，再执行 `canvas.save()` + `canvas.clipOutKeepouts()` 后开始绘制全部内容，最后 `canvas.restore()`，保证遮挡区 0 像素越界。
+   - **动态主题（`continuousDynamic: true`）**：动态效果**无视禁止显示区，必须扩散至完整全屏（`0..sp.width × 0..sp.height`）**——先铺满底色并在 `clipOutKeepouts()` **之前**绘制全屏扩散冲击波、曲速隧道星流或粒子光晕（不在顶部状态栏或右悬浮框处挖出黑块或提前截断），随后再开启 `canvas.save()` + `canvas.clipOutKeepouts()` 绘制所有数字、文字、刻度与导航组件。
 3. **跨车型遮挡自动镜像**：当未来车型（如极核或其他品牌）把原生悬浮框放在左上角时，`resolveResponsiveStage` 会自动将 `stage.navSlot` 镜像到右上角（`stage.navDockedLeft == false`），直接按 `stage` 槽位画即可零改动兼容。
 4. **4 类遥测状态优雅降级**（均会被单元测试自动校验）：
-   - **实车满血态（九号 BLE + TPMS）**：大车速 + 整瓦功率（严禁缩成 `kW`）+ 电量/续航 + 紧凑无框胎压（`<= 16 pt`）。
-   - **仅手机测速态（GPS+IMU，无蓝牙）**：功率组件自动切纵向 `±G`；**严禁泄露手机电量（`99%`）充当车电**；无胎压时 0 像素隐藏（严禁出现 `-- bar` 占位）。
+   - **实车满血态（九号 BLE + TPMS）**：大车速 + 整瓦功率（严禁缩成 `kW`）+ 电量/续航 + 无框胎压（**去掉所有 `bar` 单位**，适度放大至 `16.5–18.5 pt`，上限 `<= 19 pt`）。
+   - **仅手机测速态（GPS+IMU，无蓝牙）**：功率组件自动切纵向 `±G`；**严禁泄露手机电量（`99%`）充当车电**；无胎压时 0 像素隐藏（严禁出现 `--` 胎压占位，且全端胎压均不显示 `bar` 单位）。
    - **跨品牌 / 改装车混合态（电压估算 / 蓝牙 BMS / 小哈锂电）**：只要存在有效电压（`ctx.battery.voltageText != nil`），**必须展示实时电压（如 `73.9V`）**；里程统一读取 `s.displayedTripDistanceKm`（或 `MetricKind.tripDistance`）。
    - **必显与排除项**：必须显示当前时间（`snapshotClockText(s)` / `MetricKind.clock`）；严禁渲染「骑行时长」「海拔」「档位标」与网页式卡片外框（`drawSolidCard` / `drawGlassCard` / 带描边 `drawPill`）。
 
@@ -156,7 +158,7 @@ public func drawNeonPulseTheme(
     let m = ctx.metrics
     let sp = ctx.screen
 
-    // 1. 铺满纯黑底色（保证全遮挡区 R+G+B == 0）
+    // 1. 铺满底色（若为 continuousDynamic: true 动态主题，紧接着在 clipOutKeepouts 之前绘制扩散全屏的动效层）
     canvas.fillRect(rect: DashRect(x: 0.0, y: 0.0, width: sp.width, height: sp.height), color: pal.bgPrimary)
 
     canvas.save()
@@ -244,9 +246,9 @@ public func drawNeonPulseTheme(
     if hasPriorityTirePressure(ctx) {
         let tpRect = DashRect(
             x: leftR.minX,
-            y: leftR.maxY - mHy(m, 24.0),
+            y: leftR.maxY - mHy(m, 25.0),
             width: leftR.width,
-            height: mHy(m, 22.0)
+            height: mHy(m, 24.0)
         )
         drawTirePressureWidget(canvas: canvas, rect: tpRect, ctx: ctx, pal: pal, showFrame: false)
     }
@@ -291,7 +293,7 @@ swift run NinebotDashPreview --theme neonpulse --fps 30
 # 3. （macOS）导出 9 张标准多尺寸/多态单图 + 3×3 评审总览拼图
 swift run NinebotDashPreview --dump-review ./review_out --theme neonpulse
 
-# 4. （macOS）运行离线自测与 Swift 全量单元测试（含全屏拓扑 0 像素避让 + Spec v3.2 审计）
+# 4. （macOS）运行离线自测与 Swift 全量单元测试（含静态遮挡避让 / 动态主题全屏动效 + Spec v3.3 审计）
 swift run NinebotDashPreview --self-test && swift test
 
 # 5. （Android / 全平台）运行 Android 双模块单元测试与 Debug APK 构建
