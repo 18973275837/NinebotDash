@@ -22,15 +22,16 @@ import Foundation
 //       Original theme stays 100% visible underneath (`shuttleMix = 0`, `takeoverMix = 0`).
 //       Leftmost & rightmost full-height strobe strips fire crisp high-contrast ON/OFF pulses (`0% <-> 100%`).
 //   - Stage 2 (`2.00s .. 2.72s`, "穿梭进入氮气"):
-//       Edge strobe cleanly extinguishes while 96 3D radial speed-shuttle streaks burst across
-//       the screen and the deep void dissolves in (`takeoverMix: 0 -> 1`) with centered HUD.
-//   - Stage 3 (`>= 2.72s`, "纯氮气模式 · 不再闪烁"):
+//       Edge strobe locks smoothly from flashing into steady full-height side glow (`edgeSteadyMix: 0 -> 1`)
+//       while 96 3D radial speed-shuttle streaks burst across the screen and the deep void dissolves in.
+//   - Stage 3 (`>= 2.72s`, "纯氮气模式 · 两边常亮不闪"):
 //       100% opaque pure Nitro screen (underlying theme skipped to save CPU).
-//       Zero flashing/strobing anywhere — only smooth radial shuttle streaks + steady centered speed & power.
+//       Left & right neon rails stay steadily lit (zero flashing) + smooth radial shuttle streaks + centered speed & power.
 
 public final class NitroOverlayFXState {
     public var lastStamp: Double = -1.0
     public var strobeMix: Double = 0.0
+    public var edgeSteadyMix: Double = 0.0
     public var shuttleMix: Double = 0.0
     public var takeoverMix: Double = 0.0
     public var entryElapsed: Double = 0.0
@@ -394,9 +395,10 @@ public func stepNitroOverlayFX(
     if dt <= 0.0 || dt > 2.0 {
         if fx.lastStamp < 0.0 || isNowActive != fx.wasActive || dt > 2.0 {
             if isNowActive {
-                // Static single-frame snapshot (no live frame clock yet) shows steady-state Pure Nitro (Stage 3, no strobe)
+                // Static single-frame snapshot (no live frame clock yet) shows steady-state Pure Nitro (Stage 3, steady side rails)
                 fx.entryElapsed = strobePreHoldSec + warpDissolveSec + 0.5
                 fx.strobeMix = 0.0
+                fx.edgeSteadyMix = 1.0
                 fx.shuttleMix = 1.0
                 fx.takeoverMix = 1.0
                 fx.ignitionFlash = 0.0
@@ -404,6 +406,7 @@ public func stepNitroOverlayFX(
             } else {
                 fx.entryElapsed = 0.0
                 fx.strobeMix = 0.0
+                fx.edgeSteadyMix = 0.0
                 fx.shuttleMix = 0.0
                 fx.takeoverMix = 0.0
                 fx.ignitionFlash = 0.0
@@ -421,12 +424,14 @@ public func stepNitroOverlayFX(
                 // Brief re-activation while still dissolving out of Pure Nitro: resume smoothly without re-running 2s strobe
                 fx.entryElapsed = strobePreHoldSec + fx.takeoverMix * warpDissolveSec
                 fx.strobeMix = 0.0
+                fx.edgeSteadyMix = 1.0
                 fx.ignitionFlash = 0.35
             } else {
                 // Fresh Nitro entry: start at Stage 1 ("左右先爆闪 2 秒") with immediate bright ON beat
                 fx.entryElapsed = 0.0
                 fx.strobePhase = 0.06
                 fx.strobeMix = 1.0
+                fx.edgeSteadyMix = 0.0
                 fx.shuttleMix = 0.0
                 fx.takeoverMix = 0.0
                 fx.ignitionFlash = 1.0
@@ -438,12 +443,15 @@ public func stepNitroOverlayFX(
         if fx.entryElapsed < strobePreHoldSec {
             // Stage 1 (0.00s .. 2.00s): Pure Left/Right Strobe over live original theme
             fx.strobeMix = 1.0
+            fx.edgeSteadyMix = 0.0
             fx.shuttleMix = 0.0
             fx.takeoverMix = 0.0
         } else {
-            // Stage 2 (2.00s .. 2.72s) -> Stage 3 (>= 2.72s): Shuttle warp transition -> Steady Pure Nitro (zero strobe!)
+            // Stage 2 (2.00s .. 2.72s) -> Stage 3 (>= 2.72s): Strobe locks smoothly into steady side rails + Pure Nitro!
             let warpElapsed = fx.entryElapsed - strobePreHoldSec
-            fx.strobeMix = dClamp(1.0 - smoothstep(dClamp(warpElapsed / 0.32, 0.0, 1.0)), 0.0, 1.0)
+            let lockT = smoothstep(dClamp(warpElapsed / 0.28, 0.0, 1.0))
+            fx.strobeMix = dClamp(1.0 - lockT, 0.0, 1.0)
+            fx.edgeSteadyMix = lockT
             fx.shuttleMix = smoothstep(dClamp(warpElapsed / 0.20, 0.0, 1.0))
             let rawT = dClamp(warpElapsed / warpDissolveSec, 0.0, 1.0)
             fx.takeoverMix = smoothstep(rawT)
@@ -455,6 +463,12 @@ public func stepNitroOverlayFX(
         fx.strobeMix += (0.0 - fx.strobeMix) * aStrobe
         if fx.strobeMix < 0.006 {
             fx.strobeMix = 0.0
+        }
+
+        let aSteady = 1.0 - dExp(-dt / 0.18)
+        fx.edgeSteadyMix += (0.0 - fx.edgeSteadyMix) * aSteady
+        if fx.edgeSteadyMix < 0.006 {
+            fx.edgeSteadyMix = 0.0
         }
 
         let aTakeover = 1.0 - dExp(-dt / 0.15)
@@ -503,7 +517,7 @@ private func drawNitroEdgeStrobeStrip(
     pulseMix: Double,
     scheme: NitroColorScheme,
     prismHueBase: Double,
-    isLightTheme: Bool
+    darkSceneMix: Double
 ) {
     if height < 24.0 || pulseMix <= 0.01 {
         return
@@ -517,20 +531,20 @@ private func drawNitroEdgeStrobeStrip(
     let coreBotCol: DashColor
 
     if scheme.isPrism {
-        let satBoost = isLightTheme ? 0.96 : 0.90
-        let valScale = isLightTheme ? 0.90 : 1.0
+        let satBoost = 0.96 - 0.06 * darkSceneMix
+        let valScale = 0.90 + 0.10 * darkSceneMix
         deepCol = nitroPrismColor(hueTurn: prismHueBase + 0.10, sat: satBoost, bri: 0.92 * valScale)
         bloomCol = nitroPrismColor(hueTurn: prismHueBase, sat: satBoost, bri: valScale)
         auraCol = nitroPrismColor(hueTurn: prismHueBase + 0.22, sat: 0.88, bri: valScale)
         coreTopCol = nitroPrismColor(hueTurn: prismHueBase, sat: 0.65, bri: 1.0)
-        coreMidCol = isLightTheme ? rgba(246.0, 224.0, 255.0) : rgba(255.0, 250.0, 255.0)
+        coreMidCol = mixColor(rgba(246.0, 224.0, 255.0), rgba(255.0, 250.0, 255.0), darkSceneMix)
         coreBotCol = nitroPrismColor(hueTurn: prismHueBase + 0.36, sat: 0.65, bri: 1.0)
     } else {
-        deepCol = isLightTheme ? scheme.strobeDeepLight : scheme.strobeDeepDark
-        bloomCol = isLightTheme ? scheme.strobeBloomLight : scheme.strobeBloomDark
-        auraCol = isLightTheme ? scheme.strobeAuraLight : scheme.strobeAuraDark
+        deepCol = mixColor(scheme.strobeDeepLight, scheme.strobeDeepDark, darkSceneMix)
+        bloomCol = mixColor(scheme.strobeBloomLight, scheme.strobeBloomDark, darkSceneMix)
+        auraCol = mixColor(scheme.strobeAuraLight, scheme.strobeAuraDark, darkSceneMix)
         coreTopCol = auraCol
-        coreMidCol = isLightTheme ? scheme.strobeCoreLight : scheme.strobeCoreDark
+        coreMidCol = mixColor(scheme.strobeCoreLight, scheme.strobeCoreDark, darkSceneMix)
         coreBotCol = auraCol
     }
 
@@ -594,9 +608,10 @@ public func drawNitroWarpOverlay(
     isLightTheme: Bool
 ) {
     let stMix = dClamp(fx.strobeMix, 0.0, 1.0)
+    let edSteady = dClamp(fx.edgeSteadyMix, 0.0, 1.0)
     let sMix = dClamp(fx.shuttleMix, 0.0, 1.0)
     let tMix = dClamp(fx.takeoverMix, 0.0, 1.0)
-    if stMix <= 0.006 && sMix <= 0.006 && tMix <= 0.006 {
+    if stMix <= 0.006 && edSteady <= 0.006 && sMix <= 0.006 && tMix <= 0.006 {
         return
     }
 
@@ -641,16 +656,19 @@ public func drawNitroWarpOverlay(
         )
     }
 
-    // 1. Stage 1 (`0.00s .. 2.00s`) Leftmost (`x = 0`) & Rightmost (`x = W`) Explosive Strobe Strips:
-    //    Flashes crisply between 0% and 100% during the 2-second pre-flash, and extinguishes completely once entering Nitro!
-    if stMix > 0.006 {
+    // 1. Leftmost (`x = 0`) & Rightmost (`x = W`) Full-Height Light Strips:
+    //    - Stage 1 (`0.00s .. 2.00s`): Explosive ON/OFF strobe (`0% <-> 100%`) over uncovered original theme!
+    //    - Stage 2 -> 3 (`>= 2.00s`): Stops flashing and stays STEADILY LIT (`0.88` constant glow) on both sides!
+    if stMix > 0.006 || edSteady > 0.006 {
         let pulse = nitroStrobePulseWave(phase: fx.strobePhase)
-        let activePulseMix = stMix * pulse
+        let activePulseMix = dClamp(stMix * pulse + edSteady * 0.88, 0.0, 1.0)
         if activePulseMix > 0.01 {
             let bloomW = dClamp(136.0 * scalePx, 76.0, 186.0)
             let auraW = dClamp(38.0 * scalePx, 22.0, 52.0)
             let coreW = dClamp(14.0 * scalePx, 8.5, 19.0)
-            let leftHue = dRem(fx.entryElapsed * 1.35 + 0.52, 1.0)
+            let strobeHue = dRem(fx.entryElapsed * 1.35 + 0.52, 1.0)
+            let steadyHue = dRem(fx.shuttlePhase * 0.22 + 0.52, 1.0)
+            let leftHue = stMix > 0.5 ? strobeHue : steadyHue
             let rightHue = dRem(leftHue + 0.42, 1.0)
 
             drawNitroEdgeStrobeStrip(
@@ -664,7 +682,7 @@ public func drawNitroWarpOverlay(
                 pulseMix: activePulseMix,
                 scheme: scheme,
                 prismHueBase: leftHue,
-                isLightTheme: isLightTheme
+                darkSceneMix: darkSceneMix
             )
             drawNitroEdgeStrobeStrip(
                 canvas: canvas,
@@ -677,7 +695,7 @@ public func drawNitroWarpOverlay(
                 pulseMix: activePulseMix,
                 scheme: scheme,
                 prismHueBase: rightHue,
-                isLightTheme: isLightTheme
+                darkSceneMix: darkSceneMix
             )
         }
     }

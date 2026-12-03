@@ -4991,12 +4991,12 @@ final class NinebotDashCoreTests: XCTestCase {
         let pDaylight = CVPixelBufferGetBaseAddress(pbDaylight)!.assumingMemoryBound(to: UInt8.self)
         let bpr = CVPixelBufferGetBytesPerRow(pbCyber)
 
-        // 1. Static Stage 3 Pure Nitro takeover: zero left/right strobe (dark void edges), dark == light theme 100% identical
+        // 1. Static Stage 3 Pure Nitro takeover: left & right rails stay STEADILY LIT (bright neon core, zero flashing), dark == light theme 100% identical
         for sampleY in [4, 240, 475] {
             let oL = sampleY * bpr + 1 * 4
             let oR = sampleY * bpr + 846 * 4
-            XCTAssertLessThan(pCyber[oL], 30, "Stage 3 pure Nitro must NOT flash left edge at y=\(sampleY)")
-            XCTAssertLessThan(pCyber[oR], 30, "Stage 3 pure Nitro must NOT flash right edge at y=\(sampleY)")
+            XCTAssertGreaterThan(pCyber[oL], 180, "Stage 3 pure Nitro must keep left rail steadily lit at y=\(sampleY)")
+            XCTAssertGreaterThan(pCyber[oR], 180, "Stage 3 pure Nitro must keep right rail steadily lit at y=\(sampleY)")
         }
 
         // 2. Pure Nitro takeover completely replaces underlying theme (daylight white == cyberSport dark!)
@@ -5063,12 +5063,13 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertGreaterThan(fxTest.takeoverMix, 0.25)
         XCTAssertLessThan(fxTest.takeoverMix, 0.85)
 
-        // Advance to +2.90s (Stage 3: 100% Steady Pure Nitro Mode — no flashing)
+        // Advance to +2.90s (Stage 3: 100% Steady Pure Nitro Mode — side rails steadily lit, zero flashing)
         for i in 49...60 {
             seqSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_500.0 + Double(i) * 0.05)
             stepNitroOverlayFX(fx: fxTest, s: seqSnap, themeKey: "cyber")
         }
         XCTAssertEqual(fxTest.strobeMix, 0.0, accuracy: 0.001)
+        XCTAssertEqual(fxTest.edgeSteadyMix, 1.0, accuracy: 0.001, "Side rails locked at 100% steady glow in Stage 3")
         XCTAssertEqual(fxTest.takeoverMix, 1.0, accuracy: 0.001, "Reached 100% Pure Nitro takeover")
 
         // Ease off throttle -> smooth exit reveals original theme while shuttle streaks linger slightly longer

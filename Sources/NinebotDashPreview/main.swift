@@ -164,6 +164,9 @@ final class PreviewRunner {
     private var demoNavEnabled = false
     private var demoTpmsEnabled = true
     private var demoNitroState: String
+    private var nitroColorPreset: NitroColorPreset = .purple
+    private var scriptedBurstClearUntilUptime: TimeInterval = 0
+    private var scriptedBurstEndUptime: TimeInterval = 0
     private var lastTick = ProcessInfo.processInfo.systemUptime
     private var frozenSnapshot: TelemetrySnapshot
     private let renderQueue = DispatchQueue(label: "NinebotDashPreview.render")
@@ -184,7 +187,7 @@ final class PreviewRunner {
         self.activeTheme = initialTheme
         self.dashboardModel = dashboardModel
         self.activeScreen = screenOverride ?? dashboardModel.screenProfile
-        self.demoNitroState = forceNitro ? "force" : "off"
+        self.demoNitroState = forceNitro ? "force" : "auto"
         self.frozenSnapshot = simulator.advance(dt: 0.04, dashboardConnected: false, includeNavigation: false)
     }
 
@@ -224,6 +227,8 @@ final class PreviewRunner {
                 self.recordLog("模拟胎压热插拔 -> \(enabled ? "开（挂载优先胎压组件）" : "关（拔出收起胎压组件）")", category: "UI")
             } else if action == "toggle_demo_nitro" {
                 let nextState = self.lock.withLock { () -> String in
+                    self.scriptedBurstClearUntilUptime = 0
+                    self.scriptedBurstEndUptime = 0
                     switch self.demoNitroState {
                     case "auto": self.demoNitroState = "force"
                     case "force": self.demoNitroState = "off"
@@ -231,8 +236,35 @@ final class PreviewRunner {
                     }
                     return self.demoNitroState
                 }
-                let label = nextState == "force" ? "常开爆发（穿梭流线+双侧爆闪持续演示）" : (nextState == "off" ? "关闭" : "自动跟随加减速")
+                let label = nextState == "force" ? "常开纯氮气稳态" : (nextState == "off" ? "关闭" : "自动跟随加减速")
                 self.recordLog("氮气预览模式 -> \(label)", category: "NOS")
+            } else if action == "replay_nitro_burst" {
+                let nowUp = ProcessInfo.processInfo.systemUptime
+                let colorName = self.lock.withLock { () -> String in
+                    if !self.demoEnabled { self.demoEnabled = true }
+                    // Briefly clear any active overlay for 0.45s so the 2s left/right pre-strobe visibly fires over the live theme
+                    self.scriptedBurstClearUntilUptime = nowUp + 0.45
+                    self.scriptedBurstEndUptime = nowUp + 0.45 + 12.82
+                    if self.demoNitroState == "force" {
+                        self.demoNitroState = "auto"
+                    }
+                    return self.nitroColorPreset.displayName
+                }
+                self.recordLog("开始演练完整氮气三段式（2s 双侧爆闪 -> 穿梭 -> 10s 纯氮气）| 配色=\(colorName)", category: "NOS")
+            } else if action.hasPrefix("nitro_color_") {
+                let rawKey = String(action.dropFirst("nitro_color_".count))
+                let preset = NitroColorPreset.fromRaw(rawKey)
+                let nowUp = ProcessInfo.processInfo.systemUptime
+                self.lock.withLock {
+                    self.nitroColorPreset = preset
+                    // If not already locked in steady force mode or mid-burst, kick off a burst so the rider sees the new color immediately
+                    if self.demoNitroState != "force" && nowUp >= self.scriptedBurstEndUptime {
+                        if !self.demoEnabled { self.demoEnabled = true }
+                        self.scriptedBurstClearUntilUptime = nowUp + 0.25
+                        self.scriptedBurstEndUptime = nowUp + 0.25 + 12.82
+                    }
+                }
+                self.recordLog("氮气配色切换 -> \(preset.displayName)", category: "NOS")
             }
         }
         previewServer.onRequestLogs = { [weak self] in
@@ -280,8 +312,8 @@ final class PreviewRunner {
         let dt = now - lastTick
         lastTick = now
 
-        let (theme, screen, demo, demoNav, demoTpms, nitroPreview) = lock.withLock {
-            (activeTheme, activeScreen, demoEnabled, demoNavEnabled, demoTpmsEnabled, demoNitroState)
+        let (theme, screen, demo, demoNav, demoTpms, nitroPreview, nitroColor, clearUntil, burstUntil) = lock.withLock {
+            (activeTheme, activeScreen, demoEnabled, demoNavEnabled, demoTpmsEnabled, demoNitroState, nitroColorPreset, scriptedBurstClearUntilUptime, scriptedBurstEndUptime)
         }
         let stats = streamer.stats
 
@@ -314,7 +346,13 @@ final class PreviewRunner {
 
         var snapWithNitro = snap
         let autoNitro = nitroEngine.step(
-            config: NitroBoostConfig(enabled: nitroPreview != "off", mode: .auto, sensitivity: .standard, algorithmCooldownEnabled: true),
+            config: NitroBoostConfig(
+                enabled: nitroPreview != "off",
+                mode: .auto,
+                sensitivity: .standard,
+                algorithmCooldownEnabled: true,
+                colorPreset: nitroColor
+            ),
             dt: dt,
             speedKmh: snap.speedKmh,
             vehiclePowerWatts: snap.vehiclePowerWatts,
@@ -327,7 +365,21 @@ final class PreviewRunner {
             factoryNosUpdatedUptime: nil,
             isSimulated: demo
         )
-        if nitroPreview == "force" {
+        if now < clearUntil {
+            snapWithNitro.nitro = NitroReading(colorId: nitroColor.rawValue)
+        } else if now < burstUntil {
+            let remFrac = max(0.0, min(1.0, (burstUntil - now) / 12.82))
+            snapWithNitro.nitro = NitroReading(
+                isEnabled: true,
+                hasTank: true,
+                isOpen: true,
+                isActive: true,
+                levelPercent: remFrac * 100.0,
+                intensity: 1.0,
+                isFactorySource: false,
+                colorId: nitroColor.rawValue
+            )
+        } else if nitroPreview == "force" {
             snapWithNitro.nitro = NitroReading(
                 isEnabled: true,
                 hasTank: true,
@@ -335,7 +387,8 @@ final class PreviewRunner {
                 isActive: true,
                 levelPercent: 82.0,
                 intensity: 1.0,
-                isFactorySource: false
+                isFactorySource: false,
+                colorId: nitroColor.rawValue
             )
         } else {
             snapWithNitro.nitro = autoNitro
@@ -353,6 +406,7 @@ final class PreviewRunner {
                 demoNavEnabled: demoNav,
                 demoTirePressureEnabled: demoTpms,
                 demoNitroState: nitroPreview,
+                nitroColor: nitroColor.rawValue,
                 nitroActive: snapWithNitro.nitro.isActive,
                 speedKmh: snap.speedKmh,
                 maxSpeedKmh: snap.maxSpeedKmh,
