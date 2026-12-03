@@ -4778,7 +4778,7 @@ final class NinebotDashCoreTests: XCTestCase {
         }
         XCTAssertTrue(rGPS.isActive, "Pure GPS+IMU strong acceleration must trigger algorithmic Nitro")
 
-        // E) Cooldown ON (5s drain -> 0% lock -> <35% blocked -> regen fast unlock) vs Cooldown OFF (unlimited)
+        // E) Cooldown ON (5s drain -> 0% lock -> 3s recharge pause -> regen unlock past 50%) vs Cooldown OFF (unlimited)
         let eCool = NitroBoostEngine()
         let coolCfg = NitroBoostConfig(enabled: true, mode: .algorithmOnly, sensitivity: .standard, algorithmCooldownEnabled: true)
         var coolState = NitroReading()
@@ -4791,11 +4791,24 @@ final class NinebotDashCoreTests: XCTestCase {
             )
         }
         XCTAssertFalse(coolState.isActive, "Depleted virtual tank must stop active Nitro")
-        XCTAssertFalse(coolState.isOpen, "Depleted virtual tank must enter cooldown lock (<35%)")
-        XCTAssertLessThan(coolState.levelPercent, 35.0)
+        XCTAssertFalse(coolState.isOpen, "Depleted virtual tank must enter cooldown lock (<50%)")
+        XCTAssertLessThan(coolState.levelPercent, NitroBoostEngine.unlockThresholdPercent)
+        // Still inside the 3.0s post-burst recharge delay (~1s elapsed after depletion): tank must NOT immediately recharge!
+        XCTAssertEqual(coolState.levelPercent, 0.0, accuracy: 0.01, "Tank must wait out post-burst cooling pause before recharging")
 
-        // Regen braking for 2.8s at 14%/s (+39.2%) unlocks cooldown (>35%)
-        for _ in 0..<56 {
+        // 1.5s of regen braking (still finishing the 3.0s pause): stays locked and mostly flat
+        for _ in 0..<30 {
+            coolState = eCool.step(
+                config: coolCfg, dt: 0.05, speedKmh: 40.0,
+                vehiclePowerWatts: -450.0, longitudinalG: -0.22,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 77.5, bleConnected: false,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertFalse(coolState.isOpen, "Tank must remain locked before reaching 50% unlock threshold")
+
+        // Additional 5.2s of regen braking at 11%/s (+57.2%) clears pause, 5s cooldown, and >=50% unlock threshold
+        for _ in 0..<104 {
             coolState = eCool.step(
                 config: coolCfg, dt: 0.05, speedKmh: 38.0,
                 vehiclePowerWatts: -450.0, longitudinalG: -0.22,
@@ -4803,8 +4816,8 @@ final class NinebotDashCoreTests: XCTestCase {
                 factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
             )
         }
-        XCTAssertTrue(coolState.isOpen, "Regen recharge past 35% must unlock algorithmic Nitro")
-        XCTAssertGreaterThanOrEqual(coolState.levelPercent, 35.0)
+        XCTAssertTrue(coolState.isOpen, "Regen recharge past 50% after cooling pause must unlock algorithmic Nitro")
+        XCTAssertGreaterThanOrEqual(coolState.levelPercent, NitroBoostEngine.unlockThresholdPercent)
 
         // Zero-cooldown mode stays active across 10 full seconds without ever draining or locking
         let eUnlimited = NitroBoostEngine()
@@ -4820,6 +4833,103 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(unlimState.isActive, "Zero-cooldown mode must stay active during sustained burst")
         XCTAssertTrue(unlimState.isOpen)
         XCTAssertEqual(unlimState.levelPercent, 100.0, accuracy: 0.01)
+    }
+
+    func testNitroPacingPreventsImmediateRechargeRapidRetriggerAndCruiseBumps() {
+        let cfg = NitroBoostConfig(enabled: true, mode: .algorithmOnly, sensitivity: .standard, algorithmCooldownEnabled: true)
+        let engine = NitroBoostEngine()
+        let dt = 1.0 / 15.0 // Real 15 FPS Android/iOS telemetry cadence
+
+        // 1. Launch on a 72V 3.7 kW scooter: ignite and hold ~1.2s (drains to ~76%)
+        var read = NitroReading()
+        var speed = 18.0
+        for _ in 0..<26 {
+            speed += 0.9
+            read = engine.step(
+                config: cfg, dt: dt, speedKmh: speed, vehiclePowerWatts: 3650.0, longitudinalG: 0.30,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 75.0, bleConnected: true,
+                factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 1.0, isSimulated: false
+            )
+        }
+        XCTAssertTrue(read.isActive, "Hard 3.65 kW launch must ignite Nitro")
+
+        // 2. While holding full 3.65 kW throttle, road-bump IMU spikes (-0.35G) and BLE 1 km/h step jitter must NOT chop Nitro!
+        let bumpPatternG = [-0.35, 0.40, -0.18, 0.25, -0.28, 0.30]
+        let jitterSpeeds = [speed, speed - 1.0, speed, speed + 1.0, speed + 1.0, speed + 2.0]
+        for idx in 0..<bumpPatternG.count {
+            read = engine.step(
+                config: cfg, dt: dt, speedKmh: jitterSpeeds[idx], vehiclePowerWatts: 3650.0, longitudinalG: bumpPatternG[idx],
+                batteryNominalVoltage: 72, batteryVoltageVolts: 74.8, bleConnected: true,
+                factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 2.0, isSimulated: false
+            )
+            XCTAssertTrue(read.isActive, "Road bumps / BLE 1 km/h jitter at 3.65 kW must not chop active Nitro (step \(idx))")
+        }
+
+        // 3. Ease off throttle (0 W coast) until Nitro cleanly exits
+        for _ in 0..<10 {
+            read = engine.step(
+                config: cfg, dt: dt, speedKmh: speed + 1.0, vehiclePowerWatts: 0.0, longitudinalG: -0.02,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 76.0, bleConnected: true,
+                factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 3.0, isSimulated: false
+            )
+        }
+        XCTAssertFalse(read.isActive, "Releasing throttle must exit Nitro")
+        let levelAtExit = read.levelPercent
+        XCTAssertGreaterThan(levelAtExit, 50.0, "Partial burst should finish above 50%")
+        XCTAssertFalse(read.isOpen, "Post-burst cooldown must mark tank cooling even above 50%")
+
+        // 4. For 2.4s after exit (inside 3.0s recharge delay), tank must NOT immediately recharge!
+        for _ in 0..<36 {
+            read = engine.step(
+                config: cfg, dt: dt, speedKmh: speed, vehiclePowerWatts: 400.0, longitudinalG: 0.0,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 76.2, bleConnected: true,
+                factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 4.0, isSimulated: false
+            )
+        }
+        XCTAssertEqual(read.levelPercent, levelAtExit, accuracy: 0.05, "Tank must not immediately recharge right after stopping acceleration")
+
+        // 5. Punching full throttle again at ~3.0s (still inside 5.0s post-burst cooldown) must NOT re-trigger!
+        var punchSpeed = 35.0
+        for _ in 0..<18 { // 1.2s of hard pull during cooldown
+            punchSpeed += 1.0
+            read = engine.step(
+                config: cfg, dt: dt, speedKmh: punchSpeed, vehiclePowerWatts: 3650.0, longitudinalG: 0.32,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 74.8, bleConnected: true,
+                factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 5.0, isSimulated: false
+            )
+            XCTAssertFalse(read.isActive, "Must not re-trigger during 5s post-burst cooldown")
+        }
+
+        // 6. Wait out remaining cooldown + recharge, then cruise flat at 78 km/h drawing 3.5 kW (high drag, ~0 accel): must NOT trigger!
+        for _ in 0..<120 { // 8s calm cruise -> cooldown cleared & tank recharging
+            read = engine.step(
+                config: cfg, dt: dt, speedKmh: 78.0, vehiclePowerWatts: 3450.0, longitudinalG: 0.0,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 74.6, bleConnected: true,
+                factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 6.0, isSimulated: false
+            )
+            XCTAssertFalse(read.isActive, "Steady 78 km/h flat cruise at high aero drag must not false-trigger Nitro")
+        }
+        XCTAssertTrue(read.isOpen, "Tank must reopen once cooldown and recharge complete")
+        XCTAssertGreaterThan(read.levelPercent, levelAtExit + 15.0, "Tank must recharge cleanly after cooling pause")
+
+        // 7. Settle at 30 km/h (avoid artificial 78->30 km/h teleport) then execute a genuine hard launch: must ignite cleanly
+        for _ in 0..<20 {
+            read = engine.step(
+                config: cfg, dt: dt, speedKmh: 30.0, vehiclePowerWatts: 350.0, longitudinalG: 0.0,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 76.0, bleConnected: true,
+                factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 6.5, isSimulated: false
+            )
+        }
+        var launchSpeed = 30.0
+        for _ in 0..<14 {
+            launchSpeed += 1.0
+            read = engine.step(
+                config: cfg, dt: dt, speedKmh: launchSpeed, vehiclePowerWatts: 3650.0, longitudinalG: 0.32,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 74.8, bleConnected: true,
+                factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 7.0, isSimulated: false
+            )
+        }
+        XCTAssertTrue(read.isActive, "Genuine hard launch after cooldown must ignite cleanly")
     }
 
     func testNitroPureTakeoverFullBleedEdgesAndFrameGate() throws {

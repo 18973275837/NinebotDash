@@ -79,9 +79,10 @@ public struct NitroBoostConfig: Equatable, Codable, Sendable {
     public var enabled: Bool
     public var mode: NitroTriggerMode
     public var sensitivity: NitroSensitivity
-    /// When `true` (default), algorithmic Nitro uses a `0~100%` virtual NOS tank that drains during bursts
-    /// and recharges during cruising / kinetic regen (with depletion cooldown below `35%`).
-    /// When `false`, algorithmic Nitro runs in unlimited zero-cooldown mode (fires on every hard burst).
+    /// When `true` (default), algorithmic Nitro uses a `0~100%` virtual NOS tank that drains during bursts,
+    /// holds a brief post-burst cooling pause (`3.0s`) before recharging during cruising / kinetic regen,
+    /// and enforces a post-burst cooldown (`5.0s`) plus `<50%` depletion lock to prevent rapid re-triggering.
+    /// When `false`, algorithmic Nitro runs in unlimited mode (with only a brief `1.5s` anti-chatter guard).
     public var algorithmCooldownEnabled: Bool
 
     public init(
@@ -108,10 +109,13 @@ public struct NitroBoostConfig: Equatable, Codable, Sendable {
 ///    `60V` 1200W, `72V+` 1800W, scaling automatically up to `20 kW+` modified controllers) or falls back
 ///    to longitudinal `G` + speed climb rate on pure GPS+IMU vehicles, with optional virtual tank cooldown.
 public final class NitroBoostEngine {
-    public static let unlockThresholdPercent: Double = 35.0
+    public static let unlockThresholdPercent: Double = 50.0
     public static let drainPercentPerSec: Double = 20.0
-    public static let cruiseRechargePercentPerSec: Double = 6.5
-    public static let regenRechargePercentPerSec: Double = 14.0
+    public static let rechargeDelaySec: Double = 3.0
+    public static let postBurstCooldownSec: Double = 5.0
+    public static let unlimitedRefractorySec: Double = 1.5
+    public static let cruiseRechargePercentPerSec: Double = 4.5
+    public static let regenRechargePercentPerSec: Double = 11.0
 
     // Factory path state
     private var sessionFactorySupported: Bool = false
@@ -125,12 +129,14 @@ public final class NitroBoostEngine {
     private var virtualTankPercent: Double = 100.0
     private var algoCooldownLocked: Bool = false
     private var algoActive: Bool = false
+    private var rechargeDelayRemainingSec: Double = 0.0
+    private var reigniteCooldownRemainingSec: Double = 0.0
     private var triggerHoldSec: Double = 0.0
     private var holdDropGraceSec: Double = 0.0
     private var learnedPeakWatts: Double = 0.0
     private var fastPowerWatts: Double = 0.0
     private var hasPowerHistory: Bool = false
-    private var prevSpeedKmh: Double = 0.0
+    private var smoothedSpeedKmh: Double = 0.0
     private var hasSpeedHistory: Bool = false
     private var smoothedAccelKmhPerSec: Double = 0.0
 
@@ -151,12 +157,14 @@ public final class NitroBoostEngine {
         virtualTankPercent = 100.0
         algoCooldownLocked = false
         algoActive = false
+        rechargeDelayRemainingSec = 0.0
+        reigniteCooldownRemainingSec = 0.0
         triggerHoldSec = 0.0
         holdDropGraceSec = 0.0
         learnedPeakWatts = 0.0
         fastPowerWatts = 0.0
         hasPowerHistory = false
-        prevSpeedKmh = 0.0
+        smoothedSpeedKmh = 0.0
         hasSpeedHistory = false
         smoothedAccelKmhPerSec = 0.0
         wasBleConnected = false
@@ -199,16 +207,20 @@ public final class NitroBoostEngine {
         let dt = min(max(rawDt, 0.001), 0.25)
         let speed = max(0.0, speedKmh)
 
-        // Update smoothed speed climb rate (km/h/s)
+        // Update two-stage smoothed speed climb rate (km/h/s) so 1 km/h BLE integer quantization steps
+        // at 15-30 FPS never spike the derivative into false braking cutoffs.
         if hasSpeedHistory {
-            let rawAccel = min(max((speed - prevSpeedKmh) / dt, -45.0), 45.0)
-            let aAlpha = 1.0 - exp(-dt / 0.14)
+            let prevSmoothed = smoothedSpeedKmh
+            let sAlpha = 1.0 - exp(-dt / 0.20)
+            smoothedSpeedKmh += (speed - smoothedSpeedKmh) * sAlpha
+            let rawAccel = min(max((smoothedSpeedKmh - prevSmoothed) / dt, -45.0), 45.0)
+            let aAlpha = 1.0 - exp(-dt / 0.20)
             smoothedAccelKmhPerSec += (rawAccel - smoothedAccelKmhPerSec) * aAlpha
         } else {
             hasSpeedHistory = true
+            smoothedSpeedKmh = speed
             smoothedAccelKmhPerSec = 0.0
         }
-        prevSpeedKmh = speed
 
         // Detect whether the connected Ninebot vehicle genuinely supports factory `rNos` (`0x01:0x5E`).
         // Non-NOS vehicles either omit `0x5E` or return `[0x00, 0x00]` (`open=false, pct=0`).
@@ -240,14 +252,21 @@ public final class NitroBoostEngine {
             // Keep algorithmic tank gently recharged in background in case mode switches mid-ride
             algoActive = false
             triggerHoldSec = 0.0
+            holdDropGraceSec = 0.0
+            reigniteCooldownRemainingSec = max(0.0, reigniteCooldownRemainingSec - dt)
             if config.algorithmCooldownEnabled {
-                virtualTankPercent = min(100.0, virtualTankPercent + Self.cruiseRechargePercentPerSec * dt)
-                if virtualTankPercent >= Self.unlockThresholdPercent {
-                    algoCooldownLocked = false
+                if rechargeDelayRemainingSec > 0.0 {
+                    rechargeDelayRemainingSec = max(0.0, rechargeDelayRemainingSec - dt)
+                } else {
+                    virtualTankPercent = min(100.0, virtualTankPercent + Self.cruiseRechargePercentPerSec * dt)
+                    if virtualTankPercent >= Self.unlockThresholdPercent {
+                        algoCooldownLocked = false
+                    }
                 }
             } else {
                 virtualTankPercent = 100.0
                 algoCooldownLocked = false
+                rechargeDelayRemainingSec = 0.0
             }
             return stepFactory(
                 speed: speed,
@@ -381,6 +400,23 @@ public final class NitroBoostEngine {
         )
     }
 
+    private func exitAlgoBurst(depleted: Bool, cooldownEnabled: Bool) {
+        algoActive = false
+        triggerHoldSec = 0.0
+        holdDropGraceSec = 0.0
+        if cooldownEnabled {
+            rechargeDelayRemainingSec = Self.rechargeDelaySec
+            reigniteCooldownRemainingSec = Self.postBurstCooldownSec
+            if depleted || virtualTankPercent < Self.unlockThresholdPercent {
+                algoCooldownLocked = true
+            }
+        } else {
+            rechargeDelayRemainingSec = 0.0
+            reigniteCooldownRemainingSec = Self.unlimitedRefractorySec
+            algoCooldownLocked = false
+        }
+    }
+
     // MARK: - Path 2: Cross-Power Vehicle Adaptive Algorithmic Boost
 
     private func stepAlgorithm(
@@ -414,7 +450,8 @@ public final class NitroBoostEngine {
                 let upAlpha = 1.0 - exp(-dt / 0.22)
                 learnedPeakWatts = basePeak + (fastPowerWatts - basePeak) * upAlpha
             } else {
-                learnedPeakWatts = max(voltageFloor, basePeak * (1.0 - 0.0012 * dt))
+                // Slow envelope decay (~1.5%/min) so city red lights never erode the learned peak power.
+                learnedPeakWatts = max(voltageFloor, basePeak * (1.0 - 0.00025 * dt))
             }
         } else {
             hasPowerHistory = false
@@ -424,34 +461,52 @@ public final class NitroBoostEngine {
 
         let entryPowerRatio: Double
         let holdPowerRatio: Double
+        let entryMinAccelForPower: Double
         let entryG: Double
         let entryAccel: Double
         let debounceSec: Double
         switch config.sensitivity {
         case .aggressive:
-            entryPowerRatio = 0.62
-            holdPowerRatio = 0.44
-            entryG = 0.12
-            entryAccel = 3.8
-            debounceSec = 0.15
-        case .standard:
-            entryPowerRatio = 0.74
-            holdPowerRatio = 0.52
+            entryPowerRatio = 0.72
+            holdPowerRatio = 0.50
+            entryMinAccelForPower = 1.8
             entryG = 0.16
-            entryAccel = 5.0
-            debounceSec = 0.20
+            entryAccel = 4.6
+            debounceSec = 0.22
+        case .standard:
+            entryPowerRatio = 0.82
+            holdPowerRatio = 0.58
+            entryMinAccelForPower = 2.8
+            entryG = 0.20
+            entryAccel = 5.8
+            debounceSec = 0.30
         case .conservative:
-            entryPowerRatio = 0.84
-            holdPowerRatio = 0.62
-            entryG = 0.22
-            entryAccel = 6.4
-            debounceSec = 0.26
+            entryPowerRatio = 0.90
+            holdPowerRatio = 0.66
+            entryMinAccelForPower = 4.0
+            entryG = 0.26
+            entryAccel = 7.2
+            debounceSec = 0.38
         }
 
-        let brakingOrStopped = speed < 5.0
-            || (powerWatts ?? 10.0) < -25.0
-            || smoothedAccelKmhPerSec < -3.0
-            || longitudinalG < -0.08
+        // Power-aware braking & regen detection: when vehicle power telemetry is available,
+        // trust real motor power instead of letting handlebar road-bump IMU spikes chop an active full-throttle pull.
+        let brakingOrStopped: Bool
+        let isRegen: Bool
+        if let watts = powerWatts {
+            isRegen = watts < -40.0
+            let lowPowerCutoff = watts < max(200.0, effectiveRefPower * holdPowerRatio * 0.6)
+            brakingOrStopped = speed < 5.0
+                || watts < -25.0
+                || (watts < 150.0 && longitudinalG < -0.14)
+                || (lowPowerCutoff && smoothedAccelKmhPerSec < -3.5)
+                || smoothedAccelKmhPerSec < -6.5
+        } else {
+            isRegen = longitudinalG < -0.12
+            brakingOrStopped = speed < 5.0
+                || smoothedAccelKmhPerSec < -3.5
+                || longitudinalG < -0.16
+        }
 
         let rawTrigger: Bool
         let rawHold: Bool
@@ -459,92 +514,107 @@ public final class NitroBoostEngine {
 
         if let watts = powerWatts {
             let ratio = watts / max(300.0, effectiveRefPower)
-            let highOutputTrigger = speed >= 8.0
+            // Require genuine speed climb to ignite (eliminates false triggers during steady top-speed cruising).
+            let highOutputTrigger = speed >= 10.0
                 && ratio >= entryPowerRatio
-                && (smoothedAccelKmhPerSec >= 0.8 || ratio >= min(0.92, entryPowerRatio + 0.12))
-            let punchTrigger = speed >= 6.0
-                && ratio >= (entryPowerRatio - 0.14)
-                && dPowerDt >= 0.42 * effectiveRefPower
-                && smoothedAccelKmhPerSec >= 3.6
+                && smoothedAccelKmhPerSec >= entryMinAccelForPower
+            let punchTrigger = speed >= 8.0
+                && ratio >= (entryPowerRatio - 0.10)
+                && dPowerDt >= 0.55 * effectiveRefPower
+                && smoothedAccelKmhPerSec >= max(4.2, entryMinAccelForPower + 1.6)
             rawTrigger = !brakingOrStopped && watts > 80.0 && (highOutputTrigger || punchTrigger)
-            rawHold = !brakingOrStopped && watts > 50.0 && ratio >= holdPowerRatio
+            // Once ignited, stay smooth through the top-end pull while power remains high and speed isn't falling.
+            rawHold = !brakingOrStopped
+                && watts > 80.0
+                && ratio >= holdPowerRatio
+                && (smoothedAccelKmhPerSec >= 0.4 || (ratio >= 0.86 && smoothedAccelKmhPerSec >= -0.4))
             let norm = (ratio - holdPowerRatio) / max(0.20, 1.0 - holdPowerRatio)
             rawIntensity = min(1.0, max(0.72, 0.72 + norm * 0.28))
         } else {
             rawTrigger = !brakingOrStopped
-                && speed >= 10.0
-                && (longitudinalG >= entryG || smoothedAccelKmhPerSec >= entryAccel)
+                && speed >= 12.0
+                && (smoothedAccelKmhPerSec >= entryAccel
+                    || (longitudinalG >= entryG && smoothedAccelKmhPerSec >= entryAccel * 0.55))
             rawHold = !brakingOrStopped
-                && speed >= 6.5
-                && (longitudinalG >= max(0.05, entryG * 0.42) || smoothedAccelKmhPerSec >= max(1.0, entryAccel * 0.30))
+                && speed >= 8.0
+                && (smoothedAccelKmhPerSec >= max(1.5, entryAccel * 0.32)
+                    || (longitudinalG >= max(0.08, entryG * 0.45) && smoothedAccelKmhPerSec >= 0.8))
             rawIntensity = min(1.0, max(0.75, longitudinalG / max(0.20, entryG * 1.6)))
         }
 
         if config.algorithmCooldownEnabled {
-            if algoCooldownLocked && virtualTankPercent >= Self.unlockThresholdPercent {
-                algoCooldownLocked = false
-            }
-            let canIgnite = !algoCooldownLocked && virtualTankPercent >= Self.unlockThresholdPercent
-
             if !algoActive {
+                reigniteCooldownRemainingSec = max(0.0, reigniteCooldownRemainingSec - dt)
+                if algoCooldownLocked && virtualTankPercent >= Self.unlockThresholdPercent {
+                    algoCooldownLocked = false
+                }
+                let canIgnite = !algoCooldownLocked
+                    && virtualTankPercent >= Self.unlockThresholdPercent
+                    && reigniteCooldownRemainingSec <= 0.0
+
                 if canIgnite && rawTrigger {
                     triggerHoldSec += dt
                     if triggerHoldSec >= debounceSec {
                         algoActive = true
                         holdDropGraceSec = 0.0
+                        rechargeDelayRemainingSec = 0.0
                     }
                 } else {
                     triggerHoldSec = max(0.0, triggerHoldSec - dt * 2.0)
                 }
 
                 if !algoActive {
-                    let isRegen = (powerWatts ?? 0.0) < -40.0 || longitudinalG < -0.10
-                    let rate = isRegen ? Self.regenRechargePercentPerSec : Self.cruiseRechargePercentPerSec
-                    virtualTankPercent = min(100.0, virtualTankPercent + rate * dt)
-                    if algoCooldownLocked && virtualTankPercent >= Self.unlockThresholdPercent {
-                        algoCooldownLocked = false
+                    // Wait out the post-burst cooling pause before beginning to recharge the tank.
+                    if rechargeDelayRemainingSec > 0.0 {
+                        rechargeDelayRemainingSec = max(0.0, rechargeDelayRemainingSec - dt)
+                    } else {
+                        let rate = isRegen ? Self.regenRechargePercentPerSec : Self.cruiseRechargePercentPerSec
+                        virtualTankPercent = min(100.0, virtualTankPercent + rate * dt)
+                        if algoCooldownLocked && virtualTankPercent >= Self.unlockThresholdPercent {
+                            algoCooldownLocked = false
+                        }
                     }
                 }
             } else {
                 virtualTankPercent = max(0.0, virtualTankPercent - Self.drainPercentPerSec * dt)
                 if virtualTankPercent <= 0.01 {
                     virtualTankPercent = 0.0
-                    algoActive = false
-                    algoCooldownLocked = true
-                    triggerHoldSec = 0.0
-                    holdDropGraceSec = 0.0
+                    exitAlgoBurst(depleted: true, cooldownEnabled: true)
                 } else if brakingOrStopped {
-                    algoActive = false
-                    triggerHoldSec = 0.0
-                    holdDropGraceSec = 0.0
+                    exitAlgoBurst(depleted: false, cooldownEnabled: true)
                 } else if !rawHold {
                     holdDropGraceSec += dt
-                    if holdDropGraceSec >= 0.22 {
-                        algoActive = false
-                        triggerHoldSec = 0.0
-                        holdDropGraceSec = 0.0
+                    if holdDropGraceSec >= 0.28 {
+                        exitAlgoBurst(depleted: false, cooldownEnabled: true)
                     }
                 } else {
                     holdDropGraceSec = 0.0
                 }
             }
 
+            let isReadyOrOpen = algoActive || (
+                !algoCooldownLocked
+                    && reigniteCooldownRemainingSec <= 0.0
+                    && virtualTankPercent >= Self.unlockThresholdPercent
+            )
             return NitroReading(
                 isEnabled: true,
                 hasTank: true,
-                isOpen: !algoCooldownLocked,
+                isOpen: isReadyOrOpen,
                 isActive: algoActive,
                 levelPercent: virtualTankPercent,
                 intensity: algoActive ? rawIntensity : 0.0,
                 isFactorySource: false
             )
         } else {
-            // Unlimited / Zero-Cooldown Algorithmic Mode
+            // Unlimited mode (still keeps a brief 1.5s anti-chatter refractory on exit)
             algoCooldownLocked = false
+            rechargeDelayRemainingSec = 0.0
             virtualTankPercent = 100.0
 
             if !algoActive {
-                if rawTrigger {
+                reigniteCooldownRemainingSec = max(0.0, reigniteCooldownRemainingSec - dt)
+                if reigniteCooldownRemainingSec <= 0.0 && rawTrigger {
                     triggerHoldSec += dt
                     if triggerHoldSec >= debounceSec {
                         algoActive = true
@@ -554,15 +624,11 @@ public final class NitroBoostEngine {
                     triggerHoldSec = max(0.0, triggerHoldSec - dt * 2.0)
                 }
             } else if brakingOrStopped {
-                algoActive = false
-                triggerHoldSec = 0.0
-                holdDropGraceSec = 0.0
+                exitAlgoBurst(depleted: false, cooldownEnabled: false)
             } else if !rawHold {
                 holdDropGraceSec += dt
-                if holdDropGraceSec >= 0.22 {
-                    algoActive = false
-                    triggerHoldSec = 0.0
-                    holdDropGraceSec = 0.0
+                if holdDropGraceSec >= 0.28 {
+                    exitAlgoBurst(depleted: false, cooldownEnabled: false)
                 }
             } else {
                 holdDropGraceSec = 0.0

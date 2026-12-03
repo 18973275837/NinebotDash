@@ -202,6 +202,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
     private var p2pGroupFormed: Boolean = true
     private var awaitingP2pLink: Boolean = false
     private var lastP2pWaitProbeTime: Double = Double.NEGATIVE_INFINITY
+    private var lastP2pMissingNotifyTime: Double = Double.NEGATIVE_INFINITY
     private var consecutiveNoReplyRecoveries: Int = 0
     private var lastSubnetMismatchLogTime: Double = Double.NEGATIVE_INFINITY
     private var loggedFirstFrame = false
@@ -213,6 +214,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
 
     var onStats: ((NinebotStreamStats) -> Unit)? = null
     var onLog: ((String) -> Unit)? = null
+    var onP2pLinkMissing: (() -> Unit)? = null
 
     init {
         zeehoStreamer.onStats = { stats ->
@@ -724,6 +726,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             socketRecoveryCount = 0
             awaitingP2pLink = false
             lastP2pWaitProbeTime = Double.NEGATIVE_INFINITY
+            lastP2pMissingNotifyTime = Double.NEGATIVE_INFINITY
             consecutiveNoReplyRecoveries = 0
             lastSubnetMismatchLogTime = Double.NEGATIVE_INFINITY
             loggedFirstFrame = false
@@ -834,6 +837,25 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         }
     }
 
+    private fun notifyP2pLinkMissingOnWorker(now: Double) {
+        if ((now - lastP2pMissingNotifyTime) < 4.0) return
+        lastP2pMissingNotifyTime = now
+        mainHandler.post { onP2pLinkMissing?.invoke() }
+    }
+
+    private fun handleP2pKernelMissingOnWorker(reason: String, now: Double): Boolean {
+        if (!activePreferP2p || explicitLocalIP != null) return false
+        val candidateLocal = AndroidNetworkAddress.resolveLocalIPv4(
+            targetIp = activeTargetIP,
+            preferP2p = true,
+            preferredInterfaceName = activePreferredInterfaceName
+        )
+        if (candidateLocal != null) return false
+        enterAwaitingP2pLinkOnWorker(reason = reason, now = now)
+        notifyP2pLinkMissingOnWorker(now)
+        return true
+    }
+
     private fun attemptSocketRecoveryOnWorker(
         reason: String,
         now: Double,
@@ -850,16 +872,8 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             if ((now - lastSocketRecoveryTime) < cooldown) return
         }
 
-        if (activePreferP2p && !p2pGroupFormed && explicitLocalIP == null) {
-            val candidateLocal = AndroidNetworkAddress.resolveLocalIPv4(
-                targetIp = activeTargetIP,
-                preferP2p = true,
-                preferredInterfaceName = activePreferredInterfaceName
-            )
-            if (candidateLocal == null) {
-                enterAwaitingP2pLinkOnWorker(reason = reason, now = now)
-                return
-            }
+        if (handleP2pKernelMissingOnWorker(reason = reason, now = now)) {
+            return
         }
 
         lastSocketRecoveryTime = now
@@ -1080,6 +1094,9 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                         lastTransientErrorLogTime = now
                         emitLog("心跳链路受阻（${t.message}），准备自愈重连")
                     }
+                    if (handleP2pKernelMissingOnWorker(reason = "心跳发送遇网卡中断", now = now)) {
+                        return
+                    }
                     if (consecutiveLinkErrors >= 3) {
                         attemptSocketRecoveryOnWorker(
                             reason = "心跳连续 $consecutiveLinkErrors 次网卡/路由异常",
@@ -1151,8 +1168,12 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             } catch (t: Throwable) {
                 if (NinebotUdpSocket.isLinkBrokenError(t)) {
                     consecutiveLinkErrors += 1
+                    val errNow = uptimeSec()
+                    if (handleP2pKernelMissingOnWorker("7 寸 KCP 检测到 P2P 网卡中断", errNow)) {
+                        return@NinebotKCP
+                    }
                     if (consecutiveLinkErrors >= 3) {
-                        attemptSocketRecoveryOnWorker("7 寸 KCP 连续网卡/路由异常", uptimeSec())
+                        attemptSocketRecoveryOnWorker("7 寸 KCP 连续网卡/路由异常", errNow)
                     }
                 }
             }
@@ -1195,9 +1216,10 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             preferredInterfaceName = activePreferredInterfaceName
         )
 
-        // When both WifiP2pManager and kernel report P2P is gone, enter standby instead of binding wlan0
-        if (activePreferP2p && !p2pGroupFormed && latestLocal == null) {
+        // When kernel reports no P2P or same-subnet interface in P2P mode, enter standby instead of binding wlan0/cellular
+        if (activePreferP2p && explicitLocalIP == null && latestLocal == null) {
             enterAwaitingP2pLinkOnWorker(reason = "仪表直连已断开", now = now)
+            notifyP2pLinkMissingOnWorker(now)
             return
         }
 
@@ -1246,6 +1268,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         consecutiveLinkErrors = 0
         consecutiveNoReplyRecoveries = 0
         awaitingP2pLink = false
+        lastP2pMissingNotifyTime = Double.NEGATIVE_INFINITY
         if (unsupportedDashboardDetected) {
             unsupportedDashboardDetected = false
             unsupportedDashboardMessage = null
@@ -1677,6 +1700,9 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                     lastTransientErrorLogTime = now
                     emitLog("视频 UDP 网卡/路由中断：${t.message}")
                 }
+                if (handleP2pKernelMissingOnWorker(reason = "视频通道检测到 P2P 网卡中断", now = now)) {
+                    return
+                }
                 if (consecutiveLinkErrors >= 3) {
                     attemptSocketRecoveryOnWorker(
                         reason = "视频通道连续 $consecutiveLinkErrors 次网卡/路由异常",
@@ -1770,6 +1796,9 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 if (now - lastTransientErrorLogTime >= 5.0) {
                     lastTransientErrorLogTime = now
                     emitLog("4.3 寸 JPEG UDP 网卡/路由中断：${t.message}")
+                }
+                if (handleP2pKernelMissingOnWorker("4.3 寸通道检测到 P2P 网卡中断", now)) {
+                    return
                 }
                 if (consecutiveLinkErrors >= 3) {
                     attemptSocketRecoveryOnWorker(

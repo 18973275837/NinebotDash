@@ -3200,7 +3200,7 @@ class NinebotDashCoreTest {
         assertTrue(r48.isActive)
         assertFalse(r48.isFactorySource)
 
-        // Cooldown depletion & regen fast unlock
+        // Cooldown depletion, 3s post-burst recharge pause & regen unlock past 50%
         val eCool = NitroBoostEngine()
         val coolCfg = NitroBoostConfig(enabled = true, mode = NitroTriggerMode.ALGORITHM_ONLY, sensitivity = NitroSensitivity.STANDARD, algorithmCooldownEnabled = true)
         var coolState = NitroReading()
@@ -3215,7 +3215,19 @@ class NinebotDashCoreTest {
         }
         assertFalse(coolState.isActive)
         assertFalse(coolState.isOpen)
-        repeat(56) {
+        assertEquals(0.0, coolState.levelPercent, 0.01)
+        // Still inside 3s pause: regen does not unlock prematurely
+        repeat(30) {
+            coolState = eCool.step(
+                config = coolCfg, dt = 0.05, speedKmh = 40.0, vehiclePowerWatts = -450.0,
+                longitudinalG = -0.22, batteryNominalVoltage = 72, batteryVoltageVolts = 77.5,
+                bleConnected = false, factoryNosPercent = null, factoryNosOpen = null,
+                factoryNosUpdatedUptime = null, isSimulated = false
+            )
+        }
+        assertFalse(coolState.isOpen)
+        // After 3s pause + 5.2s regen at 11%/s -> >=50% unlocked
+        repeat(104) {
             coolState = eCool.step(
                 config = coolCfg, dt = 0.05, speedKmh = 38.0, vehiclePowerWatts = -450.0,
                 longitudinalG = -0.22, batteryNominalVoltage = 72, batteryVoltageVolts = 77.5,
@@ -3224,6 +3236,99 @@ class NinebotDashCoreTest {
             )
         }
         assertTrue(coolState.isOpen)
+        assertTrue(coolState.levelPercent >= NitroBoostEngine.UNLOCK_THRESHOLD_PERCENT)
+
+        // Post-burst recharge delay, 5s cooldown, bump/BLE-jitter immunity, and steady high-speed cruise rejection
+        val eRide = NitroBoostEngine()
+        val dt15 = 1.0 / 15.0
+        var rideRead = NitroReading()
+        var rideSpeed = 18.0
+        repeat(26) {
+            rideSpeed += 0.9
+            rideRead = eRide.step(
+                config = coolCfg, dt = dt15, speedKmh = rideSpeed, vehiclePowerWatts = 3650.0,
+                longitudinalG = 0.30, batteryNominalVoltage = 72, batteryVoltageVolts = 75.0,
+                bleConnected = true, factoryNosPercent = 0, factoryNosOpen = false,
+                factoryNosUpdatedUptime = 1.0, isSimulated = false
+            )
+        }
+        assertTrue(rideRead.isActive)
+        val bumps = doubleArrayOf(-0.35, 0.40, -0.18, 0.25, -0.28, 0.30)
+        val jitter = doubleArrayOf(rideSpeed, rideSpeed - 1.0, rideSpeed, rideSpeed + 1.0, rideSpeed + 1.0, rideSpeed + 2.0)
+        for (i in bumps.indices) {
+            rideRead = eRide.step(
+                config = coolCfg, dt = dt15, speedKmh = jitter[i], vehiclePowerWatts = 3650.0,
+                longitudinalG = bumps[i], batteryNominalVoltage = 72, batteryVoltageVolts = 74.8,
+                bleConnected = true, factoryNosPercent = 0, factoryNosOpen = false,
+                factoryNosUpdatedUptime = 2.0, isSimulated = false
+            )
+            assertTrue("Road bump / BLE jitter must not chop Nitro at $i", rideRead.isActive)
+        }
+        repeat(10) {
+            rideRead = eRide.step(
+                config = coolCfg, dt = dt15, speedKmh = rideSpeed + 1.0, vehiclePowerWatts = 0.0,
+                longitudinalG = -0.02, batteryNominalVoltage = 72, batteryVoltageVolts = 76.0,
+                bleConnected = true, factoryNosPercent = 0, factoryNosOpen = false,
+                factoryNosUpdatedUptime = 3.0, isSimulated = false
+            )
+        }
+        assertFalse(rideRead.isActive)
+        assertFalse(rideRead.isOpen)
+        val exitLevel = rideRead.levelPercent
+        // Inside 3.0s pause: tank does NOT immediately recharge
+        repeat(36) {
+            rideRead = eRide.step(
+                config = coolCfg, dt = dt15, speedKmh = rideSpeed, vehiclePowerWatts = 400.0,
+                longitudinalG = 0.0, batteryNominalVoltage = 72, batteryVoltageVolts = 76.2,
+                bleConnected = true, factoryNosPercent = 0, factoryNosOpen = false,
+                factoryNosUpdatedUptime = 4.0, isSimulated = false
+            )
+        }
+        assertEquals(exitLevel, rideRead.levelPercent, 0.05)
+        // Inside 5.0s cooldown: hard pull must not re-ignite
+        var punchSpd = 35.0
+        repeat(18) {
+            punchSpd += 1.0
+            rideRead = eRide.step(
+                config = coolCfg, dt = dt15, speedKmh = punchSpd, vehiclePowerWatts = 3650.0,
+                longitudinalG = 0.32, batteryNominalVoltage = 72, batteryVoltageVolts = 74.8,
+                bleConnected = true, factoryNosPercent = 0, factoryNosOpen = false,
+                factoryNosUpdatedUptime = 5.0, isSimulated = false
+            )
+            assertFalse(rideRead.isActive)
+        }
+        // Steady 78 km/h high-drag cruise after cooldown must stay calm while tank recharges
+        repeat(120) {
+            rideRead = eRide.step(
+                config = coolCfg, dt = dt15, speedKmh = 78.0, vehiclePowerWatts = 3450.0,
+                longitudinalG = 0.0, batteryNominalVoltage = 72, batteryVoltageVolts = 74.6,
+                bleConnected = true, factoryNosPercent = 0, factoryNosOpen = false,
+                factoryNosUpdatedUptime = 6.0, isSimulated = false
+            )
+            assertFalse(rideRead.isActive)
+        }
+        assertTrue(rideRead.isOpen)
+        assertTrue(rideRead.levelPercent > exitLevel + 15.0)
+        // Settle at 30 km/h then hard-launch after cooldown -> ignites cleanly
+        repeat(20) {
+            rideRead = eRide.step(
+                config = coolCfg, dt = dt15, speedKmh = 30.0, vehiclePowerWatts = 350.0,
+                longitudinalG = 0.0, batteryNominalVoltage = 72, batteryVoltageVolts = 76.0,
+                bleConnected = true, factoryNosPercent = 0, factoryNosOpen = false,
+                factoryNosUpdatedUptime = 6.5, isSimulated = false
+            )
+        }
+        var launchSpd = 30.0
+        repeat(14) {
+            launchSpd += 1.0
+            rideRead = eRide.step(
+                config = coolCfg, dt = dt15, speedKmh = launchSpd, vehiclePowerWatts = 3650.0,
+                longitudinalG = 0.32, batteryNominalVoltage = 72, batteryVoltageVolts = 74.8,
+                bleConnected = true, factoryNosPercent = 0, factoryNosOpen = false,
+                factoryNosUpdatedUptime = 7.0, isSimulated = false
+            )
+        }
+        assertTrue(rideRead.isActive)
 
         // Unlimited zero-cooldown mode
         val eUnlimited = NitroBoostEngine()

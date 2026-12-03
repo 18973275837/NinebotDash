@@ -55,10 +55,13 @@ data class NitroBoostConfig(
  */
 class NitroBoostEngine {
     companion object {
-        const val UNLOCK_THRESHOLD_PERCENT = 35.0
+        const val UNLOCK_THRESHOLD_PERCENT = 50.0
         const val DRAIN_PERCENT_PER_SEC = 20.0
-        const val CRUISE_RECHARGE_PERCENT_PER_SEC = 6.5
-        const val REGEN_RECHARGE_PERCENT_PER_SEC = 14.0
+        const val RECHARGE_DELAY_SEC = 3.0
+        const val POST_BURST_COOLDOWN_SEC = 5.0
+        const val UNLIMITED_REFRACTORY_SEC = 1.5
+        const val CRUISE_RECHARGE_PERCENT_PER_SEC = 4.5
+        const val REGEN_RECHARGE_PERCENT_PER_SEC = 11.0
 
         fun inferReferencePowerFloor(nominalVoltage: Int?, voltageVolts: Double?): Double {
             if (nominalVoltage != null && nominalVoltage > 0) {
@@ -87,12 +90,14 @@ class NitroBoostEngine {
     private var virtualTankPercent = 100.0
     private var algoCooldownLocked = false
     private var algoActive = false
+    private var rechargeDelayRemainingSec = 0.0
+    private var reigniteCooldownRemainingSec = 0.0
     private var triggerHoldSec = 0.0
     private var holdDropGraceSec = 0.0
     private var learnedPeakWatts = 0.0
     private var fastPowerWatts = 0.0
     private var hasPowerHistory = false
-    private var prevSpeedKmh = 0.0
+    private var smoothedSpeedKmh = 0.0
     private var hasSpeedHistory = false
     private var smoothedAccelKmhPerSec = 0.0
 
@@ -110,12 +115,14 @@ class NitroBoostEngine {
         virtualTankPercent = 100.0
         algoCooldownLocked = false
         algoActive = false
+        rechargeDelayRemainingSec = 0.0
+        reigniteCooldownRemainingSec = 0.0
         triggerHoldSec = 0.0
         holdDropGraceSec = 0.0
         learnedPeakWatts = 0.0
         fastPowerWatts = 0.0
         hasPowerHistory = false
-        prevSpeedKmh = 0.0
+        smoothedSpeedKmh = 0.0
         hasSpeedHistory = false
         smoothedAccelKmhPerSec = 0.0
         wasBleConnected = false
@@ -159,14 +166,17 @@ class NitroBoostEngine {
         val speed = max(0.0, speedKmh)
 
         if (hasSpeedHistory) {
-            val rawAccel = min(max((speed - prevSpeedKmh) / clampedDt, -45.0), 45.0)
-            val aAlpha = 1.0 - exp(-clampedDt / 0.14)
+            val prevSmoothed = smoothedSpeedKmh
+            val sAlpha = 1.0 - exp(-clampedDt / 0.20)
+            smoothedSpeedKmh += (speed - smoothedSpeedKmh) * sAlpha
+            val rawAccel = min(max((smoothedSpeedKmh - prevSmoothed) / clampedDt, -45.0), 45.0)
+            val aAlpha = 1.0 - exp(-clampedDt / 0.20)
             smoothedAccelKmhPerSec += (rawAccel - smoothedAccelKmhPerSec) * aAlpha
         } else {
             hasSpeedHistory = true
+            smoothedSpeedKmh = speed
             smoothedAccelKmhPerSec = 0.0
         }
-        prevSpeedKmh = speed
 
         if (!isSimulated && bleConnected && factoryNosPercent != null && factoryNosOpen != null) {
             if (factoryNosOpen || factoryNosPercent > 0) {
@@ -195,14 +205,21 @@ class NitroBoostEngine {
         if (useFactory) {
             algoActive = false
             triggerHoldSec = 0.0
+            holdDropGraceSec = 0.0
+            reigniteCooldownRemainingSec = max(0.0, reigniteCooldownRemainingSec - clampedDt)
             if (config.algorithmCooldownEnabled) {
-                virtualTankPercent = min(100.0, virtualTankPercent + CRUISE_RECHARGE_PERCENT_PER_SEC * clampedDt)
-                if (virtualTankPercent >= UNLOCK_THRESHOLD_PERCENT) {
-                    algoCooldownLocked = false
+                if (rechargeDelayRemainingSec > 0.0) {
+                    rechargeDelayRemainingSec = max(0.0, rechargeDelayRemainingSec - clampedDt)
+                } else {
+                    virtualTankPercent = min(100.0, virtualTankPercent + CRUISE_RECHARGE_PERCENT_PER_SEC * clampedDt)
+                    if (virtualTankPercent >= UNLOCK_THRESHOLD_PERCENT) {
+                        algoCooldownLocked = false
+                    }
                 }
             } else {
                 virtualTankPercent = 100.0
                 algoCooldownLocked = false
+                rechargeDelayRemainingSec = 0.0
             }
             return stepFactory(
                 speed = speed,
@@ -326,6 +343,23 @@ class NitroBoostEngine {
         )
     }
 
+    private fun exitAlgoBurst(depleted: Boolean, cooldownEnabled: Boolean) {
+        algoActive = false
+        triggerHoldSec = 0.0
+        holdDropGraceSec = 0.0
+        if (cooldownEnabled) {
+            rechargeDelayRemainingSec = RECHARGE_DELAY_SEC
+            reigniteCooldownRemainingSec = POST_BURST_COOLDOWN_SEC
+            if (depleted || virtualTankPercent < UNLOCK_THRESHOLD_PERCENT) {
+                algoCooldownLocked = true
+            }
+        } else {
+            rechargeDelayRemainingSec = 0.0
+            reigniteCooldownRemainingSec = UNLIMITED_REFRACTORY_SEC
+            algoCooldownLocked = false
+        }
+    }
+
     private fun stepAlgorithm(
         config: NitroBoostConfig,
         dt: Double,
@@ -354,7 +388,7 @@ class NitroBoostEngine {
                 val upAlpha = 1.0 - exp(-dt / 0.22)
                 basePeak + (fastPowerWatts - basePeak) * upAlpha
             } else {
-                max(voltageFloor, basePeak * (1.0 - 0.0012 * dt))
+                max(voltageFloor, basePeak * (1.0 - 0.00025 * dt))
             }
         } else {
             hasPowerHistory = false
@@ -364,37 +398,53 @@ class NitroBoostEngine {
 
         val entryPowerRatio: Double
         val holdPowerRatio: Double
+        val entryMinAccelForPower: Double
         val entryG: Double
         val entryAccel: Double
         val debounceSec: Double
         when (config.sensitivity) {
             NitroSensitivity.AGGRESSIVE -> {
-                entryPowerRatio = 0.62
-                holdPowerRatio = 0.44
-                entryG = 0.12
-                entryAccel = 3.8
-                debounceSec = 0.15
+                entryPowerRatio = 0.72
+                holdPowerRatio = 0.50
+                entryMinAccelForPower = 1.8
+                entryG = 0.16
+                entryAccel = 4.6
+                debounceSec = 0.22
             }
             NitroSensitivity.STANDARD -> {
-                entryPowerRatio = 0.74
-                holdPowerRatio = 0.52
-                entryG = 0.16
-                entryAccel = 5.0
-                debounceSec = 0.20
+                entryPowerRatio = 0.82
+                holdPowerRatio = 0.58
+                entryMinAccelForPower = 2.8
+                entryG = 0.20
+                entryAccel = 5.8
+                debounceSec = 0.30
             }
             NitroSensitivity.CONSERVATIVE -> {
-                entryPowerRatio = 0.84
-                holdPowerRatio = 0.62
-                entryG = 0.22
-                entryAccel = 6.4
-                debounceSec = 0.26
+                entryPowerRatio = 0.90
+                holdPowerRatio = 0.66
+                entryMinAccelForPower = 4.0
+                entryG = 0.26
+                entryAccel = 7.2
+                debounceSec = 0.38
             }
         }
 
-        val brakingOrStopped = speed < 5.0 ||
-            (powerWatts ?: 10.0) < -25.0 ||
-            smoothedAccelKmhPerSec < -3.0 ||
-            longitudinalG < -0.08
+        val brakingOrStopped: Boolean
+        val isRegen: Boolean
+        if (powerWatts != null) {
+            isRegen = powerWatts < -40.0
+            val lowPowerCutoff = powerWatts < max(200.0, effectiveRefPower * holdPowerRatio * 0.6)
+            brakingOrStopped = speed < 5.0 ||
+                powerWatts < -25.0 ||
+                (powerWatts < 150.0 && longitudinalG < -0.14) ||
+                (lowPowerCutoff && smoothedAccelKmhPerSec < -3.5) ||
+                smoothedAccelKmhPerSec < -6.5
+        } else {
+            isRegen = longitudinalG < -0.12
+            brakingOrStopped = speed < 5.0 ||
+                smoothedAccelKmhPerSec < -3.5 ||
+                longitudinalG < -0.16
+        }
 
         val rawTrigger: Boolean
         val rawHold: Boolean
@@ -402,80 +452,90 @@ class NitroBoostEngine {
 
         if (powerWatts != null) {
             val ratio = powerWatts / max(300.0, effectiveRefPower)
-            val highOutputTrigger = speed >= 8.0 &&
+            val highOutputTrigger = speed >= 10.0 &&
                 ratio >= entryPowerRatio &&
-                (smoothedAccelKmhPerSec >= 0.8 || ratio >= min(0.92, entryPowerRatio + 0.12))
-            val punchTrigger = speed >= 6.0 &&
-                ratio >= (entryPowerRatio - 0.14) &&
-                dPowerDt >= 0.42 * effectiveRefPower &&
-                smoothedAccelKmhPerSec >= 3.6
+                smoothedAccelKmhPerSec >= entryMinAccelForPower
+            val punchTrigger = speed >= 8.0 &&
+                ratio >= (entryPowerRatio - 0.10) &&
+                dPowerDt >= 0.55 * effectiveRefPower &&
+                smoothedAccelKmhPerSec >= max(4.2, entryMinAccelForPower + 1.6)
             rawTrigger = !brakingOrStopped && powerWatts > 80.0 && (highOutputTrigger || punchTrigger)
-            rawHold = !brakingOrStopped && powerWatts > 50.0 && ratio >= holdPowerRatio
+            rawHold = !brakingOrStopped &&
+                powerWatts > 80.0 &&
+                ratio >= holdPowerRatio &&
+                (smoothedAccelKmhPerSec >= 0.4 || (ratio >= 0.86 && smoothedAccelKmhPerSec >= -0.4))
             val norm = (ratio - holdPowerRatio) / max(0.20, 1.0 - holdPowerRatio)
             rawIntensity = min(1.0, max(0.72, 0.72 + norm * 0.28))
         } else {
             rawTrigger = !brakingOrStopped &&
-                speed >= 10.0 &&
-                (longitudinalG >= entryG || smoothedAccelKmhPerSec >= entryAccel)
+                speed >= 12.0 &&
+                (smoothedAccelKmhPerSec >= entryAccel ||
+                    (longitudinalG >= entryG && smoothedAccelKmhPerSec >= entryAccel * 0.55))
             rawHold = !brakingOrStopped &&
-                speed >= 6.5 &&
-                (longitudinalG >= max(0.05, entryG * 0.42) || smoothedAccelKmhPerSec >= max(1.0, entryAccel * 0.30))
+                speed >= 8.0 &&
+                (smoothedAccelKmhPerSec >= max(1.5, entryAccel * 0.32) ||
+                    (longitudinalG >= max(0.08, entryG * 0.45) && smoothedAccelKmhPerSec >= 0.8))
             rawIntensity = min(1.0, max(0.75, longitudinalG / max(0.20, entryG * 1.6)))
         }
 
         return if (config.algorithmCooldownEnabled) {
-            if (algoCooldownLocked && virtualTankPercent >= UNLOCK_THRESHOLD_PERCENT) {
-                algoCooldownLocked = false
-            }
-            val canIgnite = !algoCooldownLocked && virtualTankPercent >= UNLOCK_THRESHOLD_PERCENT
-
             if (!algoActive) {
+                reigniteCooldownRemainingSec = max(0.0, reigniteCooldownRemainingSec - dt)
+                if (algoCooldownLocked && virtualTankPercent >= UNLOCK_THRESHOLD_PERCENT) {
+                    algoCooldownLocked = false
+                }
+                val canIgnite = !algoCooldownLocked &&
+                    virtualTankPercent >= UNLOCK_THRESHOLD_PERCENT &&
+                    reigniteCooldownRemainingSec <= 0.0
+
                 if (canIgnite && rawTrigger) {
                     triggerHoldSec += dt
                     if (triggerHoldSec >= debounceSec) {
                         algoActive = true
                         holdDropGraceSec = 0.0
+                        rechargeDelayRemainingSec = 0.0
                     }
                 } else {
                     triggerHoldSec = max(0.0, triggerHoldSec - dt * 2.0)
                 }
 
                 if (!algoActive) {
-                    val isRegen = (powerWatts ?: 0.0) < -40.0 || longitudinalG < -0.10
-                    val rate = if (isRegen) REGEN_RECHARGE_PERCENT_PER_SEC else CRUISE_RECHARGE_PERCENT_PER_SEC
-                    virtualTankPercent = min(100.0, virtualTankPercent + rate * dt)
-                    if (algoCooldownLocked && virtualTankPercent >= UNLOCK_THRESHOLD_PERCENT) {
-                        algoCooldownLocked = false
+                    if (rechargeDelayRemainingSec > 0.0) {
+                        rechargeDelayRemainingSec = max(0.0, rechargeDelayRemainingSec - dt)
+                    } else {
+                        val rate = if (isRegen) REGEN_RECHARGE_PERCENT_PER_SEC else CRUISE_RECHARGE_PERCENT_PER_SEC
+                        virtualTankPercent = min(100.0, virtualTankPercent + rate * dt)
+                        if (algoCooldownLocked && virtualTankPercent >= UNLOCK_THRESHOLD_PERCENT) {
+                            algoCooldownLocked = false
+                        }
                     }
                 }
             } else {
                 virtualTankPercent = max(0.0, virtualTankPercent - DRAIN_PERCENT_PER_SEC * dt)
                 if (virtualTankPercent <= 0.01) {
                     virtualTankPercent = 0.0
-                    algoActive = false
-                    algoCooldownLocked = true
-                    triggerHoldSec = 0.0
-                    holdDropGraceSec = 0.0
+                    exitAlgoBurst(depleted = true, cooldownEnabled = true)
                 } else if (brakingOrStopped) {
-                    algoActive = false
-                    triggerHoldSec = 0.0
-                    holdDropGraceSec = 0.0
+                    exitAlgoBurst(depleted = false, cooldownEnabled = true)
                 } else if (!rawHold) {
                     holdDropGraceSec += dt
-                    if (holdDropGraceSec >= 0.22) {
-                        algoActive = false
-                        triggerHoldSec = 0.0
-                        holdDropGraceSec = 0.0
+                    if (holdDropGraceSec >= 0.28) {
+                        exitAlgoBurst(depleted = false, cooldownEnabled = true)
                     }
                 } else {
                     holdDropGraceSec = 0.0
                 }
             }
 
+            val isReadyOrOpen = algoActive || (
+                !algoCooldownLocked &&
+                    reigniteCooldownRemainingSec <= 0.0 &&
+                    virtualTankPercent >= UNLOCK_THRESHOLD_PERCENT
+                )
             NitroReading(
                 isEnabled = true,
                 hasTank = true,
-                isOpen = !algoCooldownLocked,
+                isOpen = isReadyOrOpen,
                 isActive = algoActive,
                 levelPercent = virtualTankPercent,
                 intensity = if (algoActive) rawIntensity else 0.0,
@@ -483,10 +543,12 @@ class NitroBoostEngine {
             )
         } else {
             algoCooldownLocked = false
+            rechargeDelayRemainingSec = 0.0
             virtualTankPercent = 100.0
 
             if (!algoActive) {
-                if (rawTrigger) {
+                reigniteCooldownRemainingSec = max(0.0, reigniteCooldownRemainingSec - dt)
+                if (reigniteCooldownRemainingSec <= 0.0 && rawTrigger) {
                     triggerHoldSec += dt
                     if (triggerHoldSec >= debounceSec) {
                         algoActive = true
@@ -496,15 +558,11 @@ class NitroBoostEngine {
                     triggerHoldSec = max(0.0, triggerHoldSec - dt * 2.0)
                 }
             } else if (brakingOrStopped) {
-                algoActive = false
-                triggerHoldSec = 0.0
-                holdDropGraceSec = 0.0
+                exitAlgoBurst(depleted = false, cooldownEnabled = false)
             } else if (!rawHold) {
                 holdDropGraceSec += dt
-                if (holdDropGraceSec >= 0.22) {
-                    algoActive = false
-                    triggerHoldSec = 0.0
-                    holdDropGraceSec = 0.0
+                if (holdDropGraceSec >= 0.28) {
+                    exitAlgoBurst(depleted = false, cooldownEnabled = false)
                 }
             } else {
                 holdDropGraceSec = 0.0
