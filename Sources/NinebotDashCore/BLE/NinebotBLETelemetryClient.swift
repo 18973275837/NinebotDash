@@ -124,6 +124,7 @@ public final class NinebotBLETelemetryClient {
         let attempt: Int
         let maxAttempts: Int
         let sentAt: TimeInterval
+        let sessionEpoch: UInt64
     }
 
     private enum InFlightTask {
@@ -142,6 +143,7 @@ public final class NinebotBLETelemetryClient {
         let command: NinebotTFTProjectionCommand
         let attempt: Int
         let maxAttempts: Int
+        let sessionEpoch: UInt64
     }
 
     private struct PendingTFTNaviTheme {
@@ -175,6 +177,7 @@ public final class NinebotBLETelemetryClient {
     private var tftProjectionEnabled = false
     private var tftProjectionDefaultMode: NinebotTFTProjectionMode = .simpleNavi
     private var activeProjectionMode: NinebotTFTProjectionMode?
+    private var tftProjectionSessionEpoch: UInt64 = 0
     private var activeSessionKeepaliveReplies = 0
     private var dashboardExitedProjection = false
     private var pendingProjectionCommands: [PendingProjectionCommand] = []
@@ -606,6 +609,7 @@ public final class NinebotBLETelemetryClient {
                 return
             }
             let targetMode = mode ?? self.tftProjectionDefaultMode
+            self.tftProjectionSessionEpoch &+= 1
             self.tftRetryWorkItem?.cancel()
             self.tftRetryWorkItem = nil
             self.enqueueProjectionCommandOnQueue(
@@ -621,6 +625,8 @@ public final class NinebotBLETelemetryClient {
     public func requestTFTProjectionStop() {
         queue.async { [weak self] in
             guard let self else { return }
+            self.tftProjectionSessionEpoch &+= 1
+            self.activeProjectionMode = nil
             self.tftRetryWorkItem?.cancel()
             self.tftRetryWorkItem = nil
             self.pendingProjectionCommands.removeAll { pending in
@@ -642,6 +648,7 @@ public final class NinebotBLETelemetryClient {
     public func cancelPendingOrStopTFTProjection() {
         queue.async { [weak self] in
             guard let self else { return }
+            self.tftProjectionSessionEpoch &+= 1
             self.tftRetryWorkItem?.cancel()
             self.tftRetryWorkItem = nil
             self.pendingProjectionCommands.removeAll { pending in
@@ -653,8 +660,8 @@ public final class NinebotBLETelemetryClient {
                 return false
             }()
             let needsWireStop = self.tftProjectionState.isActiveOrStarting || isStartInFlight || self.activeProjectionMode != nil
+            self.activeProjectionMode = nil
             guard self.tftProjectionEnabled, self.userWantsConnection, self.session?.isAuthenticated == true else {
-                self.activeProjectionMode = nil
                 self.setTFTProjectionState(.idle)
                 return
             }
@@ -1216,7 +1223,12 @@ public final class NinebotBLETelemetryClient {
         case .exitAck:
             pendingProjectionCommands.removeAll { $0.command == .exitAck }
         }
-        let item = PendingProjectionCommand(command: command, attempt: attempt, maxAttempts: maxAttempts)
+        let item = PendingProjectionCommand(
+            command: command,
+            attempt: attempt,
+            maxAttempts: maxAttempts,
+            sessionEpoch: tftProjectionSessionEpoch
+        )
         if front {
             pendingProjectionCommands.insert(item, at: 0)
         } else {
@@ -1248,7 +1260,8 @@ public final class NinebotBLETelemetryClient {
                     counter: ctr,
                     attempt: pending.attempt,
                     maxAttempts: pending.maxAttempts,
-                    sentAt: now
+                    sentAt: now,
+                    sessionEpoch: pending.sessionEpoch
                 ))
                 switch pending.command {
                 case .start(let mode):
@@ -1367,6 +1380,10 @@ public final class NinebotBLETelemetryClient {
                 let rttMs = max(0, (ProcessInfo.processInfo.systemUptime - proj.sentAt) * 1000.0)
                 switch proj.command {
                 case .start(let mode):
+                    guard proj.sessionEpoch == tftProjectionSessionEpoch else {
+                        emitLog("忽略已取消会话的延迟 TFT 0x71 开屏应答（即将发送退屏）")
+                        break
+                    }
                     tftRetryWorkItem?.cancel()
                     tftRetryWorkItem = nil
                     dashboardExitedProjection = false
@@ -1406,7 +1423,7 @@ public final class NinebotBLETelemetryClient {
                     default: return false
                     }
                 }()
-                if awaitingStartAck {
+                if awaitingStartAck && activeProjectionMode != nil {
                     tftRetryWorkItem?.cancel()
                     tftRetryWorkItem = nil
                     pendingProjectionCommands.removeAll { item in
@@ -1466,6 +1483,7 @@ public final class NinebotBLETelemetryClient {
                     clearedInFlight = true
                 }
                 dashboardExitedProjection = true
+                tftProjectionSessionEpoch &+= 1
                 activeProjectionMode = nil
                 activeSessionKeepaliveReplies = 0
                 setTFTProjectionState(.dashboardExited)
@@ -1491,6 +1509,10 @@ public final class NinebotBLETelemetryClient {
         // Never increment `consecutiveTimeouts` so an unresponsive/locked TFT board can never drop BLE telemetry.
         switch proj.command {
         case .start(let mode):
+            guard proj.sessionEpoch == tftProjectionSessionEpoch else {
+                // This start was already cancelled/stopped while in-flight; never schedule a retry or overwrite state.
+                break
+            }
             if proj.attempt < proj.maxAttempts && tftProjectionEnabled && !dashboardExitedProjection {
                 emitLog(String(
                     format: "⚠️ TFT 0x23:0x71 开屏应答超时（第 %d/%d 次），%.1fs 后重试（期间正常轮询车速/电量）",
@@ -1498,8 +1520,10 @@ public final class NinebotBLETelemetryClient {
                 ))
                 tftRetryWorkItem?.cancel()
                 let nextAttempt = proj.attempt + 1
+                let expectedEpoch = proj.sessionEpoch
                 let retry = DispatchWorkItem { [weak self] in
                     guard let self,
+                          self.tftProjectionSessionEpoch == expectedEpoch,
                           self.userWantsConnection,
                           self.session?.isAuthenticated == true,
                           self.tftProjectionEnabled,
@@ -1536,6 +1560,7 @@ public final class NinebotBLETelemetryClient {
     }
 
     private func resetTFTProjectionSessionOnQueue() {
+        tftProjectionSessionEpoch &+= 1
         tftRetryWorkItem?.cancel()
         tftRetryWorkItem = nil
         pendingProjectionCommands.removeAll()
