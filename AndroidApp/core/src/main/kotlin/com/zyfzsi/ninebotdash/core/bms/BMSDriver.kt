@@ -167,7 +167,7 @@ class AutoDetectBMSDriver(
             TianPowerBMSDriver(),
             YanyangBMSDriver(),
             LanbaoBMSDriver(lanbaoMatchCode),
-            LuxingBMSDriver()
+            LuxingBMSDriver(requireActiveProbeBeforeLock = true)
         )
     }
 
@@ -219,7 +219,12 @@ class AutoDetectBMSDriver(
         val orderedKinds = if (excludeLuxing) baseOrderedKinds.filter { it != BMSKind.LUXING } else baseOrderedKinds
 
         candidates = orderedKinds.map { k ->
-            BMSDriverRegistry.makeDriver(k, lanbaoMatchCode).also { it.onConnected(deviceName, activeServiceUUID) }
+            val d = if (k == BMSKind.LUXING) {
+                LuxingBMSDriver(requireActiveProbeBeforeLock = true)
+            } else {
+                BMSDriverRegistry.makeDriver(k, lanbaoMatchCode)
+            }
+            d.also { it.onConnected(deviceName, activeServiceUUID) }
         }
     }
 
@@ -249,6 +254,9 @@ class AutoDetectBMSDriver(
 
         val probeRef = if (lastProbeSwitchUptimeSec > 0.0) lastProbeSwitchUptimeSec else connectedAtUptimeSec
         if (uptimeSec - probeRef >= 2.0) {
+            if (candidates[probeIndex].kind == BMSKind.LUXING) {
+                candidates[probeIndex].reset()
+            }
             lastProbeSwitchUptimeSec = uptimeSec
             probeIndex = (probeIndex + 1) % candidates.size
             val active = candidates[probeIndex]

@@ -177,9 +177,16 @@ public final class LuxingBMSDriver: BMSDriver {
         return Double(c)
     }
 
+    private enum RealtimeDecodeOutcome {
+        case rejected
+        case liveAccepted
+        case emptyAccepted
+    }
+
     public var kind: BMSKind { .luxing }
     public var bleProfile: BMSBLEProfile { Self.bleProfileStatic }
 
+    private let requireActiveProbeBeforeLock: Bool
     private var frameBuffer: [UInt8] = []
     private var stepIndex: Int = stepRealtime
     private var pendingStep: Int?
@@ -193,7 +200,9 @@ public final class LuxingBMSDriver: BMSDriver {
     private var cachedRelayBrand: String?
     private var cachedRelayName: String?
 
-    public init() {}
+    public init(requireActiveProbeBeforeLock: Bool = false) {
+        self.requireActiveProbeBeforeLock = requireActiveProbeBeforeLock
+    }
 
     public func reset() {
         frameBuffer.removeAll(keepingCapacity: true)
@@ -309,9 +318,12 @@ public final class LuxingBMSDriver: BMSDriver {
                 }
                 let totalLen = byteCount + 5
                 if frameBuffer.count < totalLen {
-                    // If a false long-frame header (e.g. `01 03 B2` expecting 183B) sits ahead of an
-                    // already-complete CRC-verified FC03 reply, drop the corrupt prefix immediately.
-                    if let embeddedIdx = findEmbeddedValidFC03FrameStart(in: frameBuffer) {
+                    // Only scan ahead for an embedded complete FC03 frame when the leading header's length
+                    // does NOT match our in-flight request (e.g. corrupt `01 03 B2` ahead of a 108B reply).
+                    // If it matches the expected response length, let the fragmented frame finish arriving
+                    // (or expire on the 1.5s request timeout) so payload bytes cannot prematurely truncate it.
+                    let matchesPending = pendingStep.map { Self.expectedByteCountForStep($0) == byteCount } ?? false
+                    if !matchesPending, let embeddedIdx = findEmbeddedValidFC03FrameStart(in: frameBuffer) {
                         frameBuffer.removeFirst(embeddedIdx)
                         result.droppedBytes += embeddedIdx
                         continue
@@ -393,7 +405,8 @@ public final class LuxingBMSDriver: BMSDriver {
     ) {
         switch byteCount {
         case Self.realtimeByteCount:
-            if decodeRealtime(payload, into: &telemetry, now: now, uptime: uptime) {
+            switch decodeRealtime(payload, into: &telemetry, now: now, uptime: uptime) {
+            case .liveAccepted:
                 hasReceivedValidDataFrame = true
                 result.validFrames += 1
                 result.telemetryUpdated = true
@@ -402,6 +415,19 @@ public final class LuxingBMSDriver: BMSDriver {
                 if let expected = pendingStep, Self.expectedByteCountForStep(expected) == byteCount {
                     completePendingAdvance(uptime: uptime)
                 }
+            case .emptyAccepted:
+                // Realtime frame carried no live electrical reading (e.g. only static rated capacity):
+                // publish cleared fields and advance rotation, but do NOT refresh watchdog liveness.
+                result.telemetryUpdated = true
+                if hasReceivedValidDataFrame {
+                    result.detectedKind = .luxing
+                    result.protocolLabel = telemetry.detectedProtocolLabel
+                }
+                if let expected = pendingStep, Self.expectedByteCountForStep(expected) == byteCount {
+                    completePendingAdvance(uptime: uptime)
+                }
+            case .rejected:
+                break
             }
         case Self.relayByteCount:
             if decodeRelay(payload, into: &telemetry, uptime: uptime) {
@@ -460,15 +486,18 @@ public final class LuxingBMSDriver: BMSDriver {
         into telemetry: inout BMSTelemetry,
         now: Date,
         uptime: TimeInterval
-    ) -> Bool {
-        guard d.count >= Self.realtimeByteCount else { return false }
+    ) -> RealtimeDecodeOutcome {
+        guard d.count >= Self.realtimeByteCount else { return .rejected }
+        if !hasReceivedValidDataFrame && requireActiveProbeBeforeLock && pendingStep != Self.stepRealtime {
+            return .rejected
+        }
 
         let cellCount = Int(d[0])
-        guard cellCount <= 30 else { return false }
+        guard cellCount <= 30 else { return .rejected }
         let mosSensorCount = Int(d[2])
         let balaSensorCount = Int(d[4])
         let ntcCount = Int(d[7])
-        guard mosSensorCount <= 8 && balaSensorCount <= 8 && ntcCount <= 16 else { return false }
+        guard mosSensorCount <= 8 && balaSensorCount <= 8 && ntcCount <= 16 else { return .rejected }
 
         // Keep MOS / balancer temperatures in `mosfetTempC` (same convention as YanyangBMSDriver)
         // and battery NTC probes `T1..T8` in `temperaturesC`.
@@ -519,9 +548,11 @@ public final class LuxingBMSDriver: BMSDriver {
         }
         let rawMaxCellMv = BMSChecksum.readUInt16LE(d, at: 92)
         let rawMinCellMv = BMSChecksum.readUInt16LE(d, at: 94)
-        let explicitCellsValid = rawMinCellMv >= 501 && rawMinCellMv <= 5499
-            && rawMaxCellMv >= 501 && rawMaxCellMv <= 5499
-            && rawMinCellMv <= rawMaxCellMv
+        let rawMaxValid = rawMaxCellMv >= 501 && rawMaxCellMv <= 5499
+        let rawMinValid = rawMinCellMv >= 501 && rawMinCellMv <= 5499
+        let explicitConsistent = !(rawMinValid && rawMaxValid && rawMinCellMv > rawMaxCellMv)
+        let explicitMaxVolts: Double? = (explicitConsistent && rawMaxValid) ? (Double(rawMaxCellMv) / 1000.0) : nil
+        let explicitMinVolts: Double? = (explicitConsistent && rawMinValid) ? (Double(rawMinCellMv) / 1000.0) : nil
 
         let rawDesignDeciAh = BMSChecksum.readUInt16LE(d, at: 102)
         let designAh: Double?
@@ -538,18 +569,18 @@ public final class LuxingBMSDriver: BMSDriver {
         // Validity gates:
         // 1. Before initial lock, require a plausible pack voltage (>= 5.0V) so all-zero or non-LuXing
         //    108B frames cannot falsely lock `AutoDetectBMSDriver`.
-        // 2. After initial lock, still reject all-zero / all-sentinel frames with no meaningful data.
+        // 2. Static `designAh` alone does NOT constitute a live electrical reading and MUST NOT renew
+        //    the client's stale-frame watchdog; once locked, a sentinel-only / capacity-only realtime
+        //    frame still clears stale live readings and advances rotation without incrementing `validFrames`.
         let hasPlausibleVoltage = (voltageVolts ?? 0.0) >= 5.0
+        let hasLiveElectricalReading = voltageVolts != nil
+            || !cells.isEmpty
+            || explicitMinVolts != nil
+            || explicitMaxVolts != nil
+            || (currentAmps != nil && currentAmps != 0.0)
+            || (soc != nil && soc != 0)
         if !hasReceivedValidDataFrame {
-            guard hasPlausibleVoltage else { return false }
-        } else {
-            let hasAnyLiveSignal = voltageVolts != nil
-                || !cells.isEmpty
-                || explicitCellsValid
-                || (currentAmps != nil && currentAmps != 0.0)
-                || (soc != nil && soc != 0)
-                || designAh != nil
-            guard hasAnyLiveSignal else { return false }
+            guard hasPlausibleVoltage else { return .rejected }
         }
 
         let computedRemainingAh: Double?
@@ -574,17 +605,29 @@ public final class LuxingBMSDriver: BMSDriver {
         telemetry.temperaturesC = temps
         telemetry.mosfetTempC = mosTemp
 
-        stampProtocolMeta(into: &telemetry, now: now, uptime: uptime, updateLiveTimestamp: true)
+        stampProtocolMeta(
+            into: &telemetry,
+            now: hasLiveElectricalReading ? now : nil,
+            uptime: hasLiveElectricalReading ? uptime : nil,
+            updateLiveTimestamp: hasLiveElectricalReading
+        )
         telemetry.refreshDerivedMetrics()
 
-        // Prefer explicit frame cell extremes when valid (handles standalone summary-only frames and
-        // partial cell arrays where some channels report 0xFFFF unconnected).
-        if explicitCellsValid {
-            telemetry.minCellVolts = Double(rawMinCellMv) / 1000.0
-            telemetry.maxCellVolts = Double(rawMaxCellMv) / 1000.0
-            telemetry.deltaCellMillivolts = Int(rawMaxCellMv - rawMinCellMv)
+        // Prefer valid explicit cell extremes (including single-sided valid min or max when the other is 0xFFFF).
+        if let explicitMin = explicitMinVolts {
+            telemetry.minCellVolts = telemetry.minCellVolts.map { min($0, explicitMin) } ?? explicitMin
         }
-        return true
+        if let explicitMax = explicitMaxVolts {
+            telemetry.maxCellVolts = telemetry.maxCellVolts.map { max($0, explicitMax) } ?? explicitMax
+        }
+        if explicitMinVolts != nil || explicitMaxVolts != nil {
+            if let lo = telemetry.minCellVolts, let hi = telemetry.maxCellVolts, hi >= lo {
+                telemetry.deltaCellMillivolts = max(0, Int(((hi - lo) * 1000.0).rounded()))
+            } else {
+                telemetry.deltaCellMillivolts = nil
+            }
+        }
+        return hasLiveElectricalReading ? .liveAccepted : .emptyAccepted
     }
 
     /// Relay block (byteCount 90): bound/connection flags, brand ID, ASCII name, MAC.

@@ -6,6 +6,9 @@ package com.zyfzsi.ninebotdash.core.bms
 
 import com.zyfzsi.ninebotdash.core.ble.BLEDiscoveredDevice
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Strictly read-only BLE driver for LuXing (陆行) EM02 / EM2APP Bluetooth battery metering modules.
@@ -13,7 +16,9 @@ import kotlin.math.abs
  * Protocol layout references the open-source MIT `lswlc33/maibms` (`LuXingProtocol`) read-only spec
  * and real-device EM2APP verification contributed in NinebotDash Issue #45 (`@deanwu333`).
  */
-class LuxingBMSDriver : BMSDriver {
+class LuxingBMSDriver(
+    private val requireActiveProbeBeforeLock: Boolean = false
+) : BMSDriver {
     companion object {
         val BLE_PROFILE = BMSBLEProfile(
             preferredServiceUUIDs = listOf("FFE0"),
@@ -168,6 +173,12 @@ class LuxingBMSDriver : BMSDriver {
         }
     }
 
+    private sealed class RealtimeDecodeOutcome {
+        data object Rejected : RealtimeDecodeOutcome()
+        data class LiveAccepted(val telemetry: BMSTelemetry) : RealtimeDecodeOutcome()
+        data class EmptyAccepted(val telemetry: BMSTelemetry) : RealtimeDecodeOutcome()
+    }
+
     override val kind: BMSKind = BMSKind.LUXING
     override val bleProfile: BMSBLEProfile = BLE_PROFILE
 
@@ -305,13 +316,18 @@ class LuxingBMSDriver : BMSDriver {
                 }
                 val totalLen = byteCount + 5
                 if (frameBuffer.size < totalLen) {
-                    // If a false long-frame header (e.g. `01 03 B2` expecting 183B) sits ahead of an
-                    // already-complete CRC-verified FC03 reply, drop the corrupt prefix immediately.
-                    val embeddedIdx = findEmbeddedValidFC03FrameStart()
-                    if (embeddedIdx != null) {
-                        dropHead(embeddedIdx)
-                        droppedBytes += embeddedIdx
-                        continue
+                    // Only scan ahead for an embedded complete FC03 frame when the leading header's length
+                    // does NOT match our in-flight request (e.g. corrupt `01 03 B2` ahead of a 108B reply).
+                    // If it matches the expected response length, let the fragmented frame finish arriving
+                    // (or expire on the 1.5s request timeout) so payload bytes cannot prematurely truncate it.
+                    val matchesPending = pendingStep?.let { expectedByteCountForStep(it) == byteCount } ?: false
+                    if (!matchesPending) {
+                        val embeddedIdx = findEmbeddedValidFC03FrameStart()
+                        if (embeddedIdx != null) {
+                            dropHead(embeddedIdx)
+                            droppedBytes += embeddedIdx
+                            continue
+                        }
                     }
                     break
                 }
@@ -329,18 +345,34 @@ class LuxingBMSDriver : BMSDriver {
                 val payload = frame.copyOfRange(3, 3 + byteCount)
                 when (byteCount) {
                     REALTIME_BYTE_COUNT -> {
-                        val decoded = decodeRealtime(payload, tel, nowWallMs, uptimeSec)
-                        if (decoded != null) {
-                            tel = decoded
-                            hasReceivedValidDataFrame = true
-                            validFrames += 1
-                            telemetryUpdated = true
-                            detectedKind = BMSKind.LUXING
-                            protocolLabel = tel.detectedProtocolLabel
-                            val expected = pendingStep
-                            if (expected != null && expectedByteCountForStep(expected) == byteCount) {
-                                completePendingAdvance(uptimeSec)
+                        when (val outcome = decodeRealtime(payload, tel, nowWallMs, uptimeSec)) {
+                            is RealtimeDecodeOutcome.LiveAccepted -> {
+                                tel = outcome.telemetry
+                                hasReceivedValidDataFrame = true
+                                validFrames += 1
+                                telemetryUpdated = true
+                                detectedKind = BMSKind.LUXING
+                                protocolLabel = tel.detectedProtocolLabel
+                                val expected = pendingStep
+                                if (expected != null && expectedByteCountForStep(expected) == byteCount) {
+                                    completePendingAdvance(uptimeSec)
+                                }
                             }
+                            is RealtimeDecodeOutcome.EmptyAccepted -> {
+                                // Realtime frame carried no live electrical reading (e.g. only static rated capacity):
+                                // publish cleared fields and advance rotation, but do NOT refresh watchdog liveness.
+                                tel = outcome.telemetry
+                                telemetryUpdated = true
+                                if (hasReceivedValidDataFrame) {
+                                    detectedKind = BMSKind.LUXING
+                                    protocolLabel = tel.detectedProtocolLabel
+                                }
+                                val expected = pendingStep
+                                if (expected != null && expectedByteCountForStep(expected) == byteCount) {
+                                    completePendingAdvance(uptimeSec)
+                                }
+                            }
+                            RealtimeDecodeOutcome.Rejected -> Unit
                         }
                     }
                     RELAY_BYTE_COUNT -> {
@@ -455,15 +487,18 @@ class LuxingBMSDriver : BMSDriver {
         telemetry: BMSTelemetry,
         nowWallMs: Long,
         uptimeSec: Double
-    ): BMSTelemetry? {
-        if (d.size < REALTIME_BYTE_COUNT) return null
+    ): RealtimeDecodeOutcome {
+        if (d.size < REALTIME_BYTE_COUNT) return RealtimeDecodeOutcome.Rejected
+        if (!hasReceivedValidDataFrame && requireActiveProbeBeforeLock && pendingStep != STEP_REALTIME) {
+            return RealtimeDecodeOutcome.Rejected
+        }
 
         val cellCount = d[0].toInt() and 0xFF
-        if (cellCount > 30) return null
+        if (cellCount > 30) return RealtimeDecodeOutcome.Rejected
         val mosSensorCount = d[2].toInt() and 0xFF
         val balaSensorCount = d[4].toInt() and 0xFF
         val ntcCount = d[7].toInt() and 0xFF
-        if (mosSensorCount > 8 || balaSensorCount > 8 || ntcCount > 16) return null
+        if (mosSensorCount > 8 || balaSensorCount > 8 || ntcCount > 16) return RealtimeDecodeOutcome.Rejected
 
         // Keep MOS / balancer temperatures in `mosfetTempC` (same convention as YanyangBMSDriver)
         // and battery NTC probes `T1..T8` in `temperaturesC`.
@@ -506,9 +541,11 @@ class LuxingBMSDriver : BMSDriver {
         }
         val rawMaxCellMv = BMSChecksum.readUInt16LE(d, 92)
         val rawMinCellMv = BMSChecksum.readUInt16LE(d, 94)
-        val explicitCellsValid = rawMinCellMv in 501..5499 &&
-            rawMaxCellMv in 501..5499 &&
-            rawMinCellMv <= rawMaxCellMv
+        val rawMaxValid = rawMaxCellMv in 501..5499
+        val rawMinValid = rawMinCellMv in 501..5499
+        val explicitConsistent = !(rawMinValid && rawMaxValid && rawMinCellMv > rawMaxCellMv)
+        val explicitMaxVolts = if (explicitConsistent && rawMaxValid) rawMaxCellMv / 1000.0 else null
+        val explicitMinVolts = if (explicitConsistent && rawMinValid) rawMinCellMv / 1000.0 else null
 
         val rawDesignDeciAh = BMSChecksum.readUInt16LE(d, 102)
         val designAh = if (rawDesignDeciAh == 0xFFFF || rawDesignDeciAh == 0) {
@@ -524,18 +561,18 @@ class LuxingBMSDriver : BMSDriver {
         // Validity gates:
         // 1. Before initial lock, require a plausible pack voltage (>= 5.0V) so all-zero or non-LuXing
         //    108B frames cannot falsely lock `AutoDetectBMSDriver`.
-        // 2. After initial lock, still reject all-zero / all-sentinel frames with no meaningful data.
+        // 2. Static `designAh` alone does NOT constitute a live electrical reading and MUST NOT renew
+        //    the client's stale-frame watchdog; once locked, a sentinel-only / capacity-only realtime
+        //    frame still clears stale live readings and advances rotation without incrementing `validFrames`.
         val hasPlausibleVoltage = (voltageVolts ?: 0.0) >= 5.0
-        if (!hasReceivedValidDataFrame) {
-            if (!hasPlausibleVoltage) return null
-        } else {
-            val hasAnyLiveSignal = voltageVolts != null ||
-                cells.isNotEmpty() ||
-                explicitCellsValid ||
-                (currentAmps != null && currentAmps != 0.0) ||
-                (soc != null && soc != 0) ||
-                designAh != null
-            if (!hasAnyLiveSignal) return null
+        val hasLiveElectricalReading = voltageVolts != null ||
+            cells.isNotEmpty() ||
+            explicitMinVolts != null ||
+            explicitMaxVolts != null ||
+            (currentAmps != null && currentAmps != 0.0) ||
+            (soc != null && soc != 0)
+        if (!hasReceivedValidDataFrame && !hasPlausibleVoltage) {
+            return RealtimeDecodeOutcome.Rejected
         }
 
         val computedRemainingAh = if (designAh != null && soc != null) {
@@ -560,23 +597,40 @@ class LuxingBMSDriver : BMSDriver {
             temperaturesC = temps,
             mosfetTempC = mosTemp
         )
-        val refreshed = stampProtocolMeta(
+        var refreshed = stampProtocolMeta(
             telemetry = updated,
-            nowWallMs = nowWallMs,
-            uptimeSec = uptimeSec,
-            updateLiveTimestamp = true
+            nowWallMs = if (hasLiveElectricalReading) nowWallMs else null,
+            uptimeSec = if (hasLiveElectricalReading) uptimeSec else null,
+            updateLiveTimestamp = hasLiveElectricalReading
         ).withRefreshedDerivedMetrics()
 
-        // Prefer explicit frame cell extremes when valid (handles standalone summary-only frames and
-        // partial cell arrays where some channels report 0xFFFF unconnected).
-        return if (explicitCellsValid) {
-            refreshed.copy(
-                minCellVolts = rawMinCellMv / 1000.0,
-                maxCellVolts = rawMaxCellMv / 1000.0,
-                deltaCellMillivolts = rawMaxCellMv - rawMinCellMv
+        // Prefer valid explicit cell extremes (including single-sided valid min or max when the other is 0xFFFF).
+        if (explicitMinVolts != null || explicitMaxVolts != null) {
+            val nextMin = if (explicitMinVolts != null) {
+                refreshed.minCellVolts?.let { min(it, explicitMinVolts) } ?: explicitMinVolts
+            } else {
+                refreshed.minCellVolts
+            }
+            val nextMax = if (explicitMaxVolts != null) {
+                refreshed.maxCellVolts?.let { max(it, explicitMaxVolts) } ?: explicitMaxVolts
+            } else {
+                refreshed.maxCellVolts
+            }
+            val nextDelta = if (nextMin != null && nextMax != null && nextMax >= nextMin) {
+                max(0, ((nextMax - nextMin) * 1000.0).roundToInt())
+            } else {
+                null
+            }
+            refreshed = refreshed.copy(
+                minCellVolts = nextMin,
+                maxCellVolts = nextMax,
+                deltaCellMillivolts = nextDelta
             )
+        }
+        return if (hasLiveElectricalReading) {
+            RealtimeDecodeOutcome.LiveAccepted(refreshed)
         } else {
-            refreshed
+            RealtimeDecodeOutcome.EmptyAccepted(refreshed)
         }
     }
 

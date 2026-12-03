@@ -212,12 +212,17 @@ data class BMSTelemetry(
 
     /**
      * Returns a copy with [currentAmps] and [dischargePowerWatts] flipped when [invert] is true,
-     * without mutating raw driver telemetry (prevents double-inversion across multi-frame protocols).
+     * without mutating raw driver telemetry or clobbering driver-provided cell voltage extremes.
      */
     fun withCurrentPolarity(invert: Boolean): BMSTelemetry {
         val cur = currentAmps
         if (!invert || cur == null) return this
-        return copy(currentAmps = if (cur == 0.0) 0.0 else -cur).withRefreshedDerivedMetrics()
+        val flipped = if (cur == 0.0) 0.0 else -cur
+        val nextPower = packVoltageVolts?.let { v ->
+            val p = -(v * flipped)
+            if (abs(p) < 0.05) 0.0 else p
+        } ?: dischargePowerWatts
+        return copy(currentAmps = flipped, dischargePowerWatts = nextPower)
     }
 
     fun clearLiveReadings(): BMSTelemetry = copy(

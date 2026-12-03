@@ -1615,6 +1615,27 @@ final class SmartBMSTests: XCTestCase {
         XCTAssertEqual(tel.maxCellVolts ?? 0, 4.200, accuracy: 0.001)
         XCTAssertEqual(tel.deltaCellMillivolts, 1150)
 
+        // Polarity inversion must ONLY flip current & power and preserve partial-cell explicit extremes
+        let invertedTel = tel.applyingCurrentPolarity(invert: true)
+        XCTAssertEqual(invertedTel.currentAmps ?? 0, -12.50, accuracy: 0.01)
+        XCTAssertEqual(invertedTel.dischargePowerWatts ?? 0, 78.89 * 12.50, accuracy: 1.0)
+        XCTAssertEqual(invertedTel.minCellVolts ?? 0, 3.050, accuracy: 0.001)
+        XCTAssertEqual(invertedTel.maxCellVolts ?? 0, 4.200, accuracy: 0.001)
+        XCTAssertEqual(invertedTel.deltaCellMillivolts, 1150)
+
+        // Single-sided valid explicit cell extreme (max valid, min 0xFFFF) preserves maxCellVolts
+        var oneSide = [UInt8](repeating: 0, count: LuxingBMSDriver.realtimeByteCount)
+        Self.putUInt32LE(&oneSide, at: 22, 74_000)
+        Self.putInt32LE(&oneSide, at: 26, 0)
+        Self.putUInt16LE(&oneSide, at: 92, 4180)
+        Self.putUInt16LE(&oneSide, at: 94, 0xFFFF)
+        oneSide[106] = 70
+        let rOneSide = driver.ingestNotification(Self.makeLuxingModbusReply(payload: oneSide), into: &tel, now: Date(), uptime: 8.1)
+        XCTAssertEqual(rOneSide.validFrames, 1)
+        XCTAssertEqual(tel.maxCellVolts ?? 0, 4.180, accuracy: 0.001)
+        XCTAssertNil(tel.minCellVolts)
+        XCTAssertNil(tel.deltaCellMillivolts)
+
         // Invalid/sentinel transitions MUST clear stale cellCount, temps, MOS temp, current, power, capacity & remainingAh
         var degraded = [UInt8](repeating: 0, count: LuxingBMSDriver.realtimeByteCount)
         degraded[0] = 0 // standalone (no cells)
@@ -1661,6 +1682,55 @@ final class SmartBMSTests: XCTestCase {
         let rResync = resyncDriver.ingestNotification(blockedStream, into: &resyncTel, now: Date(), uptime: 1.0)
         XCTAssertEqual(rResync.validFrames, 1)
         XCTAssertEqual(resyncTel.packVoltageVolts ?? 0, 79.67, accuracy: 0.005)
+
+        // Legitimate fragmented 108B frame matching pending realtime request must NOT be truncated even if its
+        // payload happens to embed a CRC-valid 95B relay frame sequence.
+        let fragDriver = LuxingBMSDriver()
+        _ = fragDriver.initialHandshakeFrames()
+        var craftedRelayPayload = [UInt8](repeating: 0, count: LuxingBMSDriver.relayByteCount)
+        Self.putUInt32LE(&craftedRelayPayload, at: 11, 72_000) // aligns to outer payload[8 + 3 + 11 = 22] -> 72.0V
+        Self.putInt32LE(&craftedRelayPayload, at: 15, 0)       // aligns to outer payload[8 + 3 + 15 = 26] -> 0.0A
+        let craftedRelayFrame = [UInt8](Self.makeLuxingModbusReply(payload: craftedRelayPayload))
+        var decoyPayload = [UInt8](repeating: 0, count: LuxingBMSDriver.realtimeByteCount)
+        for i in 0..<craftedRelayFrame.count {
+            decoyPayload[8 + i] = craftedRelayFrame[i]
+        }
+        decoyPayload[106] = 75
+        let fullDecoyFrame = Self.makeLuxingModbusReply(payload: decoyPayload)
+        XCTAssertEqual(fullDecoyFrame.count, 113)
+        var fragTel = BMSTelemetry()
+        let rFrag1 = fragDriver.ingestNotification(fullDecoyFrame.subdata(in: 0..<106), into: &fragTel, now: Date(), uptime: 1.0)
+        XCTAssertEqual(rFrag1.validFrames, 0)
+        let rFrag2 = fragDriver.ingestNotification(fullDecoyFrame.subdata(in: 106..<113), into: &fragTel, now: Date(), uptime: 1.1)
+        XCTAssertEqual(rFrag2.validFrames, 1)
+        XCTAssertEqual(fragTel.packVoltageVolts ?? 0, 72.0, accuracy: 0.005)
+        XCTAssertEqual(fragTel.socPercent, 75)
+
+        // Rated-capacity-only 108B frame after lock clears live fields without refreshing watchdog (`validFrames == 0`)
+        var capOnlyPayload = [UInt8](repeating: 0, count: LuxingBMSDriver.realtimeByteCount)
+        Self.putUInt32LE(&capOnlyPayload, at: 22, 0xFFFF_FFFF)
+        Self.putInt32LE(&capOnlyPayload, at: 26, Int32.max)
+        Self.putUInt16LE(&capOnlyPayload, at: 102, 1130) // 113.0Ah static only
+        capOnlyPayload[106] = 0xFF
+        let capOnlyFrame = Self.makeLuxingModbusReply(payload: capOnlyPayload)
+        let prevUptime = fragTel.lastUpdatedUptime
+        let rCapOnly = fragDriver.ingestNotification(capOnlyFrame, into: &fragTel, now: Date(), uptime: 9.0)
+        XCTAssertEqual(rCapOnly.validFrames, 0)
+        XCTAssertTrue(rCapOnly.telemetryUpdated)
+        XCTAssertNil(fragTel.packVoltageVolts)
+        XCTAssertNil(fragTel.currentAmps)
+        XCTAssertNil(fragTel.socPercent)
+        XCTAssertEqual(fragTel.designCapacityAh ?? 0, 113.0, accuracy: 0.05)
+        XCTAssertEqual(fragTel.lastUpdatedUptime, prevUptime)
+
+        // AutoDetect on generic FFE0 must NOT lock LuXing during another candidate's probe window (e.g. JK at t=0s)
+        let autoProbeOrder = AutoDetectBMSDriver()
+        autoProbeOrder.onConnected(deviceName: "GenericFFE0", activeServiceUUID: "FFE0")
+        _ = autoProbeOrder.initialHandshakeFrames() // sends JK handshake, NOT LuXing
+        var earlyTel = BMSTelemetry()
+        let rEarly = autoProbeOrder.ingestNotification(realFrame, into: &earlyTel, now: Date(), uptime: 0.5)
+        XCTAssertEqual(rEarly.validFrames, 0)
+        XCTAssertNil(rEarly.detectedKind)
 
         // All-sentinel & all-zero 108B frames and pre-realtime 90B/96B frames must be rejected (no false AutoDetect lock)
         var sentinelPayload = [UInt8](repeating: 0, count: LuxingBMSDriver.realtimeByteCount)
@@ -1719,6 +1789,8 @@ final class SmartBMSTests: XCTestCase {
                     sentRealtimeOnce = true
                     staleTransport.simulateNotification(realFrame)
                 } else {
+                    // Alternate rated-capacity-only realtime frame and 0x83 exception: neither may renew watchdog
+                    staleTransport.simulateNotification(capOnlyFrame)
                     staleTransport.simulateNotification(exFrame)
                 }
             } else if frame == LuxingBMSDriver.relayCommand {

@@ -208,7 +208,7 @@ public final class AutoDetectBMSDriver: BMSDriver {
             TianPowerBMSDriver(),
             YanyangBMSDriver(),
             LanbaoBMSDriver(matchCode: lanbaoMatchCode),
-            LuxingBMSDriver()
+            LuxingBMSDriver(requireActiveProbeBeforeLock: true)
         ]
     }
 
@@ -275,7 +275,9 @@ public final class AutoDetectBMSDriver: BMSDriver {
         let orderedKinds = excludeLuxing ? baseOrderedKinds.filter { $0 != .luxing } : baseOrderedKinds
 
         candidates = orderedKinds.map { kind in
-            let d = BMSDriverRegistry.makeDriver(for: kind, lanbaoMatchCode: lanbaoMatchCode)
+            let d: BMSDriver = (kind == .luxing)
+                ? LuxingBMSDriver(requireActiveProbeBeforeLock: true)
+                : BMSDriverRegistry.makeDriver(for: kind, lanbaoMatchCode: lanbaoMatchCode)
             d.onConnected(deviceName: deviceName, activeServiceUUID: activeServiceUUID)
             return d
         }
@@ -323,6 +325,9 @@ public final class AutoDetectBMSDriver: BMSDriver {
         // Advance candidate every 2.0s while probing if no valid frame has decoded yet.
         let probeReference = lastProbeSwitchUptime > 0 ? lastProbeSwitchUptime : connectedAtUptime
         if (uptime - probeReference) >= 2.0 {
+            if candidates[probeIndex].kind == .luxing {
+                candidates[probeIndex].reset()
+            }
             lastProbeSwitchUptime = uptime
             probeIndex = (probeIndex + 1) % candidates.count
             let active = candidates[probeIndex]

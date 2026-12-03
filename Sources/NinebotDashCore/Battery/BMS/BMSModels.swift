@@ -243,12 +243,16 @@ public struct BMSTelemetry: Sendable, Equatable {
     }
 
     /// Returns a copy with `currentAmps` and `dischargePowerWatts` flipped when `invert == true`,
-    /// without mutating raw driver telemetry (prevents double-inversion across multi-frame protocols).
+    /// without mutating raw driver telemetry or clobbering driver-provided cell voltage extremes.
     public func applyingCurrentPolarity(invert: Bool) -> BMSTelemetry {
         guard invert, let cur = currentAmps else { return self }
         var copy = self
-        copy.currentAmps = (cur == 0.0) ? 0.0 : -cur
-        copy.refreshDerivedMetrics()
+        let flipped = (cur == 0.0) ? 0.0 : -cur
+        copy.currentAmps = flipped
+        if let v = copy.packVoltageVolts {
+            let p = -(v * flipped)
+            copy.dischargePowerWatts = abs(p) < 0.05 ? 0.0 : p
+        }
         return copy
     }
 
