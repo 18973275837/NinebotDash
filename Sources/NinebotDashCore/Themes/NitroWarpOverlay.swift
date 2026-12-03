@@ -548,12 +548,12 @@ private func drawNitroEdgeStrobeStrip(
         coreBotCol = auraCol
     }
 
-    // 1. Wide inward plasma flash curtain spanning full 0..height (goes 100% transparent on OFF beats!)
+    // 1. Subtle inward plasma glow spanning full 0..height (goes 100% transparent on OFF beats!)
     let bloomX = inwardSign > 0.0 ? edgeX : (edgeX - bloomW)
     let bloomRect = DashRect(x: bloomX, y: 0.0, width: bloomW, height: height)
     let innerBloomX = edgeX + inwardSign * bloomW
-    let bloomA0 = dClamp(0.84 * pulseMix, 0.0, 0.96)
-    let bloomA1 = dClamp(0.38 * pulseMix, 0.0, 0.68)
+    let bloomA0 = dClamp(0.46 * pulseMix, 0.0, 0.62)
+    let bloomA1 = dClamp(0.16 * pulseMix, 0.0, 0.28)
     canvas.fillLinearGradient(
         rect: bloomRect,
         x1: edgeX, y1: height * 0.5,
@@ -563,14 +563,14 @@ private func drawNitroEdgeStrobeStrip(
             withAlpha(deepCol, bloomA1),
             withAlpha(deepCol, 0.0)
         ],
-        locations: [0.0, 0.38, 1.0]
+        locations: [0.0, 0.32, 1.0]
     )
 
-    // 2. High-energy electric mid-band spanning full 0..height
+    // 2. Tight mid-band edge aura spanning full 0..height
     let auraX = inwardSign > 0.0 ? edgeX : (edgeX - auraW)
     let auraRect = DashRect(x: auraX, y: 0.0, width: auraW, height: height)
     let innerAuraX = edgeX + inwardSign * auraW
-    let auraAlpha = dClamp(0.92 * pulseMix, 0.0, 0.98)
+    let auraAlpha = dClamp(0.58 * pulseMix, 0.0, 0.72)
     canvas.fillLinearGradient(
         rect: auraRect,
         x1: edgeX, y1: height * 0.5,
@@ -582,10 +582,10 @@ private func drawNitroEdgeStrobeStrip(
         locations: [0.0, 1.0]
     )
 
-    // 3. Full-height blazing hot strobe core bar right on leftmost/rightmost edge (high luma contrast)
+    // 3. Full-height crisp neon core rail right on leftmost/rightmost bezel edge
     let coreX = inwardSign > 0.0 ? edgeX : (edgeX - coreW)
     let coreRect = DashRect(x: coreX, y: 0.0, width: coreW, height: height)
-    let railAlpha = dClamp(0.98 * pulseMix, 0.0, 1.0)
+    let railAlpha = dClamp(0.92 * pulseMix, 0.0, 0.96)
     canvas.fillLinearGradient(
         rect: coreRect,
         x1: coreRect.midX, y1: 0.0,
@@ -658,14 +658,14 @@ public func drawNitroWarpOverlay(
 
     // 1. Leftmost (`x = 0`) & Rightmost (`x = W`) Full-Height Light Strips:
     //    - Stage 1 (`0.00s .. 2.00s`): Explosive ON/OFF strobe (`0% <-> 100%`) over uncovered original theme!
-    //    - Stage 2 -> 3 (`>= 2.00s`): Stops flashing and stays STEADILY LIT (`0.88` constant glow) on both sides!
+    //    - Stage 2 -> 3 (`>= 2.00s`): Stops flashing and stays STEADILY LIT (`0.72` gentle constant glow) on both sides!
     if stMix > 0.006 || edSteady > 0.006 {
         let pulse = nitroStrobePulseWave(phase: fx.strobePhase)
-        let activePulseMix = dClamp(stMix * pulse + edSteady * 0.88, 0.0, 1.0)
+        let activePulseMix = dClamp(stMix * pulse + edSteady * 0.72, 0.0, 1.0)
         if activePulseMix > 0.01 {
-            let bloomW = dClamp(136.0 * scalePx, 76.0, 186.0)
-            let auraW = dClamp(38.0 * scalePx, 22.0, 52.0)
-            let coreW = dClamp(14.0 * scalePx, 8.5, 19.0)
+            let bloomW = dClamp(78.0 * scalePx, 44.0, 108.0)
+            let auraW = dClamp(22.0 * scalePx, 13.0, 30.0)
+            let coreW = dClamp(9.5 * scalePx, 5.5, 13.0)
             let strobeHue = dRem(fx.entryElapsed * 1.35 + 0.52, 1.0)
             let steadyHue = dRem(fx.shuttlePhase * 0.22 + 0.52, 1.0)
             let leftHue = stMix > 0.5 ? strobeHue : steadyHue

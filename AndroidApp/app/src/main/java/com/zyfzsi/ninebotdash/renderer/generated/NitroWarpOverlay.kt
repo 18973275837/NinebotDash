@@ -293,25 +293,25 @@ private fun drawNitroEdgeStrobeStrip(canvas: DashCanvas, edgeX: Double, height: 
         coreBotCol = auraCol
     }
 
-    // 1. Wide inward plasma flash curtain spanning full 0..height (goes 100% transparent on OFF beats!)
+    // 1. Subtle inward plasma glow spanning full 0..height (goes 100% transparent on OFF beats!)
     val bloomX = if (inwardSign > 0.0) edgeX else (edgeX - bloomW)
     val bloomRect = DashRect(x = bloomX, y = 0.0, width = bloomW, height = height)
     val innerBloomX = edgeX + inwardSign * bloomW
-    val bloomA0 = dClamp(0.84 * pulseMix, 0.0, 0.96)
-    val bloomA1 = dClamp(0.38 * pulseMix, 0.0, 0.68)
-    canvas.fillLinearGradient( rect = bloomRect, x1 = edgeX, y1 = height * 0.5, x2 = innerBloomX, y2 = height * 0.5, colors = listOf(withAlpha(bloomCol, bloomA0), withAlpha(deepCol, bloomA1), withAlpha(deepCol, 0.0)), locations = listOf(0.0, 0.38, 1.0) )
+    val bloomA0 = dClamp(0.46 * pulseMix, 0.0, 0.62)
+    val bloomA1 = dClamp(0.16 * pulseMix, 0.0, 0.28)
+    canvas.fillLinearGradient( rect = bloomRect, x1 = edgeX, y1 = height * 0.5, x2 = innerBloomX, y2 = height * 0.5, colors = listOf(withAlpha(bloomCol, bloomA0), withAlpha(deepCol, bloomA1), withAlpha(deepCol, 0.0)), locations = listOf(0.0, 0.32, 1.0) )
 
-    // 2. High-energy electric mid-band spanning full 0..height
+    // 2. Tight mid-band edge aura spanning full 0..height
     val auraX = if (inwardSign > 0.0) edgeX else (edgeX - auraW)
     val auraRect = DashRect(x = auraX, y = 0.0, width = auraW, height = height)
     val innerAuraX = edgeX + inwardSign * auraW
-    val auraAlpha = dClamp(0.92 * pulseMix, 0.0, 0.98)
+    val auraAlpha = dClamp(0.58 * pulseMix, 0.0, 0.72)
     canvas.fillLinearGradient( rect = auraRect, x1 = edgeX, y1 = height * 0.5, x2 = innerAuraX, y2 = height * 0.5, colors = listOf(withAlpha(auraCol, auraAlpha), withAlpha(auraCol, 0.0)), locations = listOf(0.0, 1.0) )
 
-    // 3. Full-height blazing hot strobe core bar right on leftmost/rightmost edge (high luma contrast)
+    // 3. Full-height crisp neon core rail right on leftmost/rightmost bezel edge
     val coreX = if (inwardSign > 0.0) edgeX else (edgeX - coreW)
     val coreRect = DashRect(x = coreX, y = 0.0, width = coreW, height = height)
-    val railAlpha = dClamp(0.98 * pulseMix, 0.0, 1.0)
+    val railAlpha = dClamp(0.92 * pulseMix, 0.0, 0.96)
     canvas.fillLinearGradient( rect = coreRect, x1 = coreRect.midX, y1 = 0.0, x2 = coreRect.midX, y2 = height, colors = listOf(withAlpha(coreTopCol, railAlpha * 0.92), withAlpha(coreMidCol, railAlpha), withAlpha(coreBotCol, railAlpha * 0.92)), locations = listOf(0.0, 0.50, 1.0) )
 }
 
@@ -358,14 +358,14 @@ fun drawNitroWarpOverlay(canvas: DashCanvas, fx: NitroOverlayFXState, s: Telemet
 
     // 1. Leftmost (`x = 0`) & Rightmost (`x = W`) Full-Height Light Strips:
     //    - Stage 1 (`0.00s .. 2.00s`): Explosive ON/OFF strobe (`0% <-> 100%`) over uncovered original theme!
-    //    - Stage 2 -> 3 (`>= 2.00s`): Stops flashing and stays STEADILY LIT (`0.88` constant glow) on both sides!
+    //    - Stage 2 -> 3 (`>= 2.00s`): Stops flashing and stays STEADILY LIT (`0.72` gentle constant glow) on both sides!
     if (stMix > 0.006 || edSteady > 0.006) {
         val pulse = nitroStrobePulseWave(phase = fx.strobePhase)
-        val activePulseMix = dClamp(stMix * pulse + edSteady * 0.88, 0.0, 1.0)
+        val activePulseMix = dClamp(stMix * pulse + edSteady * 0.72, 0.0, 1.0)
         if (activePulseMix > 0.01) {
-            val bloomW = dClamp(136.0 * scalePx, 76.0, 186.0)
-            val auraW = dClamp(38.0 * scalePx, 22.0, 52.0)
-            val coreW = dClamp(14.0 * scalePx, 8.5, 19.0)
+            val bloomW = dClamp(78.0 * scalePx, 44.0, 108.0)
+            val auraW = dClamp(22.0 * scalePx, 13.0, 30.0)
+            val coreW = dClamp(9.5 * scalePx, 5.5, 13.0)
             val strobeHue = dRem(fx.entryElapsed * 1.35 + 0.52, 1.0)
             val steadyHue = dRem(fx.shuttlePhase * 0.22 + 0.52, 1.0)
             val leftHue = if (stMix > 0.5) strobeHue else steadyHue

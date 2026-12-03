@@ -4991,12 +4991,12 @@ final class NinebotDashCoreTests: XCTestCase {
         let pDaylight = CVPixelBufferGetBaseAddress(pbDaylight)!.assumingMemoryBound(to: UInt8.self)
         let bpr = CVPixelBufferGetBytesPerRow(pbCyber)
 
-        // 1. Static Stage 3 Pure Nitro takeover: left & right rails stay STEADILY LIT (bright neon core, zero flashing), dark == light theme 100% identical
+        // 1. Static Stage 3 Pure Nitro takeover: left & right rails stay STEADILY LIT (refined neon rim, zero flashing), dark == light theme 100% identical
         for sampleY in [4, 240, 475] {
             let oL = sampleY * bpr + 1 * 4
             let oR = sampleY * bpr + 846 * 4
-            XCTAssertGreaterThan(pCyber[oL], 180, "Stage 3 pure Nitro must keep left rail steadily lit at y=\(sampleY)")
-            XCTAssertGreaterThan(pCyber[oR], 180, "Stage 3 pure Nitro must keep right rail steadily lit at y=\(sampleY)")
+            XCTAssertGreaterThan(pCyber[oL], 130, "Stage 3 pure Nitro must keep left rail steadily lit at y=\(sampleY)")
+            XCTAssertGreaterThan(pCyber[oR], 130, "Stage 3 pure Nitro must keep right rail steadily lit at y=\(sampleY)")
         }
 
         // 2. Pure Nitro takeover completely replaces underlying theme (daylight white == cyberSport dark!)
