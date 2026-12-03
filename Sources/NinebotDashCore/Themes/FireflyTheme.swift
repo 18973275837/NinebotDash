@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Fan-Made Tribute Notice: GPL-3.0-only applies solely to the original rigging, particle, and HUD rendering source code
+// in this file. Character designs/names ("Firefly" / "SAM" / "流萤" / "萨姆"), game logos, and sprite assets under
+// Resources/Firefly/ belong to miHoYo / HoYoverse (Honkai: Star Rail) for non-commercial fan tribute only (see NOTICE).
 
 import Foundation
 
@@ -13,7 +16,7 @@ import Foundation
 // name: 流萤 · 萨姆
 // shortTag: Live2D 萨姆
 // subtitle: 崩铁流萤 Live2D · 萨姆光翼觉醒 · 萤火燃烧特效
-// description: 崩坏星穹铁道流萤主题仪表：多层骨骼驱动伪 Live2D 呼吸眨眼立绘与随速飘动长发，叠加萨姆四型完全燃烧等离子光翼与萤火粒子特效。
+// description: 崩坏星穹铁道流萤主题仪表：多层骨骼驱动伪 Live2D 呼吸眨眼立绘与随速飘动长发，叠加萨姆四型完全燃烧等离子光翼与萤火粒子特效。（非商业同人致敬二创，角色与游戏标识版权归米哈游《崩坏：星穹铁道》所有）
 // author: @Fancy
 // authorUrl: https://github.com/zyfzsi
 // appearance: dark
