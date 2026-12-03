@@ -1916,6 +1916,14 @@ private struct SettingsSheet: View {
                     Toggle(isOn: $controller.keepAliveEnabled) {
                         SettingsLabel(title: "锁屏后台保活", subtitle: "息屏装兜骑行时保持仪表画面不断连", icon: "lock.iphone", tint: DS.accent)
                     }
+                    Toggle(isOn: $controller.powerSavingEnabled) {
+                        SettingsLabel(
+                            title: "省电模式",
+                            subtitle: "无心跳回应时自动暂停渲染与 H.264 编码，未推流退后台蓝牙自动降频待机（推荐开启）",
+                            icon: "leaf.fill",
+                            tint: DS.green
+                        )
+                    }
                     if controller.dashboardModel.brand != .zeeho && controller.hasEverConnectedBLE {
                         Toggle(isOn: $controller.autoConnectAndCastOnDashboardWiFi) {
                             SettingsLabel(

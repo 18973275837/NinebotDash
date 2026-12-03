@@ -150,6 +150,9 @@ public final class HTTPPreviewServer {
     public var onSetDemoMode: ((Bool) -> Void)?
     public var onAction: ((String) -> Void)?
     public var onRequestLogs: (() -> String)?
+    public var onRequestSnapshot: (() -> Data?)?
+    public var onRequestStatus: (() -> PreviewStatusPayload?)?
+    public var onStreamClientCountChanged: ((Int) -> Void)?
     public var onLog: ((String) -> Void)?
     public var onReady: ((UInt16) -> Void)?
 
@@ -186,7 +189,7 @@ public final class HTTPPreviewServer {
                 client.connection.cancel()
             }
             self.streamClients.removeAll()
-            self.lock.withLock { self.activeStreamClientCount = 0 }
+            self.syncStreamClientCountOnQueue()
             self.isRunning = false
         }
     }
@@ -296,7 +299,16 @@ public final class HTTPPreviewServer {
             sendResponse(connection, status: "200 OK", contentType: "text/html; charset=utf-8", body: html)
 
         case "/frame.jpg", "/snapshot.jpg":
-            let jpeg = lock.withLock { latestJPEG }
+            let hasClients = hasActiveStreamClients
+            let cached = lock.withLock { latestJPEG }
+            let jpeg: Data?
+            if hasClients, let cached {
+                jpeg = cached
+            } else if let onDemand = onRequestSnapshot?() {
+                jpeg = onDemand
+            } else {
+                jpeg = cached
+            }
             if let jpeg {
                 sendResponse(connection, status: "200 OK", contentType: "image/jpeg", body: jpeg)
             } else {
@@ -308,7 +320,12 @@ public final class HTTPPreviewServer {
             startMJPEGStream(on: connection)
 
         case "/api/status":
-            let payload = lock.withLock { latestStatus }
+            let payload: PreviewStatusPayload
+            if hasActiveStreamClients {
+                payload = lock.withLock { latestStatus }
+            } else {
+                payload = onRequestStatus?() ?? lock.withLock { latestStatus }
+            }
             let encoded = (try? JSONEncoder().encode(payload)) ?? Data("{}".utf8)
             sendResponse(connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: encoded)
 
@@ -392,20 +409,34 @@ public final class HTTPPreviewServer {
         })
     }
 
+    private func syncStreamClientCountOnQueue() {
+        let count = streamClients.count
+        let changed: Bool = lock.withLock {
+            let prev = activeStreamClientCount
+            activeStreamClientCount = count
+            return prev != count
+        }
+        if changed {
+            DispatchQueue.main.async { [weak self] in
+                self?.onStreamClientCountChanged?(count)
+            }
+        }
+    }
+
     private func startMJPEGStream(on connection: NWConnection) {
         let id = UUID()
         let client = StreamClient(id: id, connection: connection)
         streamClients[id] = client
-        lock.withLock { activeStreamClientCount = streamClients.count }
+        syncStreamClientCountOnQueue()
 
         connection.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
             if case .failed = state {
                 self.streamClients.removeValue(forKey: id)
-                self.lock.withLock { self.activeStreamClientCount = self.streamClients.count }
+                self.syncStreamClientCountOnQueue()
             } else if case .cancelled = state {
                 self.streamClients.removeValue(forKey: id)
-                self.lock.withLock { self.activeStreamClientCount = self.streamClients.count }
+                self.syncStreamClientCountOnQueue()
             }
         }
 
@@ -422,7 +453,7 @@ public final class HTTPPreviewServer {
             guard let self, let client else { return }
             if error != nil {
                 self.streamClients.removeValue(forKey: id)
-                self.lock.withLock { self.activeStreamClientCount = self.streamClients.count }
+                self.syncStreamClientCountOnQueue()
                 connection.cancel()
                 return
             }
@@ -453,7 +484,7 @@ public final class HTTPPreviewServer {
             guard let self else { return }
             if error != nil {
                 self.streamClients.removeValue(forKey: clientID)?.connection.cancel()
-                self.lock.withLock { self.activeStreamClientCount = self.streamClients.count }
+                self.syncStreamClientCountOnQueue()
                 return
             }
             client?.inFlight = false

@@ -692,12 +692,17 @@ class AndroidZeehoStreamer(private val appContext: Context) {
     private var hasFrame = false
 
     private var currentStats = NinebotStreamStats(dashboardModel = NinebotDashboardModel.ZEEHO_SIX_TWO_INCH)
+    @Volatile private var acceptsFrames = false
 
     var onStats: ((NinebotStreamStats) -> Unit)? = null
     var onLog: ((String) -> Unit)? = null
+    var onVideoDemandChanged: ((Boolean) -> Unit)? = null
 
     val stats: NinebotStreamStats
         get() = synchronized(stateLock) { currentStats }
+
+    val acceptsVideoFrames: Boolean
+        get() = acceptsFrames
 
     fun start(
         targetIP: String,
@@ -713,8 +718,11 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         val cleanedIp = targetIP.trim()
         val gen = generationCounter.incrementAndGet()
         val prevConn: AndroidZeehoPxcConnection?
+        val demandChanged: Boolean
         synchronized(stateLock) {
             active = true
+            demandChanged = acceptsFrames
+            acceptsFrames = false
             activeModel = model
             targetFps = clampedFps
             bitrateOverride = bitrate
@@ -739,6 +747,7 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         }
         runCatching { prevConn?.close() }
         wakeAll()
+        if (demandChanged) notifyVideoDemand(false)
         publishStats()
 
         Thread({ runSessionLoop(gen) }, "NinebotDash-Zeeho-$gen").apply {
@@ -792,11 +801,12 @@ class AndroidZeehoStreamer(private val appContext: Context) {
     }
 
     fun submitFrame(bitmap: Bitmap) {
+        if (!acceptsFrames) return
         val w = bitmap.width
         val h = bitmap.height
         if (w <= 0 || h <= 0) return
         synchronized(frameLock) {
-            if (!active) return
+            if (!active || !acceptsFrames) return
             val sb = stagingBitmap?.takeIf { it.width == w && it.height == h }
                 ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
                     stagingBitmap = it
@@ -818,9 +828,12 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         generationCounter.incrementAndGet()
         val conn: AndroidZeehoPxcConnection?
         val wasActive: Boolean
+        val demandChanged: Boolean
         synchronized(stateLock) {
             wasActive = active
             active = false
+            demandChanged = acceptsFrames
+            acceptsFrames = false
             conn = activeConnection
             activeConnection = null
             currentStats = currentStats.copy(
@@ -840,6 +853,7 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         }
         runCatching { conn?.close() }
         wakeAll()
+        if (demandChanged) notifyVideoDemand(false)
         if (wasActive) publishStats()
     }
 
@@ -1030,8 +1044,12 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         var nextFrameDeadlineNs = sessionStartNs
         var sentFirstFrame = false
 
-        synchronized(stateLock) {
-            if (isCurrent(gen)) {
+        val demandBecameTrue = synchronized(stateLock) {
+            if (!isCurrent(gen)) {
+                false
+            } else {
+                val changed = !acceptsFrames
+                acceptsFrames = true
                 currentStats = currentStats.copy(
                     isConnected = true,
                     targetIP = negotiated.targetIp,
@@ -1040,8 +1058,10 @@ class AndroidZeehoStreamer(private val appContext: Context) {
                     portConflictMessage = null,
                     statusText = "极核已连接 ($size) · 等待首帧…"
                 )
+                changed
             }
         }
+        if (demandBecameTrue) notifyVideoDemand(true)
         publishStats()
 
         try {
@@ -1191,6 +1211,15 @@ class AndroidZeehoStreamer(private val appContext: Context) {
             }
         } finally {
             runCatching { encoder?.release() }
+            val demandCleared = synchronized(stateLock) {
+                if (generationCounter.get() == gen && acceptsFrames) {
+                    acceptsFrames = false
+                    true
+                } else {
+                    false
+                }
+            }
+            if (demandCleared) notifyVideoDemand(false)
         }
     }
 
@@ -1223,8 +1252,13 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         portConflict: Boolean,
         portConflictMsg: String?
     ) {
+        var demandUpdate: Boolean? = null
         val changed = synchronized(stateLock) {
             if (!isCurrent(gen)) return@synchronized false
+            if (acceptsFrames != isConnected) {
+                acceptsFrames = isConnected
+                demandUpdate = isConnected
+            }
             currentStats = currentStats.copy(
                 isConnected = isConnected,
                 statusText = statusText,
@@ -1237,7 +1271,12 @@ class AndroidZeehoStreamer(private val appContext: Context) {
             )
             true
         }
+        demandUpdate?.let { notifyVideoDemand(it) }
         if (changed) publishStats()
+    }
+
+    private fun notifyVideoDemand(accepts: Boolean) {
+        mainHandler.post { onVideoDemandChanged?.invoke(accepts) }
     }
 
     private fun publishStats() {

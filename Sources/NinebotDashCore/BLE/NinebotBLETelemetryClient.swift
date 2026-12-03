@@ -49,6 +49,7 @@ public final class NinebotBLETelemetryClient {
         public var authTimeoutSec: TimeInterval
         public var requestTimeoutSec: TimeInterval
         public var pollIntervalSec: TimeInterval
+        public var backgroundStandbyPollIntervalSec: TimeInterval
         public var registerCooldownSec: TimeInterval
         public var maxRegisterCooldownSec: TimeInterval
         public var maxConsecutiveTimeouts: Int
@@ -63,6 +64,7 @@ public final class NinebotBLETelemetryClient {
             authTimeoutSec: 2.5,
             requestTimeoutSec: 0.45,
             pollIntervalSec: 0.040,
+            backgroundStandbyPollIntervalSec: 2.0,
             registerCooldownSec: 15.0,
             maxRegisterCooldownSec: 300.0,
             maxConsecutiveTimeouts: 4,
@@ -78,6 +80,7 @@ public final class NinebotBLETelemetryClient {
             authTimeoutSec: TimeInterval = 2.5,
             requestTimeoutSec: TimeInterval = 0.45,
             pollIntervalSec: TimeInterval = 0.040,
+            backgroundStandbyPollIntervalSec: TimeInterval = 2.0,
             registerCooldownSec: TimeInterval = 15.0,
             maxRegisterCooldownSec: TimeInterval = 300.0,
             maxConsecutiveTimeouts: Int = 4,
@@ -91,6 +94,7 @@ public final class NinebotBLETelemetryClient {
             self.authTimeoutSec = authTimeoutSec
             self.requestTimeoutSec = requestTimeoutSec
             self.pollIntervalSec = pollIntervalSec
+            self.backgroundStandbyPollIntervalSec = max(pollIntervalSec, backgroundStandbyPollIntervalSec)
             self.registerCooldownSec = registerCooldownSec
             self.maxRegisterCooldownSec = max(registerCooldownSec, maxRegisterCooldownSec)
             self.maxConsecutiveTimeouts = maxConsecutiveTimeouts
@@ -197,6 +201,7 @@ public final class NinebotBLETelemetryClient {
     private var lowFreqIndex = 0
     private var pollsSinceLastLowFreq = 0
     private var externalControllerYieldMode = false
+    private var backgroundStandbyMode = false
     private var nitroPollingEnabled = false
     private var lastNosPollUptime: TimeInterval = 0
     private var consecutiveZeroNosReads: Int = 0
@@ -233,10 +238,38 @@ public final class NinebotBLETelemetryClient {
                 self.emitLog("外接控制器已接管车速与功率，九号蓝牙自动降频保活（保留自动开屏、锁车状态与原车电量/续航）")
             } else {
                 self.emitLog("外接控制器已离线或关闭车速接管，九号蓝牙恢复高频遥测轮询")
-                if self.userWantsConnection && self.session?.isAuthenticated == true && self.inFlight == nil {
+                if !self.backgroundStandbyMode && self.userWantsConnection && self.session?.isAuthenticated == true && self.inFlight == nil {
                     self.nextPollWorkItem?.cancel()
                     self.nextPollWorkItem = nil
                     self.sendNextPollIfIdleOnQueue()
+                }
+            }
+        }
+    }
+
+    /// Low-power background standby mode (Scheme A): when the app is backgrounded without active
+    /// streaming or HTTP preview clients, keep the BLE link alive for vehicle power-on auto-cast
+    /// detection while throttling polling from 25 Hz to 0.5 Hz (~2.0s) on power/lock registers only.
+    public func setBackgroundStandbyMode(_ enabled: Bool) {
+        queue.async { [weak self] in
+            guard let self, self.backgroundStandbyMode != enabled else { return }
+            self.backgroundStandbyMode = enabled
+            let isAuthed = self.userWantsConnection && self.isCurrentGenerationConnectedOnQueue() && self.session?.isAuthenticated == true
+            if enabled {
+                if isAuthed {
+                    self.emitLog("未推流退入后台，九号蓝牙已切换低功耗待机（2.0s 仅监测车辆开关机，保留上电自动投屏）")
+                    if self.inFlight == nil && self.pendingProjectionCommands.isEmpty && self.pendingTFTNaviTheme == nil {
+                        self.scheduleNextPollOnQueue()
+                    }
+                }
+            } else {
+                if isAuthed {
+                    self.emitLog("回到前台或开始推流，九号蓝牙已恢复正常遥测轮询")
+                    if self.inFlight == nil {
+                        self.nextPollWorkItem?.cancel()
+                        self.nextPollWorkItem = nil
+                        self.sendNextPollIfIdleOnQueue()
+                    }
                 }
             }
         }
@@ -1033,9 +1066,13 @@ public final class NinebotBLETelemetryClient {
             interval = max(0.001, delayOverride)
         } else {
             let hasPendingTFT = !pendingProjectionCommands.isEmpty || pendingTFTNaviTheme != nil
-            interval = (externalControllerYieldMode && !hasPendingTFT)
-                ? max(timing.pollIntervalSec, 1.2)
-                : timing.pollIntervalSec
+            if backgroundStandbyMode && !hasPendingTFT {
+                interval = max(timing.pollIntervalSec, timing.backgroundStandbyPollIntervalSec)
+            } else if externalControllerYieldMode && !hasPendingTFT {
+                interval = max(timing.pollIntervalSec, 1.2)
+            } else {
+                interval = timing.pollIntervalSec
+            }
         }
         let item = DispatchWorkItem { [weak self] in
             self?.sendNextPollIfIdleOnQueue()
@@ -1497,6 +1534,16 @@ public final class NinebotBLETelemetryClient {
             guard spec.enabled else { return false }
             if let until = perFieldCooldownUntil[field], now < until { return false }
             return true
+        }
+
+        if backgroundStandbyMode {
+            // Scheme A low-power background standby: poll ONLY vehicle power/lock status registers
+            // so auto-cast on vehicle power-on still triggers within ~2s with minimal radio wakeups.
+            let standbyOrder: [NinebotTelemetryField] = [.disStatus, .mainPower, .battery]
+            for candidate in standbyOrder where isReady(candidate) {
+                return candidate
+            }
+            return nil
         }
 
         if externalControllerYieldMode {

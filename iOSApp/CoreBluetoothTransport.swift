@@ -111,6 +111,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
     private var xiaohaWindowActive = false
     private var xiaohaPausedForBackground = false
     private var appInBackground = false
+    private var allowBackgroundConnectScan = true
     private var xiaohaKnownServiceUUIDs: [CBUUID] = []
     private var xiaohaBestInWindow: XiaohaBatteryReading?
     private var lastPublishedXiaohaPrefix: String?
@@ -239,22 +240,39 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         }
     }
 
-    /// Updates app background state; pauses periodic Xiaoha scanning when backgrounded without streaming.
-    func setAppBackgroundState(inBackground: Bool, pauseXiaoha: Bool) {
+    /// Updates app background state; pauses periodic Xiaoha scanning and optionally suppresses
+    /// active background connect-fallback scanning / 3s reprobe timer when backgrounded without streaming.
+    func setAppBackgroundState(
+        inBackground: Bool,
+        pauseXiaoha: Bool,
+        allowBackgroundConnectScan: Bool = true
+    ) {
         queue.async { [weak self] in
             guard let self else { return }
             let prevPaused = self.xiaohaPausedForBackground
             let bgChanged = self.appInBackground != inBackground
+            let allowScanChanged = self.allowBackgroundConnectScan != allowBackgroundConnectScan
             self.appInBackground = inBackground
             self.xiaohaPausedForBackground = pauseXiaoha
+            self.allowBackgroundConnectScan = allowBackgroundConnectScan
             self.updateXiaohaBackgroundRestrictionFlagOnQueue()
+
+            let allowConnectScan = !inBackground || allowBackgroundConnectScan
+            if !allowConnectScan {
+                self.stopConnectedReprobeTimerOnQueue()
+            } else if (bgChanged || allowScanChanged) && self.needsScanForNinebotConnect {
+                self.startConnectedReprobeTimerOnQueue()
+            }
 
             if pauseXiaoha {
                 self.stopXiaohaCycleTimerOnQueue()
             } else if self.xiaohaEnabled && (prevPaused || self.xiaohaCycleTimer == nil) {
                 self.rebuildXiaohaCycleTimerOnQueue(fireImmediately: true)
-            } else if bgChanged {
-                if !inBackground && self.xiaohaEnabled {
+                if allowScanChanged || bgChanged {
+                    self.syncUnderlyingScanOnQueue()
+                }
+            } else if bgChanged || allowScanChanged {
+                if !inBackground && self.xiaohaEnabled && bgChanged {
                     self.beginXiaohaWindowOnQueue()
                 } else {
                     self.syncUnderlyingScanOnQueue()
@@ -687,8 +705,12 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
 
     private func syncUnderlyingScanOnQueue(forceRestart: Bool = false) {
         guard central.state == .poweredOn else { return }
+        let allowConnectScan = !appInBackground || allowBackgroundConnectScan
+        let scanForNinebot = allowConnectScan && needsScanForNinebotConnect
+        let scanForController = allowConnectScan && needsScanForControllerConnect
+        let scanForBMS = allowConnectScan && needsScanForBMSConnect
         let wantScan = userScanning || controllerUserScanning || bmsUserScanning
-            || needsScanForNinebotConnect || needsScanForControllerConnect || needsScanForBMSConnect
+            || scanForNinebot || scanForController || scanForBMS
             || xiaohaWindowActive
         if !wantScan {
             if central.isScanning || isScanActive {
@@ -711,17 +733,17 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
                     bgUUIDs.append(u)
                 }
             }
-            if needsScanForNinebotConnect && !bgUUIDs.contains(Self.nusServiceUUID) {
+            if scanForNinebot && !bgUUIDs.contains(Self.nusServiceUUID) {
                 bgUUIDs.append(Self.nusServiceUUID)
             }
-            if needsScanForControllerConnect, let profile = controllerProfile {
+            if scanForController, let profile = controllerProfile {
                 for raw in profile.allCandidateServiceUUIDs {
                     let u = CBUUID(string: raw)
                     if u == Self.nusServiceUUID { continue }
                     if !bgUUIDs.contains(u) { bgUUIDs.append(u) }
                 }
             }
-            if needsScanForBMSConnect, let profile = bmsProfile {
+            if scanForBMS, let profile = bmsProfile {
                 for raw in profile.allCandidateServiceUUIDs {
                     let u = CBUUID(string: raw)
                     if !bgUUIDs.contains(u) { bgUUIDs.append(u) }
@@ -849,6 +871,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
     }
 
     private func startConnectedReprobeTimerOnQueue() {
+        guard !appInBackground || allowBackgroundConnectScan else { return }
         guard connectedReprobeTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 3.0, repeating: 3.0, leeway: .milliseconds(300))

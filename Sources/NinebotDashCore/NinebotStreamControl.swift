@@ -542,3 +542,40 @@ public final class NinebotHeartbeatPacer {
         )
     }
 }
+
+/// Centralized cross-platform background power & on-demand rendering policy.
+/// Ensures offscreen rendering, sensors, and BLE polling only run when an actual consumer needs them.
+public enum BackgroundPowerPolicy {
+    /// Returns true only when at least one consumer needs rendered frames right now:
+    /// - App UI is in the foreground, OR
+    /// - At least one LAN browser is actively reading `/stream`, OR
+    /// - Dashboard streaming is enabled AND the underlying streamer is ready to accept video frames.
+    public static func shouldRunRenderLoop(
+        appForeground: Bool,
+        isStreaming: Bool,
+        streamerAcceptsVideoFrames: Bool,
+        hasHTTPStreamClients: Bool
+    ) -> Bool {
+        appForeground || hasHTTPStreamClients || (isStreaming && streamerAcceptsVideoFrames)
+    }
+
+    /// Returns true when vehicle BLE should throttle down to low-power background standby
+    /// (0.5 Hz power/lock register polling, suppressing background active BLE connect scans).
+    public static func shouldUseBLEBackgroundStandby(
+        appForeground: Bool,
+        isStreaming: Bool,
+        hasHTTPStreamClients: Bool,
+        powerSavingEnabled: Bool
+    ) -> Bool {
+        powerSavingEnabled && !appForeground && !isStreaming && !hasHTTPStreamClients
+    }
+
+    /// Returns true when GPS + 50 Hz IMU sensors should pause in background.
+    /// Always pauses when backgrounded without active dashboard streaming.
+    public static func shouldPauseSensorsInBackground(
+        appForeground: Bool,
+        isStreaming: Bool
+    ) -> Bool {
+        !appForeground && !isStreaming
+    }
+}

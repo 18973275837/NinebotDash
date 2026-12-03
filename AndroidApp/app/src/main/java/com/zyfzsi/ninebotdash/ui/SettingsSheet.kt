@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CropFree
@@ -78,6 +79,7 @@ fun SettingsSheet(
     onDashboardModelChange: (NinebotDashboardModel) -> Unit,
     onTargetFpsChange: (Int) -> Unit,
     onKeepAliveChange: (Boolean) -> Unit,
+    onPowerSavingChange: (Boolean) -> Unit,
     onAntiPreemptChange: (Boolean) -> Unit,
     onAutoCastOnP2pChange: (Boolean) -> Unit,
     onImuFusionChange: (Boolean) -> Unit,
@@ -247,6 +249,16 @@ fun SettingsSheet(
                     iconTint = DashColors.Cyan,
                     checked = state.keepAliveEnabled,
                     onCheckedChange = onKeepAliveChange
+                )
+                RowDivider()
+                SwitchRow(
+                    title = "省电模式",
+                    subtitle = "无心跳回应时自动暂停渲染与 H.264 编码，未推流退后台蓝牙自动降频待机（推荐开启）",
+                    icon = Icons.Default.BatterySaver,
+                    iconTint = DashColors.Green,
+                    accent = DashColors.Green,
+                    checked = state.powerSavingEnabled,
+                    onCheckedChange = onPowerSavingChange
                 )
                 if (!isZeeho && state.hasEverConnectedBle) {
                     RowDivider()

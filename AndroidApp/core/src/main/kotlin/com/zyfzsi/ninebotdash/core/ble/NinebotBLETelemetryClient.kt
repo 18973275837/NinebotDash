@@ -61,6 +61,7 @@ class NinebotBLETelemetryClient(
         val authTimeoutSec: Double = 2.5,
         val requestTimeoutSec: Double = 0.45,
         val pollIntervalSec: Double = 0.040,
+        val backgroundStandbyPollIntervalSec: Double = 2.0,
         val registerCooldownSec: Double = 15.0,
         val maxRegisterCooldownSec: Double = 300.0,
         val maxConsecutiveTimeouts: Int = 4,
@@ -164,6 +165,7 @@ class NinebotBLETelemetryClient(
     private var lowFreqIndex = 0
     private var pollsSinceLastLowFreq = 0
     private var externalControllerYieldMode = false
+    private var backgroundStandbyMode = false
     private var nitroPollingEnabled = false
     private var lastNosPollUptime = 0.0
     private var consecutiveZeroNosReads = 0
@@ -195,10 +197,40 @@ class NinebotBLETelemetryClient(
                 emitLog("外接控制器已接管车速与功率，九号蓝牙自动降频保活（保留自动开屏、锁车状态与原车电量/续航）")
             } else {
                 emitLog("外接控制器已离线或关闭车速接管，九号蓝牙恢复高频遥测轮询")
-                if (userWantsConnection && session?.isAuthenticated == true && inFlight == null) {
+                if (!backgroundStandbyMode && userWantsConnection && session?.isAuthenticated == true && inFlight == null) {
                     nextPollFuture?.cancel(false)
                     nextPollFuture = null
                     sendNextPollIfIdle()
+                }
+            }
+        }
+    }
+
+    /**
+     * Low-power background standby mode (Scheme A): when the app is backgrounded without active
+     * streaming or HTTP preview clients, keep the BLE link alive for vehicle power-on auto-cast
+     * detection while throttling polling from 25 Hz to 0.5 Hz (~2.0s) on power/lock registers only.
+     */
+    fun setBackgroundStandbyMode(enabled: Boolean) {
+        executor.execute {
+            if (backgroundStandbyMode == enabled) return@execute
+            backgroundStandbyMode = enabled
+            val isAuthed = userWantsConnection && isCurrentGenerationConnected() && session?.isAuthenticated == true
+            if (enabled) {
+                if (isAuthed) {
+                    emitLog("未推流退入后台，九号蓝牙已切换低功耗待机（2.0s 仅监测车辆开关机，保留上电自动投屏）")
+                    if (inFlight == null && pendingProjectionCommands.isEmpty() && pendingTFTNaviTheme == null) {
+                        scheduleNextPoll()
+                    }
+                }
+            } else {
+                if (isAuthed) {
+                    emitLog("回到前台或开始推流，九号蓝牙已恢复正常遥测轮询")
+                    if (inFlight == null) {
+                        nextPollFuture?.cancel(false)
+                        nextPollFuture = null
+                        sendNextPollIfIdle()
+                    }
                 }
             }
         }
@@ -934,10 +966,12 @@ class NinebotBLETelemetryClient(
             delayOverrideSec.coerceAtLeast(0.001)
         } else {
             val hasPendingTFT = pendingProjectionCommands.isNotEmpty() || pendingTFTNaviTheme != null
-            if (externalControllerYieldMode && !hasPendingTFT) {
-                maxOf(timing.pollIntervalSec, 1.2)
-            } else {
-                timing.pollIntervalSec
+            when {
+                backgroundStandbyMode && !hasPendingTFT ->
+                    maxOf(timing.pollIntervalSec, timing.backgroundStandbyPollIntervalSec)
+                externalControllerYieldMode && !hasPendingTFT ->
+                    maxOf(timing.pollIntervalSec, 1.2)
+                else -> timing.pollIntervalSec
             }
         }
         val delayMs = (intervalSec * 1000.0).toLong().coerceAtLeast(1L)
@@ -1407,6 +1441,20 @@ class NinebotBLETelemetryClient(
             val until = perFieldCooldownUntil[field]
             if (until != null && now < until) return false
             return true
+        }
+
+        if (backgroundStandbyMode) {
+            // Scheme A low-power background standby: poll ONLY vehicle power/lock status registers
+            // so auto-cast on vehicle power-on still triggers within ~2s with minimal radio wakeups.
+            val standbyOrder = listOf(
+                NinebotTelemetryField.DIS_STATUS,
+                NinebotTelemetryField.MAIN_POWER,
+                NinebotTelemetryField.BATTERY
+            )
+            for (candidate in standbyOrder) {
+                if (isReady(candidate)) return candidate
+            }
+            return null
         }
 
         if (externalControllerYieldMode) {

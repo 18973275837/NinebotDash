@@ -145,6 +145,8 @@ class AndroidHttpPreviewServer {
     var onAction: ((String) -> Unit)? = null
     var onRequestLogs: (() -> String)? = null
     var onRenderSnapshot: ((theme: DashboardTheme?, keepout: Boolean) -> ByteArray?)? = null
+    var onRequestStatus: (() -> PreviewStatusPayload?)? = null
+    var onStreamClientCountChanged: ((Int) -> Unit)? = null
     var onRunSelfTest: (() -> String)? = null
     var onLog: ((String) -> Unit)? = null
     var onReady: ((Int) -> Unit)? = null
@@ -208,12 +210,18 @@ class AndroidHttpPreviewServer {
         }
     }
 
+    private fun notifyStreamClientCountChanged(count: Int) {
+        mainHandler.post { onStreamClientCountChanged?.invoke(count) }
+    }
+
     fun stop() {
         running.set(false)
         runCatching { serverSocket?.close() }
         serverSocket = null
+        val hadClients = streamClients.isNotEmpty()
         for (c in streamClients) c.close()
         streamClients.clear()
+        if (hadClients) notifyStreamClientCountChanged(0)
     }
 
     fun updateFrame(jpeg: ByteArray, status: PreviewStatusPayload) {
@@ -221,10 +229,16 @@ class AndroidHttpPreviewServer {
         latestStatus.set(status)
         if (streamClients.isNotEmpty()) {
             clientPool.execute {
+                var removedAny = false
                 for (client in streamClients) {
                     if (!client.writeFrame(jpeg)) {
-                        streamClients.remove(client)
+                        if (streamClients.remove(client)) {
+                            removedAny = true
+                        }
                     }
+                }
+                if (removedAny) {
+                    notifyStreamClientCountChanged(streamClients.size)
                 }
             }
         }
@@ -266,7 +280,7 @@ class AndroidHttpPreviewServer {
                 "/frame.jpg", "/snapshot.jpg" -> {
                     val reqKeepout = query["keepout"] == "1" || query["keepout"] == "true"
                     val reqTheme = query["theme"]?.let { DashboardTheme.fromRaw(it) }
-                    val jpg = if (reqKeepout || reqTheme != null) {
+                    val jpg = if (reqKeepout || reqTheme != null || !hasActiveStreamClients) {
                         onRenderSnapshot?.invoke(reqTheme, reqKeepout) ?: latestJpeg.get()
                     } else {
                         latestJpeg.get()
@@ -289,9 +303,12 @@ class AndroidHttpPreviewServer {
                     out.flush()
                     val client = MjpegClient(socket, out)
                     streamClients.add(client)
+                    notifyStreamClientCountChanged(streamClients.size)
                     latestJpeg.get()?.let { first ->
                         if (!client.writeFrame(first)) {
-                            streamClients.remove(client)
+                            if (streamClients.remove(client)) {
+                                notifyStreamClientCountChanged(streamClients.size)
+                            }
                             return
                         }
                     }
@@ -299,7 +316,12 @@ class AndroidHttpPreviewServer {
                 }
 
                 "/api/status" -> {
-                    val json = latestStatus.get().toJson().toByteArray(Charsets.UTF_8)
+                    val status = if (hasActiveStreamClients) {
+                        latestStatus.get()
+                    } else {
+                        onRequestStatus?.invoke() ?: latestStatus.get()
+                    }
+                    val json = status.toJson().toByteArray(Charsets.UTF_8)
                     sendResponse(out, "200 OK", "application/json; charset=utf-8", json)
                 }
 

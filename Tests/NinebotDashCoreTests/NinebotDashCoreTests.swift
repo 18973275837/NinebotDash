@@ -5700,5 +5700,280 @@ final class NinebotDashCoreTests: XCTestCase {
         pinClient.disconnect()
         pinClient.syncBarrier()
     }
+
+    func testBackgroundPowerPolicyAndVideoDemandGate() throws {
+        // 1. BackgroundPowerPolicy render loop gate
+        XCTAssertTrue(BackgroundPowerPolicy.shouldRunRenderLoop(
+            appForeground: true,
+            isStreaming: false,
+            streamerAcceptsVideoFrames: false,
+            hasHTTPStreamClients: false
+        ))
+        XCTAssertFalse(BackgroundPowerPolicy.shouldRunRenderLoop(
+            appForeground: false,
+            isStreaming: false,
+            streamerAcceptsVideoFrames: false,
+            hasHTTPStreamClients: false
+        ))
+        XCTAssertFalse(BackgroundPowerPolicy.shouldRunRenderLoop(
+            appForeground: false,
+            isStreaming: true,
+            streamerAcceptsVideoFrames: false,
+            hasHTTPStreamClients: false
+        ))
+        XCTAssertTrue(BackgroundPowerPolicy.shouldRunRenderLoop(
+            appForeground: false,
+            isStreaming: true,
+            streamerAcceptsVideoFrames: true,
+            hasHTTPStreamClients: false
+        ))
+        XCTAssertTrue(BackgroundPowerPolicy.shouldRunRenderLoop(
+            appForeground: false,
+            isStreaming: false,
+            streamerAcceptsVideoFrames: false,
+            hasHTTPStreamClients: true
+        ))
+
+        // 2. BackgroundPowerPolicy BLE standby & sensor pause
+        XCTAssertTrue(BackgroundPowerPolicy.shouldUseBLEBackgroundStandby(
+            appForeground: false,
+            isStreaming: false,
+            hasHTTPStreamClients: false,
+            powerSavingEnabled: true
+        ))
+        XCTAssertFalse(BackgroundPowerPolicy.shouldUseBLEBackgroundStandby(
+            appForeground: false,
+            isStreaming: false,
+            hasHTTPStreamClients: false,
+            powerSavingEnabled: false
+        ))
+        XCTAssertFalse(BackgroundPowerPolicy.shouldUseBLEBackgroundStandby(
+            appForeground: true,
+            isStreaming: false,
+            hasHTTPStreamClients: false,
+            powerSavingEnabled: true
+        ))
+        XCTAssertFalse(BackgroundPowerPolicy.shouldUseBLEBackgroundStandby(
+            appForeground: false,
+            isStreaming: true,
+            hasHTTPStreamClients: false,
+            powerSavingEnabled: true
+        ))
+        XCTAssertFalse(BackgroundPowerPolicy.shouldUseBLEBackgroundStandby(
+            appForeground: false,
+            isStreaming: false,
+            hasHTTPStreamClients: true,
+            powerSavingEnabled: true
+        ))
+        XCTAssertTrue(BackgroundPowerPolicy.shouldPauseSensorsInBackground(appForeground: false, isStreaming: false))
+        XCTAssertFalse(BackgroundPowerPolicy.shouldPauseSensorsInBackground(appForeground: false, isStreaming: true))
+        XCTAssertFalse(BackgroundPowerPolicy.shouldPauseSensorsInBackground(appForeground: true, isStreaming: false))
+
+        // 3. NinebotStreamer.shouldAcceptVideoFrame full codec matrix
+        // Stopped / awaitingLink / unsupportedDashboard always block
+        XCTAssertFalse(NinebotStreamer.shouldAcceptVideoFrame(
+            active: false, codec: .h264UDP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: true, portConflictDetected: false, powerSavingEnabled: true,
+            elapsedSinceStartSec: 1.0, hasKcpSession: false, zeehoConnected: false
+        ))
+        XCTAssertFalse(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264UDP, awaitingLink: true, unsupportedDashboardDetected: false,
+            isConnected: true, portConflictDetected: false, powerSavingEnabled: false,
+            elapsedSinceStartSec: 1.0, hasKcpSession: false, zeehoConnected: false
+        ))
+        XCTAssertFalse(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264UDP, awaitingLink: false, unsupportedDashboardDetected: true,
+            isConnected: true, portConflictDetected: false, powerSavingEnabled: false,
+            elapsedSinceStartSec: 1.0, hasKcpSession: false, zeehoConnected: false
+        ))
+
+        // 5-inch H.264/UDP: 5.0s startup grace, then heartbeat-gated when powerSaving ON, open on portConflict or powerSaving OFF
+        XCTAssertTrue(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264UDP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: false, portConflictDetected: false, powerSavingEnabled: true,
+            elapsedSinceStartSec: 4.9, hasKcpSession: false, zeehoConnected: false
+        ))
+        XCTAssertFalse(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264UDP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: false, portConflictDetected: false, powerSavingEnabled: true,
+            elapsedSinceStartSec: 5.0, hasKcpSession: false, zeehoConnected: false
+        ))
+        XCTAssertTrue(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264UDP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: true, portConflictDetected: false, powerSavingEnabled: true,
+            elapsedSinceStartSec: 10.0, hasKcpSession: false, zeehoConnected: false
+        ))
+        XCTAssertTrue(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264UDP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: false, portConflictDetected: true, powerSavingEnabled: true,
+            elapsedSinceStartSec: 10.0, hasKcpSession: false, zeehoConnected: false
+        ))
+        XCTAssertTrue(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264UDP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: false, portConflictDetected: false, powerSavingEnabled: false,
+            elapsedSinceStartSec: 10.0, hasKcpSession: false, zeehoConnected: false
+        ))
+
+        // 4.3-inch JPEG/UDP, 7-inch KCP, Zeeho TCP always require readiness even if powerSaving OFF
+        XCTAssertFalse(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .jpegUDP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: false, portConflictDetected: false, powerSavingEnabled: false,
+            elapsedSinceStartSec: 0.5, hasKcpSession: false, zeehoConnected: false
+        ))
+        XCTAssertTrue(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .jpegUDP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: true, portConflictDetected: false, powerSavingEnabled: true,
+            elapsedSinceStartSec: 10.0, hasKcpSession: false, zeehoConnected: false
+        ))
+        XCTAssertFalse(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264KCP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: false, portConflictDetected: false, powerSavingEnabled: false,
+            elapsedSinceStartSec: 0.5, hasKcpSession: false, zeehoConnected: false
+        ))
+        XCTAssertTrue(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264KCP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: false, portConflictDetected: false, powerSavingEnabled: true,
+            elapsedSinceStartSec: 10.0, hasKcpSession: true, zeehoConnected: false
+        ))
+        XCTAssertFalse(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264ZeehoTCP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: false, portConflictDetected: false, powerSavingEnabled: false,
+            elapsedSinceStartSec: 0.5, hasKcpSession: false, zeehoConnected: false
+        ))
+        XCTAssertTrue(NinebotStreamer.shouldAcceptVideoFrame(
+            active: true, codec: .h264ZeehoTCP, awaitingLink: false, unsupportedDashboardDetected: false,
+            isConnected: false, portConflictDetected: false, powerSavingEnabled: true,
+            elapsedSinceStartSec: 10.0, hasKcpSession: false, zeehoConnected: true
+        ))
+
+        // 4. NinebotBLETelemetryClient Scheme-A background standby mode
+        XCTAssertEqual(NinebotBLETelemetryClient.TimingConfig.standard.backgroundStandbyPollIntervalSec, 2.0, accuracy: 0.001)
+
+        let transport = MockBLETransport()
+        let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 280)    // 28.0 km/h
+        vehicle.setRegister(board: 0x01, register: 0xBD, int16LE: 90)      // 900 W
+        vehicle.setRegister(board: 0x01, register: 0xB2, uint16LE: 0xD803) // locked (bit1 = 1 -> poweredOff)
+        vehicle.setRegister(board: 0x09, register: 0x03, uint16LE: 1)      // mainPower = ON fallback
+        vehicle.attach(to: transport)
+
+        let timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.08,
+            pollIntervalSec: 0.01,
+            backgroundStandbyPollIntervalSec: 0.22,
+            registerCooldownSec: 5.0,
+            maxRegisterCooldownSec: 30.0,
+            maxConsecutiveTimeouts: 4,
+            maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.1,
+            reconnectMaxDelaySec: 0.2
+        )
+        let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+        client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+        let waitConn = Date().addingTimeInterval(2.0)
+        while Date() < waitConn && !(client.state.isConnected && (client.telemetry.speedKmh ?? 0) > 20.0) {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertTrue(client.state.isConnected)
+
+        // Enter Scheme-A standby -> wait one cycle to flush any in-flight active read, then audit reads
+        client.setBackgroundStandbyMode(true)
+        client.syncBarrier()
+        Thread.sleep(forTimeInterval: 0.05)
+        let standbyBaselineCount = vehicle.auditedRequests.count
+
+        // Vehicle powers on (unlocks: bit1 = 0) while in background standby -> must still be detected!
+        vehicle.setRegister(board: 0x01, register: 0xB2, uint16LE: 0xD801)
+        Thread.sleep(forTimeInterval: 0.35)
+        client.syncBarrier()
+        let standbyReads = Array(vehicle.auditedRequests.dropFirst(standbyBaselineCount)).filter { !$0.isHandshake && $0.command == 0x01 }
+        XCTAssertGreaterThanOrEqual(standbyReads.count, 1, "Standby must keep polling power/lock register")
+        XCTAssertLessThanOrEqual(standbyReads.count, 4, "Standby must throttle cadence instead of 25Hz polling")
+        XCTAssertTrue(
+            standbyReads.allSatisfy { $0.board == 0x01 && $0.register == 0xB2 },
+            "Standby must only poll DIS status (0x01:0xB2), got: \(standbyReads.map { String(format: "0x%02X:0x%02X", $0.board, $0.register) })"
+        )
+        XCTAssertEqual(client.telemetry.effectiveVehiclePoweredOn, true)
+
+        // Exit standby -> immediately resumes high-frequency speed reads
+        let resumeBaseline = vehicle.auditedRequests.count
+        client.setBackgroundStandbyMode(false)
+        let waitResume = Date().addingTimeInterval(1.0)
+        var sawSpeedAfterResume = false
+        while Date() < waitResume {
+            let resumed = Array(vehicle.auditedRequests.dropFirst(resumeBaseline))
+            if resumed.contains(where: { !$0.isHandshake && $0.command == 0x01 && $0.board == 0x01 && $0.register == 0x26 }) {
+                sawSpeedAfterResume = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertTrue(sawSpeedAfterResume, "Exiting standby must immediately resume speed polling")
+        client.disconnect()
+        client.syncBarrier()
+
+        // 5. HTTPPreviewServer on-demand snapshot/status when 0 /stream clients are connected
+        let server = HTTPPreviewServer()
+        let readyExp = expectation(description: "HTTPPreviewServer ready")
+        var boundPort: UInt16 = 0
+        var snapshotCalls = 0
+        var statusCalls = 0
+        let cbLock = NSLock()
+
+        server.onReady = { actual in
+            boundPort = actual
+            readyExp.fulfill()
+        }
+        server.onRequestSnapshot = {
+            cbLock.withLock { snapshotCalls += 1 }
+            return Data([0xFF, 0xD8, 0xFF, 0xD9])
+        }
+        server.onRequestStatus = {
+            cbLock.withLock { statusCalls += 1 }
+            return PreviewStatusPayload(
+                theme: DashboardTheme.cyberSport.rawValue,
+                demoMode: false,
+                speedKmh: 42.5,
+                maxSpeedKmh: 50.0,
+                tripDistanceKm: 1.2,
+                ninebotRunning: false,
+                ninebotConnected: false,
+                ninebotStatus: "按需状态",
+                ninebotTargetIP: "192.168.1.1",
+                currentFps: 0,
+                currentKbps: 0,
+                framesSent: 0,
+                localIP: "127.0.0.1",
+                httpPort: boundPort
+            )
+        }
+        server.start(port: 0)
+        wait(for: [readyExp], timeout: 3.0)
+        XCTAssertGreaterThan(boundPort, 0)
+        defer { server.stop() }
+
+        let jpegExp = expectation(description: "GET /frame.jpg")
+        var fetchedJpeg: Data?
+        URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1:\(boundPort)/frame.jpg")!) { data, _, _ in
+            fetchedJpeg = data
+            jpegExp.fulfill()
+        }.resume()
+        wait(for: [jpegExp], timeout: 3.0)
+        XCTAssertEqual(fetchedJpeg, Data([0xFF, 0xD8, 0xFF, 0xD9]))
+        XCTAssertEqual(cbLock.withLock { snapshotCalls }, 1)
+
+        let statusExp = expectation(description: "GET /api/status")
+        var fetchedStatus: Data?
+        URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1:\(boundPort)/api/status")!) { data, _, _ in
+            fetchedStatus = data
+            statusExp.fulfill()
+        }.resume()
+        wait(for: [statusExp], timeout: 3.0)
+        let decodedStatus = try JSONDecoder().decode(PreviewStatusPayload.self, from: XCTUnwrap(fetchedStatus))
+        XCTAssertEqual(decodedStatus.speedKmh, 42.5, accuracy: 0.01)
+        XCTAssertEqual(decodedStatus.ninebotStatus, "按需状态")
+        XCTAssertEqual(cbLock.withLock { statusCalls }, 1)
+    }
 }
 #endif
