@@ -309,7 +309,12 @@ public final class NinebotBLETelemetryClient {
             guard let bleKey = creds.bleKeyData else {
                 throw NinebotV2CryptoError.invalidKeyLength(0)
             }
-            return try NinebotV2ReadOnlySession(bleName: creds.effectiveBLEName, sn: creds.sn, bleKey: bleKey)
+            return try NinebotV2ReadOnlySession(
+                bleName: creds.effectiveBLEName,
+                sn: creds.sn,
+                bleKey: bleKey,
+                advertisedSNLength: creds.advertisedSNLength
+            )
         }
     ) {
         self.transport = transport

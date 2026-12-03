@@ -54,7 +54,7 @@ class NinebotBLETelemetryClient(
             throw NinebotV2CryptoException.InvalidFrameHeader()
         }
         val bleKey = creds.bleKeyData ?: throw NinebotV2CryptoException.InvalidKeyLength(0)
-        NinebotV2ReadOnlySession(creds.effectiveBLEName, creds.normalizedSN, bleKey)
+        NinebotV2ReadOnlySession(creds.effectiveBLEName, creds.normalizedSN, bleKey, creds.advertisedSNLength)
     }
 ) {
     data class TimingConfig(

@@ -33,6 +33,8 @@ import com.zyfzsi.ninebotdash.core.battery.XiaohaBatteryReading
 import com.zyfzsi.ninebotdash.core.ble.BLEAdapterState
 import com.zyfzsi.ninebotdash.core.ble.BLEDiscoveredDevice
 import com.zyfzsi.ninebotdash.core.ble.BLETransport
+import com.zyfzsi.ninebotdash.core.ble.NinebotBLEAdvertisement
+import com.zyfzsi.ninebotdash.core.ble.NinebotDiscoveryEvidence
 import com.zyfzsi.ninebotdash.core.ble.NinebotNUSConstants
 import com.zyfzsi.ninebotdash.core.bms.AutoDetectBMSDriver
 import com.zyfzsi.ninebotdash.core.bms.BMSBLEProfile
@@ -130,6 +132,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
     private val btAdapter: BluetoothAdapter? get() = btManager?.adapter
 
     private val discoveredDevices = ConcurrentHashMap<String, BluetoothDevice>()
+    private val ninebotDiscoveryEvidence = ConcurrentHashMap<String, NinebotDiscoveryEvidence>()
 
     @Volatile
     private var activeGatt: BluetoothGatt? = null
@@ -523,6 +526,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
 
     override fun startScan() {
         worker.execute {
+            ninebotDiscoveryEvidence.clear()
             userScanning = true
             emitConnectedGattDevicesOnWorker()
             syncUnderlyingScanOnWorker()
@@ -1020,15 +1024,56 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             record?.serviceData?.keys?.let { parcelUuids.addAll(it) }
             val serviceUuids = parcelUuids.map { it.uuid.toString().uppercase() }
             val mfgIds = ArrayList<Int>()
+            var parsedNinebotAdv: NinebotBLEAdvertisement? = null
             record?.manufacturerSpecificData?.let { sparse ->
                 for (i in 0 until sparse.size()) {
-                    mfgIds.add(sparse.keyAt(i) and 0xFFFF)
+                    val company = sparse.keyAt(i) and 0xFFFF
+                    mfgIds.add(company)
+                    if (parsedNinebotAdv == null && NinebotBLEAdvertisement.isKnownLittleEndianCompanyID(company)) {
+                        val payload = sparse.valueAt(i)
+                        if (payload != null) {
+                            parsedNinebotAdv = NinebotBLEAdvertisement.parse(company, payload)
+                        }
+                    }
                 }
             }
             val hasNus = parcelUuids.contains(ParcelUuid(NUS_SERVICE_UUID))
             if (hasNus) {
                 knownNusDeviceAddresses.add(dev.address.uppercase())
             }
+
+            // Merge split Advertisement + Scan Response packets per device MAC.
+            val addrKey = dev.address.uppercase()
+            var mergedNinebotAdv = parsedNinebotAdv
+            var effectiveName = localName
+            var effectiveNus = hasNus
+            var effectiveConnectable = result.isConnectable
+            if (parsedNinebotAdv != null || hasNus || ninebotDiscoveryEvidence.containsKey(addrKey) || localName.isNotEmpty()) {
+                val prevEv = ninebotDiscoveryEvidence[addrKey] ?: NinebotDiscoveryEvidence()
+                val nextEv = prevEv.merged(
+                    localName = localName,
+                    advertisesNUS = hasNus,
+                    advertisement = parsedNinebotAdv,
+                    isConnectable = result.isConnectable
+                )
+                if (ninebotDiscoveryEvidence.containsKey(addrKey) || ninebotDiscoveryEvidence.size < 150) {
+                    ninebotDiscoveryEvidence[addrKey] = nextEv
+                }
+                if (nextEv.advertisement != null) {
+                    mergedNinebotAdv = nextEv.advertisement
+                }
+                if (effectiveName.isEmpty() && nextEv.localName.isNotEmpty()) {
+                    effectiveName = nextEv.localName
+                }
+                effectiveNus = effectiveNus || nextEv.advertisesNUS
+                if (nextEv.advertisement != null) {
+                    effectiveConnectable = nextEv.isConnectable
+                }
+            }
+            if (mergedNinebotAdv != null) {
+                knownNusDeviceAddresses.add(addrKey)
+            }
+
             val isPendingMac = !pendingDeviceAddress.isNullOrEmpty() &&
                 dev.address.equals(pendingDeviceAddress, ignoreCase = true)
             val isPendingBmsMac = !bmsPendingAddress.isNullOrEmpty() &&
@@ -1042,25 +1087,27 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                 bmsCandidateUuids.any { cand -> uuidMatches(uuid, cand) }
             }
             val hasBmsMfg = mfgIds.any { it in AutoDetectBMSDriver.BLE_PROFILE.manufacturerIds }
-            if (localName.isEmpty() && !hasNus && !isPendingMac && !isPendingBmsMac && !hasControllerService && !hasBmsService && !hasBmsMfg) return
+            if (effectiveName.isEmpty() && !effectiveNus && mergedNinebotAdv == null && !isPendingMac && !isPendingBmsMac && !hasControllerService && !hasBmsService && !hasBmsMfg) return
 
             discoveredDevices[dev.address] = dev
             val discovered = BLEDiscoveredDevice(
                 id = dev.address,
-                name = localName.ifEmpty {
+                name = effectiveName.ifEmpty {
                     when {
-                        hasNus || isPendingMac -> "Ninebot BLE"
+                        effectiveNus || mergedNinebotAdv != null || isPendingMac -> "Ninebot BLE"
                         hasBmsService || hasBmsMfg || isPendingBmsMac -> "BMS / 计量模块"
                         else -> "Controller BLE"
                     }
                 },
                 rssi = result.rssi,
-                advertisesNUS = hasNus,
+                advertisesNUS = effectiveNus,
                 advertisedServiceUUIDs = serviceUuids,
-                manufacturerIds = mfgIds
+                manufacturerIds = mfgIds,
+                ninebotAdvertisement = mergedNinebotAdv,
+                isConnectable = effectiveConnectable
             )
             onDiscoveredDevice?.invoke(discovered)
-            if (!discovered.looksLikeNinebotSN && !discovered.advertisesNUS) {
+            if (!discovered.looksLikeNinebotSN && !discovered.advertisesNUS && discovered.ninebotAdvertisement == null) {
                 controllerChannelAdapter.onDiscoveredDevice?.invoke(discovered)
             }
             bmsChannelAdapter.onDiscoveredDevice?.invoke(discovered)
@@ -1106,7 +1153,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                 isGattConnected = connectedDeviceAddress != null,
                 fallbackScanWhileConnecting = fallbackScanWhileConnecting,
                 reconnectPendingAfterClose = deferredReconnectPending,
-                advName = advName,
+                advName = advName.ifEmpty { effectiveName },
                 devName = devName,
                 devAddress = dev.address,
                 targetSnHint = pendingSnHint,
@@ -1119,7 +1166,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                         isGattConnected = connectedDeviceAddress != null,
                         fallbackScanWhileConnecting = fallbackScanWhileConnecting,
                         reconnectPendingAfterClose = deferredReconnectPending,
-                        advName = advName,
+                        advName = advName.ifEmpty { effectiveName },
                         devName = devName,
                         devAddress = dev.address,
                         targetSnHint = pendingSnHint,
@@ -1127,7 +1174,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                     )
                     if (!stillEligible) return@execute
                     val replacingStaleGatt = activeGatt != null
-                    val label = localName.ifEmpty { dev.address }
+                    val label = effectiveName.ifEmpty { dev.address }
                     if (replacingStaleGatt) {
                         onLog?.invoke("扫描命中目标车辆 $label (RSSI=${result.rssi} dBm, ${dev.address})，关闭旧直连通道并立即重连…")
                         cleanupGatt(closeGatt = true)
@@ -1151,7 +1198,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             val ctrlNameMatched = !ctrlTargetName.isNullOrEmpty() &&
                 (matchesControllerNameHint(advName, ctrlTargetName) || matchesControllerNameHint(devName, ctrlTargetName))
             val notNinebotDevice = activeGatt?.device?.address != dev.address
-            val notNinebotForController = notNinebotDevice && !hasNus && !discovered.looksLikeNinebotSN
+            val notNinebotForController = notNinebotDevice && !effectiveNus && !discovered.looksLikeNinebotSN && discovered.ninebotAdvertisement == null
             val notBmsDevice = bmsGatt?.device?.address != dev.address
             val ctrlCanSwitchFromStaleMac = controllerFallbackScanWhileConnecting &&
                 controllerConnectedAddress == null &&
@@ -1296,7 +1343,12 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                 val cccd = nChar.getDescriptor(CCCD_UUID)
                 if (cccd != null) {
                     cccdWriteStarted = true
-                    writeDescriptorCompat(gatt, cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                    val enableVal = if ((nChar.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
+                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    } else {
+                        BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                    }
+                    writeDescriptorCompat(gatt, cccd, enableVal)
                 } else if (!notifiedReady) {
                     notifiedReady = true
                     onConnected?.invoke()
@@ -1349,10 +1401,15 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
     private fun writeCharCompat(gatt: BluetoothGatt, ch: BluetoothGattCharacteristic, data: ByteArray) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            gatt.writeCharacteristic(ch, data, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
+        val writeType = if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         } else {
-            ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            gatt.writeCharacteristic(ch, data, writeType)
+        } else {
+            ch.writeType = writeType
             ch.value = data
             gatt.writeCharacteristic(ch)
         }

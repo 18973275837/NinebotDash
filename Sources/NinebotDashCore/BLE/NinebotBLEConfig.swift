@@ -11,13 +11,15 @@ public struct NinebotBLECredentials: Codable, Sendable, Equatable {
     public var protocolKind: NinebotBLEProtocolKind
     public var preferredPeripheralID: String?
     public var preferredDeviceName: String?
+    public var advertisedSNLength: Int?
 
     public init(
         sn: String,
         bleKeyHex: String,
         protocolKind: NinebotBLEProtocolKind = .v2Auth,
         preferredPeripheralID: String? = nil,
-        preferredDeviceName: String? = nil
+        preferredDeviceName: String? = nil,
+        advertisedSNLength: Int? = nil
     ) {
         self.sn = sn.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         self.bleKeyHex = bleKeyHex.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -25,6 +27,11 @@ public struct NinebotBLECredentials: Codable, Sendable, Equatable {
         self.preferredPeripheralID = preferredPeripheralID
         let trimmedName = preferredDeviceName?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.preferredDeviceName = (trimmedName?.isEmpty == false) ? trimmedName : nil
+        if let len = advertisedSNLength, (1...64).contains(len) {
+            self.advertisedSNLength = len
+        } else {
+            self.advertisedSNLength = nil
+        }
     }
 
     /// Exact BLE broadcast name used for `0x5B PRE_COMM` key derivation (falls back to `sn`).

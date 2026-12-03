@@ -30,6 +30,7 @@ struct BLESettingsView: View {
     @State private var parseIsError: Bool = false
 
     @State private var showScannerSheet = false
+    @State private var showOneClickPairingScanner = false
     @State private var showCredentialGuideSheet = false
     @State private var copiedGuideURL = false
     @State private var showAdvancedProfile = false
@@ -49,6 +50,7 @@ struct BLESettingsView: View {
         NavigationStack {
             Form {
                 statusAndPrioritySection
+                oneClickPairingSection
                 if controller.hasEverConnectedBLE {
                     tftProjectionSection
                     if controller.dashboardModel == .fiveInch {
@@ -63,11 +65,34 @@ struct BLESettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                    Button("完成") {
+                        if controller.isBLEPairingActive {
+                            controller.cancelBLEPairing()
+                        }
+                        dismiss()
+                    }
                 }
             }
             .onAppear { loadDraftFromController() }
-            .onDisappear { credentialInput = "" }
+            .onChange(of: controller.bleCredentials) { creds in
+                if let creds {
+                    snInput = creds.sn
+                    selectedPeripheralID = creds.preferredPeripheralID
+                    selectedDeviceName = creds.preferredDeviceName
+                }
+            }
+            .onDisappear {
+                credentialInput = ""
+                if controller.isBLEPairingActive {
+                    controller.cancelBLEPairing()
+                }
+            }
+            .sheet(isPresented: $showOneClickPairingScanner) {
+                BLEOneClickPairingScannerSheet(controller: controller) { device in
+                    showOneClickPairingScanner = false
+                    controller.startOneClickBLEPairing(device: device)
+                }
+            }
             .sheet(isPresented: $showScannerSheet) {
                 BLEScannerSheet(controller: controller) { device in
                     let rawName = device.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -101,7 +126,7 @@ struct BLESettingsView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(controller.isBLEActive ? DS.red : DS.accent)
                 .foregroundStyle(DS.onAccent)
-                .disabled(!controller.hasValidBLECredentials && !controller.isBLEActive)
+                .disabled((!controller.hasValidBLECredentials && !controller.isBLEActive) || controller.isBLEPairingActive)
             }
 
             Toggle("优先使用车辆蓝牙数据（断连自动改用手机测速）", isOn: $controller.preferBLETelemetry)
@@ -127,6 +152,115 @@ struct BLESettingsView: View {
             Text(connectionStatusHeaderText)
         } footer: {
             Text("避免与官方「九号出行」App 后台并发连接车辆，以免触发断线或投屏延迟。")
+        }
+    }
+
+    private var pairingStatusTint: Color {
+        switch controller.blePairingState {
+        case .readyForButtonPress, .succeeded: return DS.green
+        case .failed: return DS.red
+        case .reconnecting: return DS.amber
+        case .connecting, .handshaking, .waitingVehicleReady, .verifying: return DS.accentText
+        case .idle: return .secondary
+        }
+    }
+
+    private var oneClickPairingSection: some View {
+        let isKeyInvalid: Bool = {
+            if case .keyInvalid = controller.bleState { return true }
+            return false
+        }()
+        return Section {
+            if controller.blePairingState != .idle {
+                let tint = pairingStatusTint
+                let isReady = controller.blePairingState.isReadyForButtonPress
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .center, spacing: 10) {
+                        if controller.isBLEPairingActive && !isReady {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(tint)
+                        } else if isReady || {
+                            if case .succeeded = controller.blePairingState { return true }
+                            return false
+                        }() {
+                            Image(systemName: isReady ? "hand.tap.fill" : "checkmark.circle.fill")
+                                .foregroundStyle(tint)
+                        } else {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(tint)
+                        }
+                        Text(controller.blePairingState.statusText)
+                            .font(isReady ? .subheadline.weight(.bold) : .caption.weight(.medium))
+                            .foregroundStyle(isReady ? tint : .primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(tint.opacity(isReady ? 0.16 : 0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay {
+                        if isReady {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(tint.opacity(0.4), lineWidth: 1)
+                        }
+                    }
+
+                    if controller.isBLEPairingActive {
+                        Button(role: .destructive) {
+                            controller.cancelBLEPairing()
+                        } label: {
+                            Label("取消配对", systemImage: "xmark.circle")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            Button {
+                showOneClickPairingScanner = true
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "bolt.horizontal.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(DS.accentText)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("扫描并一键配对九号车辆")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text("车旁按一下 P 键即可自动建立本机安全连接，无需手动提取凭证")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .disabled(controller.isBLEPairingActive)
+
+            if let creds = controller.bleCredentials {
+                Button {
+                    controller.rePairSavedBLEVehicle()
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.title3)
+                            .foregroundStyle(isKeyInvalid ? DS.red : DS.amber)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("一键重新配对当前车辆（按 P 键）")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(isKeyInvalid ? DS.red : .primary)
+                            Text("直接重配 \(creds.sn)，无需删除记录或重新扫描")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .disabled(controller.isBLEPairingActive)
+            }
+        } header: {
+            Text("一键蓝牙配对（推荐 · 按 P 键确认）")
+        } footer: {
+            Text("配对前请给车辆通电、靠近车头并彻底关闭官方「九号出行」后台。发起配对后请等待提示「车机已就绪」并震动后再短按车上的 P 键。若之后切回「九号出行」连过蓝牙导致本机验证失败，点「一键重新配对」即可恢复。")
         }
     }
 
@@ -384,19 +518,19 @@ struct BLESettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
-                    Text("1. 自行准备车辆 SN 与离线凭证")
+                    Text("1. 一键蓝牙配对（推荐，免提取凭证）")
                         .font(.subheadline.weight(.bold))
-                    Text("• SN：站在通电车辆旁点上方「扫描附近九号车辆自动填入 SN」，或手动输入 14 位车架号。\n• 离线凭证：本应用不内置获取功能，可点击上方「如何获取蓝牙凭证？」查看第三方免费开源项目指路（风险自负），请妥善保管切勿泄露给他人。")
+                    Text("• 车辆通电并靠近车头，提前彻底关闭后台官方「九号出行」。\n• 点击上方「扫描并一键配对九号车辆」点选本车，等待约 5–8 秒提示「车机已就绪」并震动后，短按车上的 P 键确认即可自动保存并连接。\n• 若后续用「九号出行」连过蓝牙导致本机连接失效，直接点「一键重新配对」即可恢复。")
                         .font(.caption)
 
-                    Text("2. 导入并保存")
+                    Text("2. 或手动导入离线凭证（可选）")
                         .font(.subheadline.weight(.bold))
-                    Text("将自行准备的离线凭证粘贴到上方输入框，点击「保存到本机」即可。凭证仅加密保存在本机安全存储中，绝不上传网络。")
+                    Text("若希望与官方 App 共用同一份凭证，也可点下方「如何获取蓝牙凭证？」自行准备离线凭证后粘贴保存。凭证仅加密存于本机，绝不上传网络。")
                         .font(.caption)
 
                     Text("3. 上车使用提醒")
                         .font(.subheadline.weight(.bold))
-                    Text("蓝牙连接仅读取数据，不会修改任何车辆参数；使用前请从手机后台上划彻底关闭官方「九号出行」，避免双端同时抢连导致断线或画面延迟。")
+                    Text("蓝牙连接仅用于读取骑行数据与可选的仪表画面联动，绝不修改任何车辆控制参数；使用前请关闭官方「九号出行」后台避免双端抢连。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -621,7 +755,7 @@ private struct BLEScannerSheet: View {
                                         Text(device.name)
                                             .font(.subheadline.weight(.bold).monospaced())
                                             .foregroundStyle(.primary)
-                                        if device.looksLikeNinebotSN || device.advertisesNUS {
+                                        if device.isNinebotCandidate {
                                             Text("九号")
                                                 .font(.caption2.weight(.bold))
                                                 .padding(.horizontal, 6)
@@ -657,6 +791,104 @@ private struct BLEScannerSheet: View {
             .onAppear { controller.startBLEScan() }
             .onDisappear { controller.stopBLEScan() }
         }
+    }
+}
+
+private struct BLEOneClickPairingScannerSheet: View {
+    @ObservedObject var controller: DashboardController
+    let onSelect: (BLEDiscoveredDevice) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private var candidateDevices: [BLEDiscoveredDevice] {
+        controller.discoveredBLEDevices.filter { $0.isNinebotCandidate }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    if candidateDevices.isEmpty {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("正在扫描附近九号车辆…（请确保车辆已通电、靠近车头且已关闭官方「九号出行」）")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 12)
+                    } else {
+                        ForEach(candidateDevices) { device in
+                            let eligible = device.supportsOneClickPairing
+                            Button {
+                                onSelect(device)
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text(device.name)
+                                                .font(.subheadline.weight(.bold).monospaced())
+                                                .foregroundStyle(eligible ? .primary : .secondary)
+                                            Text(eligible ? "可一键配对" : "暂不可配对")
+                                                .font(.caption2.weight(.bold))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background((eligible ? DS.green : DS.amber).opacity(0.14))
+                                                .foregroundStyle(eligible ? DS.green : DS.amber)
+                                                .clipShape(Capsule())
+                                        }
+                                        Text(deviceDetailText(for: device))
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if device.rssi == 0 {
+                                        Text("系统已连")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(DS.accentText)
+                                    } else {
+                                        Text(device.rssi >= -65 ? "信号强" : (device.rssi >= -80 ? "信号中" : "信号弱"))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .disabled(!eligible)
+                        }
+                    }
+                } header: {
+                    Text("附近的九号车辆")
+                } footer: {
+                    Text("点选您的车辆后会自动建立蓝牙握手；请等待屏幕提示「车机已就绪」后再短按车上的 P 键确认。")
+                }
+            }
+            .navigationTitle("选择九号车辆配对")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .onAppear { controller.startBLEScan() }
+            .onDisappear { controller.stopBLEScan() }
+        }
+    }
+
+    private func deviceDetailText(for device: BLEDiscoveredDevice) -> String {
+        if let adv = device.ninebotAdvertisement {
+            if !adv.supportsLocalPairing {
+                return "当前车辆广播暂不支持本机一键配对"
+            }
+            if !device.isConnectable {
+                return "已识别九号广播，等待车辆进入可连接状态"
+            }
+            if device.name.hasPrefix("Ninebot BLE") {
+                return "已识别九号广播，等待车辆上报蓝牙名称…"
+            }
+            return "已识别受支持的九号车辆，点击开始按 P 键配对"
+        }
+        if !device.supportsOneClickPairing {
+            return "等待完整车辆蓝牙名称或可连接广播…"
+        }
+        return "检测到九号车辆蓝牙，点击开始按 P 键配对"
     }
 }
 #endif

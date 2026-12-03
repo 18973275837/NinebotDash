@@ -12,7 +12,8 @@ data class NinebotBLECredentials(
     val bleKeyHex: String,
     val protocolKind: NinebotBLEProtocolKind = NinebotBLEProtocolKind.V2_AUTH,
     val preferredDeviceAddress: String? = null,
-    val preferredDeviceName: String? = null
+    val preferredDeviceName: String? = null,
+    val advertisedSNLength: Int? = null
 ) {
     val normalizedSN: String get() = sn.trim().uppercase(Locale.US)
     val normalizedBLEKeyHex: String get() = bleKeyHex.trim().lowercase(Locale.US)

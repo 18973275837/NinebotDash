@@ -27,6 +27,9 @@ sealed class NinebotV2CryptoException(message: String) : Exception(message) {
     class PayloadTooLarge(val length: Int) : NinebotV2CryptoException("帧负载超长（$length 字节）")
     class ForbiddenTargetBoard(val board: Int) :
         NinebotV2CryptoException(String.format(java.util.Locale.US, "安全拦截：禁止向非 TFT 板地址 0x%02X 发送投屏指令（仅允许 TFT 屏幕板）", board and 0xFF))
+    class ForbiddenPairingBoard(val board: Int) :
+        NinebotV2CryptoException(String.format(java.util.Locale.US, "安全拦截：禁止向非蓝牙板地址 0x%02X 发送配对指令", board and 0xFF))
+    class InvalidPairingState : NinebotV2CryptoException("当前蓝牙会话未处于配对阶段，禁止发送配对写密帧")
     class NotAuthenticated : NinebotV2CryptoException("蓝牙会话尚未通过认证")
 }
 
@@ -111,6 +114,7 @@ class NinebotV2SessionCipher {
     val aesKey: ByteArray get() = aesKeyBytes.copyOf()
     private var authPrefix8: ByteArray = ByteArray(8)
     private var isAuthSessionActive: Boolean = false
+    private var isPairingSessionActive: Boolean = false
     var txCounter: Long = 0L
         private set
     var rxCounter: Long = 0L
@@ -127,6 +131,7 @@ class NinebotV2SessionCipher {
         txCounter = 0L
         rxCounter = 0L
         isAuthSessionActive = false
+        isPairingSessionActive = false
         authPrefix8 = ByteArray(8)
         aesKeyBytes = deriveKey(null, null)
     }
@@ -134,6 +139,42 @@ class NinebotV2SessionCipher {
     fun configurePreComm(bleName: String) {
         reset()
         aesKeyBytes = deriveKey(bleNameKeyMaterial(bleName), null)
+    }
+
+    /**
+     * Transitions from `0x5B PRE_COMM` into explicit owner-confirmed pairing mode (`0x5C SET_PWD`),
+     * deriving the session key from `(bleNameSuffix16, authParam)` with rolling serials starting at 2.
+     */
+    fun activatePairingSession(bleName: String, authParam: ByteArray) {
+        if (authParam.size != 16) {
+            throw NinebotV2CryptoException.InvalidAuthParamLength(authParam.size)
+        }
+        authPrefix8 = authParam.copyOfRange(0, 8)
+        txCounter = 1L
+        rxCounter = 1L
+        isAuthSessionActive = false
+        isPairingSessionActive = true
+        aesKeyBytes = deriveKey(bleNameKeyMaterial(bleName), authParam)
+    }
+
+    /**
+     * Transitions an active pairing session directly into `0x5D AUTH` after receiving `0x5C idx=1`,
+     * switching the AES key to `deriveKey(newKey, authParam)` while preserving rolling counters.
+     */
+    fun transitionPairingToAuthSession(bleKey: ByteArray, authParam: ByteArray) {
+        if (!isPairingSessionActive) {
+            throw NinebotV2CryptoException.InvalidPairingState()
+        }
+        if (bleKey.size != 32) {
+            throw NinebotV2CryptoException.InvalidKeyLength(bleKey.size)
+        }
+        if (authParam.size != 16) {
+            throw NinebotV2CryptoException.InvalidAuthParamLength(authParam.size)
+        }
+        authPrefix8 = authParam.copyOfRange(0, 8)
+        isPairingSessionActive = false
+        isAuthSessionActive = true
+        aesKeyBytes = deriveKey(bleKey, authParam)
     }
 
     fun activateAuthSession(bleKey: ByteArray, authParam: ByteArray) {
@@ -146,6 +187,7 @@ class NinebotV2SessionCipher {
         authPrefix8 = authParam.copyOfRange(0, 8)
         txCounter = 1L
         rxCounter = 1L
+        isPairingSessionActive = false
         isAuthSessionActive = true
         aesKeyBytes = deriveKey(bleKey, authParam)
     }
@@ -161,6 +203,33 @@ class NinebotV2SessionCipher {
     /** Builds a `serial == 0` `0x5B PRE_COMM` challenge frame (`3E -> bleBoard, cmd=0x5B, idx=0x00, len=0`). */
     fun encryptPreComm(bleBoard: Int = 0x04): EncryptedFrame {
         val plain = byteArrayOf(0x5A, 0xA5.toByte(), 0x00, 0x3E, (bleBoard and 0xFF).toByte(), 0x5B, 0x00)
+        return encryptFrameInternal(plain)
+    }
+
+    /**
+     * Builds an encrypted `0x5C SET_PWD` frame (`3E -> bleBoard, cmd=0x5C, idx=0x00, payload=32B random key`).
+     * Strictly gated to explicit owner-confirmed pairing sessions targeting only a BLE board.
+     */
+    fun encryptSetPassword(bleBoard: Int = 0x04, newKey: ByteArray): EncryptedFrame {
+        if (!isPairingSessionActive || isAuthSessionActive) {
+            throw NinebotV2CryptoException.InvalidPairingState()
+        }
+        val b = bleBoard and 0xFF
+        if (b == 0x01 || b == 0x09 || b == 0x16 || b == 0x23 || b == 0x3E) {
+            throw NinebotV2CryptoException.ForbiddenPairingBoard(b)
+        }
+        if (newKey.size != 32) {
+            throw NinebotV2CryptoException.InvalidKeyLength(newKey.size)
+        }
+        val plain = ByteArray(7 + newKey.size)
+        plain[0] = 0x5A
+        plain[1] = 0xA5.toByte()
+        plain[2] = newKey.size.toByte()
+        plain[3] = 0x3E
+        plain[4] = b.toByte()
+        plain[5] = 0x5C
+        plain[6] = 0x00
+        newKey.copyInto(plain, 7)
         return encryptFrameInternal(plain)
     }
 
@@ -375,6 +444,19 @@ class NinebotV2SessionCipher {
         authParam.copyInto(plain, 7)
         vehicleSN.copyInto(plain, 7 + authParam.size)
         return encryptFrameInternal(plain, forcedCounter = 0L).wire
+    }
+
+    fun encryptMockVehicleSetPasswordResponse(
+        sourceBoard: Int = 0x04,
+        statusIndex: Int,
+        counter: Long
+    ): ByteArray {
+        val plain = byteArrayOf(
+            0x5A, 0xA5.toByte(), 0x00,
+            (sourceBoard and 0xFF).toByte(), 0x3E,
+            0x5C, (statusIndex and 0xFF).toByte()
+        )
+        return encryptFrameInternal(plain, forcedCounter = counter).wire
     }
 
     fun encryptMockVehicleAuthResponse(

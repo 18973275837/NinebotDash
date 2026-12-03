@@ -9,7 +9,9 @@
 /* Begin PBXBuildFile section */
 		2CA16B31FED43AAEFC452DCE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 992E5E25203626C8BFB9D8E9 /* Assets.xcassets */; };
 		971FB0E70BBDC99E4F43F2D8 /* AppUpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 143B67FF123FA0AEEA82E792 /* AppUpdateChecker.swift */; };
+		D42CFA9169109E416D8DEA72 /* NinebotBLEAdvertisement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87E9A40B495DD34B0FA6BF10 /* NinebotBLEAdvertisement.swift */; };
 		D491B5A354B0D38692C832D6 /* NinebotBLEConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DF335D3D3B0C8FF774793BF /* NinebotBLEConfig.swift */; };
+		B651571F659C627B881837D8 /* NinebotBLEPairingClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B0BC49A0133D0353A85E2F0 /* NinebotBLEPairingClient.swift */; };
 		BB26FE7F1D2B539E7091DA3E /* NinebotBLEProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 354C1C55DB34E18A35DE03AB /* NinebotBLEProfile.swift */; };
 		945B35FE913B18270EF79360 /* NinebotBLEProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA6447AAD33169B892313BB7 /* NinebotBLEProtocol.swift */; };
 		A03616183ED450C5275FE592 /* NinebotBLETelemetryClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3523434D90945DCE39E8550D /* NinebotBLETelemetryClient.swift */; };
@@ -113,7 +115,9 @@
 		992E5E25203626C8BFB9D8E9 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = "Assets.xcassets"; path = "iOSApp/Assets.xcassets"; sourceTree = "<group>"; };
 		F062CD4F08FC9E92F14C4268 /* NinebotDash.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "NinebotDash.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		143B67FF123FA0AEEA82E792 /* AppUpdateChecker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AppUpdateChecker.swift"; path = "Sources/NinebotDashCore/AppUpdateChecker.swift"; sourceTree = "<group>"; };
+		87E9A40B495DD34B0FA6BF10 /* NinebotBLEAdvertisement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotBLEAdvertisement.swift"; path = "Sources/NinebotDashCore/BLE/NinebotBLEAdvertisement.swift"; sourceTree = "<group>"; };
 		6DF335D3D3B0C8FF774793BF /* NinebotBLEConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotBLEConfig.swift"; path = "Sources/NinebotDashCore/BLE/NinebotBLEConfig.swift"; sourceTree = "<group>"; };
+		2B0BC49A0133D0353A85E2F0 /* NinebotBLEPairingClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotBLEPairingClient.swift"; path = "Sources/NinebotDashCore/BLE/NinebotBLEPairingClient.swift"; sourceTree = "<group>"; };
 		354C1C55DB34E18A35DE03AB /* NinebotBLEProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotBLEProfile.swift"; path = "Sources/NinebotDashCore/BLE/NinebotBLEProfile.swift"; sourceTree = "<group>"; };
 		CA6447AAD33169B892313BB7 /* NinebotBLEProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotBLEProtocol.swift"; path = "Sources/NinebotDashCore/BLE/NinebotBLEProtocol.swift"; sourceTree = "<group>"; };
 		3523434D90945DCE39E8550D /* NinebotBLETelemetryClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotBLETelemetryClient.swift"; path = "Sources/NinebotDashCore/BLE/NinebotBLETelemetryClient.swift"; sourceTree = "<group>"; };
@@ -238,7 +242,9 @@
 			isa = PBXGroup;
 			children = (
 				143B67FF123FA0AEEA82E792 /* AppUpdateChecker.swift */,
+				87E9A40B495DD34B0FA6BF10 /* NinebotBLEAdvertisement.swift */,
 				6DF335D3D3B0C8FF774793BF /* NinebotBLEConfig.swift */,
+				2B0BC49A0133D0353A85E2F0 /* NinebotBLEPairingClient.swift */,
 				354C1C55DB34E18A35DE03AB /* NinebotBLEProfile.swift */,
 				CA6447AAD33169B892313BB7 /* NinebotBLEProtocol.swift */,
 				3523434D90945DCE39E8550D /* NinebotBLETelemetryClient.swift */,
@@ -427,7 +433,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				971FB0E70BBDC99E4F43F2D8 /* AppUpdateChecker.swift in Sources */,
+				D42CFA9169109E416D8DEA72 /* NinebotBLEAdvertisement.swift in Sources */,
 				D491B5A354B0D38692C832D6 /* NinebotBLEConfig.swift in Sources */,
+				B651571F659C627B881837D8 /* NinebotBLEPairingClient.swift in Sources */,
 				BB26FE7F1D2B539E7091DA3E /* NinebotBLEProfile.swift in Sources */,
 				945B35FE913B18270EF79360 /* NinebotBLEProtocol.swift in Sources */,
 				A03616183ED450C5275FE592 /* NinebotBLETelemetryClient.swift in Sources */,

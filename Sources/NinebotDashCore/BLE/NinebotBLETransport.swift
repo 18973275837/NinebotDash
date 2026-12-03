@@ -26,6 +26,8 @@ public struct BLEDiscoveredDevice: Identifiable, Sendable, Equatable {
     public let advertisesNUS: Bool
     public let advertisedServiceUUIDs: [String]
     public let manufacturerIDs: [UInt16]
+    public let ninebotAdvertisement: NinebotBLEAdvertisement?
+    public let isConnectable: Bool
 
     public init(
         id: String,
@@ -33,7 +35,9 @@ public struct BLEDiscoveredDevice: Identifiable, Sendable, Equatable {
         rssi: Int,
         advertisesNUS: Bool,
         advertisedServiceUUIDs: [String] = [],
-        manufacturerIDs: [UInt16] = []
+        manufacturerIDs: [UInt16] = [],
+        ninebotAdvertisement: NinebotBLEAdvertisement? = nil,
+        isConnectable: Bool = true
     ) {
         self.id = id
         self.name = name
@@ -41,12 +45,36 @@ public struct BLEDiscoveredDevice: Identifiable, Sendable, Equatable {
         self.advertisesNUS = advertisesNUS
         self.advertisedServiceUUIDs = advertisedServiceUUIDs
         self.manufacturerIDs = manufacturerIDs
+        self.ninebotAdvertisement = ninebotAdvertisement
+        self.isConnectable = isConnectable
     }
 
     /// Heuristic check for Ninebot 14-char alphanumeric SN broadcast names.
     public var looksLikeNinebotSN: Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.count == 14 && trimmed.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+    }
+
+    /// True if this scan entry has verified Ninebot manufacturer data, NUS service, or a 14-char Ninebot SN name.
+    public var isNinebotCandidate: Bool {
+        ninebotAdvertisement != nil || looksLikeNinebotSN || advertisesNUS
+    }
+
+    /// True if this device has a real broadcast name (not a generic unnamed placeholder) and can attempt local pairing.
+    public var supportsOneClickPairing: Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.hasPrefix("Ninebot BLE"),
+              !trimmed.hasPrefix("BMS"),
+              !trimmed.hasPrefix("外接控制器"),
+              !trimmed.hasPrefix("Controller BLE"),
+              isConnectable else {
+            return false
+        }
+        if let adv = ninebotAdvertisement {
+            return adv.supportsLocalPairing
+        }
+        return looksLikeNinebotSN || advertisesNUS
     }
 
     /// Parsed Xiaoha lithium battery reading if this advertisement matches `HBB...SOCxxx`.
@@ -178,17 +206,25 @@ public final class MockNinebotV2VehicleResponder {
 
     private let bleName: String
     private let snData: Data
-    private let bleKeyData: Data
+    private var bleKeyData: Data
     private let lock = NSLock()
     private let txLock = NSLock()
     private var sessionCipher: NinebotV2SessionCipher?
+    private var pairingCipher: NinebotV2SessionCipher?
     private var lastVehicleCounter: UInt32 = 1
+    private var currentSessionAuthParam: Data?
+    private var pairingProbeCountInSession: Int = 0
+    private var pairingReadyEmittedInSession: Bool = false
+    private var pairingReadyProbesInSession: Int = 0
+    private var dropAllPairingProbesInCurrentSession: Bool = false
+    private var manualPButtonPressed: Bool = false
 
     public var authParamToReturn: Data = Data([
         0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
         0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F
     ])
     public var preCommIndexToReturn: UInt8 = 1
+    public var preCommExtraTrailingBytes: Data = Data()
     public var authIndexToReturn: UInt8 = 1
     public var corruptAuthMAC: Bool = false
     public var splitAuthIntoChunks: Int = 1
@@ -198,9 +234,30 @@ public final class MockNinebotV2VehicleResponder {
     public var tftAckPayload: Data = Data()
     public var corruptNextMACCount: Int = 0
     public var registerValues: [UInt16: Data] = [:] // (board<<8)|reg -> payload
+
+    /// Opt-in simulation for explicit `0x5C SET_PWD` pairing tests (default OFF so read-only tests never accept `0x5C`).
+    public var enablePairingSimulation: Bool = false
+    /// Number of `0x5C` probes to ignore before replying `0x5C idx=0` (simulates 5-8s vehicle prep).
+    public var pairingReadyDelayProbes: Int = 0
+    /// Auto-confirm P button (`0x5C idx=1`) after this many probes once ready; `nil` requires `triggerPButtonPress()`.
+    public var autoConfirmButtonAfterReadyProbes: Int? = 1
+    /// When > 0, replies once with a corrupted 13-byte frame at serial=2 before ready (simulates early P press).
+    public var corruptPreReadyPairingReplyCount: Int = 0
+    /// When > 0, silently drops all `0x5C` probes for that many sessions to test pre-ready auto-reconnect recovery.
+    public var dropAllPairingProbesForSessions: Int = 0
+    /// When true, simulates an unexpected BLE disconnect right after sending `0x5C idx=1` (before `0x5D`).
+    public var disconnectAfterSetPwdAckOnce: Bool = false
+    public private(set) var committedPairingKey: Data?
+
     private var _auditedRequests: [AuditedRequest] = []
     private var _seenCountersPerSession: [[UInt32]] = []
     public private(set) var maxConcurrentInFlightObserved: Int = 0
+
+    public func triggerPButtonPress() {
+        lock.withLock {
+            manualPButtonPressed = true
+        }
+    }
 
     public var auditedRequests: [AuditedRequest] {
         lock.withLock { _auditedRequests }
@@ -347,24 +404,149 @@ public final class MockNinebotV2VehicleResponder {
             let p = [UInt8](plain)
             guard p.count >= 7, p[5] == 0x5B else { return }
 
-            let (pairedIdx, authParam, chunks): (UInt8, Data, Int) = lock.withLock {
+            let (pairedIdx, authParam, chunks, trailingBytes): (UInt8, Data, Int, Data) = lock.withLock {
                 _auditedRequests.append(AuditedRequest(board: p[4], command: p[5], register: p[6], counter: 0))
                 _seenCountersPerSession.append([])
                 let nextCipher = NinebotV2SessionCipher()
                 try? nextCipher.activateAuthSession(bleKey: bleKeyData, authParam: authParamToReturn)
                 sessionCipher = nextCipher
+                if enablePairingSimulation {
+                    let nextPairCipher = NinebotV2SessionCipher()
+                    try? nextPairCipher.activatePairingSession(bleName: bleName, authParam: authParamToReturn)
+                    pairingCipher = nextPairCipher
+                } else {
+                    pairingCipher = nil
+                }
+                currentSessionAuthParam = authParamToReturn
+                pairingProbeCountInSession = 0
+                pairingReadyEmittedInSession = false
+                pairingReadyProbesInSession = 0
+                if dropAllPairingProbesForSessions > 0 {
+                    dropAllPairingProbesForSessions -= 1
+                    dropAllPairingProbesInCurrentSession = true
+                } else {
+                    dropAllPairingProbesInCurrentSession = false
+                }
                 lastVehicleCounter = 1
-                return (preCommIndexToReturn, authParamToReturn, splitAuthIntoChunks)
+                return (preCommIndexToReturn, authParamToReturn, splitAuthIntoChunks, preCommExtraTrailingBytes)
             }
 
+            var snPayload = snData
+            if !trailingBytes.isEmpty {
+                snPayload.append(trailingBytes)
+            }
             guard let resp5B = try? preCommCipher.encryptMockVehiclePreCommResponse(
                 sourceBoard: p[4],
                 pairedIndex: pairedIdx,
                 authParam: authParam,
-                vehicleSN: snData
+                vehicleSN: snPayload
             ) else { return }
             deliver(resp5B, chunks: chunks, to: transport)
             return
+        }
+
+        // Opt-in `0x5C SET_PWD` pairing simulation (only when `enablePairingSimulation == true`)
+        let maybePairingCipher: NinebotV2SessionCipher? = lock.withLock {
+            enablePairingSimulation ? pairingCipher : nil
+        }
+        if let activePairCipher = maybePairingCipher,
+           let (pairPlain, pairCtr) = try? activePairCipher.decryptFrame(wire) {
+            let pp = [UInt8](pairPlain)
+            if pp.count >= 7, pp[5] == 0x5C {
+                let lenByte = Int(pp[2])
+                guard 7 + lenByte <= pp.count else { return }
+                let reqPayload = Data(pp[7..<(7 + lenByte)])
+                let board = pp[4]
+                let reg = pp[6]
+                txLock.withLock {
+                    enum PairAction {
+                        case drop
+                        case corruptPreReady(UInt32)
+                        case replyStatus(UInt8, UInt32, Bool)
+                    }
+                    let action: PairAction = lock.withLock {
+                        _auditedRequests.append(AuditedRequest(board: board, command: 0x5C, register: reg, counter: pairCtr, payload: reqPayload))
+                        if !_seenCountersPerSession.isEmpty {
+                            _seenCountersPerSession[_seenCountersPerSession.count - 1].append(pairCtr)
+                        }
+                        if dropAllPairingProbesInCurrentSession {
+                            pairingProbeCountInSession += 1
+                            return .drop
+                        }
+                        pairingProbeCountInSession += 1
+                        if !pairingReadyEmittedInSession && corruptPreReadyPairingReplyCount > 0 {
+                            corruptPreReadyPairingReplyCount -= 1
+                            let rc = max(pairCtr, lastVehicleCounter + 1)
+                            lastVehicleCounter = rc
+                            return .corruptPreReady(rc)
+                        }
+                        if pairingProbeCountInSession <= pairingReadyDelayProbes {
+                            return .drop
+                        }
+                        let rc = max(pairCtr, lastVehicleCounter + 1)
+                        lastVehicleCounter = rc
+                        if !pairingReadyEmittedInSession {
+                            pairingReadyEmittedInSession = true
+                            pairingReadyProbesInSession = 0
+                            return .replyStatus(0, rc, false)
+                        }
+                        pairingReadyProbesInSession += 1
+                        let confirmedByAuto = autoConfirmButtonAfterReadyProbes.map { pairingReadyProbesInSession >= $0 } ?? false
+                        if (manualPButtonPressed || confirmedByAuto), reqPayload.count == 32, let authParam = currentSessionAuthParam {
+                            manualPButtonPressed = false
+                            bleKeyData = reqPayload
+                            committedPairingKey = reqPayload
+                            preCommIndexToReturn = 1
+                            // Switch session cipher in-place preserving rolling serials for immediate 0x5D AUTH!
+                            try? activePairCipher.transitionPairingToAuthSession(bleKey: reqPayload, authParam: authParam)
+                            sessionCipher = activePairCipher
+                            pairingCipher = nil
+                            let shouldDisconnect = disconnectAfterSetPwdAckOnce
+                            disconnectAfterSetPwdAckOnce = false
+                            return .replyStatus(1, rc, shouldDisconnect)
+                        }
+                        return .replyStatus(0, rc, false)
+                    }
+                    switch action {
+                    case .drop:
+                        return
+                    case .corruptPreReady(let rc):
+                        if var bad = try? activePairCipher.encryptMockVehicleSetPasswordResponse(
+                            sourceBoard: board,
+                            statusIndex: 0,
+                            counter: rc
+                        ), bad.count >= 6 {
+                            bad[bad.count - 4] ^= 0xFF
+                            transport.simulateNotification(bad)
+                        }
+                    case .replyStatus(let statusIdx, let rc, let shouldDisconnectAfter):
+                        // Note: for idx=1, encrypt using the PRE-transition pairing key!
+                        let replyCipher: NinebotV2SessionCipher
+                        if statusIdx == 1, let authParam = lock.withLock({ currentSessionAuthParam }) {
+                            let c = NinebotV2SessionCipher(txCounter: rc - 1, rxCounter: rc - 1)
+                            try? c.setKeyAndAuthParamForTesting(
+                                first: NinebotV2SessionCipher.bleNameKeyMaterial(bleName),
+                                second: authParam,
+                                authParam: authParam
+                            )
+                            replyCipher = c
+                        } else {
+                            replyCipher = activePairCipher
+                        }
+                        if let resp5C = try? replyCipher.encryptMockVehicleSetPasswordResponse(
+                            sourceBoard: board,
+                            statusIndex: statusIdx,
+                            counter: rc
+                        ) {
+                            transport.simulateNotification(resp5C)
+                            if shouldDisconnectAfter {
+                                transport.simulateUnexpectedDisconnect(reason: "模拟 P 键确认后瞬断")
+                            }
+                        }
+                    }
+                }
+                return
+            }
         }
 
         // Serial > 0: 0x5D AUTH, 0x01 telemetry read, or 0x71 TFT projection

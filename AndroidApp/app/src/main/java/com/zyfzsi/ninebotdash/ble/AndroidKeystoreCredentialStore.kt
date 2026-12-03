@@ -149,17 +149,24 @@ class AndroidKeystoreCredentialStore(
         put("protocolKind", c.protocolKind.rawValue)
         c.preferredDeviceAddress?.let { put("preferredDeviceAddress", it) }
         c.preferredDeviceName?.let { put("preferredDeviceName", it) }
+        c.advertisedSNLength?.takeIf { it in 1..64 }?.let { put("advertisedSNLength", it) }
     }.toString()
 
     private fun decodeCredentialsJson(json: String): NinebotBLECredentials {
         val o = JSONObject(json)
         val proto = NinebotBLEProtocolKind.fromRaw(o.optString("protocolKind"))
+        val advSnLen = if (o.has("advertisedSNLength") && !o.isNull("advertisedSNLength")) {
+            o.optInt("advertisedSNLength", 0).takeIf { it in 1..64 }
+        } else {
+            null
+        }
         return NinebotBLECredentials(
             sn = o.getString("sn"),
             bleKeyHex = o.getString("bleKeyHex"),
             protocolKind = proto,
             preferredDeviceAddress = o.optString("preferredDeviceAddress").takeIf { it.isNotEmpty() },
-            preferredDeviceName = o.optString("preferredDeviceName").takeIf { it.isNotEmpty() }
+            preferredDeviceName = o.optString("preferredDeviceName").takeIf { it.isNotEmpty() },
+            advertisedSNLength = advSnLen
         )
     }
 

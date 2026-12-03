@@ -32,6 +32,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
     private var pendingConnectSNHint: String?
     private var notifiedReady = false
     private var discoveredPeripherals: [UUID: CBPeripheral] = [:]
+    private var ninebotDiscoveryEvidence: [UUID: NinebotDiscoveryEvidence] = [:]
     private var fallbackScanWhileConnecting = false
     private var savedUUIDFallbackWork: DispatchWorkItem?
     private var connectedReprobeTimer: DispatchSourceTimer?
@@ -188,6 +189,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
     func startScan() {
         queue.async { [weak self] in
             guard let self else { return }
+            self.ninebotDiscoveryEvidence.removeAll()
             self.userScanning = true
             self.emitConnectedNUSPeripheralsOnQueue()
             self.syncUnderlyingScanOnQueue()
@@ -1084,14 +1086,49 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         }
         let serviceUUIDStrings = serviceUUIDs.map(\.uuidString)
         var manufacturerIDs: [UInt16] = []
+        var parsedNinebotAdv: NinebotBLEAdvertisement?
         if let mfgData = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data, mfgData.count >= 2 {
             let mfgID = UInt16(mfgData[mfgData.startIndex]) | (UInt16(mfgData[mfgData.startIndex + 1]) << 8)
             manufacturerIDs.append(mfgID)
+            parsedNinebotAdv = NinebotBLEAdvertisement.parse(rawManufacturerData: mfgData)
         }
+        let rawConnectable = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue
         let hasNUS = serviceUUIDs.contains(Self.nusServiceUUID)
         if hasNUS {
             knownNUSPeripheralIDs.insert(peripheral.identifier)
         }
+
+        // Merge split Advertisement + Scan Response packets (localName & Ninebot manufacturer data often arrive separately).
+        var mergedNinebotAdv = parsedNinebotAdv
+        var effectiveName = trimmed
+        var effectiveNUS = hasNUS
+        var effectiveConnectable = rawConnectable ?? true
+        if parsedNinebotAdv != nil || hasNUS || ninebotDiscoveryEvidence[peripheral.identifier] != nil || !trimmed.isEmpty {
+            var ev = ninebotDiscoveryEvidence[peripheral.identifier] ?? NinebotDiscoveryEvidence()
+            ev.merge(
+                localName: trimmed,
+                advertisesNUS: hasNUS,
+                advertisement: parsedNinebotAdv,
+                isConnectable: rawConnectable
+            )
+            if ninebotDiscoveryEvidence[peripheral.identifier] != nil || ninebotDiscoveryEvidence.count < 128 {
+                ninebotDiscoveryEvidence[peripheral.identifier] = ev
+            }
+            if let evAdv = ev.advertisement {
+                mergedNinebotAdv = evAdv
+            }
+            if effectiveName.isEmpty && !ev.localName.isEmpty {
+                effectiveName = ev.localName
+            }
+            effectiveNUS = effectiveNUS || ev.advertisesNUS
+            if ev.advertisement != nil {
+                effectiveConnectable = ev.isConnectable
+            }
+        }
+        if mergedNinebotAdv != nil {
+            knownNUSPeripheralIDs.insert(peripheral.identifier)
+        }
+
         let hasControllerService = serviceUUIDStrings.contains { raw in
             let upper = raw.uppercased()
             return ExternalControllerRegistry.allCandidateServiceUUIDs.contains { cand in
@@ -1105,20 +1142,22 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         }
         let hasBMSMfg = manufacturerIDs.contains { AutoDetectBMSDriver.bleProfileStatic.manufacturerIDs.contains($0) }
 
-        guard !trimmed.isEmpty || hasNUS || hasControllerService || hasBMSService || hasBMSMfg else { return }
+        guard !effectiveName.isEmpty || effectiveNUS || mergedNinebotAdv != nil || hasControllerService || hasBMSService || hasBMSMfg else { return }
         discoveredPeripherals[peripheral.identifier] = peripheral
 
         let device = BLEDiscoveredDevice(
             id: peripheral.identifier.uuidString,
-            name: trimmed.isEmpty ? (hasNUS ? "Ninebot BLE" : (hasBMSService || hasBMSMfg ? "BMS / 计量模块" : "外接控制器")) : trimmed,
+            name: effectiveName.isEmpty ? ((effectiveNUS || mergedNinebotAdv != nil) ? "Ninebot BLE" : (hasBMSService || hasBMSMfg ? "BMS / 计量模块" : "外接控制器")) : effectiveName,
             rssi: RSSI.intValue,
-            advertisesNUS: hasNUS,
+            advertisesNUS: effectiveNUS,
             advertisedServiceUUIDs: serviceUUIDStrings,
-            manufacturerIDs: manufacturerIDs
+            manufacturerIDs: manufacturerIDs,
+            ninebotAdvertisement: mergedNinebotAdv,
+            isConnectable: effectiveConnectable
         )
         onDiscoveredDevice?(device)
-        // Never forward Ninebot NUS / Ninebot SN advertisements into the external controller picker
-        if !device.looksLikeNinebotSN && !device.advertisesNUS {
+        // Never forward Ninebot NUS / Ninebot SN / Ninebot manufacturer advertisements into the external controller picker
+        if !device.looksLikeNinebotSN && !device.advertisesNUS && device.ninebotAdvertisement == nil {
             controllerAdapter?.onDiscoveredDevice?(device)
         }
         bmsAdapter?.onDiscoveredDevice?(device)
@@ -1184,11 +1223,11 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
            !targetSN.isEmpty,
            peripheral.identifier != controllerPeripheral?.identifier,
            peripheral.identifier != bmsPeripheral?.identifier,
-           (matchesSNHint(advName, targetSN: targetSN) || matchesSNHint(gapName, targetSN: targetSN)) {
+           (matchesSNHint(advName, targetSN: targetSN) || matchesSNHint(gapName, targetSN: targetSN) || matchesSNHint(effectiveName, targetSN: targetSN)) {
             if canSwitchFromStaleUUID {
                 cleanupActivePeripheral(cancelConnection: true)
             }
-            onLog?("扫描命中目标车辆 \(trimmed)（RSSI=\(RSSI.intValue) dBm），正在建链…")
+            onLog?("扫描命中目标车辆 \(effectiveName)（RSSI=\(RSSI.intValue) dBm），正在建链…")
             initiatePeripheralConnection(peripheral, isSavedUUIDAttempt: false, isUnnamedFallback: false)
         }
 
@@ -1198,8 +1237,9 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
             && controllerPeripheral?.state != .connected
             && controllerPeripheral?.identifier != peripheral.identifier
         if (controllerPeripheral == nil || canSwitchControllerFromStaleUUID),
-           !hasNUS,
+           !effectiveNUS,
            !device.looksLikeNinebotSN,
+           device.ninebotAdvertisement == nil,
            !knownNUSPeripheralIDs.contains(peripheral.identifier),
            peripheral.identifier != activePeripheral?.identifier,
            peripheral.identifier != bmsPeripheral?.identifier,
@@ -1374,12 +1414,22 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
                     writeCharacteristic = char
                 } else if char.uuid == Self.nusNotifyUUID {
                     notifyCharacteristic = char
-                    peripheral.setNotifyValue(true, for: char)
                 }
             }
-            if writeCharacteristic == nil || notifyCharacteristic == nil {
+            guard writeCharacteristic != nil, let notifyChar = notifyCharacteristic else {
                 onLog?("NUS 读写/通知特征不完整，断开重试")
                 central.cancelPeripheralConnection(peripheral)
+                return
+            }
+            if notifyChar.isNotifying {
+                if !notifiedReady {
+                    notifiedReady = true
+                    let mtu = peripheral.maximumWriteValueLength(for: .withoutResponse)
+                    onLog?("NUS 通知通道已复用开启（单次无回应最大写长 \(mtu)B）")
+                    onConnected?()
+                }
+            } else {
+                peripheral.setNotifyValue(true, for: notifyChar)
             }
             return
         }

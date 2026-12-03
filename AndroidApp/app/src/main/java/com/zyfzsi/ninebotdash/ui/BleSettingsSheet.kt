@@ -37,6 +37,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,14 +45,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zyfzsi.ninebotdash.core.ble.BLEDiscoveredDevice
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLEConnectionState
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLECredentialParser
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLECredentials
+import com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingState
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLEProtocolKind
 import com.zyfzsi.ninebotdash.core.ble.NinebotPowerDecodingMode
 import com.zyfzsi.ninebotdash.core.ble.NinebotRegisterSpec
@@ -71,6 +76,9 @@ fun BleSettingsSheet(
     state: DashboardUiState,
     onDismiss: () -> Unit,
     onToggleBle: () -> Unit,
+    onStartOneClickPair: (BLEDiscoveredDevice) -> Unit,
+    onRePairSavedVehicle: () -> Unit,
+    onCancelPairing: () -> Unit,
     onPreferBleChange: (Boolean) -> Unit,
     onBleProjectionTriggerChange: (Boolean) -> Unit,
     onBleProjectionModeChange: (NinebotTFTProjectionMode) -> Unit,
@@ -85,6 +93,7 @@ fun BleSettingsSheet(
     onStopScan: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     var snInput by remember(state.bleCredentials) { mutableStateOf(state.bleCredentials?.sn ?: "") }
     var credInput by remember { mutableStateOf("") }
     var selectedMac by remember(state.bleCredentials) { mutableStateOf(state.bleCredentials?.preferredDeviceAddress) }
@@ -93,7 +102,14 @@ fun BleSettingsSheet(
     var feedbackError by remember { mutableStateOf(false) }
 
     var showScannerDialog by remember { mutableStateOf(false) }
+    var showOneClickPairScannerDialog by remember { mutableStateOf(false) }
     var showCredentialGuideDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.blePairingState.isReadyForButtonPress) {
+        if (state.blePairingState.isReadyForButtonPress) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
     var copiedGuideUrl by remember { mutableStateOf(false) }
     var showAdvancedBoards by remember { mutableStateOf(false) }
     var showUsageGuide by remember { mutableStateOf(false) }
@@ -148,7 +164,7 @@ fun BleSettingsSheet(
                     }
                     Button(
                         onClick = onToggleBle,
-                        enabled = state.hasValidBleCredentials || state.isBleActive,
+                        enabled = (state.hasValidBleCredentials || state.isBleActive) && !state.isBlePairingActive,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (state.isBleActive) DashColors.Red else DashColors.Cyan,
                             contentColor = if (state.isBleActive) Color.White else Color.Black
@@ -174,6 +190,106 @@ fun BleSettingsSheet(
                         color = if (keyInvalidMsg != null) DashColors.Red else DashColors.Green,
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+
+            // One-click owner-confirmed BLE pairing card (press P button to pair)
+            DashCard {
+                Text("一键蓝牙配对（推荐 · 按 P 键确认）", color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "无需第三方工具：车辆通电靠近车头并关闭官方「九号出行」，等待提示「车机已就绪」后短按车上 P 键即可自动建立本机安全连接。",
+                    color = DashColors.TextSecondary,
+                    fontSize = 11.5.sp,
+                    lineHeight = 17.sp
+                )
+
+                val pairingState = state.blePairingState
+                if (pairingState != NinebotBLEPairingState.Idle) {
+                    Spacer(Modifier.height(8.dp))
+                    val accentColor = when (pairingState) {
+                        is NinebotBLEPairingState.ReadyForButtonPress,
+                        is NinebotBLEPairingState.Succeeded -> DashColors.Green
+                        is NinebotBLEPairingState.Failed -> DashColors.Red
+                        is NinebotBLEPairingState.Reconnecting -> DashColors.Amber
+                        else -> DashColors.Cyan
+                    }
+                    val isReady = pairingState.isReadyForButtonPress
+                    Surface(
+                        color = accentColor.copy(alpha = if (isReady) 0.18f else 0.12f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, accentColor.copy(alpha = if (isReady) 0.55f else 0.30f))
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (pairingState.isActive && !isReady) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = accentColor
+                                )
+                                Spacer(Modifier.width(10.dp))
+                            }
+                            Text(
+                                pairingState.statusText,
+                                color = if (isReady) DashColors.Green else Color.White,
+                                fontWeight = if (isReady) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = if (isReady) 13.sp else 12.sp,
+                                lineHeight = 18.sp
+                            )
+                        }
+                    }
+                    if (pairingState.isActive) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onCancelPairing,
+                            modifier = Modifier.fillMaxWidth(),
+                            border = BorderStroke(1.dp, DashColors.Red.copy(alpha = 0.7f))
+                        ) {
+                            Text("取消配对", color = DashColors.Red, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        onStartScan()
+                        showOneClickPairScannerDialog = true
+                    },
+                    enabled = !state.isBlePairingActive,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = DashColors.Cyan, contentColor = Color.Black)
+                ) {
+                    Text("扫描附近九号车辆并一键配对", fontWeight = FontWeight.Bold)
+                }
+
+                state.bleCredentials?.let { creds ->
+                    Spacer(Modifier.height(6.dp))
+                    val isKeyInvalid = state.bleState is NinebotBLEConnectionState.KeyInvalid
+                    val rePairColor = if (isKeyInvalid) DashColors.Red else DashColors.Amber
+                    OutlinedButton(
+                        onClick = onRePairSavedVehicle,
+                        enabled = !state.isBlePairingActive,
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, rePairColor.copy(alpha = 0.75f))
+                    ) {
+                        Text(
+                            "一键重新配对 ${creds.normalizedSN}（按 P 键）",
+                            color = rePairColor,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.5.sp
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "切回官方「九号出行」连过蓝牙导致本机验证失败时，直接点此按钮重配即可，无需删除重扫。",
+                        color = DashColors.TextSecondary,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp
                     )
                 }
             }
@@ -560,9 +676,9 @@ fun BleSettingsSheet(
                 )
                 AnimatedVisibility(visible = showUsageGuide) {
                     Text(
-                        "\n1. 不配置蓝牙凭证也可直接使用：App 会自动通过手机定位显示车速。\n" +
-                            "2. 离线凭证由用户自行准备（可点击上方「如何获取蓝牙凭证？」查看免费开源项目指路，风险自负），仅加密存于本机安全存储中，绝不上传或写入日志。\n" +
-                            "3. 蓝牙连接仅读取数据，不会修改任何车辆参数；使用前请关闭官方「九号出行」后台避免抢连。",
+                        "\n1. 一键蓝牙配对（推荐）：车辆通电靠近车头并彻底关闭官方「九号出行」，点「扫描附近九号车辆并一键配对」，等提示「车机已就绪」后短按车上 P 键即可自动保存并连接。\n" +
+                            "2. 或手动导入离线凭证（可选）：若希望与官方 App 共用同一份凭证，也可点击「如何获取蓝牙凭证？」参考免费开源指路后手动粘贴保存。\n" +
+                            "3. 安全提醒：蓝牙连接仅用于读取骑行数据与可选的仪表画面联动，绝不修改任何车辆控制参数；切回「九号出行」后若连接失效，点「一键重新配对」即可恢复。",
                         color = DashColors.TextSecondary,
                         fontSize = 12.sp,
                         lineHeight = 18.sp
@@ -571,6 +687,96 @@ fun BleSettingsSheet(
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showOneClickPairScannerDialog) {
+        val candidates = state.discoveredBleDevices.filter { it.isNinebotCandidate }
+        AlertDialog(
+            onDismissRequest = {
+                onStopScan()
+                showOneClickPairScannerDialog = false
+            },
+            title = { Text("选择九号车辆一键配对", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "请确保车辆已通电、靠近车头，且已彻底关闭官方「九号出行」。点选车辆后请等待提示「车机已就绪」再按车上的 P 键。",
+                        fontSize = 11.5.sp,
+                        lineHeight = 17.sp,
+                        color = DashColors.TextSecondary
+                    )
+                    if (candidates.isEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text("正在扫描附近九号车辆…", fontSize = 12.5.sp)
+                        }
+                    } else {
+                        candidates.take(12).forEach { dev ->
+                            val eligible = dev.supportsOneClickPairing
+                            val detail = when {
+                                dev.ninebotAdvertisement != null && !dev.ninebotAdvertisement!!.supportsLocalPairing ->
+                                    "当前车辆广播暂不支持本机一键配对"
+                                !dev.isConnectable -> "已识别广播，等待车辆进入可连接状态"
+                                dev.name.startsWith("Ninebot BLE") -> "已识别九号广播，等待车辆上报蓝牙名称…"
+                                eligible -> "点击发起配对，随后按提示短按 P 键"
+                                else -> "等待完整车辆蓝牙名称…"
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = eligible) {
+                                        onStopScan()
+                                        showOneClickPairScannerDialog = false
+                                        onStartOneClickPair(dev)
+                                    },
+                                color = if (eligible) Color(0x1800E5FF) else Color(0x0FFFFFFF),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (eligible) DashColors.Cyan.copy(alpha = 0.35f) else DashColors.CardBorder
+                                )
+                            ) {
+                                Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            dev.name,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 13.sp,
+                                            color = if (eligible) Color.White else DashColors.TextSecondary
+                                        )
+                                        Text(detail, fontSize = 11.sp, color = DashColors.TextSecondary)
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        when {
+                                            !eligible -> "不可配对"
+                                            dev.rssi == 0 -> "系统已连"
+                                            dev.rssi >= -65 -> "信号强"
+                                            dev.rssi >= -80 -> "信号中"
+                                            else -> "信号弱"
+                                        },
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (eligible) DashColors.Green else DashColors.Amber
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onStopScan()
+                    showOneClickPairScannerDialog = false
+                }) { Text("关闭") }
+            }
+        )
     }
 
     if (showScannerDialog) {
