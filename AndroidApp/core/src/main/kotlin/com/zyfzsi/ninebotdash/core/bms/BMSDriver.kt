@@ -114,7 +114,7 @@ class AutoDetectBMSDriver(
             fallbackServiceUUIDs = emptyList(),
             preferredNotifyUUIDs = listOf("FFE1", "FF01", "FFF1"),
             preferredWriteUUIDs = listOf("FFE1", "FF02", "FFF2", "FFE2"),
-            nameHintPrefixes = listOf("JK-", "JK_", "JKBMS", "JBD-", "ANT-BLE", "ANT_BLE", "DL-", "TP_", "YY-", "YY_", "YYBMS", "YANYANG", "彦阳", "NIU_", "BLUEBABE", "BLUE", "LB", "蓝宝", "EM2APP"),
+            nameHintPrefixes = listOf("JK-", "JK_", "JKBMS", "JBD-", "ANT-BLE", "ANT_BLE", "DL-", "TP_", "YY-", "YY_", "YYBMS", "YANYANG", "彦阳", "NIU_", "BLUEBABE", "BLUE", "LB", "蓝宝", "EM2APP", "EM02"),
             manufacturerIds = listOf(0x0B65, 0x4B4A, 0x0102, 0x0104, 0x0107, 0x0302, 0x0303, 0x0402),
             skipMtuRequest = true,
             allowAnyNotifyCharacteristicFallback = true

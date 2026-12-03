@@ -357,9 +357,9 @@ swift run NinebotDashPreview --target 192.168.1.1 --fps 30 --theme motosport
 - **[xmz28/ninebot_pro](https://github.com/xmz28/ninebot_pro)**：参考其 Android 仪表 Wi-Fi Direct (P2P) 连接、心跳节拍与重连防抖实践。
 - **[NinebotEnhance](https://github.com/lzl20110/NinebotEnhance)**：参考其 Android 高版本蓝牙（API 26–35）适配与投屏交互思路。
 - **[skywind3000/kcp](https://github.com/skywind3000/kcp)**：参考 KCP 线协议规范实现 7 寸仪表零依赖 Swift / Kotlin 兼容客户端。
-- **[patman15/aiobmsble](https://github.com/patman15/aiobmsble)**（Apache-2.0）、**[syssi/esphome-jk-bms](https://github.com/syssi/esphome-jk-bms)** 系列（Apache-2.0）、**[yosle/ant-bms-ble](https://github.com/yosle/ant-bms-ble)**、**[gunnicom/NIUyy](https://github.com/gunnicom/NIUyy)**、**[mr-manuel/venus-os_dbus-serialbattery](https://github.com/mr-manuel/venus-os_dbus-serialbattery)**（`heltecmodbus.py`）与 **[lswlc33/maibms](https://github.com/lswlc33/maibms)**（MIT，`LanBaoProtocol` / `LuXingProtocol`）：参考其开源 BLE/Modbus BMS 及计量模块只读协议帧格式、UUID、寄存器映射、校验算法、电流符号约定与测试向量，实现极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳 / 蓝宝计量板 / 陆行电量计双端只读接入（感谢 [@deanwu333](https://github.com/deanwu333) 在 [#45](https://github.com/zyfzsi/NinebotDash/issues/45) 提供陆行 EM2APP 接入方案与实车验证）。
+- **[patman15/aiobmsble](https://github.com/patman15/aiobmsble)**（Apache-2.0）、**[syssi/esphome-jk-bms](https://github.com/syssi/esphome-jk-bms)** 系列（Apache-2.0）、**[yosle/ant-bms-ble](https://github.com/yosle/ant-bms-ble)**、**[gunnicom/NIUyy](https://github.com/gunnicom/NIUyy)**、**[mr-manuel/venus-os_dbus-serialbattery](https://github.com/mr-manuel/venus-os_dbus-serialbattery)**（`heltecmodbus.py`）与 **[lswlc33/maibms](https://github.com/lswlc33/maibms)**（MIT，`LanBaoProtocol` / `LuXingProtocol`）：参考其开源 BLE/Modbus BMS 及计量模块只读协议帧格式、UUID、寄存器映射、校验算法、电流符号约定与测试向量，实现极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳 / 蓝宝计量板 / 陆行电量计双端只读接入（感谢 [@deanwu333](https://github.com/deanwu333) 在 [#45](https://github.com/zyfzsi/NinebotDash/issues/45) 提供陆行 EM2APP 接入方案与实车验证，以及 [@502134796](https://github.com/502134796) 在 [#48](https://github.com/zyfzsi/NinebotDash/pull/48) 贡献极核 AE3 5 寸 `1600×770` 实车适配与陆行 EM02 实机测试）。
 - **[liberty322/NinebotKey](https://github.com/liberty322/NinebotKey)**：仅作蓝牙离线凭证获取的第三方免费开源项目指路参考（与本项目无隶属关系，获取与使用风险自负）。
-- **参与实车测试与日志反馈的车友**：感谢在九号 5 寸 / 4.3 寸 / 7 寸、极核 6.2 寸仪表、iOS / Android / 鸿蒙真机及小哈锂电上的实测反馈。
+- **参与实车测试与日志反馈的车友**：感谢在九号 5 寸 / 4.3 寸 / 7 寸、极核 6.2 寸 / AE3 5 寸仪表、iOS / Android / 鸿蒙真机、小哈锂电及陆行 EM02 电量计上的实测反馈。
 
 ---
 

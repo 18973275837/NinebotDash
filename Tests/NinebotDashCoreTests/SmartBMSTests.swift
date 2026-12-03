@@ -1464,6 +1464,11 @@ final class SmartBMSTests: XCTestCase {
         XCTAssertEqual(BMSDriverRegistry.inferKind(for: emLower)?.kind, .luxing)
         XCTAssertEqual(BMSDriverRegistry.inferKind(for: emLower)?.score, 95)
 
+        let em02Dev = BLEDiscoveredDevice(id: "UUID-LX-3", name: "EM02-1234", rssi: -58, advertisesNUS: false, advertisedServiceUUIDs: ["FFE0"])
+        XCTAssertEqual(BMSDriverRegistry.inferKind(for: em02Dev)?.kind, .luxing)
+        XCTAssertEqual(BMSDriverRegistry.inferKind(for: em02Dev)?.score, 100)
+        XCTAssertTrue(LuxingBMSDriver.looksLikeLuxingDeviceName("EM02-1234"))
+
         let cj01 = BLEDiscoveredDevice(id: "UUID-CJ01", name: "CJ01-8899", rssi: -58, advertisesNUS: false, advertisedServiceUUIDs: ["FFE0"])
         XCTAssertEqual(LuxingBMSDriver().matchConfidence(for: cj01), 0)
         XCTAssertNotEqual(BMSDriverRegistry.inferKind(for: cj01)?.kind, .luxing)

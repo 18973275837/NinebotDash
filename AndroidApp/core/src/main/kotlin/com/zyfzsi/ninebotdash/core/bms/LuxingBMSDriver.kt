@@ -25,7 +25,7 @@ class LuxingBMSDriver(
             fallbackServiceUUIDs = emptyList(),
             preferredNotifyUUIDs = listOf("FFE1"),
             preferredWriteUUIDs = listOf("FFE2", "FFE1"),
-            nameHintPrefixes = listOf("EM2APP"),
+            nameHintPrefixes = listOf("EM2APP", "EM02"),
             manufacturerIds = emptyList(),
             skipMtuRequest = true,
             allowAnyNotifyCharacteristicFallback = true
@@ -115,7 +115,7 @@ class LuxingBMSDriver(
         fun looksLikeLuxingDeviceName(rawName: String): Boolean {
             val upper = rawName.trim().uppercase()
             if (upper.startsWith("CJ01")) return false
-            return upper.startsWith("EM2APP")
+            return upper.startsWith("EM2APP") || upper.startsWith("EM02")
         }
 
         /** Returns `true` for known incompatible `CJ01` devices so [AutoDetectBMSDriver] excludes LuXing probing. */
@@ -216,7 +216,7 @@ class LuxingBMSDriver(
         var score = 0
         val upper = rawName.uppercase()
         val hasFFE0 = device.advertisedServiceUUIDs.any { BMSChecksum.uuidMatches(it, "FFE0") }
-        if (upper.startsWith("EM2APP")) {
+        if (upper.startsWith("EM2APP") || upper.startsWith("EM02")) {
             score += 95
         }
         if (hasFFE0 && score >= 90) {
