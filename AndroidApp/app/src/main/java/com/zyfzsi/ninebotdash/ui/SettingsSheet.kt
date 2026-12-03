@@ -5,17 +5,23 @@
 package com.zyfzsi.ninebotdash.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -24,7 +30,10 @@ import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CropFree
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.LocationOn
@@ -40,7 +49,9 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -53,6 +64,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -101,8 +113,20 @@ fun SettingsSheet(
 ) {
     var ipDraft by remember(state.manualTargetIp) { mutableStateOf(state.manualTargetIp) }
     var portDraft by remember(state.httpPort) { mutableStateOf(state.httpPort.toString()) }
+    var showDashboardModelPicker by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isZeeho = state.dashboardModel.brand == DashboardBrand.ZEEHO
+
+    if (showDashboardModelPicker) {
+        DashboardModelPickerDialog(
+            selected = state.dashboardModel,
+            onSelect = { model ->
+                showDashboardModelPicker = false
+                onDashboardModelChange(model)
+            },
+            onDismiss = { showDashboardModelPicker = false }
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -172,27 +196,29 @@ fun SettingsSheet(
             // ── Dashboard & streaming ───────────────────────────────────────
             SectionHeader("仪表与投屏")
             GroupCard {
-                LabeledBlock(label = "仪表尺寸", hint = state.dashboardModel.specSummary) {
-                    ChipRow(
-                        options = listOf(
-                            NinebotDashboardModel.FIVE_INCH to "九号 5 寸",
-                            NinebotDashboardModel.FOUR_THREE_INCH to "九号 4.3 寸",
-                            NinebotDashboardModel.SEVEN_INCH to "九号 7 寸"
-                        ),
-                        selected = state.dashboardModel,
-                        onSelect = onDashboardModelChange
+                ListRow(
+                    title = "仪表尺寸",
+                    subtitle = state.dashboardModel.pickerSubtitle,
+                    icon = Icons.Default.CropFree,
+                    iconTint = DashColors.Cyan,
+                    onClick = { showDashboardModelPicker = true },
+                    showChevron = false
+                ) {
+                    Text(
+                        text = state.dashboardModel.compactTitle,
+                        color = DashColors.Cyan,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
                     )
-                    Spacer(Modifier.height(4.dp))
-                    ChipRow(
-                        options = listOf(
-                            NinebotDashboardModel.ZEEHO_SIX_TWO_INCH to "极核 6.2 寸",
-                            NinebotDashboardModel.ZEEHO_AE3_FIVE_INCH to "极核 AE3 5 寸"
-                        ),
-                        selected = state.dashboardModel,
-                        onSelect = onDashboardModelChange
+                    Icon(
+                        imageVector = Icons.Default.ExpandMore,
+                        contentDescription = "选择仪表尺寸",
+                        tint = DashColors.TextTertiary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
-                RowDivider(startInset = 16.dp)
+                RowDivider()
                 LabeledBlock(
                     label = if (isZeeho) "极核仪表地址" else "热点模式仪表地址",
                     hint = if (isZeeho) {
@@ -499,6 +525,147 @@ fun SettingsSheet(
                 }
             }
             Spacer(Modifier.height(28.dp))
+        }
+    }
+}
+
+@Composable
+private fun DashboardModelPickerDialog(
+    selected: NinebotDashboardModel,
+    onSelect: (NinebotDashboardModel) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalCardDialog(
+        onDismissRequest = onDismiss,
+        dismissOnBackPress = true,
+        dismissOnClickOutside = true,
+        footer = {
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                border = BorderStroke(1.dp, DashColors.CardBorder)
+            ) {
+                Text(
+                    "关闭",
+                    color = DashColors.TextSecondary,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 14.sp
+                )
+            }
+        }
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            IconTile(icon = Icons.Default.CropFree, tint = DashColors.Cyan, size = 36.dp)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "选择仪表尺寸",
+                    color = DashColors.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+                Text(
+                    "切换后自动匹配对应分辨率与推荐帧率",
+                    color = DashColors.TextSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "关闭",
+                    tint = DashColors.TextTertiary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        NinebotDashboardModel.groupedByBrand.forEach { group ->
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = group.brand.displayName,
+                    color = DashColors.TextSecondary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.4.sp,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = DashColors.BgObsidian,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, DashColors.CardBorder)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        group.models.forEachIndexed { index, model ->
+                            val isSelected = model == selected
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        if (isSelected) DashColors.Cyan.copy(alpha = 0.10f)
+                                        else Color.Transparent
+                                    )
+                                    .clickable { onSelect(model) }
+                                    .heightIn(min = 56.dp)
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = model.compactTitle,
+                                        color = if (isSelected) DashColors.Cyan else DashColors.TextPrimary,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        fontSize = 15.sp,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = model.pickerSubtitle,
+                                        color = DashColors.TextSecondary,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "已选中",
+                                        tint = DashColors.Cyan,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            if (index < group.models.lastIndex) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp)
+                                        .height(1.dp)
+                                        .background(DashColors.Separator)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

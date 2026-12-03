@@ -1866,21 +1866,46 @@ private struct SettingsSheet: View {
                 }
 
                 Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("仪表尺寸")
-                        Picker("仪表尺寸", selection: $controller.dashboardModel) {
-                            ForEach(NinebotDashboardModel.allCases) { model in
-                                Text(model.shortBadge).tag(model)
+                    Menu {
+                        ForEach(NinebotDashboardModel.groupedByBrand) { group in
+                            Section(group.brand.displayName) {
+                                ForEach(group.models) { model in
+                                    Button {
+                                        controller.dashboardModel = model
+                                    } label: {
+                                        Text(model.compactTitle)
+                                        Text(model.pickerSubtitle)
+                                        if model == controller.dashboardModel {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
                             }
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        Text(controller.dashboardModel.specSummary)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                    } label: {
+                        HStack(spacing: 12) {
+                            SettingsLabel(
+                                title: "仪表尺寸",
+                                subtitle: controller.dashboardModel.pickerSubtitle,
+                                icon: "display",
+                                tint: DS.accent
+                            )
+                            Spacer(minLength: 8)
+                            HStack(spacing: 4) {
+                                Text(controller.dashboardModel.compactTitle)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(DS.accentText)
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.vertical, 4)
+                    .tint(.primary)
 
                     HStack {
                         Text("仪表地址")

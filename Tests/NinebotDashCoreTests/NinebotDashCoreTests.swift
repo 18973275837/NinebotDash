@@ -1740,6 +1740,16 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(NinebotDashboardModel.isKnownDefaultIP("192.168.169.1"))
         XCTAssertFalse(NinebotDashboardModel.isKnownDefaultIP("192.168.50.99"))
 
+        let brandGroups = NinebotDashboardModel.groupedByBrand
+        XCTAssertEqual(brandGroups.map(\.brand), [.ninebot, .zeeho])
+        XCTAssertEqual(brandGroups[0].models, [.fiveInch, .fourThreeInch, .sevenInch])
+        XCTAssertEqual(brandGroups[1].models, [.zeehoSixTwoInch, .zeehoAE3FiveInch])
+        XCTAssertEqual(brandGroups.flatMap(\.models), NinebotDashboardModel.allCases)
+        for m in NinebotDashboardModel.allCases {
+            XCTAssertFalse(m.compactTitle.isEmpty)
+            XCTAssertTrue(m.pickerSubtitle.hasPrefix(m.resolutionText))
+        }
+
         let fit43 = NinebotDashboardModel.aspectFitRect(sourceWidth: 848, sourceHeight: 480, targetWidth: 480, targetHeight: 272)
         XCTAssertEqual(fit43.width, 480.0, accuracy: 0.5)
         XCTAssertEqual(fit43.height, 271.7, accuracy: 0.5)

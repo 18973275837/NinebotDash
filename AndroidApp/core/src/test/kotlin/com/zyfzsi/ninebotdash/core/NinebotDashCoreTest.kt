@@ -937,6 +937,35 @@ class NinebotDashCoreTest {
         assertTrue(NinebotDashboardModel.isKnownDefaultIp("192.168.169.1"))
         assertFalse(NinebotDashboardModel.isKnownDefaultIp("192.168.50.99"))
 
+        val brandGroups = NinebotDashboardModel.groupedByBrand
+        assertEquals(
+            listOf(
+                com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand.NINEBOT,
+                com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand.ZEEHO
+            ),
+            brandGroups.map { it.brand }
+        )
+        assertEquals(
+            listOf(
+                NinebotDashboardModel.FIVE_INCH,
+                NinebotDashboardModel.FOUR_THREE_INCH,
+                NinebotDashboardModel.SEVEN_INCH
+            ),
+            brandGroups[0].models
+        )
+        assertEquals(
+            listOf(
+                NinebotDashboardModel.ZEEHO_SIX_TWO_INCH,
+                NinebotDashboardModel.ZEEHO_AE3_FIVE_INCH
+            ),
+            brandGroups[1].models
+        )
+        assertEquals(NinebotDashboardModel.entries, brandGroups.flatMap { it.models })
+        for (m in NinebotDashboardModel.entries) {
+            assertTrue(m.compactTitle.isNotBlank())
+            assertTrue(m.pickerSubtitle.startsWith(m.resolutionText))
+        }
+
         val fit43 = NinebotDashboardModel.aspectFitRect(848, 480, 480, 272)
         assertEquals(480f, fit43.width, 0.5f)
         assertEquals(271.7f, fit43.height, 0.5f)

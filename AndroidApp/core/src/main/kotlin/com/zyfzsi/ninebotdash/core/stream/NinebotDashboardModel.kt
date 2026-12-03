@@ -126,6 +126,30 @@ enum class NinebotDashboardModel(
             FIVE_INCH, FOUR_THREE_INCH, SEVEN_INCH -> listOf(12, 15, 20, 25, 30)
         }
 
+    /** Clean brand + size label without experimental suffixes, used in compact Settings rows and grouped pickers. */
+    val compactTitle: String
+        get() = when (this) {
+            FIVE_INCH -> "九号 5 寸"
+            FOUR_THREE_INCH -> "九号 4.3 寸"
+            SEVEN_INCH -> "九号 7 寸"
+            ZEEHO_SIX_TWO_INCH -> "极核 6.2 寸"
+            ZEEHO_AE3_FIVE_INCH -> "极核 AE3 5 寸"
+        }
+
+    /** Canonical `W×H` pixel resolution label (e.g. `848×480`, `1600×770`). */
+    val resolutionText: String
+        get() = "${width}×${height}"
+
+    /** Concise, scannable `<resolution> · <trait>` subtitle shown in Settings rows and grouped model pickers. */
+    val pickerSubtitle: String
+        get() = when (this) {
+            FIVE_INCH -> "$resolutionText · 主力推荐（默认）"
+            FOUR_THREE_INCH -> "$resolutionText · 紧凑小屏（实验）"
+            SEVEN_INCH -> "$resolutionText · 宽幅大屏（实验）"
+            ZEEHO_SIX_TWO_INCH -> "$resolutionText · 支持 60 FPS（实验）"
+            ZEEHO_AE3_FIVE_INCH -> "$resolutionText · 原生高清 60 FPS（实验）"
+        }
+
     fun recommendedBitrate(fps: Int): Int = when (this) {
         FIVE_INCH -> when {
             fps <= 13 -> 750_000
@@ -152,7 +176,19 @@ enum class NinebotDashboardModel(
 
     data class FitRect(val x: Float, val y: Float, val width: Float, val height: Float)
 
+    /** Brand-grouped model list in canonical [com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand] order. */
+    data class BrandModelGroup(
+        val brand: com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand,
+        val models: List<NinebotDashboardModel>
+    )
+
     companion object {
+        val groupedByBrand: List<BrandModelGroup>
+            get() = com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand.entries.mapNotNull { brand ->
+                val models = entries.filter { it.brand == brand }
+                if (models.isEmpty()) null else BrandModelGroup(brand, models)
+            }
+
         fun fromRaw(raw: String?): NinebotDashboardModel =
             entries.firstOrNull { it.rawValue.equals(raw, ignoreCase = true) } ?: FIVE_INCH
 
