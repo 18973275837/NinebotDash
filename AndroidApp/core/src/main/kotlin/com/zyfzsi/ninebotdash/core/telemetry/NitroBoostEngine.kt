@@ -38,12 +38,38 @@ enum class NitroSensitivity(val rawValue: String, val displayName: String, val s
     }
 }
 
+/** Visual color palette preset for Nitro strobe, shuttle warp streaks, and pure Nitro HUD. */
+enum class NitroColorPreset(
+    val rawValue: String,
+    val shortLabel: String,
+    val displayName: String,
+    val swatchArgb: Long,
+    val isRainbow: Boolean = false
+) {
+    PURPLE("purple", "幻影紫", "幻影紫（默认 · 经典 NOS 电浆紫）", 0xFFB054FFL),
+    CYAN("cyan", "液氮蓝", "液氮蓝（高纯 N₂O 极寒冰蓝）", 0xFF22D3FFL),
+    CRIMSON("crimson", "赤焰红", "赤焰红（双涡扇加力喷射尾焰）", 0xFFFF3B5CL),
+    GOLD("gold", "流金焰", "流金焰（黑金熔岩 24K 超频）", 0xFFFFBE24L),
+    EMERALD("emerald", "量子绿", "量子绿（赛博毒液高能反应堆）", 0xFF2EF284L),
+    PINK("pink", "霓虹粉", "霓虹粉（午夜合成波粉青双色）", 0xFFFF4CBCL),
+    ICE("ice", "极光银", "极光银（星际跃迁氙气银白）", 0xFFD8EEFFL),
+    PRISM("prism", "幻彩光", "幻彩光（全光谱 RGB 棱镜超频）", 0xFFE879F9L, isRainbow = true);
+
+    companion object {
+        fun fromRaw(raw: String?): NitroColorPreset {
+            val key = raw?.trim()?.lowercase(Locale.US) ?: return PURPLE
+            return entries.firstOrNull { it.rawValue == key } ?: PURPLE
+        }
+    }
+}
+
 /** User-facing global configuration for Nitro Boost. */
 data class NitroBoostConfig(
     val enabled: Boolean = false,
     val mode: NitroTriggerMode = NitroTriggerMode.AUTO,
     val sensitivity: NitroSensitivity = NitroSensitivity.STANDARD,
-    val algorithmCooldownEnabled: Boolean = true
+    val algorithmCooldownEnabled: Boolean = true,
+    val colorPreset: NitroColorPreset = NitroColorPreset.PURPLE
 ) {
     companion object {
         val DEFAULT = NitroBoostConfig()
@@ -155,12 +181,13 @@ class NitroBoostEngine {
             }
         }
 
+        val colorKey = config.colorPreset.rawValue
         if (!config.enabled) {
             factoryAccelerating = false
             algoActive = false
             triggerHoldSec = 0.0
             holdDropGraceSec = 0.0
-            return NitroReading()
+            return NitroReading(colorId = colorKey)
         }
 
         val clampedDt = min(max(dt, 0.001), 0.25)
@@ -199,7 +226,8 @@ class NitroBoostEngine {
                 isActive = false,
                 levelPercent = 0.0,
                 intensity = 0.0,
-                isFactorySource = true
+                isFactorySource = true,
+                colorId = colorKey
             )
         }
 
@@ -228,7 +256,7 @@ class NitroBoostEngine {
                 nosPercent = factoryNosPercent,
                 nosOpen = factoryNosOpen,
                 nosUpdatedUptime = factoryNosUpdatedUptime
-            )
+            ).copy(colorId = colorKey)
         }
 
         return stepAlgorithm(
@@ -239,7 +267,7 @@ class NitroBoostEngine {
             longitudinalG = longitudinalG,
             nominalVoltage = batteryNominalVoltage,
             voltageVolts = batteryVoltageVolts
-        )
+        ).copy(colorId = colorKey)
     }
 
     private fun resetFactoryState() {

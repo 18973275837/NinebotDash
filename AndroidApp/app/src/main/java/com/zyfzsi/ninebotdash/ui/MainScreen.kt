@@ -514,6 +514,7 @@ fun MainScreen(
             onNitroModeChange = { runtime.setNitroMode(it) },
             onNitroSensitivityChange = { runtime.setNitroSensitivity(it) },
             onNitroCooldownChange = { runtime.setNitroAlgorithmCooldownEnabled(it) },
+            onNitroColorChange = { runtime.setNitroColorPreset(it) },
             onHttpPortChange = { runtime.setHttpPort(it) },
             onRestartHttp = { runtime.startPreviewServer() },
             onRequestBackgroundLocation = onRequestBackgroundLocation,

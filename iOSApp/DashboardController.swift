@@ -431,10 +431,11 @@ private final class RenderPipeline {
                 isActive: true,
                 levelPercent: 82.0,
                 intensity: 1.0,
-                isFactorySource: false
+                isFactorySource: false,
+                colorId: curNitroCfg.colorPreset.rawValue
             )
         } else if curDemo && curDemoNitroState == "off" {
-            snap.nitro = NitroReading()
+            snap.nitro = NitroReading(colorId: curNitroCfg.colorPreset.rawValue)
         } else {
             snap.nitro = nitroReading
         }
@@ -858,6 +859,15 @@ final class DashboardController: ObservableObject {
         }
     }
 
+    @Published var nitroColorPreset: NitroColorPreset = .purple {
+        didSet {
+            guard oldValue != nitroColorPreset else { return }
+            UserDefaults.standard.set(nitroColorPreset.rawValue, forKey: "nd_nitro_color")
+            syncNitroConfigToPipeline()
+            appendLog("氮气特效配色切换为：\(nitroColorPreset.displayName)", category: "NOS")
+        }
+    }
+
     private var demoNitroPreviewState: String = "auto"
 
     private func currentNitroConfig() -> NitroBoostConfig {
@@ -865,7 +875,8 @@ final class DashboardController: ObservableObject {
             enabled: nitroEnabled,
             mode: nitroMode,
             sensitivity: nitroSensitivity,
-            algorithmCooldownEnabled: nitroAlgorithmCooldownEnabled
+            algorithmCooldownEnabled: nitroAlgorithmCooldownEnabled,
+            colorPreset: nitroColorPreset
         )
     }
 
@@ -1217,6 +1228,9 @@ final class DashboardController: ObservableObject {
         }
         if d.object(forKey: "nd_nitro_cooldown") != nil {
             nitroAlgorithmCooldownEnabled = d.bool(forKey: "nd_nitro_cooldown")
+        }
+        if let savedNitroColor = d.string(forKey: "nd_nitro_color") {
+            nitroColorPreset = NitroColorPreset.fromRaw(savedNitroColor)
         }
         if d.object(forKey: "nd_gps_lag_comp") != nil {
             gpsLagCompensationSec = min(max(d.double(forKey: "nd_gps_lag_comp"), 0.4), 2.4)

@@ -72,6 +72,70 @@ public enum NitroSensitivity: String, CaseIterable, Codable, Sendable, Identifia
     }
 }
 
+/// Visual color palette preset for Nitro strobe, shuttle warp streaks, and pure Nitro HUD.
+public enum NitroColorPreset: String, CaseIterable, Codable, Sendable, Identifiable {
+    case purple = "purple"
+    case cyan = "cyan"
+    case crimson = "crimson"
+    case gold = "gold"
+    case emerald = "emerald"
+    case pink = "pink"
+    case ice = "ice"
+    case prism = "prism"
+
+    public var id: String { rawValue }
+
+    public var shortLabel: String {
+        switch self {
+        case .purple: return "幻影紫"
+        case .cyan: return "液氮蓝"
+        case .crimson: return "赤焰红"
+        case .gold: return "流金焰"
+        case .emerald: return "量子绿"
+        case .pink: return "霓虹粉"
+        case .ice: return "极光银"
+        case .prism: return "幻彩光"
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .purple: return "幻影紫（默认 · 经典 NOS 电浆紫）"
+        case .cyan: return "液氮蓝（高纯 N₂O 极寒冰蓝）"
+        case .crimson: return "赤焰红（双涡扇加力喷射尾焰）"
+        case .gold: return "流金焰（黑金熔岩 24K 超频）"
+        case .emerald: return "量子绿（赛博毒液高能反应堆）"
+        case .pink: return "霓虹粉（午夜合成波粉青双色）"
+        case .ice: return "极光银（星际跃迁氙气银白）"
+        case .prism: return "幻彩光（全光谱 RGB 棱镜超频）"
+        }
+    }
+
+    public var swatchRGB: (r: Double, g: Double, b: Double) {
+        switch self {
+        case .purple: return (176, 84, 255)
+        case .cyan: return (34, 211, 255)
+        case .crimson: return (255, 59, 92)
+        case .gold: return (255, 190, 36)
+        case .emerald: return (46, 242, 132)
+        case .pink: return (255, 76, 188)
+        case .ice: return (216, 238, 255)
+        case .prism: return (232, 121, 249)
+        }
+    }
+
+    public var isRainbow: Bool {
+        self == .prism
+    }
+
+    public static func fromRaw(_ raw: String?) -> NitroColorPreset {
+        guard let key = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
+            return .purple
+        }
+        return NitroColorPreset(rawValue: key) ?? .purple
+    }
+}
+
 /// User-facing global configuration for Nitro Boost.
 public struct NitroBoostConfig: Equatable, Codable, Sendable {
     public static let `default` = NitroBoostConfig()
@@ -84,17 +148,20 @@ public struct NitroBoostConfig: Equatable, Codable, Sendable {
     /// lane-weaving lifts, pauses `3.0s` before recharging, and enforces a `10.0s` cooldown + `60%` unlock threshold.
     /// When `false`, algorithmic Nitro runs in unlimited mode (with a `3.0s` inter-burst gap).
     public var algorithmCooldownEnabled: Bool
+    public var colorPreset: NitroColorPreset
 
     public init(
         enabled: Bool = false,
         mode: NitroTriggerMode = .auto,
         sensitivity: NitroSensitivity = .standard,
-        algorithmCooldownEnabled: Bool = true
+        algorithmCooldownEnabled: Bool = true,
+        colorPreset: NitroColorPreset = .purple
     ) {
         self.enabled = enabled
         self.mode = mode
         self.sensitivity = sensitivity
         self.algorithmCooldownEnabled = algorithmCooldownEnabled
+        self.colorPreset = colorPreset
     }
 }
 
@@ -197,12 +264,13 @@ public final class NitroBoostEngine {
             }
         }
 
+        let colorKey = config.colorPreset.rawValue
         guard config.enabled else {
             factoryAccelerating = false
             algoActive = false
             triggerHoldSec = 0.0
             holdDropGraceSec = 0.0
-            return NitroReading()
+            return NitroReading(colorId: colorKey)
         }
 
         let dt = min(max(rawDt, 0.001), 0.25)
@@ -245,7 +313,8 @@ public final class NitroBoostEngine {
                 isActive: false,
                 levelPercent: 0.0,
                 intensity: 0.0,
-                isFactorySource: true
+                isFactorySource: true,
+                colorId: colorKey
             )
         }
 
@@ -269,16 +338,18 @@ public final class NitroBoostEngine {
                 algoCooldownLocked = false
                 rechargeDelayRemainingSec = 0.0
             }
-            return stepFactory(
+            var factoryOut = stepFactory(
                 speed: speed,
                 powerWatts: vehiclePowerWatts,
                 nosPercent: factoryNosPercent,
                 nosOpen: factoryNosOpen,
                 nosUpdatedUptime: factoryNosUpdatedUptime
             )
+            factoryOut.colorId = colorKey
+            return factoryOut
         }
 
-        return stepAlgorithm(
+        var algoOut = stepAlgorithm(
             config: config,
             dt: dt,
             speed: speed,
@@ -287,6 +358,8 @@ public final class NitroBoostEngine {
             nominalVoltage: batteryNominalVoltage,
             voltageVolts: batteryVoltageVolts
         )
+        algoOut.colorId = colorKey
+        return algoOut
     }
 
     private func resetFactoryState() {

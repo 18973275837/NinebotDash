@@ -5090,6 +5090,59 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 50.35), "Fade-out tail (<0.85s) must keep full FPS")
         XCTAssertTrue(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 50.80), "Late fade-out tail (0.76s < 0.85s) still keeps full FPS")
         XCTAssertFalse(gate.shouldSend(snapshot: parkedNitro, theme: .cyberSport, uptime: 51.05), "After fade-out completes (1.01s > 0.85s) and within 0.5s idle window, gate throttles")
+
+        // 5. Verify all 8 NitroColorPreset palettes default to purple, propagate through NitroBoostEngine,
+        //    render 8 distinct RGB signatures, and maintain 100% theme-independent Stage 3 takeover (including RGB Prism)
+        XCTAssertEqual(NitroBoostConfig.default.colorPreset, .purple)
+        XCTAssertEqual(NitroColorPreset.allCases.count, 8)
+        XCTAssertEqual(NitroColorPreset.fromRaw(nil), .purple)
+        XCTAssertEqual(NitroColorPreset.fromRaw("unknown"), .purple)
+        XCTAssertEqual(NitroColorPreset.fromRaw("PRISM"), .prism)
+
+        let colorEngine = NitroBoostEngine()
+        let cyanOut = colorEngine.step(
+            config: NitroBoostConfig(enabled: true, colorPreset: .cyan),
+            dt: 0.05, speedKmh: 38.0, vehiclePowerWatts: 2200.0, longitudinalG: 0.25,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 76.0, bleConnected: true,
+            factoryNosPercent: 92, factoryNosOpen: true, factoryNosUpdatedUptime: 12.0, isSimulated: false
+        )
+        XCTAssertEqual(cyanOut.colorId, "cyan")
+
+        var paletteSignatures = Set<String>()
+        for preset in NitroColorPreset.allCases {
+            let palRendererA = DashboardRenderer()
+            let palRendererB = DashboardRenderer()
+            var palSnap = baseSnap
+            palSnap.nitro = NitroReading(
+                isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+                levelPercent: 80.0, intensity: 1.0, isFactorySource: false,
+                colorId: preset.rawValue
+            )
+            let pbDark = try XCTUnwrap(palRendererA.renderPixelBuffer(snapshot: palSnap, theme: .cyberSport, screenProfile: .fiveInch, drawKeepoutGuides: false))
+            let pbLight = try XCTUnwrap(palRendererB.renderPixelBuffer(snapshot: palSnap, theme: .daylightClean, screenProfile: .fiveInch, drawKeepoutGuides: false))
+            CVPixelBufferLockBaseAddress(pbDark, .readOnly)
+            CVPixelBufferLockBaseAddress(pbLight, .readOnly)
+            let ptrD = CVPixelBufferGetBaseAddress(pbDark)!.assumingMemoryBound(to: UInt8.self)
+            let ptrL = CVPixelBufferGetBaseAddress(pbLight)!.assumingMemoryBound(to: UInt8.self)
+            let rowB = CVPixelBufferGetBytesPerRow(pbDark)
+            var sumB = 0, sumG = 0, sumR = 0, bleedDiff = 0
+            for y in stride(from: 0, to: 480, by: 8) {
+                for x in stride(from: 0, to: 848, by: 8) {
+                    let o = y * rowB + x * 4
+                    sumB += Int(ptrD[o])
+                    sumG += Int(ptrD[o + 1])
+                    sumR += Int(ptrD[o + 2])
+                    if ptrD[o] != ptrL[o] || ptrD[o + 1] != ptrL[o + 1] || ptrD[o + 2] != ptrL[o + 2] {
+                        bleedDiff += 1
+                    }
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(pbLight, .readOnly)
+            CVPixelBufferUnlockBaseAddress(pbDark, .readOnly)
+            XCTAssertEqual(bleedDiff, 0, "Preset \(preset.rawValue) must replace underlying theme 100% in Stage 3")
+            paletteSignatures.insert("\(sumR)-\(sumG)-\(sumB)")
+        }
+        XCTAssertEqual(paletteSignatures.count, 8, "All 8 Nitro color presets must render distinct visual palettes")
     }
 }
 #endif

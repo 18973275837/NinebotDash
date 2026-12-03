@@ -3133,8 +3133,12 @@ class NinebotDashCoreTest {
         assertEquals(NitroTriggerMode.AUTO, defaultCfg.mode)
         assertEquals(NitroSensitivity.STANDARD, defaultCfg.sensitivity)
         assertTrue(defaultCfg.algorithmCooldownEnabled)
+        assertEquals(NitroColorPreset.PURPLE, defaultCfg.colorPreset)
+        assertEquals(8, NitroColorPreset.entries.size)
+        assertEquals(NitroColorPreset.PURPLE, NitroColorPreset.fromRaw(null))
+        assertEquals(NitroColorPreset.PRISM, NitroColorPreset.fromRaw("PRISM"))
 
-        val enabledCfg = NitroBoostConfig(enabled = true)
+        val enabledCfg = NitroBoostConfig(enabled = true, colorPreset = NitroColorPreset.CYAN)
 
         // 0. Default disabled config stays inactive
         val fEngine = NitroBoostEngine()
@@ -3166,6 +3170,7 @@ class NinebotDashCoreTest {
         )
         assertTrue(fire.isActive)
         assertTrue(fire.isFactorySource)
+        assertEquals("cyan", fire.colorId)
 
         repeat(10) {
             val mid = fEngine.step(

@@ -73,6 +73,7 @@ import com.zyfzsi.ninebotdash.core.telemetry.DiagnosticLogStore
 import com.zyfzsi.ninebotdash.core.telemetry.DisplayTelemetryAnimator
 import com.zyfzsi.ninebotdash.core.telemetry.NitroBoostConfig
 import com.zyfzsi.ninebotdash.core.telemetry.NitroBoostEngine
+import com.zyfzsi.ninebotdash.core.telemetry.NitroColorPreset
 import com.zyfzsi.ninebotdash.core.telemetry.NitroSensitivity
 import com.zyfzsi.ninebotdash.core.telemetry.NitroTriggerMode
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
@@ -152,6 +153,7 @@ data class DashboardUiState(
     val nitroMode: NitroTriggerMode = NitroTriggerMode.AUTO,
     val nitroSensitivity: NitroSensitivity = NitroSensitivity.STANDARD,
     val nitroAlgorithmCooldownEnabled: Boolean = true,
+    val nitroColorPreset: NitroColorPreset = NitroColorPreset.PURPLE,
     val gpsLagCompensationSec: Double = 1.4,
     val maxScaleKmh: Double = 80.0,
     val keepAliveEnabled: Boolean = true,
@@ -487,6 +489,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val nitroMode = NitroTriggerMode.fromRaw(prefs.getString("nd_nitro_mode", NitroTriggerMode.AUTO.rawValue))
         val nitroSens = NitroSensitivity.fromRaw(prefs.getString("nd_nitro_sensitivity", NitroSensitivity.STANDARD.rawValue))
         val nitroCooldown = prefs.getBoolean("nd_nitro_cooldown", true)
+        val nitroColor = NitroColorPreset.fromRaw(prefs.getString("nd_nitro_color", NitroColorPreset.PURPLE.rawValue))
         val gpsLag = prefs.getFloat("nd_gps_lag_comp", 1.4f).toDouble().coerceIn(0.4, 2.4)
         val maxScale = prefs.getFloat("nd_max_scale", 80f).toDouble().coerceIn(40.0, 160.0)
         val keepAlive = prefs.getBoolean("nd_keep_alive", true)
@@ -532,6 +535,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             nitroMode = nitroMode,
             nitroSensitivity = nitroSens,
             nitroAlgorithmCooldownEnabled = nitroCooldown,
+            nitroColorPreset = nitroColor,
             gpsLagCompensationSec = gpsLag,
             maxScaleKmh = maxScale,
             keepAliveEnabled = keepAlive,
@@ -1045,6 +1049,12 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         prefs.edit().putBoolean("nd_nitro_cooldown", enabled).apply()
         _uiState.update { it.copy(nitroAlgorithmCooldownEnabled = enabled) }
         appendLog("算法氮气蓄力冷却已${if (enabled) "开启（爆闪2s+10s纯氮气/静置3s回充）" else "关闭（无限爆发模式）"}", "NOS")
+    }
+
+    fun setNitroColorPreset(preset: NitroColorPreset) {
+        prefs.edit().putString("nd_nitro_color", preset.rawValue).apply()
+        _uiState.update { it.copy(nitroColorPreset = preset) }
+        appendLog("氮气特效配色切换为：${preset.displayName}", "NOS")
     }
 
     fun setGpsLagCompensation(sec: Double) {
@@ -2114,7 +2124,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             enabled = state.nitroEnabled,
             mode = state.nitroMode,
             sensitivity = state.nitroSensitivity,
-            algorithmCooldownEnabled = state.nitroAlgorithmCooldownEnabled
+            algorithmCooldownEnabled = state.nitroAlgorithmCooldownEnabled,
+            colorPreset = state.nitroColorPreset
         )
         val nitroReading = nitroEngine.step(
             config = nitroCfg,
@@ -2138,10 +2149,11 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 isActive = true,
                 levelPercent = 82.0,
                 intensity = 1.0,
-                isFactorySource = false
+                isFactorySource = false,
+                colorId = state.nitroColorPreset.rawValue
             )
         } else if (state.isDemoMode && state.demoNitroState == "off") {
-            NitroReading()
+            NitroReading(colorId = state.nitroColorPreset.rawValue)
         } else {
             nitroReading
         }

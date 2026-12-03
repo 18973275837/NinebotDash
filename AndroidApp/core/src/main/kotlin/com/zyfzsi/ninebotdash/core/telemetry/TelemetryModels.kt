@@ -214,7 +214,8 @@ data class NitroReading(
     val isActive: Boolean = false,
     val levelPercent: Double = 0.0,
     val intensity: Double = 0.0,
-    val isFactorySource: Boolean = false
+    val isFactorySource: Boolean = false,
+    val colorId: String = "purple"
 )
 
 /** Immutable telemetry frame consumed by the offscreen renderer. */
