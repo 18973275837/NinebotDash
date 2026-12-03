@@ -496,4 +496,156 @@ final class NinebotBLEPairingTests: XCTestCase {
         XCTAssertEqual(pairEvents, ["connected", "notify"])
         XCTAssertEqual(telEvents, ["connected", "notify", "disconnected"])
     }
+
+    // MARK: - 8. Credential Priority Resolver & Dual-Slot Store Isolation
+
+    func testCredentialPriorityResolverAndDualSlotStoreIsolation() throws {
+        let manual = NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecOldKey16)
+        let paired = NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecNewKey32.ninebotHexString)
+
+        // Both present -> manualOffline MUST precede oneClickPaired
+        let both = NinebotBLECredentialPriorityResolver.orderedCandidates(manual: manual, paired: paired)
+        XCTAssertEqual(both.map(\.source), [.manualOffline, .oneClickPaired])
+        XCTAssertEqual(both[0].credentials, manual)
+        XCTAssertEqual(both[1].credentials, paired)
+        XCTAssertEqual(NinebotBLECredentialPriorityResolver.primaryCandidate(manual: manual, paired: paired)?.source, .manualOffline)
+
+        // Identical (sn, bleKeyHex) -> deduplicated to manualOffline only
+        let dupPaired = NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecOldKey16)
+        let dedup = NinebotBLECredentialPriorityResolver.orderedCandidates(manual: manual, paired: dupPaired)
+        XCTAssertEqual(dedup.map(\.source), [.manualOffline])
+
+        // Only paired -> [oneClickPaired]
+        let pairedOnly = NinebotBLECredentialPriorityResolver.orderedCandidates(manual: nil, paired: paired)
+        XCTAssertEqual(pairedOnly.map(\.source), [.oneClickPaired])
+
+        // Unconfigured manual ignored -> [oneClickPaired]
+        let invalidManual = NinebotBLECredentials(sn: "AB", bleKeyHex: "1234")
+        let fallbackOnly = NinebotBLECredentialPriorityResolver.orderedCandidates(manual: invalidManual, paired: paired)
+        XCTAssertEqual(fallbackOnly.map(\.source), [.oneClickPaired])
+
+        // Dual-slot store isolation (deleting paired never touches manual, and vice versa)
+        let store = InMemoryNinebotCredentialStore()
+        try store.saveCredentials(manual)
+        try store.savePairedCredentials(paired)
+        XCTAssertEqual(try store.loadCredentials(), manual)
+        XCTAssertEqual(try store.loadPairedCredentials(), paired)
+
+        try store.deletePairedCredentials()
+        XCTAssertEqual(try store.loadCredentials(), manual)
+        XCTAssertNil(try store.loadPairedCredentials())
+
+        try store.savePairedCredentials(paired)
+        try store.deleteCredentials()
+        XCTAssertNil(try store.loadCredentials())
+        XCTAssertEqual(try store.loadPairedCredentials(), paired)
+    }
+
+    // MARK: - 9. Offline-First Telemetry Priority & Automatic Fallback to Paired Key
+
+    func testTelemetryClientOfflineFirstPriorityAndPairedFallback() throws {
+        let offlineCreds = NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecOldKey16)
+        let pairedCreds = NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecNewKey32.ninebotHexString)
+        let candidates = NinebotBLECredentialPriorityResolver.orderedCandidates(manual: offlineCreds, paired: pairedCreds)
+        let fastTelemetryTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 0.25,
+            requestTimeoutSec: 0.25,
+            pollIntervalSec: 0.02,
+            reconnectBaseDelaySec: 0.05,
+            reconnectMaxDelaySec: 0.2
+        )
+
+        // Case A: Bike holds offline key -> offline authenticates immediately on attempt 1
+        do {
+            let transport = MockBLETransport()
+            let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecOldKey16)
+            vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 420)
+            vehicle.attach(to: transport)
+
+            let client = NinebotBLETelemetryClient(transport: transport, timing: fastTelemetryTiming)
+            let connectedExp = expectation(description: "Offline key connects first")
+            client.onStateChanged = { st in
+                if st.isConnected { connectedExp.fulfill() }
+            }
+            client.connect(candidates: candidates, profile: .defaultTwoWheeler)
+            wait(for: [connectedExp], timeout: 3.0)
+            client.syncBarrier()
+
+            XCTAssertEqual(transport.connectCount, 1)
+            XCTAssertEqual(client.activeCredentialSource, .manualOffline)
+            XCTAssertTrue(vehicle.auditedRequests.allSatisfy { $0.command != 0x5C })
+            client.disconnect()
+            client.syncBarrier()
+            XCTAssertNil(client.activeCredentialSource)
+        }
+
+        // Case B: Bike holds paired key (offline rejected) -> tries offline first, then auto-falls back to paired key
+        do {
+            let transport = MockBLETransport()
+            let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecNewKey32.ninebotHexString)
+            vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 515)
+            vehicle.attach(to: transport)
+
+            let client = NinebotBLETelemetryClient(transport: transport, timing: fastTelemetryTiming)
+            var observedSources: [NinebotBLECredentialSource] = []
+            let sourceLock = NSLock()
+            let connectedExp = expectation(description: "Falls back to paired key")
+            client.onActiveCredentialSourceChanged = { src in
+                if let src {
+                    sourceLock.withLock { observedSources.append(src) }
+                }
+            }
+            client.onStateChanged = { st in
+                if st.isConnected { connectedExp.fulfill() }
+            }
+            client.connect(candidates: candidates, profile: .defaultTwoWheeler)
+            wait(for: [connectedExp], timeout: 4.0)
+            client.syncBarrier()
+
+            XCTAssertEqual(sourceLock.withLock { observedSources }, [.manualOffline, .oneClickPaired])
+            XCTAssertEqual(client.activeCredentialSource, .oneClickPaired)
+            XCTAssertGreaterThanOrEqual(transport.connectCount, 2)
+            XCTAssertTrue(vehicle.auditedRequests.allSatisfy { $0.command != 0x5C })
+            client.disconnect()
+            client.syncBarrier()
+        }
+
+        // Case C: Bike holds neither key -> tries offline, falls back to paired, then halts cleanly with .keyInvalid
+        do {
+            let thirdKey = String(repeating: "7c", count: 16)
+            let transport = MockBLETransport()
+            let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: thirdKey)
+            vehicle.attach(to: transport)
+
+            let client = NinebotBLETelemetryClient(transport: transport, timing: fastTelemetryTiming)
+            var observedSources: [NinebotBLECredentialSource] = []
+            let sourceLock = NSLock()
+            let invalidExp = expectation(description: "Both candidates exhausted")
+            client.onActiveCredentialSourceChanged = { src in
+                if let src {
+                    sourceLock.withLock { observedSources.append(src) }
+                }
+            }
+            client.onStateChanged = { st in
+                if case .keyInvalid = st { invalidExp.fulfill() }
+            }
+            client.connect(candidates: candidates, profile: .defaultTwoWheeler)
+            wait(for: [invalidExp], timeout: 4.0)
+            client.syncBarrier()
+
+            XCTAssertEqual(sourceLock.withLock { observedSources }, [.manualOffline, .oneClickPaired])
+            XCTAssertNil(client.activeCredentialSource)
+            if case .keyInvalid(let msg) = client.state {
+                XCTAssertTrue(msg.contains("不匹配"))
+                for forbidden in Self.forbiddenUITerms {
+                    XCTAssertFalse(msg.contains(forbidden), "KeyInvalid message must not contain '\(forbidden)': \(msg)")
+                }
+            } else {
+                XCTFail("Expected .keyInvalid, got \(client.state)")
+            }
+            let connectsAtStop = transport.connectCount
+            Thread.sleep(forTimeInterval: 0.2)
+            XCTAssertEqual(transport.connectCount, connectsAtStop, "Must stop auto-reconnect after all candidates exhausted")
+        }
+    }
 }

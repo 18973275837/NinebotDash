@@ -5,9 +5,13 @@
 package com.zyfzsi.ninebotdash.core
 
 import com.zyfzsi.ninebotdash.core.ble.BLEDiscoveredDevice
+import com.zyfzsi.ninebotdash.core.ble.InMemoryNinebotCredentialStore
 import com.zyfzsi.ninebotdash.core.ble.MockBLETransport
 import com.zyfzsi.ninebotdash.core.ble.MockNinebotV2VehicleResponder
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLEAdvertisement
+import com.zyfzsi.ninebotdash.core.ble.NinebotBLEConnectionState
+import com.zyfzsi.ninebotdash.core.ble.NinebotBLECredentialPriorityResolver
+import com.zyfzsi.ninebotdash.core.ble.NinebotBLECredentialSource
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLECredentials
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingClient
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingState
@@ -475,5 +479,147 @@ class NinebotBLEPairingTest {
         assertEquals(1, underlying.writtenFrames.size)
         assertArrayEquals(byteArrayOf(0xBB.toByte()), underlying.writtenFrames[0])
         assertEquals(listOf("connected", "notify"), pairEvents)
+    }
+
+    @Test
+    fun testCredentialPriorityResolverAndDualSlotStoreIsolation() {
+        val manual = NinebotBLECredentials(sn = VEC_SN, bleKeyHex = VEC_OLD_KEY_16)
+        val paired = NinebotBLECredentials(sn = VEC_SN, bleKeyHex = NinebotHex.encode(VEC_NEW_KEY_32))
+
+        val both = NinebotBLECredentialPriorityResolver.orderedCandidates(manual, paired)
+        assertEquals(
+            listOf(NinebotBLECredentialSource.MANUAL_OFFLINE, NinebotBLECredentialSource.ONE_CLICK_PAIRED),
+            both.map { it.source }
+        )
+        assertEquals(manual, both[0].credentials)
+        assertEquals(paired, both[1].credentials)
+        assertEquals(
+            NinebotBLECredentialSource.MANUAL_OFFLINE,
+            NinebotBLECredentialPriorityResolver.primaryCandidate(manual, paired)?.source
+        )
+
+        val dupPaired = NinebotBLECredentials(sn = VEC_SN, bleKeyHex = VEC_OLD_KEY_16)
+        val dedup = NinebotBLECredentialPriorityResolver.orderedCandidates(manual, dupPaired)
+        assertEquals(listOf(NinebotBLECredentialSource.MANUAL_OFFLINE), dedup.map { it.source })
+
+        val pairedOnly = NinebotBLECredentialPriorityResolver.orderedCandidates(null, paired)
+        assertEquals(listOf(NinebotBLECredentialSource.ONE_CLICK_PAIRED), pairedOnly.map { it.source })
+
+        val invalidManual = NinebotBLECredentials(sn = "AB", bleKeyHex = "1234")
+        val fallbackOnly = NinebotBLECredentialPriorityResolver.orderedCandidates(invalidManual, paired)
+        assertEquals(listOf(NinebotBLECredentialSource.ONE_CLICK_PAIRED), fallbackOnly.map { it.source })
+
+        val store = InMemoryNinebotCredentialStore()
+        store.saveCredentials(manual)
+        store.savePairedCredentials(paired)
+        assertEquals(manual, store.loadCredentials())
+        assertEquals(paired, store.loadPairedCredentials())
+
+        store.deletePairedCredentials()
+        assertEquals(manual, store.loadCredentials())
+        assertNull(store.loadPairedCredentials())
+
+        store.savePairedCredentials(paired)
+        store.deleteCredentials()
+        assertNull(store.loadCredentials())
+        assertEquals(paired, store.loadPairedCredentials())
+    }
+
+    @Test
+    fun testTelemetryClientOfflineFirstPriorityAndPairedFallback() {
+        val offlineCreds = NinebotBLECredentials(sn = VEC_SN, bleKeyHex = VEC_OLD_KEY_16)
+        val pairedCreds = NinebotBLECredentials(sn = VEC_SN, bleKeyHex = NinebotHex.encode(VEC_NEW_KEY_32))
+        val candidates = NinebotBLECredentialPriorityResolver.orderedCandidates(offlineCreds, pairedCreds)
+        val fastTelemetryTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 0.25,
+            requestTimeoutSec = 0.25,
+            pollIntervalSec = 0.02,
+            reconnectBaseDelaySec = 0.05,
+            reconnectMaxDelaySec = 0.2
+        )
+
+        // Case A: Bike holds offline key -> offline authenticates on attempt 1
+        run {
+            val transport = MockBLETransport()
+            val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_OLD_KEY_16).apply {
+                setRegisterUInt16LE(0x01, 0x26, 420)
+            }
+            vehicle.attach(transport)
+
+            val client = NinebotBLETelemetryClient(transport, fastTelemetryTiming)
+            val connectedLatch = CountDownLatch(1)
+            client.onStateChanged = { if (it.isConnected) connectedLatch.countDown() }
+            client.connect(candidates, NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+            assertTrue("Expected offline key connect", connectedLatch.await(3, TimeUnit.SECONDS))
+            client.syncBarrier()
+
+            assertEquals(1, transport.connectCount)
+            assertEquals(NinebotBLECredentialSource.MANUAL_OFFLINE, client.activeCredentialSource)
+            assertTrue(vehicle.auditedRequests.all { it.command != 0x5C })
+            client.disconnect()
+            client.syncBarrier()
+            assertNull(client.activeCredentialSource)
+            client.shutdown()
+        }
+
+        // Case B: Bike holds paired key (offline rejected) -> offline tried first, auto-falls back to paired
+        run {
+            val transport = MockBLETransport()
+            val vehicle = MockNinebotV2VehicleResponder(VEC_SN, NinebotHex.encode(VEC_NEW_KEY_32)).apply {
+                setRegisterUInt16LE(0x01, 0x26, 515)
+            }
+            vehicle.attach(transport)
+
+            val client = NinebotBLETelemetryClient(transport, fastTelemetryTiming)
+            val observedSources = CopyOnWriteArrayList<NinebotBLECredentialSource>()
+            val connectedLatch = CountDownLatch(1)
+            client.onActiveCredentialSourceChanged = { src -> if (src != null) observedSources.add(src) }
+            client.onStateChanged = { if (it.isConnected) connectedLatch.countDown() }
+            client.connect(candidates, NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+            assertTrue("Expected fallback to paired key", connectedLatch.await(4, TimeUnit.SECONDS))
+            client.syncBarrier()
+
+            assertEquals(
+                listOf(NinebotBLECredentialSource.MANUAL_OFFLINE, NinebotBLECredentialSource.ONE_CLICK_PAIRED),
+                observedSources.toList()
+            )
+            assertEquals(NinebotBLECredentialSource.ONE_CLICK_PAIRED, client.activeCredentialSource)
+            assertTrue(transport.connectCount >= 2)
+            assertTrue(vehicle.auditedRequests.all { it.command != 0x5C })
+            client.shutdown()
+        }
+
+        // Case C: Bike holds neither key -> offline tried, paired tried, halts cleanly with KeyInvalid
+        run {
+            val thirdKey = "7c".repeat(16)
+            val transport = MockBLETransport()
+            val vehicle = MockNinebotV2VehicleResponder(VEC_SN, thirdKey)
+            vehicle.attach(transport)
+
+            val client = NinebotBLETelemetryClient(transport, fastTelemetryTiming)
+            val observedSources = CopyOnWriteArrayList<NinebotBLECredentialSource>()
+            val invalidLatch = CountDownLatch(1)
+            client.onActiveCredentialSourceChanged = { src -> if (src != null) observedSources.add(src) }
+            client.onStateChanged = { if (it is NinebotBLEConnectionState.KeyInvalid) invalidLatch.countDown() }
+            client.connect(candidates, NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+            assertTrue("Expected KeyInvalid after exhausting candidates", invalidLatch.await(4, TimeUnit.SECONDS))
+            client.syncBarrier()
+
+            assertEquals(
+                listOf(NinebotBLECredentialSource.MANUAL_OFFLINE, NinebotBLECredentialSource.ONE_CLICK_PAIRED),
+                observedSources.toList()
+            )
+            assertNull(client.activeCredentialSource)
+            val st = client.state as? NinebotBLEConnectionState.KeyInvalid
+            assertNotNull("Expected KeyInvalid, got ${client.state}", st)
+            assertTrue(st!!.message.contains("不匹配"))
+            for (forbidden in FORBIDDEN_UI_TERMS) {
+                assertFalse("KeyInvalid UI text must not contain '$forbidden': ${st.message}", st.message.contains(forbidden))
+            }
+            val connectsAtStop = transport.connectCount
+            Thread.sleep(200)
+            assertEquals("Must stop auto-reconnect after all candidates exhausted", connectsAtStop, transport.connectCount)
+            client.shutdown()
+        }
     }
 }

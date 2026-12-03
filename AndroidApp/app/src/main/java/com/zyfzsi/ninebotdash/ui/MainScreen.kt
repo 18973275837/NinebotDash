@@ -619,6 +619,7 @@ fun MainScreen(
             onManualTftStop = { runtime.triggerTFTProjectionStopNow() },
             onSaveCredentials = { runtime.saveBleCredentials(it) },
             onClearCredentials = { runtime.clearBleCredentials() },
+            onClearPairedCredentials = { runtime.clearPairedBleCredentials() },
             onUpdateProfile = { runtime.updateVehicleProfile(it) },
             onStartScan = {
                 if (!AndroidBleTransport.hasPermissions(context)) {

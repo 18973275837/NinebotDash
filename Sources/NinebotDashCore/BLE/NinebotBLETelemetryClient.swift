@@ -153,6 +153,8 @@ public final class NinebotBLETelemetryClient {
 
     private let framer = NinebotFrameAccumulator()
     private var session: NinebotReadOnlySessionProtocol?
+    private var credentialCandidates: [NinebotBLECredentialCandidate] = []
+    private var activeCandidateIndex: Int = 0
     private var activeCredentials: NinebotBLECredentials?
     private var activeProfile: NinebotVehicleProfile = .defaultTwoWheeler
 
@@ -187,7 +189,9 @@ public final class NinebotBLETelemetryClient {
 
     private var consecutiveTimeouts = 0
     private var consecutiveMACErrors = 0
+    private var consecutivePreCommMACErrors = 0
     private var consecutiveAuthMACErrors = 0
+    private var consecutiveAuthTimeouts = 0
     private var reconnectAttempt = 0
     private var highFreqStep = 0
     private var lowFreqIndex = 0
@@ -253,6 +257,7 @@ public final class NinebotBLETelemetryClient {
     ]
 
     private var _state: NinebotBLEConnectionState = .disconnected
+    private var _activeCredentialSource: NinebotBLECredentialSource?
     private var _telemetry = VehicleBLETelemetry()
     private var _tftProjectionState: NinebotTFTProjectionState = .idle
     private var _tftProjectionStats = NinebotTFTProjectionStats()
@@ -262,6 +267,7 @@ public final class NinebotBLETelemetryClient {
     private var _measuredSpeedHz: Double = 0
 
     public var onStateChanged: ((NinebotBLEConnectionState) -> Void)?
+    public var onActiveCredentialSourceChanged: ((NinebotBLECredentialSource?) -> Void)?
     public var onTelemetryUpdated: ((VehicleBLETelemetry) -> Void)?
     public var onTFTProjectionStateChanged: ((NinebotTFTProjectionState) -> Void)?
     public var onTFTDashboardExited: (() -> Void)?
@@ -269,6 +275,10 @@ public final class NinebotBLETelemetryClient {
 
     public var state: NinebotBLEConnectionState {
         stateLock.withLock { _state }
+    }
+
+    public var activeCredentialSource: NinebotBLECredentialSource? {
+        stateLock.withLock { _activeCredentialSource }
     }
 
     public var telemetry: VehicleBLETelemetry {
@@ -351,13 +361,29 @@ public final class NinebotBLETelemetryClient {
     /// subsequent auto-reconnects in the same session also skip scanning.
     public func updatePreferredPeripheralID(_ peripheralID: String?) {
         queue.async { [weak self] in
-            guard var creds = self?.activeCredentials else { return }
+            guard let self, var creds = self.activeCredentials else { return }
             creds.preferredPeripheralID = peripheralID
-            self?.activeCredentials = creds
+            self.activeCredentials = creds
+            if self.credentialCandidates.indices.contains(self.activeCandidateIndex) {
+                let source = self.credentialCandidates[self.activeCandidateIndex].source
+                self.credentialCandidates[self.activeCandidateIndex] = NinebotBLECredentialCandidate(
+                    source: source,
+                    credentials: creds
+                )
+            }
         }
     }
 
     public func connect(credentials: NinebotBLECredentials, profile: NinebotVehicleProfile) {
+        connect(
+            candidates: [NinebotBLECredentialCandidate(source: .manualOffline, credentials: credentials)],
+            profile: profile
+        )
+    }
+
+    /// Connects using an ordered list of credential candidates (strictly offline-first, falling back to
+    /// one-click paired credentials if the higher-priority candidate is rejected by the vehicle).
+    public func connect(candidates: [NinebotBLECredentialCandidate], profile: NinebotVehicleProfile) {
         let targetGeneration: UInt64 = stateLock.withLock {
             _connectionGeneration &+= 1
             _isConnectionRequested = true
@@ -369,25 +395,32 @@ public final class NinebotBLETelemetryClient {
                 return
             }
             self.activeConnectionGeneration = targetGeneration
-            guard credentials.protocolKind.isImplemented else {
-                self.clearConnectionRequestIfCurrentGenerationOnQueue()
-                self.setState(.error(message: "当前连接模式暂未开放，请使用标准模式"))
-                return
+
+            let validCandidates = candidates.filter {
+                $0.credentials.protocolKind.isImplemented && $0.credentials.isConfigured
             }
-            guard credentials.isConfigured else {
+            guard !validCandidates.isEmpty else {
                 self.clearConnectionRequestIfCurrentGenerationOnQueue()
-                self.setState(.error(message: "请先配置有效的车辆 SN 和 32 位或 64 位十六进制离线凭证"))
+                self.setActiveCredentialSource(nil)
+                if candidates.contains(where: { !$0.credentials.protocolKind.isImplemented }) {
+                    self.setState(.error(message: "当前连接模式暂未开放，请使用标准模式"))
+                } else {
+                    self.setState(.error(message: "请先配对车辆或配置有效的车辆 SN 和离线蓝牙凭证"))
+                }
                 return
             }
 
             self.cancelTimers()
-            self.activeCredentials = credentials
+            self.credentialCandidates = validCandidates
+            self.activeCandidateIndex = 0
             self.activeProfile = profile
             self.userWantsConnection = true
             self.reconnectAttempt = 0
             self.consecutiveTimeouts = 0
             self.consecutiveMACErrors = 0
+            self.consecutivePreCommMACErrors = 0
             self.consecutiveAuthMACErrors = 0
+            self.consecutiveAuthTimeouts = 0
             self.perFieldFailCounts.removeAll()
             self.perFieldCooldownUntil.removeAll()
             self.everSucceededFields.removeAll()
@@ -406,23 +439,49 @@ public final class NinebotBLETelemetryClient {
             }
             self.onTelemetryUpdated?(cleared)
 
-            do {
-                self.session = try self.sessionFactory(credentials)
-            } catch {
+            var initializedCandidate: NinebotBLECredentialCandidate?
+            var lastSessionError: Error?
+            for idx in validCandidates.indices {
+                let candidate = validCandidates[idx]
+                do {
+                    self.session = try self.sessionFactory(candidate.credentials)
+                    self.activeCandidateIndex = idx
+                    self.activeCredentials = candidate.credentials
+                    self.setActiveCredentialSource(candidate.source)
+                    initializedCandidate = candidate
+                    break
+                } catch {
+                    lastSessionError = error
+                    self.emitLog("创建 BLE 会话失败（\(candidate.source.displayName)）：\(error.localizedDescription)")
+                }
+            }
+            guard let activeCandidate = initializedCandidate else {
                 self.userWantsConnection = false
                 self.clearConnectionRequestIfCurrentGenerationOnQueue()
-                self.setState(.error(message: "蓝牙会话初始化失败，请检查离线凭证"))
-                self.emitLog("创建 BLE 会话失败：\(error.localizedDescription)")
+                self.credentialCandidates = []
+                self.activeCandidateIndex = 0
+                self.activeCredentials = nil
+                self.setActiveCredentialSource(nil)
+                self.setState(.error(message: "蓝牙会话初始化失败，请检查车辆凭证"))
+                if let lastSessionError {
+                    self.emitLog("所有候选 BLE 会话均初始化失败：\(lastSessionError.localizedDescription)")
+                }
                 return
             }
 
+            let credentials = activeCandidate.credentials
             self.framer.reset()
             self.inFlight = nil
             self.handshakePhase = .idle
             self.isReconnectingDisconnect = false
             self.resetTFTProjectionSessionOnQueue()
             self.setState(.connecting)
-            self.emitLog("正在连接九号 BLE：SN=\(credentials.sn) · 密钥=\(credentials.maskedBLEKey) · 协议=V2(0x5B/0x5D)")
+            if validCandidates.count > 1 {
+                let orderText = validCandidates.map(\.source.displayName).joined(separator: " → ")
+                self.emitLog("正在连接九号 BLE（读取顺序：\(orderText)）：优先尝试\(activeCandidate.source.displayName) · SN=\(credentials.sn) · 密钥=\(credentials.maskedBLEKey) · 协议=V2(0x5B/0x5D)")
+            } else {
+                self.emitLog("正在连接九号 BLE（\(activeCandidate.source.displayName)）：SN=\(credentials.sn) · 密钥=\(credentials.maskedBLEKey) · 协议=V2(0x5B/0x5D)")
+            }
             self.transport.connect(deviceID: credentials.preferredPeripheralID, snHint: credentials.sn)
         }
     }
@@ -440,6 +499,13 @@ public final class NinebotBLETelemetryClient {
             self.session?.reset()
             self.inFlight = nil
             self.handshakePhase = .idle
+            self.consecutivePreCommMACErrors = 0
+            self.consecutiveAuthMACErrors = 0
+            self.consecutiveAuthTimeouts = 0
+            self.credentialCandidates = []
+            self.activeCandidateIndex = 0
+            self.activeCredentials = nil
+            self.setActiveCredentialSource(nil)
             self.isReconnectingDisconnect = false
             self.resetTFTProjectionSessionOnQueue()
             self.lastSpeedSuccessUptime = 0
@@ -734,11 +800,19 @@ public final class NinebotBLETelemetryClient {
                 clearConnectionRequestIfCurrentGenerationOnQueue()
                 handshakePhase = .idle
                 cancelTimers()
+                setActiveCredentialSource(nil)
                 let msg = "车辆尚未完成蓝牙配对，无法进行只读验证"
                 setState(.keyInvalid(message: msg))
                 emitLog("0x5B 预通信拒绝：\(err.localizedDescription)\(diagSuffix)，已停止自动重连")
                 transport.disconnect()
                 return
+            }
+            if case .macVerificationFailed = err {
+                consecutivePreCommMACErrors += 1
+                if consecutivePreCommMACErrors >= 2 &&
+                    tryAdvanceCredentialCandidateOnQueue(reason: "车辆标识与当前候选不匹配", diagSuffix: diagSuffix) {
+                    return
+                }
             }
             emitLog("0x5B 预通信校验失败：\(err.localizedDescription)\(diagSuffix)")
             forceReconnectOnQueue(reason: "车辆验证未通过")
@@ -760,10 +834,13 @@ public final class NinebotBLETelemetryClient {
             reconnectAttempt = 0
             consecutiveTimeouts = 0
             consecutiveMACErrors = 0
+            consecutivePreCommMACErrors = 0
             consecutiveAuthMACErrors = 0
+            consecutiveAuthTimeouts = 0
+            let sourceName = activeCredentialSource?.displayName ?? NinebotBLECredentialSource.manualOffline.displayName
             setState(.connected(sn: info.sn.isEmpty ? (activeCredentials?.sn ?? "") : info.sn, pn: ""))
             let diagSuffix = info.diagnosticSummary.isEmpty ? "" : " | \(info.diagnosticSummary)"
-            emitLog("V2 0x5D 认证通过！SN=\(info.sn)，已切换加密只读会话\(diagSuffix)")
+            emitLog("V2 0x5D 认证通过（\(sourceName)）！SN=\(info.sn)，已切换加密只读会话\(diagSuffix)")
             let gen = activeConnectionGeneration
             let (stillWanted, liveAppearance) = stateLock.withLock {
                 (_isConnectionRequested && _connectionGeneration == gen, _desiredTFTNaviTheme)
@@ -776,11 +853,15 @@ public final class NinebotBLETelemetryClient {
         } catch let err as NinebotV2CryptoError {
             let diagSuffix = session.lastAuthDiagnosticSummary.map { " | 0x5D摘要：\($0)" } ?? ""
             if case .authRejected = err {
+                if tryAdvanceCredentialCandidateOnQueue(reason: "车辆拒绝该密钥", diagSuffix: diagSuffix) {
+                    return
+                }
                 userWantsConnection = false
                 clearConnectionRequestIfCurrentGenerationOnQueue()
                 handshakePhase = .idle
                 cancelTimers()
-                let msg = "离线蓝牙凭证与车辆不匹配，请核对后重新导入"
+                let msg = keyInvalidMessageForExhaustedCandidatesOnQueue()
+                setActiveCredentialSource(nil)
                 setState(.keyInvalid(message: msg))
                 emitLog("0x5D 认证拒绝：\(err.localizedDescription)\(diagSuffix)，已停止自动重连")
                 transport.disconnect()
@@ -789,11 +870,15 @@ public final class NinebotBLETelemetryClient {
             if case .macVerificationFailed = err {
                 consecutiveAuthMACErrors += 1
                 if consecutiveAuthMACErrors >= 2 {
+                    if tryAdvanceCredentialCandidateOnQueue(reason: "连续校验不匹配", diagSuffix: diagSuffix) {
+                        return
+                    }
                     userWantsConnection = false
                     clearConnectionRequestIfCurrentGenerationOnQueue()
                     handshakePhase = .idle
                     cancelTimers()
-                    let msg = "离线蓝牙凭证与车辆不匹配，请核对后重新导入"
+                    let msg = keyInvalidMessageForExhaustedCandidatesOnQueue()
+                    setActiveCredentialSource(nil)
                     setState(.keyInvalid(message: msg))
                     emitLog("0x5D 连续 MAC 校验失败（第 \(consecutiveAuthMACErrors) 次），判定凭证不匹配并停止重连\(diagSuffix)")
                     transport.disconnect()
@@ -1499,8 +1584,31 @@ public final class NinebotBLETelemetryClient {
 
     private func handleAuthTimeoutOnQueue() {
         guard handshakePhase == .awaitingPreComm || handshakePhase == .awaitingAuth else { return }
-        let stage = handshakePhase == .awaitingPreComm ? "0x5B 预通信" : "0x5D 认证"
+        let timedOutPhase = handshakePhase
+        let stage = timedOutPhase == .awaitingPreComm ? "0x5B 预通信" : "0x5D 认证"
         handshakePhase = .idle
+
+        if timedOutPhase == .awaitingAuth && credentialCandidates.count > 1 {
+            consecutiveAuthTimeouts += 1
+            // When 0x5B already succeeded on the live BLE link, a silent 0x5D drop means the scooter's
+            // AES-CCM MAC verification rejected the current candidate key.
+            if activeCandidateIndex + 1 < credentialCandidates.count {
+                if tryAdvanceCredentialCandidateOnQueue(reason: "验证无应答", diagSuffix: "") {
+                    return
+                }
+            } else if consecutiveAuthTimeouts >= 2 {
+                userWantsConnection = false
+                clearConnectionRequestIfCurrentGenerationOnQueue()
+                cancelTimers()
+                let msg = keyInvalidMessageForExhaustedCandidatesOnQueue()
+                setActiveCredentialSource(nil)
+                setState(.keyInvalid(message: msg))
+                emitLog("V2 0x5D 认证连续无应答（第 \(consecutiveAuthTimeouts) 次），所有候选密钥均未通过验证，已停止自动重连")
+                transport.disconnect()
+                return
+            }
+        }
+
         emitLog("V2 \(stage)应答超时（\(String(format: "%.1fs", timing.authTimeoutSec))），准备断连重连")
         forceReconnectOnQueue(reason: "认证超时")
     }
@@ -1591,7 +1699,48 @@ public final class NinebotBLETelemetryClient {
         }
     }
 
-    private func forceReconnectOnQueue(reason: String) {
+    private func tryAdvanceCredentialCandidateOnQueue(reason: String, diagSuffix: String) -> Bool {
+        guard activeCandidateIndex + 1 < credentialCandidates.count else { return false }
+        let failedSource = credentialCandidates[activeCandidateIndex].source
+        var nextIndex = activeCandidateIndex + 1
+        while nextIndex < credentialCandidates.count {
+            let nextCandidate = credentialCandidates[nextIndex]
+            do {
+                self.session = try self.sessionFactory(nextCandidate.credentials)
+                self.activeCandidateIndex = nextIndex
+                self.activeCredentials = nextCandidate.credentials
+                self.setActiveCredentialSource(nextCandidate.source)
+                self.consecutivePreCommMACErrors = 0
+                self.consecutiveAuthMACErrors = 0
+                self.consecutiveAuthTimeouts = 0
+                self.consecutiveMACErrors = 0
+                self.consecutiveTimeouts = 0
+                self.reconnectAttempt = 0
+                self.emitLog("\(failedSource.displayName)未通过车辆验证（\(reason)）\(diagSuffix)，自动切换尝试下一顺位：\(nextCandidate.source.displayName)（SN=\(nextCandidate.credentials.sn) · 密钥=\(nextCandidate.credentials.maskedBLEKey)）")
+                self.forceReconnectOnQueue(
+                    reason: "切换尝试\(nextCandidate.source.displayName)",
+                    overrideDelaySec: min(0.35, timing.reconnectBaseDelaySec)
+                )
+                return true
+            } catch {
+                self.emitLog("切换候选\(nextCandidate.source.displayName)失败：\(error.localizedDescription)")
+                nextIndex += 1
+            }
+        }
+        return false
+    }
+
+    private func keyInvalidMessageForExhaustedCandidatesOnQueue() -> String {
+        if credentialCandidates.count > 1 {
+            return "离线凭证与本机配对密钥均与车辆不匹配，请重新配对或核对离线凭证"
+        }
+        if activeCredentialSource == .oneClickPaired {
+            return "本机配对密钥与车辆不匹配，请重新配对或左滑删除"
+        }
+        return "离线蓝牙凭证与车辆不匹配，请核对后重新导入"
+    }
+
+    private func forceReconnectOnQueue(reason: String, overrideDelaySec: TimeInterval? = nil) {
         cancelTimers()
         framer.reset()
         session?.reset()
@@ -1613,13 +1762,13 @@ public final class NinebotBLETelemetryClient {
             isReconnectingDisconnect = false
             return
         }
-        scheduleReconnectOnQueue(reason: reason)
+        scheduleReconnectOnQueue(reason: reason, overrideDelaySec: overrideDelaySec)
     }
 
-    private func scheduleReconnectOnQueue(reason: String) {
+    private func scheduleReconnectOnQueue(reason: String, overrideDelaySec: TimeInterval? = nil) {
         reconnectWorkItem?.cancel()
         reconnectAttempt += 1
-        let delay = min(
+        let delay = overrideDelaySec ?? min(
             timing.reconnectMaxDelaySec,
             timing.reconnectBaseDelaySec * pow(2.0, Double(min(reconnectAttempt - 1, 4)))
         )
@@ -1662,6 +1811,17 @@ public final class NinebotBLETelemetryClient {
     private func setState(_ newState: NinebotBLEConnectionState) {
         stateLock.withLock { _state = newState }
         onStateChanged?(newState)
+    }
+
+    private func setActiveCredentialSource(_ newSource: NinebotBLECredentialSource?) {
+        let changed = stateLock.withLock { () -> Bool in
+            guard _activeCredentialSource != newSource else { return false }
+            _activeCredentialSource = newSource
+            return true
+        }
+        if changed {
+            onActiveCredentialSourceChanged?(newSource)
+        }
     }
 
     private func emitLog(_ msg: String) {

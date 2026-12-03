@@ -125,6 +125,8 @@ class NinebotBLETelemetryClient(
 
     private val framer = NinebotFrameAccumulator()
     private var session: NinebotReadOnlySessionProtocol? = null
+    private var credentialCandidates: MutableList<NinebotBLECredentialCandidate> = mutableListOf()
+    private var activeCandidateIndex: Int = 0
     private var activeCredentials: NinebotBLECredentials? = null
     private var activeProfile: NinebotVehicleProfile = NinebotVehicleProfile.DEFAULT_TWO_WHEELER
 
@@ -154,7 +156,9 @@ class NinebotBLETelemetryClient(
 
     private var consecutiveTimeouts = 0
     private var consecutiveMACErrors = 0
+    private var consecutivePreCommMACErrors = 0
     private var consecutiveAuthMACErrors = 0
+    private var consecutiveAuthTimeouts = 0
     private var reconnectAttempt = 0
     private var highFreqStep = 0
     private var lowFreqIndex = 0
@@ -224,6 +228,7 @@ class NinebotBLETelemetryClient(
     )
 
     private var _state: NinebotBLEConnectionState = NinebotBLEConnectionState.Disconnected
+    private var _activeCredentialSource: NinebotBLECredentialSource? = null
     private var _telemetry = VehicleBLETelemetry()
     private var _tftProjectionState: NinebotTFTProjectionState = NinebotTFTProjectionState.Idle
     private var _tftProjectionStats = NinebotTFTProjectionStats()
@@ -233,12 +238,14 @@ class NinebotBLETelemetryClient(
     private var _measuredSpeedHz = 0.0
 
     var onStateChanged: ((NinebotBLEConnectionState) -> Unit)? = null
+    var onActiveCredentialSourceChanged: ((NinebotBLECredentialSource?) -> Unit)? = null
     var onTelemetryUpdated: ((VehicleBLETelemetry) -> Unit)? = null
     var onTFTProjectionStateChanged: ((NinebotTFTProjectionState) -> Unit)? = null
     var onTFTDashboardExited: (() -> Unit)? = null
     var onLog: ((String) -> Unit)? = null
 
     val state: NinebotBLEConnectionState get() = synchronized(stateLock) { _state }
+    val activeCredentialSource: NinebotBLECredentialSource? get() = synchronized(stateLock) { _activeCredentialSource }
     val telemetry: VehicleBLETelemetry get() = synchronized(stateLock) { _telemetry }
     val tftProjectionState: NinebotTFTProjectionState get() = synchronized(stateLock) { _tftProjectionState }
     val tftProjectionStats: NinebotTFTProjectionStats get() = synchronized(stateLock) { _tftProjectionStats }
@@ -274,11 +281,27 @@ class NinebotBLETelemetryClient(
     fun updatePreferredDeviceAddress(address: String?) {
         executor.execute {
             val cur = activeCredentials ?: return@execute
-            activeCredentials = cur.copy(preferredDeviceAddress = address)
+            val updated = cur.copy(preferredDeviceAddress = address)
+            activeCredentials = updated
+            if (activeCandidateIndex in credentialCandidates.indices) {
+                val src = credentialCandidates[activeCandidateIndex].source
+                credentialCandidates[activeCandidateIndex] = NinebotBLECredentialCandidate(src, updated)
+            }
         }
     }
 
     fun connect(credentials: NinebotBLECredentials, profile: NinebotVehicleProfile) {
+        connect(
+            candidates = listOf(NinebotBLECredentialCandidate(NinebotBLECredentialSource.MANUAL_OFFLINE, credentials)),
+            profile = profile
+        )
+    }
+
+    /**
+     * Connects using an ordered list of credential candidates (strictly offline-first, falling back to
+     * one-click paired credentials if the higher-priority candidate is rejected by the vehicle).
+     */
+    fun connect(candidates: List<NinebotBLECredentialCandidate>, profile: NinebotVehicleProfile) {
         val targetGeneration = synchronized(stateLock) {
             _connectionGeneration += 1L
             _isConnectionRequested = true
@@ -290,25 +313,32 @@ class NinebotBLETelemetryClient(
             }
             if (!stillValid) return@execute
             activeConnectionGeneration = targetGeneration
-            if (!credentials.protocolKind.isImplemented) {
-                clearConnectionRequestIfCurrentGeneration()
-                setState(NinebotBLEConnectionState.Error("当前连接模式暂未开放，请使用标准模式"))
-                return@execute
+
+            val validCandidates = candidates.filter {
+                it.credentials.protocolKind.isImplemented && it.credentials.isConfigured
             }
-            if (!credentials.isConfigured) {
+            if (validCandidates.isEmpty()) {
                 clearConnectionRequestIfCurrentGeneration()
-                setState(NinebotBLEConnectionState.Error("请先配置有效的车辆 SN 和 32 位或 64 位十六进制离线凭证"))
+                setActiveCredentialSource(null)
+                if (candidates.any { !it.credentials.protocolKind.isImplemented }) {
+                    setState(NinebotBLEConnectionState.Error("当前连接模式暂未开放，请使用标准模式"))
+                } else {
+                    setState(NinebotBLEConnectionState.Error("请先配对车辆或配置有效的车辆 SN 和离线蓝牙凭证"))
+                }
                 return@execute
             }
 
             cancelTimers()
-            activeCredentials = credentials
+            credentialCandidates = validCandidates.toMutableList()
+            activeCandidateIndex = 0
             activeProfile = profile
             userWantsConnection = true
             reconnectAttempt = 0
             consecutiveTimeouts = 0
             consecutiveMACErrors = 0
+            consecutivePreCommMACErrors = 0
             consecutiveAuthMACErrors = 0
+            consecutiveAuthTimeouts = 0
             perFieldFailCounts.clear()
             perFieldCooldownUntil.clear()
             everSucceededFields.clear()
@@ -328,23 +358,48 @@ class NinebotBLETelemetryClient(
             }
             onTelemetryUpdated?.invoke(cleared)
 
-            try {
-                session = sessionFactory(credentials)
-            } catch (e: Exception) {
+            var initializedCandidate: NinebotBLECredentialCandidate? = null
+            var lastSessionError: Exception? = null
+            for (idx in validCandidates.indices) {
+                val candidate = validCandidates[idx]
+                try {
+                    session = sessionFactory(candidate.credentials)
+                    activeCandidateIndex = idx
+                    activeCredentials = candidate.credentials
+                    setActiveCredentialSource(candidate.source)
+                    initializedCandidate = candidate
+                    break
+                } catch (e: Exception) {
+                    lastSessionError = e
+                    emitLog("创建 BLE 会话失败（${candidate.source.displayName}）：${e.message}")
+                }
+            }
+            val activeCandidate = initializedCandidate
+            if (activeCandidate == null) {
                 userWantsConnection = false
                 clearConnectionRequestIfCurrentGeneration()
-                setState(NinebotBLEConnectionState.Error("蓝牙会话初始化失败，请检查离线凭证"))
-                emitLog("创建 BLE 会话失败：${e.message}")
+                credentialCandidates.clear()
+                activeCandidateIndex = 0
+                activeCredentials = null
+                setActiveCredentialSource(null)
+                setState(NinebotBLEConnectionState.Error("蓝牙会话初始化失败，请检查车辆凭证"))
+                lastSessionError?.let { emitLog("所有候选 BLE 会话均初始化失败：${it.message}") }
                 return@execute
             }
 
+            val credentials = activeCandidate.credentials
             framer.reset()
             inFlight = null
             handshakePhase = HandshakePhase.IDLE
             isReconnectingDisconnect = false
             resetTFTProjectionSession()
             setState(NinebotBLEConnectionState.Connecting)
-            emitLog("正在连接九号 BLE：SN=${credentials.normalizedSN} · 密钥=${credentials.maskedBLEKey} · 协议=V2(0x5B/0x5D)")
+            if (validCandidates.size > 1) {
+                val orderText = validCandidates.joinToString(" → ") { it.source.displayName }
+                emitLog("正在连接九号 BLE（读取顺序：$orderText）：优先尝试${activeCandidate.source.displayName} · SN=${credentials.normalizedSN} · 密钥=${credentials.maskedBLEKey} · 协议=V2(0x5B/0x5D)")
+            } else {
+                emitLog("正在连接九号 BLE（${activeCandidate.source.displayName}）：SN=${credentials.normalizedSN} · 密钥=${credentials.maskedBLEKey} · 协议=V2(0x5B/0x5D)")
+            }
             transport.connect(credentials.preferredDeviceAddress, credentials.normalizedSN)
         }
     }
@@ -361,7 +416,13 @@ class NinebotBLETelemetryClient(
             session?.reset()
             inFlight = null
             handshakePhase = HandshakePhase.IDLE
+            consecutivePreCommMACErrors = 0
             consecutiveAuthMACErrors = 0
+            consecutiveAuthTimeouts = 0
+            credentialCandidates.clear()
+            activeCandidateIndex = 0
+            activeCredentials = null
+            setActiveCredentialSource(null)
             isReconnectingDisconnect = false
             resetTFTProjectionSession()
             lastSpeedSuccessUptime = 0.0
@@ -638,10 +699,21 @@ class NinebotBLETelemetryClient(
             clearConnectionRequestIfCurrentGeneration()
             handshakePhase = HandshakePhase.IDLE
             cancelTimers()
+            setActiveCredentialSource(null)
             val msg = "车辆尚未完成蓝牙配对，无法进行只读验证"
             setState(NinebotBLEConnectionState.KeyInvalid(msg))
             emitLog("0x5B 预通信拒绝：${e.message}$diagSuffix，已停止自动重连")
             transport.disconnect()
+        } catch (e: NinebotV2CryptoException.MacVerificationFailed) {
+            val diagSuffix = s.lastAuthDiagnosticSummary?.let { " | 0x5B摘要：$it" } ?: ""
+            consecutivePreCommMACErrors += 1
+            if (consecutivePreCommMACErrors >= 2 &&
+                tryAdvanceCredentialCandidate("车辆标识与当前候选不匹配", diagSuffix)
+            ) {
+                return
+            }
+            emitLog("0x5B 预通信校验失败：${e.message}$diagSuffix")
+            forceReconnect("车辆验证未通过")
         } catch (e: NinebotV2CryptoException) {
             val diagSuffix = s.lastAuthDiagnosticSummary?.let { " | 0x5B摘要：$it" } ?: ""
             emitLog("0x5B 预通信校验失败：${e.message}$diagSuffix")
@@ -664,11 +736,14 @@ class NinebotBLETelemetryClient(
             reconnectAttempt = 0
             consecutiveTimeouts = 0
             consecutiveMACErrors = 0
+            consecutivePreCommMACErrors = 0
             consecutiveAuthMACErrors = 0
+            consecutiveAuthTimeouts = 0
+            val sourceName = activeCredentialSource?.displayName ?: NinebotBLECredentialSource.MANUAL_OFFLINE.displayName
             val snDisplay = info.sn.ifEmpty { activeCredentials?.normalizedSN ?: "" }
             setState(NinebotBLEConnectionState.Connected(snDisplay, ""))
             val diagSuffix = if (info.diagnosticSummary.isNotEmpty()) " | ${info.diagnosticSummary}" else ""
-            emitLog("V2 0x5D 认证通过！SN=${info.sn}，已切换加密只读会话$diagSuffix")
+            emitLog("V2 0x5D 认证通过（$sourceName）！SN=${info.sn}，已切换加密只读会话$diagSuffix")
             val gen = activeConnectionGeneration
             val (stillWanted, liveAppearance) = synchronized(stateLock) {
                 (_isConnectionRequested && _connectionGeneration == gen) to _desiredTFTNaviTheme
@@ -678,11 +753,15 @@ class NinebotBLETelemetryClient(
             sendNextPollIfIdle()
         } catch (e: NinebotV2CryptoException.AuthRejected) {
             val diagSuffix = s.lastAuthDiagnosticSummary?.let { " | 0x5D摘要：$it" } ?: ""
+            if (tryAdvanceCredentialCandidate("车辆拒绝该密钥", diagSuffix)) {
+                return
+            }
             userWantsConnection = false
             clearConnectionRequestIfCurrentGeneration()
             handshakePhase = HandshakePhase.IDLE
             cancelTimers()
-            val msg = "离线蓝牙凭证与车辆不匹配，请核对后重新导入"
+            val msg = keyInvalidMessageForExhaustedCandidates()
+            setActiveCredentialSource(null)
             setState(NinebotBLEConnectionState.KeyInvalid(msg))
             emitLog("0x5D 认证拒绝：${e.message}$diagSuffix，已停止自动重连")
             transport.disconnect()
@@ -690,11 +769,15 @@ class NinebotBLETelemetryClient(
             val diagSuffix = s.lastAuthDiagnosticSummary?.let { " | 0x5D摘要：$it" } ?: ""
             consecutiveAuthMACErrors += 1
             if (consecutiveAuthMACErrors >= 2) {
+                if (tryAdvanceCredentialCandidate("连续校验不匹配", diagSuffix)) {
+                    return
+                }
                 userWantsConnection = false
                 clearConnectionRequestIfCurrentGeneration()
                 handshakePhase = HandshakePhase.IDLE
                 cancelTimers()
-                val msg = "离线蓝牙凭证与车辆不匹配，请核对后重新导入"
+                val msg = keyInvalidMessageForExhaustedCandidates()
+                setActiveCredentialSource(null)
                 setState(NinebotBLEConnectionState.KeyInvalid(msg))
                 emitLog("0x5D 连续 MAC 校验失败（第 $consecutiveAuthMACErrors 次），判定凭证不匹配并停止重连$diagSuffix")
                 transport.disconnect()
@@ -1400,8 +1483,29 @@ class NinebotBLETelemetryClient(
 
     private fun handleAuthTimeout() {
         if (handshakePhase != HandshakePhase.AWAITING_PRE_COMM && handshakePhase != HandshakePhase.AWAITING_AUTH) return
-        val stage = if (handshakePhase == HandshakePhase.AWAITING_PRE_COMM) "0x5B 预通信" else "0x5D 认证"
+        val timedOutPhase = handshakePhase
+        val stage = if (timedOutPhase == HandshakePhase.AWAITING_PRE_COMM) "0x5B 预通信" else "0x5D 认证"
         handshakePhase = HandshakePhase.IDLE
+
+        if (timedOutPhase == HandshakePhase.AWAITING_AUTH && credentialCandidates.size > 1) {
+            consecutiveAuthTimeouts += 1
+            if (activeCandidateIndex + 1 < credentialCandidates.size) {
+                if (tryAdvanceCredentialCandidate("验证无应答", "")) {
+                    return
+                }
+            } else if (consecutiveAuthTimeouts >= 2) {
+                userWantsConnection = false
+                clearConnectionRequestIfCurrentGeneration()
+                cancelTimers()
+                val msg = keyInvalidMessageForExhaustedCandidates()
+                setActiveCredentialSource(null)
+                setState(NinebotBLEConnectionState.KeyInvalid(msg))
+                emitLog("V2 0x5D 认证连续无应答（第 $consecutiveAuthTimeouts 次），所有候选密钥均未通过验证，已停止自动重连")
+                transport.disconnect()
+                return
+            }
+        }
+
         emitLog(String.format(Locale.US, "V2 %s应答超时（%.1fs），准备断连重连", stage, timing.authTimeoutSec))
         forceReconnect("认证超时")
     }
@@ -1486,7 +1590,44 @@ class NinebotBLETelemetryClient(
         }
     }
 
-    private fun forceReconnect(reason: String) {
+    private fun tryAdvanceCredentialCandidate(reason: String, diagSuffix: String): Boolean {
+        if (activeCandidateIndex + 1 >= credentialCandidates.size) return false
+        val failedSource = credentialCandidates[activeCandidateIndex].source
+        var nextIndex = activeCandidateIndex + 1
+        while (nextIndex < credentialCandidates.size) {
+            val nextCandidate = credentialCandidates[nextIndex]
+            try {
+                session = sessionFactory(nextCandidate.credentials)
+                activeCandidateIndex = nextIndex
+                activeCredentials = nextCandidate.credentials
+                setActiveCredentialSource(nextCandidate.source)
+                consecutivePreCommMACErrors = 0
+                consecutiveAuthMACErrors = 0
+                consecutiveAuthTimeouts = 0
+                consecutiveMACErrors = 0
+                consecutiveTimeouts = 0
+                reconnectAttempt = 0
+                emitLog("${failedSource.displayName}未通过车辆验证（$reason）$diagSuffix，自动切换尝试下一顺位：${nextCandidate.source.displayName}（SN=${nextCandidate.credentials.normalizedSN} · 密钥=${nextCandidate.credentials.maskedBLEKey}）")
+                forceReconnect(
+                    reason = "切换尝试${nextCandidate.source.displayName}",
+                    overrideDelaySec = min(0.35, timing.reconnectBaseDelaySec)
+                )
+                return true
+            } catch (e: Exception) {
+                emitLog("切换候选${nextCandidate.source.displayName}失败：${e.message}")
+                nextIndex += 1
+            }
+        }
+        return false
+    }
+
+    private fun keyInvalidMessageForExhaustedCandidates(): String = when {
+        credentialCandidates.size > 1 -> "离线凭证与本机配对密钥均与车辆不匹配，请重新配对或核对离线凭证"
+        activeCredentialSource == NinebotBLECredentialSource.ONE_CLICK_PAIRED -> "本机配对密钥与车辆不匹配，请重新配对或左滑删除"
+        else -> "离线蓝牙凭证与车辆不匹配，请核对后重新导入"
+    }
+
+    private fun forceReconnect(reason: String, overrideDelaySec: Double? = null) {
         cancelTimers()
         framer.reset()
         session?.reset()
@@ -1508,13 +1649,13 @@ class NinebotBLETelemetryClient(
             isReconnectingDisconnect = false
             return
         }
-        scheduleReconnect(reason)
+        scheduleReconnect(reason, overrideDelaySec)
     }
 
-    private fun scheduleReconnect(reason: String) {
+    private fun scheduleReconnect(reason: String, overrideDelaySec: Double? = null) {
         reconnectFuture?.cancel(false)
         reconnectAttempt += 1
-        val delay = min(
+        val delay = overrideDelaySec ?: min(
             timing.reconnectMaxDelaySec,
             timing.reconnectBaseDelaySec * 2.0.pow(min(reconnectAttempt - 1, 4).toDouble())
         )
@@ -1552,6 +1693,19 @@ class NinebotBLETelemetryClient(
     private fun setState(newState: NinebotBLEConnectionState) {
         synchronized(stateLock) { _state = newState }
         onStateChanged?.invoke(newState)
+    }
+
+    private fun setActiveCredentialSource(newSource: NinebotBLECredentialSource?) {
+        val changed = synchronized(stateLock) {
+            if (_activeCredentialSource == newSource) false
+            else {
+                _activeCredentialSource = newSource
+                true
+            }
+        }
+        if (changed) {
+            onActiveCredentialSourceChanged?.invoke(newSource)
+        }
     }
 
     private fun emitLog(msg: String) {

@@ -28,6 +28,7 @@ struct BLESettingsView: View {
 
     @State private var showScannerSheet = false
     @State private var showOneClickPairingScanner = false
+    @State private var showDeletePairedKeyConfirm = false
     @State private var showAdvancedProfile = false
     @State private var showUsageGuide = false
 
@@ -88,6 +89,22 @@ struct BLESettingsView: View {
                     controller.startOneClickBLEPairing(device: device)
                 }
             }
+            .confirmationDialog(
+                "删除本机配对密钥？",
+                isPresented: $showDeletePairedKeyConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("删除本机配对密钥", role: .destructive) {
+                    controller.clearPairedBLECredentials()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                if controller.bleCredentials?.isConfigured == true {
+                    Text("仅删除通过一键配对生成的本机密钥，保留已导入的手动离线凭证；后续如需使用可重新一键配对。")
+                } else {
+                    Text("删除后将断开当前车辆蓝牙连接；如需继续使用可重新一键配对或导入手动离线凭证。")
+                }
+            }
             .sheet(isPresented: $showScannerSheet) {
                 BLEScannerSheet(controller: controller) { device in
                     let rawName = device.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -123,18 +140,42 @@ struct BLESettingsView: View {
 
             Toggle("优先使用车辆蓝牙数据（断连自动改用手机测速）", isOn: $controller.preferBLETelemetry)
 
-            if let creds = controller.bleCredentials {
+            if !controller.orderedBLECandidates.isEmpty {
                 let keyInvalidMessage: String? = {
                     if case .keyInvalid(let msg) = controller.bleState { return msg }
                     return nil
+                }()
+                let candidates = controller.orderedBLECandidates
+                let summaryTitle: String = {
+                    if let keyInvalidMessage { return keyInvalidMessage }
+                    if controller.bleState.isConnected, let active = controller.activeBLECredentialSource {
+                        return "当前生效：\(active.displayName)"
+                    }
+                    if candidates.count > 1 {
+                        return "密钥读取顺序：优先离线凭证 → 本机配对密钥"
+                    }
+                    if let first = candidates.first {
+                        return "\(first.source.displayName)\(first.credentials.authorizationStatusSummary())"
+                    }
+                    return "已配置蓝牙密钥"
+                }()
+                let summaryDetail: String = {
+                    if let manual = controller.bleCredentials, manual.isConfigured,
+                       let paired = controller.pairedBLECredentials, paired.isConfigured {
+                        return "离线 \(manual.sn) ｜ 配对 \(paired.sn) · 离线未通过时自动尝试配对密钥"
+                    }
+                    if let first = candidates.first {
+                        return "车辆 SN：\(first.credentials.sn) ｜ 已加密存于本机"
+                    }
+                    return "已加密存于本机"
                 }()
                 HStack {
                     Image(systemName: keyInvalidMessage != nil ? "exclamationmark.triangle.fill" : "checkmark.shield.fill")
                         .foregroundStyle(keyInvalidMessage != nil ? DS.red : DS.green)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(keyInvalidMessage ?? "离线蓝牙凭证\(creds.authorizationStatusSummary())")
+                        Text(summaryTitle)
                             .font(.caption.weight(.semibold))
-                        Text("车辆 SN：\(creds.sn) | 已加密存于本机")
+                        Text(summaryDetail)
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
                     }
@@ -210,6 +251,44 @@ struct BLESettingsView: View {
                 .padding(.vertical, 2)
             }
 
+            if let paired = controller.pairedBLECredentials {
+                let isPairedActive = controller.bleState.isConnected && controller.activeBLECredentialSource == .oneClickPaired
+                let hasOfflineHigherPriority = controller.bleCredentials?.isConfigured == true
+                let badgeText: String = isPairedActive ? "当前使用中" : (hasOfflineHigherPriority ? "备用 · 离线优先" : "已配对")
+                let badgeColor: Color = isPairedActive ? DS.green : (hasOfflineHigherPriority ? DS.amber : DS.accentText)
+                HStack(spacing: 10) {
+                    Image(systemName: "key.horizontal.fill")
+                        .font(.title3)
+                        .foregroundStyle(badgeColor)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("本机配对密钥")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text(badgeText)
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(badgeColor.opacity(0.14))
+                                .foregroundStyle(badgeColor)
+                                .clipShape(Capsule())
+                        }
+                        Text("车辆 SN：\(paired.sn) · 左滑删除密钥")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button(role: .destructive) {
+                        showDeletePairedKeyConfirm = true
+                    } label: {
+                        Label("删除密钥", systemImage: "trash")
+                    }
+                }
+            }
+
             Button {
                 showOneClickPairingScanner = true
             } label: {
@@ -229,7 +308,7 @@ struct BLESettingsView: View {
             }
             .disabled(controller.isBLEPairingActive)
 
-            if let creds = controller.bleCredentials {
+            if let creds = controller.pairedBLECredentials ?? controller.bleCredentials {
                 Button {
                     controller.rePairSavedBLEVehicle()
                 } label: {
@@ -252,7 +331,7 @@ struct BLESettingsView: View {
         } header: {
             Text("一键蓝牙配对（推荐 · 按 P 键确认）")
         } footer: {
-            Text("配对前请给车辆通电、靠近车头并彻底关闭官方「九号出行」后台。发起配对后请等待提示「车机已就绪」并震动后再短按车上的 P 键。若之后切回「九号出行」连过蓝牙导致本机验证失败，点「一键重新配对」即可恢复。")
+            Text("配对前请给车辆通电、靠近车头并彻底关闭官方「九号出行」后台。发起配对后请等待提示「车机已就绪」并震动后再短按车上的 P 键。已保存的本机配对密钥可左滑删除；若同时导入了手动离线凭证，连接时始终优先读取离线凭证。")
         }
     }
 
@@ -410,21 +489,21 @@ struct BLESettingsView: View {
                 Spacer()
 
                 if controller.bleCredentials != nil {
-                    Button("清除凭证", role: .destructive) {
+                    Button("清除离线凭证", role: .destructive) {
                         controller.clearBLECredentials()
                         snInput = ""
                         credentialInput = ""
                         selectedPeripheralID = nil
                         selectedDeviceName = nil
-                        parseFeedback = "已清除本机离线蓝牙凭证"
+                        parseFeedback = "已清除手动离线蓝牙凭证"
                         parseIsError = false
                     }
                 }
             }
         } header: {
-            Text("车辆离线凭证（仅加密存于本机）")
+            Text("手动离线凭证（优先读取 · 仅加密存于本机）")
         } footer: {
-            Text("凭证仅加密保存在本机安全存储中，绝不上传网络，导出诊断日志时也不会输出任何凭证内容。")
+            Text("若同时存在本机配对密钥，连接车辆时始终优先读取此处保存的离线凭证，仅在验证不通过时自动回退至本机配对密钥。凭证仅加密保存在本机安全存储中，绝不上传网络。")
         }
     }
 
@@ -507,9 +586,9 @@ struct BLESettingsView: View {
                     Text("• 车辆通电并靠近车头，提前彻底关闭后台官方「九号出行」。\n• 点击上方「扫描并一键配对九号车辆」点选本车，等待约 5–8 秒提示「车机已就绪」并震动后，短按车上的 P 键确认即可自动保存、自动开启「投屏时自动开启仪表画面」并直连。\n• 若后续用「九号出行」连过蓝牙导致本机连接失效，直接点「一键重新配对」即可恢复。")
                         .font(.caption)
 
-                    Text("2. 或手动导入离线凭证（可选）")
+                    Text("2. 或手动导入离线凭证（优先读取）")
                         .font(.subheadline.weight(.bold))
-                    Text("若已备好本车离线凭证并希望与官方 App 共用，也可在上方手动粘贴保存。凭证仅加密存于本机，绝不上传网络。")
+                    Text("若已备好本车离线凭证并希望与官方 App 共用，也可在上方手动粘贴保存。同时存在离线凭证和本机配对密钥时，连接始终优先读取离线凭证；本机配对密钥支持左滑单独删除。")
                         .font(.caption)
 
                     Text("3. 上车使用提醒")

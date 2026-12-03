@@ -39,6 +39,7 @@ class AndroidKeystoreCredentialStore(
         private const val AMAP_KEY_ALIAS = "ninebotdash_amap_key_aes_gcm_v1"
         private const val DEFAULT_PREFS_NAME = "ninebotdash_secure_creds"
         private const val PREF_KEY_CREDS = "ble_v2_creds_enc_v1"
+        private const val PREF_KEY_PAIRED_CREDS = "ble_paired_creds_enc_v1"
         private const val PREF_KEY_PROFILE = "ble_profile_json_v1"
         private const val PREF_KEY_AMAP = "amap_web_key_enc_v1"
         private const val GCM_IV_LEN = 12
@@ -48,8 +49,28 @@ class AndroidKeystoreCredentialStore(
     private val keyLock = Any()
     private val prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
 
-    override fun loadCredentials(): NinebotBLECredentials? {
-        val encoded = prefs.getString(PREF_KEY_CREDS, null) ?: return null
+    override fun loadCredentials(): NinebotBLECredentials? = loadEncryptedCredentials(PREF_KEY_CREDS)
+
+    override fun saveCredentials(credentials: NinebotBLECredentials) {
+        saveEncryptedCredentials(PREF_KEY_CREDS, credentials)
+    }
+
+    override fun deleteCredentials() {
+        prefs.edit().remove(PREF_KEY_CREDS).apply()
+    }
+
+    override fun loadPairedCredentials(): NinebotBLECredentials? = loadEncryptedCredentials(PREF_KEY_PAIRED_CREDS)
+
+    override fun savePairedCredentials(credentials: NinebotBLECredentials) {
+        saveEncryptedCredentials(PREF_KEY_PAIRED_CREDS, credentials)
+    }
+
+    override fun deletePairedCredentials() {
+        prefs.edit().remove(PREF_KEY_PAIRED_CREDS).apply()
+    }
+
+    private fun loadEncryptedCredentials(prefKey: String): NinebotBLECredentials? {
+        val encoded = prefs.getString(prefKey, null) ?: return null
         return runCatching {
             val combined = Base64.decode(encoded, Base64.NO_WRAP)
             if (combined.size <= GCM_IV_LEN) return null
@@ -62,7 +83,7 @@ class AndroidKeystoreCredentialStore(
         }.getOrNull()
     }
 
-    override fun saveCredentials(credentials: NinebotBLECredentials) {
+    private fun saveEncryptedCredentials(prefKey: String, credentials: NinebotBLECredentials) {
         val json = encodeCredentialsJson(credentials).toByteArray(Charsets.UTF_8)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
@@ -71,11 +92,7 @@ class AndroidKeystoreCredentialStore(
         val combined = ByteArray(iv.size + ciphertext.size)
         System.arraycopy(iv, 0, combined, 0, iv.size)
         System.arraycopy(ciphertext, 0, combined, iv.size, ciphertext.size)
-        prefs.edit().putString(PREF_KEY_CREDS, Base64.encodeToString(combined, Base64.NO_WRAP)).apply()
-    }
-
-    override fun deleteCredentials() {
-        prefs.edit().remove(PREF_KEY_CREDS).apply()
+        prefs.edit().putString(prefKey, Base64.encodeToString(combined, Base64.NO_WRAP)).apply()
     }
 
     override fun loadProfile(): NinebotVehicleProfile? {
