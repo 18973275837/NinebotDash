@@ -169,6 +169,8 @@ class AndroidNinebotStreamer(private val appContext: Context) {
     private var kcpSession: NinebotKCP? = null
     private var kcpAcknowledged = false
     private var kcpSessionStartedAt: Double = Double.NEGATIVE_INFINITY
+    private var kcpFirstFrameEnqueuedAt: Double? = null
+    private var kcpLastProbeWindowAt: Double = Double.NEGATIVE_INFINITY
     private var kcpRapidResyncWindowStart: Double = Double.NEGATIVE_INFINITY
     private var kcpRapidResyncCount: Int = 0
     private var lastKcpConcurrentWarnTime: Double = Double.NEGATIVE_INFINITY
@@ -255,11 +257,12 @@ class AndroidNinebotStreamer(private val appContext: Context) {
     @Volatile private var acceptsFrames = false
     private var loggedFiveInchPowerPause = false
     private var fiveInchGraceUntil: Double = Double.NEGATIVE_INFINITY
+    private var startGeneration: Long = 0L
 
     var onStats: ((NinebotStreamStats) -> Unit)? = null
     var onLog: ((String) -> Unit)? = null
     var onVideoDemandChanged: ((Boolean) -> Unit)? = null
-    var onFatalStartFailure: ((String) -> Unit)? = null
+    var onFatalStartFailure: ((Long, String) -> Unit)? = null
 
     init {
         zeehoStreamer.onStats = { stats ->
@@ -320,15 +323,16 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         bitrate: Int? = null,
         videoPort: Int = NinebotPacketizer.VIDEO_PORT,
         controlPort: Int = NinebotPacketizer.CONTROL_PORT
-    ) {
+    ): Long {
         val clampedFps = fps.coerceIn(8, model.maxFps)
         if (model.codec == NinebotTransportCodec.H264_ZEEHO_TCP) {
-            val hadNinebotDemand = synchronized(lock) {
+            val (myGen, hadNinebotDemand) = synchronized(lock) {
+                startGeneration += 1L
                 active = false
                 val prev = acceptsFrames
                 acceptsFrames = false
                 usingZeeho = true
-                prev
+                startGeneration to prev
             }
             if (hadNinebotDemand) notifyVideoDemand(false)
             worker.execute { stopOnWorker(publishFinalStats = false) }
@@ -342,22 +346,25 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 fps = clampedFps,
                 bitrate = bitrate
             )
-            return
+            return myGen
         }
 
         val resolvedBitrate = bitrate ?: model.recommendedBitrate(clampedFps)
-        val wasZeeho = synchronized(lock) {
+        val (myGen, wasZeeho) = synchronized(lock) {
+            startGeneration += 1L
             active = false
             val prev = usingZeeho
             usingZeeho = false
-            prev
+            startGeneration to prev
         }
         if (wasZeeho) {
             zeehoStreamer.stop()
         }
         worker.execute {
+            if (!synchronized(lock) { startGeneration == myGen }) return@execute
             stopOnWorker(publishFinalStats = false)
             startOnWorker(
+                expectedGen = myGen,
                 targetIP = targetIP,
                 localIP = localIP,
                 preferP2pInterface = preferP2pInterface,
@@ -369,6 +376,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 controlPort = controlPort
             )
         }
+        return myGen
     }
 
     /**
@@ -530,6 +538,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
 
     fun stop() {
         val (wasZeeho, hadDemand) = synchronized(lock) {
+            startGeneration += 1L
             active = false
             val prevZeeho = usingZeeho
             val prevDemand = if (prevZeeho) zeehoStreamer.acceptsVideoFrames else acceptsFrames
@@ -721,6 +730,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
     }
 
     private fun startOnWorker(
+        expectedGen: Long,
         targetIP: String,
         localIP: String?,
         preferP2pInterface: Boolean,
@@ -731,6 +741,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         videoPort: Int,
         controlPort: Int
     ) {
+        if (!synchronized(lock) { startGeneration == expectedGen }) return
         activeModel = model
         targetFps = fps.coerceIn(8, model.maxFps)
         baseBitrate = bitrate
@@ -751,6 +762,8 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         kcpTask = null
         kcpSession = null
         kcpAcknowledged = false
+        kcpFirstFrameEnqueuedAt = null
+        kcpLastProbeWindowAt = Double.NEGATIVE_INFINITY
         encoder?.release()
         encoder = null
 
@@ -863,6 +876,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             publishStats()
         } catch (t: Throwable) {
             val errMsg = t.message ?: t.javaClass.simpleName
+            if (!synchronized(lock) { startGeneration == expectedGen }) return
             emitLog("启动九号推流失败：$errMsg")
             synchronized(lock) {
                 active = false
@@ -874,7 +888,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             }
             publishStats()
             stopOnWorker(publishFinalStats = true)
-            mainHandler.post { onFatalStartFailure?.invoke(errMsg) }
+            mainHandler.post { onFatalStartFailure?.invoke(expectedGen, errMsg) }
         }
     }
 
@@ -902,6 +916,8 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         kcpTask = null
         kcpSession = null
         kcpAcknowledged = false
+        kcpFirstFrameEnqueuedAt = null
+        kcpLastProbeWindowAt = Double.NEGATIVE_INFINITY
         // Close sockets WITHOUT sending BYE so the dashboard stays in projection mode
         controlSocket?.close()
         videoSocket?.close()
@@ -1243,6 +1259,8 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         kcpTask = null
         kcpAcknowledged = false
         kcpSessionStartedAt = now
+        kcpFirstFrameEnqueuedAt = null
+        kcpLastProbeWindowAt = Double.NEGATIVE_INFINITY
         kcpRapidResyncWindowStart = Double.NEGATIVE_INFINITY
         kcpRapidResyncCount = 0
         lastKcpConcurrentWarnTime = Double.NEGATIVE_INFINITY
@@ -1280,6 +1298,8 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                     kcpTask = null
                     kcpSession = null
                     kcpAcknowledged = false
+                    kcpFirstFrameEnqueuedAt = null
+                    kcpLastProbeWindowAt = Double.NEGATIVE_INFINITY
                     lastKeyframeTime = Double.NEGATIVE_INFINITY
                     refreshConnectionStateOnWorker(ts)
                 }
@@ -1701,6 +1721,27 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         }
         val hasConflict = synchronized(lock) { currentStats.portConflictDetected }
         val isPowerSaving = powerSavingEnabled
+        var kcpElapsedForGate = 0.0
+        if (activeModel.codec == NinebotTransportCodec.H264_KCP && kcpSession != null && !kcpAcknowledged) {
+            val firstAt = kcpFirstFrameEnqueuedAt
+            if (firstAt != null) {
+                val windowStart = max(firstAt, kcpLastProbeWindowAt)
+                if ((now - windowStart) >= 6.0) {
+                    // Re-open a brief IDR probe window every 6s so an unacked KCP session
+                    // with an empty send queue never stalls permanently in black screen.
+                    kcpLastProbeWindowAt = now
+                    lastKeyframeTime = Double.NEGATIVE_INFINITY
+                    framesSinceLastKeyframe = 0
+                    pendingLossRecoveryIDR = true
+                    kcpElapsedForGate = 0.0
+                } else {
+                    kcpElapsedForGate = max(0.0, now - windowStart)
+                }
+            } else {
+                // Keep demand open until at least one IDR frame is actually enqueued into KCP.
+                kcpElapsedForGate = 0.0
+            }
+        }
         val next = shouldAcceptVideoFrame(
             active = isActive,
             codec = activeModel.codec,
@@ -1714,7 +1755,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             hasVideoSocket = videoSocket != null,
             inFiveInchGraceWindow = now < fiveInchGraceUntil,
             kcpAcknowledged = kcpAcknowledged,
-            kcpElapsedSec = max(0.0, now - kcpSessionStartedAt)
+            kcpElapsedSec = kcpElapsedForGate
         )
         val prev = synchronized(lock) {
             val old = acceptsFrames
@@ -1798,6 +1839,10 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                     currentStats = currentStats.copy(skippedCongestionFrames = skippedCongestionFrames)
                 }
                 return
+            }
+            if (kcpFirstFrameEnqueuedAt == null) {
+                kcpFirstFrameEnqueuedAt = now
+                kcpLastProbeWindowAt = now
             }
             kcp.flush(now)
             for (pkt in packets) frameBytes += pkt.size

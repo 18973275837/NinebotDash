@@ -41,6 +41,10 @@ class DashboardForegroundService : Service() {
         const val EXTRA_STATUS_TEXT = "status_text"
         const val EXTRA_TITLE = "title_text"
 
+        private val fgsStateLock = Any()
+        private var pendingForegroundStarts: Int = 0
+        private var stopRequestedWhilePending: Boolean = false
+
         @Volatile
         var lastStartedWithLocation: Boolean = false
             internal set
@@ -78,14 +82,23 @@ class DashboardForegroundService : Service() {
             return candidates.distinct()
         }
 
-        fun start(context: Context, title: String = "NinebotDash 正在投屏到九号 5 寸仪表") {
+        fun start(context: Context, title: String = "NinebotDash 正在投屏到九号 5 寸仪表"): Boolean {
             val intent = Intent(context, DashboardForegroundService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_TITLE, title)
             }
-            runCatching {
+            synchronized(fgsStateLock) {
+                stopRequestedWhilePending = false
+                pendingForegroundStarts += 1
+            }
+            val result = runCatching {
                 ContextCompat.startForegroundService(context, intent)
-            }.onFailure { t ->
+            }
+            result.onFailure { t ->
+                synchronized(fgsStateLock) {
+                    if (pendingForegroundStarts > 0) pendingForegroundStarts -= 1
+                    if (pendingForegroundStarts == 0) stopRequestedWhilePending = false
+                }
                 runCatching {
                     DashboardRuntime.get(context).appendLog(
                         "⚠️ 启动前台保活服务失败（可能受系统后台启动限制）：${t.message ?: t.javaClass.simpleName}",
@@ -93,6 +106,7 @@ class DashboardForegroundService : Service() {
                     )
                 }
             }
+            return result.isSuccess
         }
 
         fun updateNotification(
@@ -110,8 +124,22 @@ class DashboardForegroundService : Service() {
         }
 
         fun stop(context: Context) {
-            runCatching {
-                context.stopService(Intent(context, DashboardForegroundService::class.java))
+            val shouldDeferStop = synchronized(fgsStateLock) {
+                if (pendingForegroundStarts > 0) {
+                    // A startForegroundService() call is in flight to the OS; let onStartCommand()
+                    // fulfill startForeground() first and immediately tear down by startId so
+                    // Android 8+ never throws ForegroundServiceDidNotStartInTimeException.
+                    stopRequestedWhilePending = true
+                    true
+                } else {
+                    stopRequestedWhilePending = false
+                    false
+                }
+            }
+            if (!shouldDeferStop) {
+                runCatching {
+                    context.stopService(Intent(context, DashboardForegroundService::class.java))
+                }
             }
         }
 
@@ -169,17 +197,26 @@ class DashboardForegroundService : Service() {
 
             else -> {
                 if (intent == null) {
-                    stopSelf()
+                    stopSelf(startId)
                     return START_NOT_STICKY
                 }
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: "NinebotDash 正在投屏到九号仪表"
                 val statusText = intent.getStringExtra(EXTRA_STATUS_TEXT) ?: "后台锁屏运行中，正在向仪表投屏"
                 startForegroundSafe(buildNotification(this, statusText, title))
-                if (!DashboardRuntime.get(this).uiState.value.isStreamingToNinebot) {
-                    // Satisfy startForegroundService() contract before immediately tearing down so
-                    // we never keep wake/Wi-Fi locks alive when racing with stop().
+                val shouldStopNow = synchronized(fgsStateLock) {
+                    if (pendingForegroundStarts > 0) pendingForegroundStarts -= 1
+                    val deferredStop = stopRequestedWhilePending
+                    if (pendingForegroundStarts == 0) {
+                        stopRequestedWhilePending = false
+                    }
+                    deferredStop || !DashboardRuntime.get(this).uiState.value.isStreamingToNinebot
+                }
+                if (shouldStopNow) {
+                    // Always stop only after startForegroundSafe() has satisfied Android O+ FGS contract,
+                    // using stopSelf(startId) so a newer concurrent start command is never cancelled.
+                    releaseLocks()
                     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    stopSelf(startId)
                     return START_NOT_STICKY
                 }
                 acquireLocks()
@@ -189,6 +226,10 @@ class DashboardForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        synchronized(fgsStateLock) {
+            pendingForegroundStarts = 0
+            stopRequestedWhilePending = false
+        }
         lastStartedWithLocation = false
         releaseLocks()
         super.onDestroy()

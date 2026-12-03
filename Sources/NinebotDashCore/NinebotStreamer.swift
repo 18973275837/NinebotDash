@@ -59,6 +59,8 @@ public final class NinebotStreamer {
     private var kcpSession: NinebotKCP?
     private var kcpAcknowledged = false
     private var kcpSessionStartedAt: Double = -.infinity
+    private var kcpFirstFrameEnqueuedAt: Double?
+    private var kcpLastProbeWindowAt: Double = -.infinity
     private var kcpRapidResyncWindowStart: Double = -.infinity
     private var kcpRapidResyncCount: Int = 0
     private var lastKcpConcurrentWarnTime: Double = -.infinity
@@ -125,11 +127,12 @@ public final class NinebotStreamer {
     private var currentStats = NinebotStreamStats()
     private let zeehoStreamer = ZeehoPXCStreamer()
     private var usingZeeho: Bool = false
+    private var startGeneration: UInt64 = 0
 
     public var onStats: ((NinebotStreamStats) -> Void)?
     public var onLog: ((String) -> Void)?
     public var onVideoDemandChanged: ((Bool) -> Void)?
-    public var onFatalStartFailure: ((String) -> Void)?
+    public var onFatalStartFailure: ((UInt64, String) -> Void)?
 
     public init() {
         zeehoStreamer.onStats = { [weak self] stats in
@@ -291,6 +294,7 @@ public final class NinebotStreamer {
         return (now - lastHeartbeatReply) < jpegReplyTimeoutSec
     }
 
+    @discardableResult
     public func start(
         targetIP: String = "192.168.1.1",
         localIP: String? = nil,
@@ -299,15 +303,16 @@ public final class NinebotStreamer {
         bitrate: Int? = nil,
         videoPort: UInt16 = NinebotPacketizer.videoPort,
         controlPort: UInt16 = NinebotPacketizer.controlPort
-    ) {
+    ) -> UInt64 {
         let clampedFps = max(8, min(model.maxFps, fps))
         if model.codec == .h264ZeehoTCP {
-            let hadNinebotDemand: Bool = lock.withLock {
+            let (myGen, hadNinebotDemand): (UInt64, Bool) = lock.withLock {
+                startGeneration &+= 1
                 active = false
                 let prev = _acceptsVideoFrames
                 _acceptsVideoFrames = false
                 usingZeeho = true
-                return prev
+                return (startGeneration, prev)
             }
             if hadNinebotDemand {
                 notifyVideoDemand(false)
@@ -322,22 +327,25 @@ public final class NinebotStreamer {
                 fps: clampedFps,
                 bitrate: bitrate
             )
-            return
+            return myGen
         }
 
         let resolvedBitrate = bitrate ?? model.recommendedBitrate(forFps: clampedFps)
-        let wasZeeho = lock.withLock { () -> Bool in
+        let (myGen, wasZeeho): (UInt64, Bool) = lock.withLock {
+            startGeneration &+= 1
             active = false
             let prev = usingZeeho
             usingZeeho = false
-            return prev
+            return (startGeneration, prev)
         }
         if wasZeeho {
             zeehoStreamer.stop()
         }
         queue.async { [weak self] in
-            self?.stopOnQueue(publishFinalStats: false)
-            self?.startOnQueue(
+            guard let self, self.lock.withLock({ self.startGeneration == myGen }) else { return }
+            self.stopOnQueue(publishFinalStats: false)
+            self.startOnQueue(
+                expectedGen: myGen,
                 targetIP: targetIP,
                 localIP: localIP,
                 model: model,
@@ -347,6 +355,7 @@ public final class NinebotStreamer {
                 controlPort: controlPort
             )
         }
+        return myGen
     }
 
     /// Updates encoder FPS & matched bitrate live while streaming without dropping the session.
@@ -390,6 +399,7 @@ public final class NinebotStreamer {
 
     public func stop() {
         let (wasZeeho, hadDemand): (Bool, Bool) = lock.withLock {
+            startGeneration &+= 1
             active = false
             let prevZeeho = usingZeeho
             let prevDemand = prevZeeho ? zeehoStreamer.acceptsVideoFrames : _acceptsVideoFrames
@@ -535,6 +545,7 @@ public final class NinebotStreamer {
     }
 
     private func startOnQueue(
+        expectedGen: UInt64,
         targetIP: String,
         localIP: String?,
         model: NinebotDashboardModel,
@@ -543,6 +554,7 @@ public final class NinebotStreamer {
         videoPort: UInt16,
         controlPort: UInt16
     ) {
+        guard lock.withLock({ startGeneration == expectedGen }) else { return }
         self.activeModel = model
         self.targetFps = max(8, min(model.maxFps, fps))
         self.baseBitrate = bitrate
@@ -561,6 +573,8 @@ public final class NinebotStreamer {
         self.kcpTimer = nil
         self.kcpSession = nil
         self.kcpAcknowledged = false
+        self.kcpFirstFrameEnqueuedAt = nil
+        self.kcpLastProbeWindowAt = -.infinity
         self.encoder?.invalidate()
         self.encoder = nil
 
@@ -658,6 +672,8 @@ public final class NinebotStreamer {
             publishStats()
         } catch {
             let errMsg = error.localizedDescription
+            let stillCurrent = lock.withLock { startGeneration == expectedGen }
+            guard stillCurrent else { return }
             emitLog("启动九号推流失败：\(errMsg)")
             lock.withLock {
                 active = false
@@ -668,7 +684,7 @@ public final class NinebotStreamer {
             publishStats()
             stopOnQueue(publishFinalStats: true)
             DispatchQueue.main.async { [weak self] in
-                self?.onFatalStartFailure?(errMsg)
+                self?.onFatalStartFailure?(expectedGen, errMsg)
             }
         }
     }
@@ -1002,6 +1018,8 @@ public final class NinebotStreamer {
         kcpTimer = nil
         kcpAcknowledged = false
         kcpSessionStartedAt = now
+        kcpFirstFrameEnqueuedAt = nil
+        kcpLastProbeWindowAt = -.infinity
         kcpRapidResyncWindowStart = -.infinity
         kcpRapidResyncCount = 0
         lastKcpConcurrentWarnTime = -.infinity
@@ -1039,6 +1057,8 @@ public final class NinebotStreamer {
                 self.kcpTimer = nil
                 self.kcpSession = nil
                 self.kcpAcknowledged = false
+                self.kcpFirstFrameEnqueuedAt = nil
+                self.kcpLastProbeWindowAt = -.infinity
                 self.lastKeyframeTime = -.infinity
                 self.refreshConnectionStateOnQueue(now: ts)
             }
@@ -1400,6 +1420,26 @@ public final class NinebotStreamer {
             isConnectedNow = !unsupportedDashboardDetected && (lastHeartbeatReply != nil && (now - lastHeartbeatReply!) < 4.0)
         }
         let (hasConflict, isPowerSaving) = lock.withLock { (currentStats.portConflictDetected, powerSavingEnabled) }
+        var kcpElapsedForGate = 0.0
+        if activeModel.codec == .h264KCP, kcpSession != nil, !kcpAcknowledged {
+            if let firstAt = kcpFirstFrameEnqueuedAt {
+                let windowStart = max(firstAt, kcpLastProbeWindowAt)
+                if (now - windowStart) >= 6.0 {
+                    // Re-open a brief IDR probe window every 6s so an unacked KCP session
+                    // with an empty send queue never stalls permanently in black screen.
+                    kcpLastProbeWindowAt = now
+                    lastKeyframeTime = -.infinity
+                    framesSinceLastKeyframe = 0
+                    pendingLossRecoveryIDR = true
+                    kcpElapsedForGate = 0.0
+                } else {
+                    kcpElapsedForGate = max(0.0, now - windowStart)
+                }
+            } else {
+                // Keep demand open until at least one IDR frame is actually enqueued into KCP.
+                kcpElapsedForGate = 0.0
+            }
+        }
         let next = Self.shouldAcceptVideoFrame(
             active: isActive,
             codec: activeModel.codec,
@@ -1413,7 +1453,7 @@ public final class NinebotStreamer {
             hasVideoSocket: videoSocket != nil,
             inFiveInchGraceWindow: now < fiveInchGraceUntil,
             kcpAcknowledged: kcpAcknowledged,
-            kcpElapsedSec: max(0.0, now - kcpSessionStartedAt)
+            kcpElapsedSec: kcpElapsedForGate
         )
         let prev = lock.withLock { () -> Bool in
             let old = _acceptsVideoFrames
@@ -1500,6 +1540,10 @@ public final class NinebotStreamer {
                 lastKeyframeTime = -.infinity
                 lock.withLock { currentStats.skippedCongestionFrames = skippedCongestionFrames }
                 return
+            }
+            if kcpFirstFrameEnqueuedAt == nil {
+                kcpFirstFrameEnqueuedAt = now
+                kcpLastProbeWindowAt = now
             }
             kcp.flush(at: now)
             for packet in packets { frameBytes += UInt64(packet.count) }

@@ -117,11 +117,17 @@ public final class HTTPPreviewServer {
     private let queue = DispatchQueue(label: "NinebotDash.http", qos: .utility)
     private let lock = NSLock()
 
+    private static let maxStreamClients = 6
+
     private var listener: NWListener?
     private var serverGeneration: UInt64 = 0
     private var streamClients: [UUID: StreamClient] = [:]
+    private var stallSweepTimer: DispatchSourceTimer?
     private var activeStreamClientCount: Int = 0
-    private var streamCachePrimed: Bool = false
+    private var jpegCachePrimed: Bool = false
+    private var statusCachePrimed: Bool = false
+    private var pendingBroadcastJPEG: Data?
+    private var broadcastScheduled: Bool = false
     private var latestJPEG: Data?
     private var latestStatus = PreviewStatusPayload(
         theme: DashboardTheme.cyberSport.rawValue,
@@ -187,28 +193,44 @@ public final class HTTPPreviewServer {
         queue.async { [weak self] in
             guard let self else { return }
             self.serverGeneration &+= 1
+            self.stallSweepTimer?.cancel()
+            self.stallSweepTimer = nil
             self.listener?.cancel()
             self.listener = nil
             for client in self.streamClients.values {
                 client.connection.cancel()
             }
             self.streamClients.removeAll()
-            self.lock.withLock { self.streamCachePrimed = false }
+            self.lock.withLock {
+                self.jpegCachePrimed = false
+                self.statusCachePrimed = false
+                self.pendingBroadcastJPEG = nil
+                self.broadcastScheduled = false
+            }
             self.syncStreamClientCountOnQueue()
             self.isRunning = false
         }
     }
 
     public func updateFrame(jpeg: Data, status: PreviewStatusPayload) {
-        lock.withLock {
+        let shouldDispatch: Bool = lock.withLock {
             latestJPEG = jpeg
             latestStatus = status
             if activeStreamClientCount > 0 {
-                streamCachePrimed = true
+                jpegCachePrimed = true
+                statusCachePrimed = true
+                pendingBroadcastJPEG = jpeg
+                if !broadcastScheduled {
+                    broadcastScheduled = true
+                    return true
+                }
             }
+            return false
         }
-        queue.async { [weak self] in
-            self?.broadcastFrameOnQueue(jpeg)
+        if shouldDispatch {
+            queue.async { [weak self] in
+                self?.drainPendingBroadcastOnQueue()
+            }
         }
     }
 
@@ -216,9 +238,20 @@ public final class HTTPPreviewServer {
         lock.withLock {
             latestStatus = status
             if activeStreamClientCount > 0 {
-                streamCachePrimed = true
+                statusCachePrimed = true
             }
         }
+    }
+
+    private func drainPendingBroadcastOnQueue() {
+        let jpeg: Data? = lock.withLock {
+            let next = pendingBroadcastJPEG
+            pendingBroadcastJPEG = nil
+            broadcastScheduled = false
+            return next
+        }
+        guard let jpeg else { return }
+        broadcastFrameOnQueue(jpeg)
     }
 
     private func startOnQueue(port requestedPort: UInt16) {
@@ -304,10 +337,11 @@ public final class HTTPPreviewServer {
         let comps = URLComponents(string: "http://localhost" + target)
         let path = comps?.path ?? "/"
         let query = Dictionary(
-            uniqueKeysWithValues: (comps?.queryItems ?? []).compactMap { item -> (String, String)? in
+            (comps?.queryItems ?? []).compactMap { item -> (String, String)? in
                 guard let val = item.value else { return nil }
                 return (item.name, val)
-            }
+            },
+            uniquingKeysWith: { _, latest in latest }
         )
 
         switch path {
@@ -316,7 +350,7 @@ public final class HTTPPreviewServer {
             sendResponse(connection, status: "200 OK", contentType: "text/html; charset=utf-8", body: html)
 
         case "/frame.jpg", "/snapshot.jpg":
-            let (useStreamCache, cached) = lock.withLock { (activeStreamClientCount > 0 && streamCachePrimed, latestJPEG) }
+            let (useStreamCache, cached) = lock.withLock { (activeStreamClientCount > 0 && jpegCachePrimed, latestJPEG) }
             let jpeg: Data?
             if useStreamCache, let cached {
                 jpeg = cached
@@ -336,7 +370,7 @@ public final class HTTPPreviewServer {
             startMJPEGStream(on: connection, generation: generation)
 
         case "/api/status":
-            let useStreamCache = lock.withLock { activeStreamClientCount > 0 && streamCachePrimed }
+            let useStreamCache = lock.withLock { activeStreamClientCount > 0 && statusCachePrimed }
             let payload: PreviewStatusPayload
             if useStreamCache {
                 payload = lock.withLock { latestStatus }
@@ -428,11 +462,25 @@ public final class HTTPPreviewServer {
 
     private func syncStreamClientCountOnQueue() {
         let count = streamClients.count
+        if count == 0 {
+            stallSweepTimer?.cancel()
+            stallSweepTimer = nil
+        } else if stallSweepTimer == nil {
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(2), leeway: .milliseconds(250))
+            timer.setEventHandler { [weak self] in
+                self?.evictStalledStreamClientsOnQueue(now: ProcessInfo.processInfo.systemUptime)
+            }
+            stallSweepTimer = timer
+            timer.resume()
+        }
         let changed: Bool = lock.withLock {
             let prev = activeStreamClientCount
             activeStreamClientCount = count
             if count == 0 {
-                streamCachePrimed = false
+                jpegCachePrimed = false
+                statusCachePrimed = false
+                pendingBroadcastJPEG = nil
             }
             return prev != count
         }
@@ -440,6 +488,20 @@ public final class HTTPPreviewServer {
             DispatchQueue.main.async { [weak self] in
                 self?.onStreamClientCountChanged?(count)
             }
+        }
+    }
+
+    private func evictStalledStreamClientsOnQueue(now: TimeInterval) {
+        guard !streamClients.isEmpty else { return }
+        var stalledIDs: [UUID] = []
+        for client in streamClients.values where client.inFlight && client.inFlightSince > 0 && (now - client.inFlightSince) >= 4.5 {
+            stalledIDs.append(client.id)
+        }
+        if !stalledIDs.isEmpty {
+            for id in stalledIDs {
+                streamClients.removeValue(forKey: id)?.connection.cancel()
+            }
+            syncStreamClientCountOnQueue()
         }
     }
 
@@ -462,6 +524,15 @@ public final class HTTPPreviewServer {
     private func startMJPEGStream(on connection: NWConnection, generation: UInt64) {
         guard serverGeneration == generation && isRunning else {
             connection.cancel()
+            return
+        }
+        guard streamClients.count < Self.maxStreamClients else {
+            sendResponse(
+                connection,
+                status: "503 Service Unavailable",
+                contentType: "text/plain; charset=utf-8",
+                body: Data("Too many stream clients".utf8)
+            )
             return
         }
         let id = UUID()
@@ -500,7 +571,7 @@ public final class HTTPPreviewServer {
                 return
             }
             client.inFlight = false
-            let (isPrimed, cached) = self.lock.withLock { (self.streamCachePrimed, self.latestJPEG) }
+            let (isPrimed, cached) = self.lock.withLock { (self.jpegCachePrimed, self.latestJPEG) }
             let firstFrame: Data?
             if isPrimed, let cached {
                 firstFrame = cached
@@ -518,21 +589,9 @@ public final class HTTPPreviewServer {
     private func broadcastFrameOnQueue(_ jpeg: Data) {
         guard !streamClients.isEmpty else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        var stalledIDs: [UUID] = []
-        for client in streamClients.values {
-            if client.inFlight {
-                if client.inFlightSince > 0 && (now - client.inFlightSince) >= 4.5 {
-                    stalledIDs.append(client.id)
-                }
-                continue
-            }
+        evictStalledStreamClientsOnQueue(now: now)
+        for client in streamClients.values where !client.inFlight {
             sendFrameChunk(jpeg, to: client)
-        }
-        if !stalledIDs.isEmpty {
-            for id in stalledIDs {
-                streamClients.removeValue(forKey: id)?.connection.cancel()
-            }
-            syncStreamClientCountOnQueue()
         }
     }
 

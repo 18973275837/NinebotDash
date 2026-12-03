@@ -1641,6 +1641,12 @@ class NinebotBLETelemetryClient(
 
         if (consecutiveTimeouts >= timing.maxConsecutiveTimeouts) {
             forceReconnect("连续超时，请关闭官方「九号出行」后台")
+        } else if (backgroundStandbyMode &&
+            current.field == NinebotTelemetryField.DIS_STATUS &&
+            !everSucceededFields.contains(NinebotTelemetryField.DIS_STATUS)
+        ) {
+            // Model may not expose DIS 0x01:0xB2: immediately try VCU 0x09:0x03 instead of sleeping a full standby cycle.
+            scheduleNextPoll(delayOverrideSec = min(0.05, timing.pollIntervalSec))
         } else {
             scheduleNextPoll()
         }

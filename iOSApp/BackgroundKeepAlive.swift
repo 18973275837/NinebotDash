@@ -34,18 +34,14 @@ final class BackgroundKeepAlive {
             p.prepareToPlay()
             guard p.play() else {
                 p.stop()
-                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-                player = nil
-                isRunning = false
-                onLog?("后台保活音频启动失败：AVAudioPlayer.play() 返回 false")
+                handlePlaybackFailure("后台保活音频启动失败：AVAudioPlayer.play() 返回 false")
                 return
             }
             player = p
             isRunning = true
             registerAudioObservers()
         } catch {
-            isRunning = false
-            onLog?("后台保活音频启动失败：\(error.localizedDescription)")
+            handlePlaybackFailure("后台保活音频启动失败：\(error.localizedDescription)")
         }
     }
 
@@ -55,6 +51,15 @@ final class BackgroundKeepAlive {
         player = nil
         isRunning = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func handlePlaybackFailure(_ message: String) {
+        removeAudioObservers()
+        player?.stop()
+        player = nil
+        isRunning = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        onLog?(message)
     }
 
     private func configureAndActivateAudioSession() throws {
@@ -130,9 +135,11 @@ final class BackgroundKeepAlive {
                 player.prepareToPlay()
                 if player.play() {
                     onLog?("后台保活音频已自动恢复（\(reason)）")
+                } else {
+                    handlePlaybackFailure("后台保活音频恢复失败（\(reason)）：AVAudioPlayer.play() 返回 false，已重置状态以便回前台重连")
                 }
             } catch {
-                onLog?("后台保活音频恢复失败（\(reason)）：\(error.localizedDescription)")
+                handlePlaybackFailure("后台保活音频恢复失败（\(reason)）：\(error.localizedDescription)")
             }
         }
     }

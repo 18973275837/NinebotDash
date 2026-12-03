@@ -16,11 +16,13 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -124,19 +126,26 @@ data class PreviewStatusPayload(
  */
 class AndroidHttpPreviewServer {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val lifecycleLock = Any()
     private val acceptExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "NinebotDash-HttpAccept").apply { isDaemon = true }
     }
-    private val clientPool = Executors.newFixedThreadPool(8) { r ->
-        Thread(r, "NinebotDash-HttpClient").apply { isDaemon = true }
-    }
+    /** Bounded pool reserved for short HTTP requests (`/`, `/frame.jpg`, `/api/status`, `/api/logs`). */
+    private val requestPool = ThreadPoolExecutor(
+        2, 4, 30L, TimeUnit.SECONDS, ArrayBlockingQueue(16)
+    ) { r -> Thread(r, "NinebotDash-HttpReq").apply { isDaemon = true } }
+    /** Isolated bounded pool strictly for MJPEG frame writes so slow viewers never starve short requests. */
+    private val mjpegPool = ThreadPoolExecutor(
+        1, 4, 30L, TimeUnit.SECONDS, ArrayBlockingQueue(16)
+    ) { r -> Thread(r, "NinebotDash-HttpMjpeg").apply { isDaemon = true } }
     private val writeWatchdog = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "NinebotDash-HttpWatchdog").apply { isDaemon = true }
     }
 
     private val running = AtomicBoolean(false)
     private val serverGeneration = AtomicLong(0L)
-    private val streamCachePrimed = AtomicBoolean(false)
+    private val jpegCachePrimed = AtomicBoolean(false)
+    private val statusCachePrimed = AtomicBoolean(false)
     @Volatile
     private var serverSocket: ServerSocket? = null
     @Volatile
@@ -146,6 +155,7 @@ class AndroidHttpPreviewServer {
     private val latestJpeg = AtomicReference<ByteArray?>(null)
     private val latestStatus = AtomicReference(PreviewStatusPayload())
     private val streamClients = CopyOnWriteArrayList<MjpegClient>()
+    private val activeRequestSockets = LinkedHashSet<Socket>()
 
     val isRunning: Boolean get() = running.get()
     val hasActiveStreamClients: Boolean get() = streamClients.isNotEmpty()
@@ -265,24 +275,37 @@ class AndroidHttpPreviewServer {
 
     fun start(requestedPort: Int = 9888) {
         stop()
-        val expectedGen = serverGeneration.incrementAndGet()
+        val expectedGen = synchronized(lifecycleLock) { serverGeneration.incrementAndGet() }
         acceptExecutor.execute {
-            if (serverGeneration.get() != expectedGen) return@execute
+            if (synchronized(lifecycleLock) { serverGeneration.get() != expectedGen }) return@execute
             try {
                 val ss = ServerSocket().apply {
                     reuseAddress = true
                     bind(InetSocketAddress(requestedPort))
                 }
-                if (serverGeneration.get() != expectedGen) {
+                val boundPort: Int
+                val published = synchronized(lifecycleLock) {
+                    if (serverGeneration.get() != expectedGen) {
+                        false
+                    } else {
+                        serverSocket = ss
+                        port = ss.localPort
+                        running.set(true)
+                        true
+                    }
+                }
+                if (!published) {
                     runCatching { ss.close() }
                     return@execute
                 }
-                serverSocket = ss
-                port = ss.localPort
-                running.set(true)
+                boundPort = ss.localPort
                 val ip = AndroidNetworkAddress.preferredIPv4()
-                emitLog("HTTP 预览服务已就绪：http://$ip:$port")
-                mainHandler.post { onReady?.invoke(port) }
+                emitLog("HTTP 预览服务已就绪：http://$ip:$boundPort")
+                mainHandler.post {
+                    if (running.get() && serverGeneration.get() == expectedGen) {
+                        onReady?.invoke(boundPort)
+                    }
+                }
 
                 while (running.get() && serverGeneration.get() == expectedGen && !ss.isClosed) {
                     val client = try {
@@ -290,25 +313,50 @@ class AndroidHttpPreviewServer {
                     } catch (_: Throwable) {
                         break
                     }
+                    val accepted = synchronized(lifecycleLock) {
+                        if (!running.get() || serverGeneration.get() != expectedGen) {
+                            false
+                        } else {
+                            activeRequestSockets.add(client)
+                            true
+                        }
+                    }
+                    if (!accepted) {
+                        runCatching { client.close() }
+                        continue
+                    }
                     runCatching {
-                        clientPool.execute { handleClient(client, expectedGen) }
+                        requestPool.execute { handleClient(client, expectedGen) }
                     }.onFailure {
+                        synchronized(lifecycleLock) { activeRequestSockets.remove(client) }
                         runCatching { client.close() }
                     }
                 }
             } catch (t: Throwable) {
-                running.set(false)
+                synchronized(lifecycleLock) {
+                    if (serverGeneration.get() == expectedGen) {
+                        running.set(false)
+                    }
+                }
                 emitLog("无法启动 HTTP 预览服务：${t.message}")
             }
         }
     }
 
     private fun removeStreamClient(client: MjpegClient) {
-        if (streamClients.remove(client)) {
-            if (streamClients.isEmpty()) {
-                streamCachePrimed.set(false)
+        val newCount: Int? = synchronized(lifecycleLock) {
+            if (streamClients.remove(client)) {
+                if (streamClients.isEmpty()) {
+                    jpegCachePrimed.set(false)
+                    statusCachePrimed.set(false)
+                }
+                streamClients.size
+            } else {
+                null
             }
-            notifyStreamClientCountChanged(streamClients.size)
+        }
+        if (newCount != null) {
+            notifyStreamClientCountChanged(newCount)
         }
     }
 
@@ -317,24 +365,35 @@ class AndroidHttpPreviewServer {
     }
 
     fun stop() {
-        serverGeneration.incrementAndGet()
-        running.set(false)
-        streamCachePrimed.set(false)
-        runCatching { serverSocket?.close() }
-        serverSocket = null
-        val hadClients = streamClients.isNotEmpty()
-        for (c in streamClients) c.close()
-        streamClients.clear()
-        if (hadClients) notifyStreamClientCountChanged(0)
+        val sockToClose: ServerSocket?
+        val clientsToClose: List<MjpegClient>
+        val reqSocketsToClose: List<Socket>
+        synchronized(lifecycleLock) {
+            serverGeneration.incrementAndGet()
+            running.set(false)
+            jpegCachePrimed.set(false)
+            statusCachePrimed.set(false)
+            sockToClose = serverSocket
+            serverSocket = null
+            clientsToClose = streamClients.toList()
+            streamClients.clear()
+            reqSocketsToClose = activeRequestSockets.toList()
+            activeRequestSockets.clear()
+        }
+        runCatching { sockToClose?.close() }
+        for (c in clientsToClose) c.close()
+        for (s in reqSocketsToClose) runCatching { s.close() }
+        if (clientsToClose.isNotEmpty()) notifyStreamClientCountChanged(0)
     }
 
     fun updateFrame(jpeg: ByteArray, status: PreviewStatusPayload) {
         latestJpeg.set(jpeg)
         latestStatus.set(status)
         if (streamClients.isNotEmpty()) {
-            streamCachePrimed.set(true)
+            jpegCachePrimed.set(true)
+            statusCachePrimed.set(true)
             for (client in streamClients) {
-                client.offerFrame(jpeg, clientPool, writeWatchdog) { closedClient ->
+                client.offerFrame(jpeg, mjpegPool, writeWatchdog) { closedClient ->
                     removeStreamClient(closedClient)
                 }
             }
@@ -344,7 +403,7 @@ class AndroidHttpPreviewServer {
     fun updateStatus(status: PreviewStatusPayload) {
         latestStatus.set(status)
         if (streamClients.isNotEmpty()) {
-            streamCachePrimed.set(true)
+            statusCachePrimed.set(true)
         }
     }
 
@@ -363,7 +422,7 @@ class AndroidHttpPreviewServer {
 
             val parts = requestLine.split(' ')
             if (parts.size < 2) {
-                sendResponse(socket.getOutputStream(), "400 Bad Request", "text/plain", "Bad Request".toByteArray())
+                sendResponse(socket, socket.getOutputStream(), "400 Bad Request", "text/plain", "Bad Request".toByteArray())
                 return
             }
             val rawTarget = parts[1]
@@ -375,74 +434,90 @@ class AndroidHttpPreviewServer {
             when (path) {
                 "/", "/index.html" -> {
                     val html = if (onSelectTheme != null) VIEWER_HTML_INTERACTIVE else VIEWER_HTML_READONLY_THEMES
-                    sendResponse(out, "200 OK", "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8))
+                    sendResponse(socket, out, "200 OK", "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8))
                 }
 
                 "/frame.jpg", "/snapshot.jpg" -> {
                     val reqKeepout = query["keepout"] == "1" || query["keepout"] == "true"
                     val reqTheme = query["theme"]?.let { DashboardTheme.fromRaw(it) }
-                    val useStreamCache = !reqKeepout && reqTheme == null && hasActiveStreamClients && streamCachePrimed.get()
+                    val useStreamCache = !reqKeepout && reqTheme == null && hasActiveStreamClients && jpegCachePrimed.get()
                     val jpg = if (useStreamCache) {
                         latestJpeg.get() ?: onRenderSnapshot?.invoke(reqTheme, reqKeepout)
                     } else {
                         onRenderSnapshot?.invoke(reqTheme, reqKeepout) ?: latestJpeg.get()
                     }
                     if (jpg != null) {
-                        sendResponse(out, "200 OK", "image/jpeg", jpg)
+                        sendResponse(socket, out, "200 OK", "image/jpeg", jpg)
                     } else {
-                        sendResponse(out, "503 Service Unavailable", "text/plain; charset=utf-8", "No frame rendered yet".toByteArray())
+                        sendResponse(socket, out, "503 Service Unavailable", "text/plain; charset=utf-8", "No frame rendered yet".toByteArray())
                     }
                 }
 
                 "/stream" -> {
                     if (!running.get() || serverGeneration.get() != expectedGen) return
-                    socket.soTimeout = 0
-                    val hdr = "HTTP/1.1 200 OK\r\n" +
-                        "Content-Type: multipart/x-mixed-replace; boundary=ninebotframe\r\n" +
-                        "Cache-Control: no-store, no-cache, must-revalidate\r\n" +
-                        "Pragma: no-cache\r\n" +
-                        "Connection: keep-alive\r\n\r\n"
-                    out.write(hdr.toByteArray(Charsets.US_ASCII))
-                    out.flush()
+                    val hdrTimeout = runCatching {
+                        writeWatchdog.schedule({ runCatching { socket.close() } }, 4_500L, TimeUnit.MILLISECONDS)
+                    }.getOrNull()
+                    try {
+                        socket.soTimeout = 0
+                        val hdr = "HTTP/1.1 200 OK\r\n" +
+                            "Content-Type: multipart/x-mixed-replace; boundary=ninebotframe\r\n" +
+                            "Cache-Control: no-store, no-cache, must-revalidate\r\n" +
+                            "Pragma: no-cache\r\n" +
+                            "Connection: keep-alive\r\n\r\n"
+                        out.write(hdr.toByteArray(Charsets.US_ASCII))
+                        out.flush()
+                    } finally {
+                        hdrTimeout?.cancel(false)
+                    }
                     val client = MjpegClient(socket, out)
-                    if (!running.get() || serverGeneration.get() != expectedGen) {
+                    val registeredCount: Int? = synchronized(lifecycleLock) {
+                        activeRequestSockets.remove(socket)
+                        if (!running.get() || serverGeneration.get() != expectedGen || streamClients.size >= MAX_STREAM_CLIENTS) {
+                            null
+                        } else {
+                            streamClients.add(client)
+                            streamClients.size
+                        }
+                    }
+                    if (registeredCount == null) {
                         client.close()
                         return
                     }
-                    streamClients.add(client)
-                    notifyStreamClientCountChanged(streamClients.size)
-                    val firstFrame = if (streamCachePrimed.get()) {
+                    keepOpenForMjpeg = true
+                    notifyStreamClientCountChanged(registeredCount)
+                    val firstFrame = if (jpegCachePrimed.get()) {
                         latestJpeg.get() ?: onRenderSnapshot?.invoke(null, false)
                     } else {
                         onRenderSnapshot?.invoke(null, false) ?: latestJpeg.get()
                     }
                     if (firstFrame != null) {
-                        client.offerFrame(firstFrame, clientPool, writeWatchdog) { closedClient ->
+                        client.offerFrame(firstFrame, mjpegPool, writeWatchdog) { closedClient ->
                             removeStreamClient(closedClient)
                         }
                     }
-                    keepOpenForMjpeg = true
                 }
 
                 "/api/status" -> {
-                    val useStreamCache = hasActiveStreamClients && streamCachePrimed.get()
+                    val useStreamCache = hasActiveStreamClients && statusCachePrimed.get()
                     val status = if (useStreamCache) {
                         latestStatus.get()
                     } else {
                         onRequestStatus?.invoke() ?: latestStatus.get()
                     }
                     val json = status.toJson().toByteArray(Charsets.UTF_8)
-                    sendResponse(out, "200 OK", "application/json; charset=utf-8", json)
+                    sendResponse(socket, out, "200 OK", "application/json; charset=utf-8", json)
                 }
 
                 "/api/logs" -> {
                     val text = onRequestLogs?.invoke() ?: "暂无日志\n"
-                    sendResponse(out, "200 OK", "text/plain; charset=utf-8", text.toByteArray(Charsets.UTF_8))
+                    sendResponse(socket, out, "200 OK", "text/plain; charset=utf-8", text.toByteArray(Charsets.UTF_8))
                 }
 
                 "/logs.txt" -> {
                     val text = onRequestLogs?.invoke() ?: "暂无日志\n"
                     sendResponse(
+                        socket,
                         out,
                         "200 OK",
                         "text/plain; charset=utf-8",
@@ -455,6 +530,7 @@ class AndroidHttpPreviewServer {
                     val handler = onSelectTheme
                     if (handler == null) {
                         sendResponse(
+                            socket,
                             out,
                             "403 Forbidden",
                             "application/json",
@@ -465,9 +541,9 @@ class AndroidHttpPreviewServer {
                         val theme = DashboardTheme.fromRaw(name)
                         if (theme != null) {
                             mainHandler.post { handler.invoke(theme) }
-                            sendResponse(out, "200 OK", "application/json", "{\"ok\":true,\"theme\":\"${theme.rawValue}\"}".toByteArray())
+                            sendResponse(socket, out, "200 OK", "application/json", "{\"ok\":true,\"theme\":\"${theme.rawValue}\"}".toByteArray())
                         } else {
-                            sendResponse(out, "400 Bad Request", "application/json", "{\"ok\":false,\"error\":\"invalid theme\"}".toByteArray())
+                            sendResponse(socket, out, "400 Bad Request", "application/json", "{\"ok\":false,\"error\":\"invalid theme\"}".toByteArray())
                         }
                     }
                 }
@@ -475,31 +551,32 @@ class AndroidHttpPreviewServer {
                 "/api/demo" -> {
                     val enabled = query["enabled"] == "1" || query["enabled"] == "true"
                     mainHandler.post { onSetDemoMode?.invoke(enabled) }
-                    sendResponse(out, "200 OK", "application/json", "{\"ok\":true,\"demoMode\":$enabled}".toByteArray())
+                    sendResponse(socket, out, "200 OK", "application/json", "{\"ok\":true,\"demoMode\":$enabled}".toByteArray())
                 }
 
                 "/api/action" -> {
                     val action = query["name"]
                     if (!action.isNullOrBlank()) {
                         mainHandler.post { onAction?.invoke(action) }
-                        sendResponse(out, "200 OK", "application/json", "{\"ok\":true,\"action\":\"$action\"}".toByteArray())
+                        sendResponse(socket, out, "200 OK", "application/json", "{\"ok\":true,\"action\":\"$action\"}".toByteArray())
                     } else {
-                        sendResponse(out, "400 Bad Request", "application/json", "{\"ok\":false}".toByteArray())
+                        sendResponse(socket, out, "400 Bad Request", "application/json", "{\"ok\":false}".toByteArray())
                     }
                 }
 
                 "/api/selftest" -> {
                     val json = onRunSelfTest?.invoke() ?: "{\"ok\":false,\"error\":\"unavailable\"}"
-                    sendResponse(out, "200 OK", "application/json; charset=utf-8", json.toByteArray(Charsets.UTF_8))
+                    sendResponse(socket, out, "200 OK", "application/json; charset=utf-8", json.toByteArray(Charsets.UTF_8))
                 }
 
                 else -> {
-                    sendResponse(out, "404 Not Found", "text/plain", "Not Found".toByteArray())
+                    sendResponse(socket, out, "404 Not Found", "text/plain", "Not Found".toByteArray())
                 }
             }
         } catch (_: Throwable) {
             // Client disconnected
         } finally {
+            synchronized(lifecycleLock) { activeRequestSockets.remove(socket) }
             if (!keepOpenForMjpeg) {
                 runCatching { socket.close() }
             }
@@ -507,6 +584,7 @@ class AndroidHttpPreviewServer {
     }
 
     private fun sendResponse(
+        socket: Socket,
         out: OutputStream,
         status: String,
         contentType: String,
@@ -522,9 +600,16 @@ class AndroidHttpPreviewServer {
         sb.append("Connection: close\r\n")
         for (h in extraHeaders) sb.append(h).append("\r\n")
         sb.append("\r\n")
-        out.write(sb.toString().toByteArray(Charsets.US_ASCII))
-        out.write(body)
-        out.flush()
+        val timeoutTask = runCatching {
+            writeWatchdog.schedule({ runCatching { socket.close() } }, 4_500L, TimeUnit.MILLISECONDS)
+        }.getOrNull()
+        try {
+            out.write(sb.toString().toByteArray(Charsets.US_ASCII))
+            out.write(body)
+            out.flush()
+        } finally {
+            timeoutTask?.cancel(false)
+        }
     }
 
     private fun parseQuery(qs: String): Map<String, String> {
@@ -546,6 +631,7 @@ class AndroidHttpPreviewServer {
     }
 
     companion object {
+        private const val MAX_STREAM_CLIENTS = 6
         private fun escapeHtml(text: String): String = text
             .replace("&", "&amp;")
             .replace("<", "&lt;")

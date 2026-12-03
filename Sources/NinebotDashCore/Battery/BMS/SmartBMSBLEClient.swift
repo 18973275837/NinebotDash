@@ -53,6 +53,7 @@ public final class SmartBMSBLEClient {
     private var hasFlippedWriteModeInSession = false
     private var watchdogTimer: DispatchSourceTimer?
     private var reconnectWorkItem: DispatchWorkItem?
+    private var pendingTailWorkItems: [DispatchWorkItem] = []
 
     private var _state: BMSConnectionState = .disconnected
     private var _rawTelemetry = BMSTelemetry()
@@ -399,7 +400,7 @@ public final class SmartBMSBLEClient {
     }
 
     private func sendFramesOnQueue(_ frames: [Data], now: TimeInterval) {
-        guard !frames.isEmpty else { return }
+        guard !frames.isEmpty, !backgroundStandbyMode else { return }
         lastPollUptime = now
         let mode = preferWriteWithResponse
         for (idx, frame) in frames.enumerated() {
@@ -407,10 +408,18 @@ public final class SmartBMSBLEClient {
                 transport.write(frame, preferWithResponse: mode)
             } else {
                 let delayMs = idx * 140
-                queue.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
-                    guard let self, self.userWantsConnection, self.state.isConnected else { return }
+                var workItem: DispatchWorkItem?
+                let item = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    if let current = workItem {
+                        self.pendingTailWorkItems.removeAll { $0 === current }
+                    }
+                    guard self.userWantsConnection, self.state.isConnected, !self.backgroundStandbyMode else { return }
                     self.transport.write(frame, preferWithResponse: self.preferWriteWithResponse)
                 }
+                workItem = item
+                pendingTailWorkItems.append(item)
+                queue.asyncAfter(deadline: .now() + .milliseconds(delayMs), execute: item)
             }
         }
     }
@@ -519,6 +528,10 @@ public final class SmartBMSBLEClient {
         watchdogTimer = nil
         reconnectWorkItem?.cancel()
         reconnectWorkItem = nil
+        for item in pendingTailWorkItems {
+            item.cancel()
+        }
+        pendingTailWorkItems.removeAll()
     }
 
     private func setState(_ newState: BMSConnectionState) {

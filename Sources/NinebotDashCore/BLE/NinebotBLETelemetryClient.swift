@@ -1731,6 +1731,9 @@ public final class NinebotBLETelemetryClient {
 
         if consecutiveTimeouts >= timing.maxConsecutiveTimeouts {
             forceReconnectOnQueue(reason: "连续超时，请关闭官方「九号出行」后台")
+        } else if backgroundStandbyMode && current.field == .disStatus && !everSucceededFields.contains(.disStatus) {
+            // Model may not expose DIS 0x01:0xB2: immediately try VCU 0x09:0x03 instead of sleeping a full standby cycle.
+            scheduleNextPollOnQueue(delayOverride: min(0.05, timing.pollIntervalSec))
         } else {
             scheduleNextPollOnQueue()
         }

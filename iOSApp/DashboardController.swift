@@ -731,8 +731,8 @@ private final class RenderPipeline {
         now: Double,
         stats: NinebotStreamStats
     ) -> TelemetrySnapshot {
-        let (curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curBat, curChg, curBatCfg, curXiaoha, curSimpleNav) = lock.withLock {
-            (demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, batteryLevel, isCharging, batterySettings, xiaohaReading, navSimpleModeEnabled)
+        let (curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curBat, curChg, curBatCfg, curXiaoha, curSimpleNav, curForeground, curStreaming, curWeatherAlert, curAmapKey) = lock.withLock {
+            (demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, batteryLevel, isCharging, batterySettings, xiaohaReading, navSimpleModeEnabled, appForeground, streaming, weatherAlertEnabled, amapKey)
         }
         var snap: TelemetrySnapshot
         let resolvedBat: ResolvedBatteryState
@@ -803,6 +803,7 @@ private final class RenderPipeline {
                 if case .connected(let name) = bmsStateSnapshot { return name }
                 return curBmsCfg.deviceNameHint.isEmpty ? nil : curBmsCfg.deviceNameHint
             }()
+            let allowXiaohaBgHold = !curForeground && (curStreaming || bleTransport.isXiaohaBackgroundScanRestricted)
             resolvedBat = batteryResolver.resolve(
                 isDemoMode: false,
                 demoPercent: nil,
@@ -814,7 +815,7 @@ private final class RenderPipeline {
                 xiaohaReading: curXiaoha,
                 config: curBatCfg,
                 uptime: now,
-                allowStaleXiaohaHold: false,
+                allowStaleXiaohaHold: allowXiaohaBgHold,
                 bmsEnabled: curBmsCfg.enabled,
                 bmsConnected: bmsConnected,
                 bmsTelemetry: bmsTel,
@@ -826,6 +827,37 @@ private final class RenderPipeline {
         snap.batterySourceKind = resolvedBat.sourceKind
         snap.batteryNominalVoltage = resolvedBat.nominalVoltage
         snap.batteryIsEstimated = resolvedBat.isEstimated
+        if !curDemo {
+            if navEngine.currentStatus != .idle {
+                let liveCoord = sensorProvider.latestCoordinate
+                let wgsPt = liveCoord.map { NavigationGeoPoint(latitude: $0.latitude, longitude: $0.longitude) }
+                let navOut = navEngine.update(
+                    wgs84Point: wgsPt,
+                    gpsAccuracyMeters: liveCoord?.accuracyMeters ?? snap.gpsAccuracyMeters,
+                    headingDegrees: liveCoord?.courseDegrees ?? snap.headingDegrees,
+                    speedKmh: snap.speedKmh,
+                    uptime: now,
+                    tileAlignment: nil,
+                    fixUptime: liveCoord?.fixUptime,
+                    simpleMode: curSimpleNav
+                )
+                snap.navigation = navOut.hudState
+            }
+            if !curAmapKey.isEmpty && curWeatherAlert {
+                snap.weather = weatherService.current
+            }
+        } else if curWeatherAlert {
+            if demoWeatherSinceSec <= 0 {
+                demoWeatherSinceSec = snap.timestamp.timeIntervalSinceReferenceDate
+            }
+            snap.weather = WeatherReading(
+                conditionText: "多云",
+                temperatureC: 18,
+                rainAlert: WeatherReading.alertRainLater,
+                alertText: "今天白天有小雨 · 记得带雨具",
+                alertSinceSec: demoWeatherSinceSec
+            )
+        }
         lastSnapshot = snap
         return snap
     }
@@ -985,7 +1017,7 @@ final class DashboardController: ObservableObject {
                 let cleanedIP = targetIP.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !cleanedIP.isEmpty || dashboardModel.brand == .zeeho {
                     pipeline.resetFrameGate()
-                    streamer.start(targetIP: cleanedIP, model: dashboardModel, fps: targetFps)
+                    activeStreamStartGen = streamer.start(targetIP: cleanedIP, model: dashboardModel, fps: targetFps)
                 }
             }
         }
@@ -1342,6 +1374,7 @@ final class DashboardController: ObservableObject {
     private var lastIdle5013Reachable: Bool?
     private var idle5013Counter: UInt32 = 9000
     private var wasStreamHeartbeatConnected: Bool = false
+    private var activeStreamStartGen: UInt64 = 0
     private var disableDemoOnceBLEConnects: Bool = false
     private var disableDemoOnceControllerConnects: Bool = false
     private var isInBackgroundState: Bool = false
@@ -1661,7 +1694,7 @@ final class DashboardController: ObservableObject {
             appendLog("后台静音保活：\(keepAlive.isRunning ? "已开启" : "开启失败")", category: "SYS")
         }
         streamer.setPowerSavingEnabled(powerSavingEnabled)
-        streamer.start(targetIP: cleanedIP, model: dashboardModel, fps: targetFps)
+        activeStreamStartGen = streamer.start(targetIP: cleanedIP, model: dashboardModel, fps: targetFps)
         syncBackgroundPowerState()
 
         // Permanent feature #2: When valid BLE credentials exist, auto-connect BLE alongside starting cast
@@ -2993,8 +3026,10 @@ final class DashboardController: ObservableObject {
         bleClient.onTFTProjectionStateChanged = { [weak self] state in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                let wasActive: Bool
+                if case .active = self.tftProjectionState { wasActive = true } else { wasActive = false }
                 self.tftProjectionState = state
-                if case .active = state, self.isStreamingToNinebot {
+                if !wasActive, case .active = state, self.isStreamingToNinebot {
                     self.streamer.notifyExternalWakeTrigger()
                 }
             }
@@ -3194,10 +3229,10 @@ final class DashboardController: ObservableObject {
                 self?.syncBackgroundPowerState()
             }
         }
-        streamer.onFatalStartFailure = { [weak self] _ in
+        streamer.onFatalStartFailure = { [weak self] failedGen, _ in
             Task { @MainActor [weak self] in
-                guard let self, self.isStreamingToNinebot else { return }
-                self.stopNinebotStreaming(sendBLEStop: false, recordManualStop: false)
+                guard let self, failedGen == self.activeStreamStartGen, self.isStreamingToNinebot else { return }
+                self.stopNinebotStreaming(sendBLEStop: true, recordManualStop: false)
             }
         }
         previewServer.onStreamClientCountChanged = { [weak self] _ in

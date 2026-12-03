@@ -56,6 +56,7 @@ class SmartBMSBLEClient(
     private var hasFlippedWriteModeInSession = false
     private var watchdogFuture: ScheduledFuture<*>? = null
     private var reconnectFuture: ScheduledFuture<*>? = null
+    private val pendingTailFutures = ArrayList<ScheduledFuture<*>>()
 
     private var _state: BMSConnectionState = BMSConnectionState.Disconnected
     private var _rawTelemetry = BMSTelemetry()
@@ -369,18 +370,22 @@ class SmartBMSBLEClient(
     }
 
     private fun sendFramesOnWorker(frames: List<ByteArray>, now: Double) {
-        if (frames.isEmpty()) return
+        if (frames.isEmpty() || backgroundStandbyMode) return
         lastPollUptimeSec = now
         val mode = preferWriteWithResponse
         frames.forEachIndexed { idx, frame ->
             if (idx == 0) {
                 transport.write(frame, mode)
             } else {
-                worker.schedule({
-                    if (userWantsConnection && state.isConnected) {
+                var scheduledRef: ScheduledFuture<*>? = null
+                val fut = worker.schedule({
+                    scheduledRef?.let { pendingTailFutures.remove(it) }
+                    if (userWantsConnection && state.isConnected && !backgroundStandbyMode) {
                         transport.write(frame, preferWriteWithResponse)
                     }
                 }, idx * 140L, TimeUnit.MILLISECONDS)
+                scheduledRef = fut
+                pendingTailFutures.add(fut)
             }
         }
     }
@@ -485,6 +490,10 @@ class SmartBMSBLEClient(
         watchdogFuture = null
         reconnectFuture?.cancel(false)
         reconnectFuture = null
+        for (fut in pendingTailFutures) {
+            fut.cancel(false)
+        }
+        pendingTailFutures.clear()
     }
 
     private fun setState(newState: BMSConnectionState) {

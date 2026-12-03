@@ -6040,9 +6040,9 @@ final class NinebotDashCoreTests: XCTestCase {
             ninebotStatus: "旧缓存", ninebotTargetIP: "192.168.1.1", currentFps: 0, currentKbps: 0,
             framesSent: 0, localIP: "127.0.0.1", httpPort: boundPort
         ))
-        let jpegExp2 = expectation(description: "GET /frame.jpg ignores unprimed cache")
+        let jpegExp2 = expectation(description: "GET /frame.jpg ignores unprimed cache and survives duplicate query keys")
         var fetchedJpeg2: Data?
-        URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1:\(boundPort)/frame.jpg")!) { data, _, _ in
+        URLSession.shared.dataTask(with: URL(string: "http://127.0.0.1:\(boundPort)/frame.jpg?theme=cyber&theme=track")!) { data, _, _ in
             fetchedJpeg2 = data
             jpegExp2.fulfill()
         }.resume()
