@@ -1082,11 +1082,12 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(DashboardTheme.fromSaved("warp"), .warpTunnel)
         XCTAssertEqual(DashboardTheme.fromSaved("apex"), .apexDial)
         XCTAssertTrue(DashboardTheme.warpTunnel.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.firefly.isContinuousDynamic)
         XCTAssertFalse(DashboardTheme.hyperdrive.isContinuousDynamic)
         XCTAssertFalse(DashboardTheme.apexDial.isContinuousDynamic)
-        XCTAssertNil(DashboardTheme.fromSaved("firefly"))
+        XCTAssertEqual(DashboardTheme.fromSaved("firefly"), .firefly)
         XCTAssertNil(DashboardTheme.fromSaved(""))
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 11)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 12)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -4045,7 +4046,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(stageMirrored.workRect.maxY, 540.0 - 34.0, accuracy: 0.01, "Bottom dock inset must lift lower slots automatically")
 
         // 3. Auto-Registry & Full Matrix Pixel Audit: All Registered Themes x Declared Screen Topologies x (Cruise + GPS-Only + Nav+TPMS)
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 11)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 12)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -4064,7 +4065,7 @@ final class NinebotDashCoreTests: XCTestCase {
             XCTAssertTrue(theme.capabilities.supportsNavigation, "\(theme.rawValue) must support pluggable navigation")
             XCTAssertTrue(theme.capabilities.usesMapBackdrop, "\(theme.rawValue) must advertise map backdrop support")
             if theme.tier == .official {
-                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel)
+                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel || theme == .firefly)
             }
             XCTAssertLessThanOrEqual(theme.styleTags.count, 3, "\(theme.rawValue) may declare at most 3 style tags")
             XCTAssertEqual(Set(theme.styleTags).count, theme.styleTags.count, "\(theme.rawValue) styleTags must be unique")
@@ -4081,6 +4082,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(DashboardTheme.moon.primaryStyleLabel, "极简")
         XCTAssertEqual(DashboardTheme.navHud.primaryStyleLabel, "导航")
         XCTAssertEqual(DashboardTheme.warpTunnel.primaryStyleLabel, "科幻")
+        XCTAssertEqual(DashboardTheme.firefly.primaryStyleLabel, "科幻")
         XCTAssertEqual(DashboardTheme.trackPro.primaryStyleLabel, "竞速")
 
         // Verify explicit brand & screen compatibility matching matrix (future-proofing Ninebot / ZEEHO / X-inch)
@@ -4332,6 +4334,56 @@ final class NinebotDashCoreTests: XCTestCase {
                 XCTAssertLessThanOrEqual(sz, 16.0, "\(theme.rawValue) TPMS font size (\(sz)pt) must stay compact (<= 16pt) per Spec v3.2")
             }
         }
+    }
+
+    func testFireflyThemeLive2DAnimationDualModeAndIdleCadence() throws {
+        let renderer = DashboardRenderer()
+        let baseDate = Date(timeIntervalSinceReferenceDate: 1000.0)
+
+        var jpegSizes: [Int] = []
+        for step in 0..<20 {
+            let t = baseDate.addingTimeInterval(Double(step) * 0.18)
+            let spd = Double(step) * 3.5
+            let snap = TelemetrySnapshot(
+                speedKmh: spd,
+                maxSpeedKmh: max(spd, 60.0),
+                avgSpeedKmh: 38.5,
+                tripDistanceKm: 12.4 + Double(step) * 0.02,
+                tripDurationSec: 900.0 + Double(step) * 0.18,
+                altitudeMeters: 52.0,
+                headingDegrees: 145.0,
+                gpsAccuracyMeters: 3.0,
+                hasGPSFix: true,
+                longitudinalG: step < 10 ? 0.45 : -0.35,
+                telemetrySource: .vehicleBLE,
+                vehiclePowerWatts: step < 10 ? 2600.0 : -520.0,
+                peakPowerWatts: 3200.0,
+                peakRegenWatts: -720.0,
+                vehicleBatteryPercent: 80,
+                vehicleRangeKm: 56.0,
+                vehicleMainPowerOn: true,
+                bleConnected: true,
+                batteryLevel: 0.85,
+                speedHistory: [12, 24, 38, 48, spd],
+                timestamp: t,
+                isSimulated: false,
+                dashboardConnected: true,
+                maxScaleKmh: 80
+            )
+            let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: snap, theme: .firefly))
+            let cg = try XCTUnwrap(renderer.makeCGImage(from: pb))
+            let jpg = try XCTUnwrap(renderer.encodeJPEG(from: cg, quality: 0.85))
+            XCTAssertGreaterThan(jpg.count, 20_000)
+            jpegSizes.append(jpg.count)
+        }
+        XCTAssertGreaterThan(Set(jpegSizes).count, 5, "Live2D motion & SAM awakening must produce distinct animated frames")
+
+        // Continuous dynamic theme keeps smooth ~12.5 FPS idle cadence when parked
+        let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        let idleSnap = TelemetrySnapshot(speedKmh: 0, longitudinalG: 0.01, vehiclePowerWatts: 0, isSimulated: false)
+        XCTAssertTrue(gate.shouldSend(snapshot: idleSnap, theme: .firefly, uptime: 10.0))
+        XCTAssertFalse(gate.shouldSend(snapshot: idleSnap, theme: .firefly, uptime: 10.04))
+        XCTAssertTrue(gate.shouldSend(snapshot: idleSnap, theme: .firefly, uptime: 10.09))
     }
 
     func testDiagnosticLogDefaultRedactionAndOptOut() {

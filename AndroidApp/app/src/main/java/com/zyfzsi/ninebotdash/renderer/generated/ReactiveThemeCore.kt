@@ -147,6 +147,9 @@ class ReactiveThemeState {
     var lastActiveNav: NavigationHUDState = NavigationHUDState()
     var lastValidTires: TirePressureReading = TirePressureReading()
 
+    // Dedicated Live2D animation bus for FireflyTheme
+    var fireflyFX: FireflyFXState = FireflyFXState()
+
 }
 
 data class DashThemePalette(
