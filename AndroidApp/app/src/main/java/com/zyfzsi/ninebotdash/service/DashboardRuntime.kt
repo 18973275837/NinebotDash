@@ -1423,6 +1423,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         lastNotifStatusText = null
         lastNotifModelTitle = null
         lastNotifUptimeSec = Double.NEGATIVE_INFINITY
+        val startGen = streamStartGenCounter.incrementAndGet()
+        activeStreamStartGen = startGen
         _uiState.update { it.copy(isStreamingToNinebot = true) }
         if (_uiState.value.keepAliveEnabled) {
             val fgsStarted = DashboardForegroundService.start(appContext, "NinebotDash 正在投屏到${model.shortActionTitle}")
@@ -1432,8 +1434,6 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
         streamer.setPowerSavingEnabled(_uiState.value.powerSavingEnabled)
         streamer.setP2pGroupFormed(_uiState.value.p2pState.isGroupFormed)
-        val startGen = streamStartGenCounter.incrementAndGet()
-        activeStreamStartGen = startGen
         streamer.start(
             targetIP = targetIp,
             preferP2pInterface = zeehoRoute?.preferP2pInterface ?: endpoint.preferP2pInterface,
@@ -1478,6 +1478,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         lastNotifModelTitle = null
         lastNotifUptimeSec = Double.NEGATIVE_INFINITY
         setPendingStreamAfterP2p(false)
+        activeStreamStartGen = streamStartGenCounter.incrementAndGet()
         _uiState.update { it.copy(isStreamingToNinebot = false) }
         streamer.stop()
         DashboardForegroundService.stop(appContext)

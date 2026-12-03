@@ -283,7 +283,6 @@ class AndroidHttpPreviewServer {
 
     private data class DetachedResources(
         val generation: Long,
-        val serverSocket: ServerSocket?,
         val streamClients: List<MjpegClient>,
         val requestSockets: List<Socket>
     )
@@ -295,15 +294,17 @@ class AndroidHttpPreviewServer {
         statusCachePrimed.set(false)
         val sock = serverSocket
         serverSocket = null
+        // Close the previous listening ServerSocket inside lifecycleLock so a concurrent start()
+        // cannot overtake close() and fail with BindException on the same port.
+        runCatching { sock?.close() }
         val clients = streamClients.toList()
         streamClients.clear()
         val reqSockets = activeRequestSockets.toList()
         activeRequestSockets.clear()
-        return DetachedResources(nextGen, sock, clients, reqSockets)
+        return DetachedResources(nextGen, clients, reqSockets)
     }
 
     private fun closeDetached(res: DetachedResources) {
-        runCatching { res.serverSocket?.close() }
         for (c in res.streamClients) c.close()
         for (s in res.requestSockets) runCatching { s.close() }
         if (res.streamClients.isNotEmpty()) notifyStreamClientCountChanged(0)
@@ -317,27 +318,29 @@ class AndroidHttpPreviewServer {
         val expectedGen = detached.generation
         acceptExecutor.execute {
             if (synchronized(lifecycleLock) { serverGeneration.get() != expectedGen }) return@execute
+            var ss: ServerSocket? = null
             try {
-                val ss = ServerSocket().apply {
+                val created = ServerSocket().apply {
                     reuseAddress = true
                     bind(InetSocketAddress(requestedPort))
                 }
+                ss = created
                 val boundPort: Int
                 val published = synchronized(lifecycleLock) {
                     if (serverGeneration.get() != expectedGen) {
                         false
                     } else {
-                        serverSocket = ss
-                        port = ss.localPort
+                        serverSocket = created
+                        port = created.localPort
                         running.set(true)
                         true
                     }
                 }
                 if (!published) {
-                    runCatching { ss.close() }
+                    runCatching { created.close() }
                     return@execute
                 }
-                boundPort = ss.localPort
+                boundPort = created.localPort
                 val ip = AndroidNetworkAddress.preferredIPv4()
                 emitLog("HTTP 预览服务已就绪：http://$ip:$boundPort")
                 mainHandler.post {
@@ -346,9 +349,9 @@ class AndroidHttpPreviewServer {
                     }
                 }
 
-                while (running.get() && serverGeneration.get() == expectedGen && !ss.isClosed) {
+                while (running.get() && serverGeneration.get() == expectedGen && !created.isClosed) {
                     val client = try {
-                        ss.accept()
+                        created.accept()
                     } catch (_: Throwable) {
                         break
                     }
@@ -378,6 +381,8 @@ class AndroidHttpPreviewServer {
                     }
                 }
                 emitLog("无法启动 HTTP 预览服务：${t.message}")
+            } finally {
+                runCatching { ss?.close() }
             }
         }
     }

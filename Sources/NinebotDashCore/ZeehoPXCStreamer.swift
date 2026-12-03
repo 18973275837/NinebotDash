@@ -962,10 +962,12 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
 
         prevConn?.close()
         frameCondition.lock()
-        activeFrameOwnerGeneration = myGen
-        activeFrameSessionGeneration = 0
-        latestFrame = nil
-        latestFrameGeneration = 0
+        if myGen > activeFrameOwnerGeneration {
+            activeFrameOwnerGeneration = myGen
+            activeFrameSessionGeneration = 0
+            latestFrame = nil
+            latestFrameGeneration = 0
+        }
         frameCondition.broadcast()
         frameCondition.unlock()
         wakeWaiters()
@@ -1026,8 +1028,10 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
     public func stop() {
         let conn: ZeehoPXCConnection?
         let demandChanged: Bool
+        let stopGen: UInt64
         stateLock.lock()
         generation &+= 1
+        stopGen = generation
         let wasActive = active
         active = false
         demandChanged = _acceptsVideoFrames != false
@@ -1047,10 +1051,12 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
         stateLock.unlock()
 
         frameCondition.lock()
-        activeFrameOwnerGeneration = 0
-        activeFrameSessionGeneration = 0
-        latestFrame = nil
-        latestFrameGeneration = 0
+        if stopGen > activeFrameOwnerGeneration {
+            activeFrameOwnerGeneration = stopGen
+            activeFrameSessionGeneration = 0
+            latestFrame = nil
+            latestFrameGeneration = 0
+        }
         frameCondition.broadcast()
         frameCondition.unlock()
 

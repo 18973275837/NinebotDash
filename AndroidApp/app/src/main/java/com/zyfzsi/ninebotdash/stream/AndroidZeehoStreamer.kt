@@ -749,10 +749,12 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         }
         runCatching { prevConn?.close() }
         synchronized(frameLock) {
-            activeFrameOwnerGen = gen
-            activeFrameSessionGen = 0L
-            hasFrame = false
-            latestFrameGen = 0L
+            if (gen > activeFrameOwnerGen) {
+                activeFrameOwnerGen = gen
+                activeFrameSessionGen = 0L
+                hasFrame = false
+                latestFrameGen = 0L
+            }
             frameLock.notifyAll()
         }
         wakeAll()
@@ -835,7 +837,7 @@ class AndroidZeehoStreamer(private val appContext: Context) {
     }
 
     fun stop() {
-        generationCounter.incrementAndGet()
+        val stopGen = generationCounter.incrementAndGet()
         val conn: AndroidZeehoPxcConnection?
         val wasActive: Boolean
         val demandChanged: Boolean
@@ -858,10 +860,12 @@ class AndroidZeehoStreamer(private val appContext: Context) {
             )
         }
         synchronized(frameLock) {
-            activeFrameOwnerGen = 0L
-            activeFrameSessionGen = 0L
-            hasFrame = false
-            latestFrameGen = 0L
+            if (stopGen > activeFrameOwnerGen) {
+                activeFrameOwnerGen = stopGen
+                activeFrameSessionGen = 0L
+                hasFrame = false
+                latestFrameGen = 0L
+            }
             frameLock.notifyAll()
         }
         runCatching { conn?.close() }
