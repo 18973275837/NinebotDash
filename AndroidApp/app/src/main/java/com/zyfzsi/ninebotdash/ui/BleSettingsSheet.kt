@@ -581,7 +581,10 @@ fun BleSettingsSheet(
             },
             title = { Text("扫描附近九号车辆 SN", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     if (state.discoveredBleDevices.isEmpty()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -641,7 +644,10 @@ fun BleSettingsSheet(
             onDismissRequest = { showCredentialGuideDialog = false },
             title = { Text("蓝牙凭证获取提示", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
                         "本应用仅支持离线导入蓝牙凭证，不内置提取功能。如需自行获取本车蓝牙凭证，安卓端暂可参考以下第三方开源项目：",
                         fontSize = 12.5.sp,
