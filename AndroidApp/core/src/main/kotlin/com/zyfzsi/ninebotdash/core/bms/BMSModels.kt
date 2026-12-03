@@ -25,7 +25,7 @@ enum class BMSKind(
         "auto",
         "自动识别（推荐）",
         "自动",
-        "建链后自动探测极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳 / 蓝宝协议（改蓝牙名亦可识别）"
+        "建链后自动探测极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳 / 蓝宝 / 陆行协议（改蓝牙名亦可识别）"
     ),
     JIKONG(
         "jikong",
@@ -68,10 +68,16 @@ enum class BMSKind(
         "蓝宝计量板 (Lanbao)",
         "蓝宝",
         "支持蓝宝（BLUEBABE）FA50 双表蓝牙计量模块（兼容中继 BMS 单体/压差，支持自定义匹配码）"
+    ),
+    LUXING(
+        "luxing",
+        "陆行电量计 (LuXing)",
+        "陆行",
+        "支持陆行（EM2APP / EM02）蓝牙电量计（Modbus RTU 只读协议，兼容中继 BMS 单体与温度）"
     );
 
     companion object {
-        val concreteKinds: List<BMSKind> = listOf(JIKONG, JBD, ANT, DALY, TIANPOWER, YANYANG, LANBAO)
+        val concreteKinds: List<BMSKind> = listOf(JIKONG, JBD, ANT, DALY, TIANPOWER, YANYANG, LANBAO, LUXING)
 
         fun fromRaw(raw: String?): BMSKind =
             entries.firstOrNull { it.rawValue == raw } ?: AUTO

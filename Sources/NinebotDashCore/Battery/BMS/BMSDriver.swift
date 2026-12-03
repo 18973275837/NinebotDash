@@ -92,6 +92,7 @@ public enum BMSDriverRegistry {
         case .tianpower: return TianPowerBMSDriver()
         case .yanyang: return YanyangBMSDriver()
         case .lanbao: return LanbaoBMSDriver(matchCode: lanbaoMatchCode)
+        case .luxing: return LuxingBMSDriver()
         }
     }
 
@@ -105,6 +106,7 @@ public enum BMSDriverRegistry {
         case .tianpower: return TianPowerBMSDriver.bleProfileStatic
         case .yanyang: return YanyangBMSDriver.bleProfileStatic
         case .lanbao: return LanbaoBMSDriver.bleProfileStatic
+        case .luxing: return LuxingBMSDriver.bleProfileStatic
         }
     }
 
@@ -148,7 +150,7 @@ public final class AutoDetectBMSDriver: BMSDriver {
         fallbackServiceUUIDs: [],
         preferredNotifyUUIDs: ["FFE1", "FF01", "FFF1"],
         preferredWriteUUIDs: ["FFE1", "FF02", "FFF2", "FFE2"],
-        nameHintPrefixes: ["JK-", "JK_", "JKBMS", "JBD-", "ANT-BLE", "ANT_BLE", "DL-", "TP_", "YY-", "YY_", "YYBMS", "YANYANG", "彦阳", "NIU_", "BLUEBABE", "BLUE", "LB", "蓝宝"],
+        nameHintPrefixes: ["JK-", "JK_", "JKBMS", "JBD-", "ANT-BLE", "ANT_BLE", "DL-", "TP_", "YY-", "YY_", "YYBMS", "YANYANG", "彦阳", "NIU_", "BLUEBABE", "BLUE", "LB", "蓝宝", "EM2APP"],
         manufacturerIDs: [0x0B65, 0x4B4A, 0x0102, 0x0104, 0x0107, 0x0302, 0x0303, 0x0402],
         skipMtuRequest: true,
         allowAnyNotifyCharacteristicFallback: true
@@ -186,7 +188,9 @@ public final class AutoDetectBMSDriver: BMSDriver {
             || upperName.contains("YYBMS") || upperName.contains("YANYANG")
             || upperName.contains("YYBCU") || rawName.contains("彦阳")
             || upperName.hasPrefix("NIU_") || upperName.contains("HELTEC")
-        if LanbaoBMSDriver.looksLikeLanbaoDeviceName(rawName) || looksYanyang {
+        if LuxingBMSDriver.looksLikeLuxingDeviceName(rawName)
+            || LanbaoBMSDriver.looksLikeLanbaoDeviceName(rawName)
+            || looksYanyang {
             return Self.bleProfilePreferFFE2Write
         }
         return Self.bleProfileStatic
@@ -203,7 +207,8 @@ public final class AutoDetectBMSDriver: BMSDriver {
             DalyBMSDriver(),
             TianPowerBMSDriver(),
             YanyangBMSDriver(),
-            LanbaoBMSDriver(matchCode: lanbaoMatchCode)
+            LanbaoBMSDriver(matchCode: lanbaoMatchCode),
+            LuxingBMSDriver()
         ]
     }
 
@@ -215,6 +220,7 @@ public final class AutoDetectBMSDriver: BMSDriver {
         let rawName = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
         let upperName = rawName.uppercased()
         let normSvc = activeServiceUUID.map { BMSChecksum.normalizeUUID($0) } ?? ""
+        let looksLuxing = LuxingBMSDriver.looksLikeLuxingDeviceName(rawName)
         let looksLanbao = LanbaoBMSDriver.looksLikeLanbaoDeviceName(rawName)
         let looksYanyang = upperName.hasPrefix("YY-") || upperName.hasPrefix("YY_")
             || upperName.contains("YYBMS") || upperName.contains("YANYANG")
@@ -233,32 +239,36 @@ public final class AutoDetectBMSDriver: BMSDriver {
         } else if BMSChecksum.uuidMatches(normSvc, expected: "FFF0") {
             orderedKinds = looksYanyang ? [.yanyang, .daly, .jbd] : [.daly, .jbd, .yanyang]
         } else if BMSChecksum.uuidMatches(normSvc, expected: "FFE0") {
-            if looksLanbao {
-                orderedKinds = [.lanbao, .yanyang, .jikong, .ant, .daly]
+            if looksLuxing {
+                orderedKinds = [.luxing, .lanbao, .yanyang, .jikong, .ant, .daly]
+            } else if looksLanbao {
+                orderedKinds = [.lanbao, .yanyang, .jikong, .ant, .daly, .luxing]
             } else if looksYanyang {
-                orderedKinds = [.yanyang, .jikong, .ant, .daly, .lanbao]
+                orderedKinds = [.yanyang, .jikong, .ant, .daly, .lanbao, .luxing]
             } else if upperName.hasPrefix("ANT") {
-                orderedKinds = [.ant, .jikong, .daly, .yanyang, .lanbao]
+                orderedKinds = [.ant, .jikong, .daly, .yanyang, .lanbao, .luxing]
             } else if upperName.hasPrefix("DL-") {
-                orderedKinds = [.daly, .jikong, .ant, .yanyang, .lanbao]
+                orderedKinds = [.daly, .jikong, .ant, .yanyang, .lanbao, .luxing]
             } else {
-                orderedKinds = [.jikong, .ant, .daly, .yanyang, .lanbao]
+                orderedKinds = [.jikong, .ant, .daly, .yanyang, .lanbao, .luxing]
             }
         } else {
-            if looksLanbao {
-                orderedKinds = [.lanbao, .jikong, .jbd, .ant, .daly, .tianpower, .yanyang]
+            if looksLuxing {
+                orderedKinds = [.luxing, .lanbao, .jikong, .jbd, .ant, .daly, .tianpower, .yanyang]
+            } else if looksLanbao {
+                orderedKinds = [.lanbao, .jikong, .jbd, .ant, .daly, .tianpower, .yanyang, .luxing]
             } else if looksYanyang {
-                orderedKinds = [.yanyang, .jikong, .jbd, .ant, .daly, .tianpower, .lanbao]
+                orderedKinds = [.yanyang, .jikong, .jbd, .ant, .daly, .tianpower, .lanbao, .luxing]
             } else if upperName.hasPrefix("ANT") {
-                orderedKinds = [.ant, .jikong, .jbd, .daly, .tianpower, .yanyang, .lanbao]
+                orderedKinds = [.ant, .jikong, .jbd, .daly, .tianpower, .yanyang, .lanbao, .luxing]
             } else if upperName.hasPrefix("JBD") || upperName.contains("XIAOXIANG") {
-                orderedKinds = [.jbd, .tianpower, .jikong, .ant, .daly, .yanyang, .lanbao]
+                orderedKinds = [.jbd, .tianpower, .jikong, .ant, .daly, .yanyang, .lanbao, .luxing]
             } else if upperName.hasPrefix("DL-") {
-                orderedKinds = [.daly, .jikong, .jbd, .ant, .tianpower, .yanyang, .lanbao]
+                orderedKinds = [.daly, .jikong, .jbd, .ant, .tianpower, .yanyang, .lanbao, .luxing]
             } else if upperName.hasPrefix("TP_") {
-                orderedKinds = [.tianpower, .jbd, .jikong, .ant, .daly, .yanyang, .lanbao]
+                orderedKinds = [.tianpower, .jbd, .jikong, .ant, .daly, .yanyang, .lanbao, .luxing]
             } else {
-                orderedKinds = [.jikong, .jbd, .ant, .daly, .tianpower, .yanyang, .lanbao]
+                orderedKinds = [.jikong, .jbd, .ant, .daly, .tianpower, .yanyang, .lanbao, .luxing]
             }
         }
 

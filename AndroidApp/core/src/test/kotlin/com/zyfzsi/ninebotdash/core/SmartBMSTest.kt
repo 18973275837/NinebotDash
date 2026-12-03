@@ -11,6 +11,7 @@ import com.zyfzsi.ninebotdash.core.battery.XiaohaBatteryReading
 import com.zyfzsi.ninebotdash.core.ble.BLEDiscoveredDevice
 import com.zyfzsi.ninebotdash.core.ble.VehicleBLETelemetry
 import com.zyfzsi.ninebotdash.core.bms.ANTBMSDriver
+import com.zyfzsi.ninebotdash.core.bms.AutoDetectBMSDriver
 import com.zyfzsi.ninebotdash.core.bms.BMSChecksum
 import com.zyfzsi.ninebotdash.core.bms.BMSConfig
 import com.zyfzsi.ninebotdash.core.bms.BMSDriverRegistry
@@ -20,6 +21,7 @@ import com.zyfzsi.ninebotdash.core.bms.DalyBMSDriver
 import com.zyfzsi.ninebotdash.core.bms.JBDBMSDriver
 import com.zyfzsi.ninebotdash.core.bms.JikongBMSDriver
 import com.zyfzsi.ninebotdash.core.bms.LanbaoBMSDriver
+import com.zyfzsi.ninebotdash.core.bms.LuxingBMSDriver
 import com.zyfzsi.ninebotdash.core.bms.MockBMSBLETransport
 import com.zyfzsi.ninebotdash.core.bms.SmartBMSBLEClient
 import com.zyfzsi.ninebotdash.core.bms.TianPowerBMSDriver
@@ -29,6 +31,7 @@ import com.zyfzsi.ninebotdash.core.controller.TelemetrySourceArbiter
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.min
@@ -1104,6 +1107,322 @@ class SmartBMSTest {
             assertTrue(
                 "Non-read-only frame emitted during Lanbao auto-detect!",
                 allowedStatic.any { it.contentEquals(frame) } || LanbaoBMSDriver.isPermittedReadOnlyCommand(frame)
+            )
+        }
+        client.shutdown()
+    }
+
+    private fun hexBytes(hex: String): ByteArray =
+        hex.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.map { it.toInt(16).toByte() }.toByteArray()
+
+    private fun makeLuxingModbusReply(payload: ByteArray): ByteArray {
+        val frame = ByteArray(payload.size + 5)
+        frame[0] = LuxingBMSDriver.DEFAULT_SLAVE_ID.toByte()
+        frame[1] = 0x03
+        frame[2] = payload.size.toByte()
+        payload.copyInto(frame, destinationOffset = 3)
+        val crc = BMSChecksum.crc16Modbus(frame, 0, frame.size - 2)
+        frame[frame.size - 2] = (crc and 0xFF).toByte()
+        frame[frame.size - 1] = ((crc ushr 8) and 0xFF).toByte()
+        return frame
+    }
+
+    private fun makeLuxingRelayFrame(
+        relayVoltageMv: Long,
+        brandCode: Int,
+        relayName: String
+    ): ByteArray {
+        val d = ByteArray(LuxingBMSDriver.RELAY_BYTE_COUNT)
+        d[0] = 1
+        d[1] = 1
+        putUInt32LE(d, 18, relayVoltageMv)
+        d[50] = brandCode.toByte()
+        relayName.toByteArray().forEachIndexed { idx, b -> if (idx < 33) d[51 + idx] = b }
+        return makeLuxingModbusReply(d)
+    }
+
+    private fun makeLuxingCyclesFrame(cycles: Int): ByteArray {
+        val d = ByteArray(LuxingBMSDriver.CYCLES_BYTE_COUNT)
+        putUInt16LE(d, 0, cycles)
+        return makeLuxingModbusReply(d)
+    }
+
+    @Test
+    fun testLuxingDecodingPollingSafetyAndAutoDetect() {
+        // 1. BLE profile & advertisement inference (EM2APP match, CJ01 explicit exclusion, no bare-FFE0 match)
+        assertEquals(listOf("FFE0"), LuxingBMSDriver.BLE_PROFILE.preferredServiceUUIDs)
+        assertEquals(listOf("FFE1"), LuxingBMSDriver.BLE_PROFILE.preferredNotifyUUIDs)
+        assertEquals("FFE2", LuxingBMSDriver.BLE_PROFILE.preferredWriteUUIDs.first())
+
+        val emDev = BLEDiscoveredDevice("AA:BB:CC:DD:EE:10", "EM2APP-E005", -55, false, listOf("FFE0"))
+        assertEquals(BMSKind.LUXING, BMSDriverRegistry.inferKind(emDev)?.first)
+        assertEquals(100, BMSDriverRegistry.inferKind(emDev)?.second)
+
+        val emLower = BLEDiscoveredDevice("AA:BB:CC:DD:EE:11", "em2app-a581", -60, false, emptyList())
+        assertEquals(BMSKind.LUXING, BMSDriverRegistry.inferKind(emLower)?.first)
+        assertEquals(95, BMSDriverRegistry.inferKind(emLower)?.second)
+
+        val cj01 = BLEDiscoveredDevice("AA:BB:CC:DD:EE:12", "CJ01-8899", -58, false, listOf("FFE0"))
+        assertEquals(0, LuxingBMSDriver().matchConfidence(cj01))
+        assertTrue(BMSDriverRegistry.inferKind(cj01)?.first != BMSKind.LUXING)
+
+        val bareFFE0 = BLEDiscoveredDevice("AA:BB:CC:DD:EE:13", "GenericUART", -65, false, listOf("FFE0"))
+        assertEquals(0, LuxingBMSDriver().matchConfidence(bareFFE0))
+
+        // 2. Exact 4 Modbus FC03 read commands & strict read-only whitelist
+        assertTrue(LuxingBMSDriver.INFO_COMMAND.contentEquals(hexBytes("01 03 0F A0 00 59 86 C6")))
+        assertTrue(LuxingBMSDriver.REALTIME_COMMAND.contentEquals(hexBytes("01 03 0F FC 00 36 06 F8")))
+        assertTrue(LuxingBMSDriver.RELAY_COMMAND.contentEquals(hexBytes("01 03 10 68 00 2D 00 CB")))
+        assertTrue(LuxingBMSDriver.CYCLES_COMMAND.contentEquals(hexBytes("01 03 10 38 00 30 C0 D3")))
+
+        for (cmd in LuxingBMSDriver.ALL_COMMANDS) {
+            assertTrue(LuxingBMSDriver.isPermittedReadOnlyCommand(cmd))
+        }
+        // Reject FC06 write register command (even with valid Modbus CRC)
+        val fc06Body = byteArrayOf(0x01, 0x06, 0x0F, 0xFC.toByte(), 0x00, 0x01)
+        val fc06Crc = BMSChecksum.crc16Modbus(fc06Body)
+        val fc06 = fc06Body + byteArrayOf((fc06Crc and 0xFF).toByte(), ((fc06Crc ushr 8) and 0xFF).toByte())
+        assertFalse(LuxingBMSDriver.isPermittedReadOnlyCommand(fc06))
+
+        val badCrc = LuxingBMSDriver.REALTIME_COMMAND.copyOf().also { it[7] = (it[7].toInt() xor 0xFF).toByte() }
+        assertFalse(LuxingBMSDriver.isPermittedReadOnlyCommand(badCrc))
+
+        // 3. Authentic EM2APP-A581 hardware capture frame (20S, 79.67V, raw +0.10A discharge -> -0.10A, 83%, 113.0Ah -> 93.79Ah, 24°C)
+        val realFrame = hexBytes(
+            "01 03 6C 14 00 00 00 00 00 00 04 40 40 40 40 00 00 00 00 00 00 40 40 07 00 36 37 01 00 0A 00 00 00 8D 0F 93 0F " +
+                "8E 0F 8E 0F 8E 0F 8F 0F 93 0F 94 0F 8F 0F 8E 0F 8E 0F 90 0F 92 0F 8F 0F 90 0F 8E 0F 8F 0F 8E 0F 8E 0F 93 0F 00 " +
+                "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 07 94 0F 8D 0F 00 00 00 00 00 00 6A 04 6A 04 53 64 96 0F"
+        )
+        assertEquals(113, realFrame.size)
+
+        val driver = LuxingBMSDriver()
+        var tel = BMSTelemetry()
+        val hs = driver.initialHandshakeFrames()
+        assertEquals(1, hs.size)
+        assertTrue(hs[0].contentEquals(LuxingBMSDriver.REALTIME_COMMAND))
+
+        val noisyStream = byteArrayOf(0xAA.toByte(), 0x55, 0x01, 0x03, 0x6C, 0xFF.toByte(), 0xFF.toByte()) + realFrame
+        var validCount = 0
+        var offset = 0
+        while (offset < noisyStream.size) {
+            val end = min(offset + 20, noisyStream.size)
+            val (tNext, r) = driver.ingestNotification(noisyStream.copyOfRange(offset, end), tel, 1000L, 1.0)
+            tel = tNext
+            validCount += r.validFrames
+            offset = end
+        }
+        assertEquals(1, validCount)
+        assertEquals(BMSKind.LUXING, tel.detectedKind)
+        assertEquals("陆行电量计", tel.detectedProtocolLabel)
+        assertEquals(79.67, tel.packVoltageVolts ?: 0.0, 0.005)
+        assertEquals(-0.10, tel.currentAmps ?: 0.0, 0.005)
+        assertEquals(7.967, tel.dischargePowerWatts ?: 0.0, 0.1)
+        assertEquals(83, tel.socPercent)
+        assertEquals(113.0, tel.designCapacityAh ?: 0.0, 0.05)
+        assertEquals(93.79, tel.remainingCapacityAh ?: 0.0, 0.05)
+        assertEquals(20, tel.cellCount)
+        assertEquals(20, tel.cellVoltagesVolts.size)
+        assertEquals(3.981, tel.minCellVolts ?: 0.0, 0.001)
+        assertEquals(3.988, tel.maxCellVolts ?: 0.0, 0.001)
+        assertEquals(7, tel.deltaCellMillivolts)
+        assertEquals(listOf(24.0, 24.0, 24.0, 24.0), tel.temperaturesC)
+
+        // 4. Adaptive rotation: Relay (90B) follows realtime #1; relay voltage MUST NOT overwrite pack voltage
+        val relayReq = driver.nextPollFrames(1.5, 0.0, 1.0, 0.0, 3.0)
+        assertEquals(1, relayReq.size)
+        assertTrue(relayReq[0].contentEquals(LuxingBMSDriver.RELAY_COMMAND))
+
+        val relayFrame = makeLuxingRelayFrame(79_177L, 4, "JK-BD6A24S10P")
+        assertEquals(95, relayFrame.size)
+        val (tRelay, rRelay) = driver.ingestNotification(relayFrame, tel, 1700L, 1.7)
+        tel = tRelay
+        assertEquals(1, rRelay.validFrames)
+        assertTrue(rRelay.telemetryUpdated)
+        assertEquals(79.67, tel.packVoltageVolts ?: 0.0, 0.005)
+        assertEquals("陆行电量计（中继：极空）", tel.detectedProtocolLabel)
+        assertEquals("JK-BD6A24S10P", tel.deviceModel)
+        assertEquals("达锂", LuxingBMSDriver.relayBrandName(6))
+        assertEquals("美顺", LuxingBMSDriver.relayBrandName(34))
+
+        assertTrue(driver.nextPollFrames(3.5, 0.0, 1.7, 1.5, 3.0).isEmpty())
+        val rtReq2 = driver.nextPollFrames(4.1, 0.0, 1.7, 1.5, 3.0)
+        assertEquals(1, rtReq2.size)
+        assertTrue(rtReq2[0].contentEquals(LuxingBMSDriver.REALTIME_COMMAND))
+
+        tel = driver.ingestNotification(realFrame, tel, 4300L, 4.3).first
+        val cycReq = driver.nextPollFrames(4.7, 0.0, 4.3, 4.1, 3.0)
+        assertEquals(1, cycReq.size)
+        assertTrue(cycReq[0].contentEquals(LuxingBMSDriver.CYCLES_COMMAND))
+
+        val cyclesFrame = makeLuxingCyclesFrame(128)
+        assertEquals(101, cyclesFrame.size)
+        val (tCyc, rCyc) = driver.ingestNotification(cyclesFrame, tel, 4900L, 4.9)
+        tel = tCyc
+        assertEquals(1, rCyc.validFrames)
+        assertEquals(128, tel.cycleCount)
+
+        // Info frame (178B) is consumed cleanly without altering telemetry
+        val infoFrame = makeLuxingModbusReply(ByteArray(LuxingBMSDriver.INFO_BYTE_COUNT) { 0x22 })
+        assertEquals(183, infoFrame.size)
+        val prevTel = tel
+        val (tInfo, rInfo) = driver.ingestNotification(infoFrame, tel, 5000L, 5.0)
+        assertEquals(1, rInfo.validFrames)
+        assertFalse(rInfo.telemetryUpdated)
+        assertEquals(prevTel, tInfo)
+
+        // 5. Charging/discharging sign, multi-probe MOS/balancer temps, sentinel rejection & stale-cell clearing
+        val synth = ByteArray(LuxingBMSDriver.REALTIME_BYTE_COUNT)
+        synth[0] = 0
+        synth[2] = 2
+        synth[3] = 82 // 42°C
+        synth[4] = 1
+        synth[5] = 75 // 35°C
+        synth[7] = 2
+        synth[8] = 66 // 26°C
+        synth[9] = 0xFF.toByte()
+        putUInt32LE(synth, 22, 78_890L)
+        putUInt32LE(synth, 26, (-1250).toLong() and 0xFFFF_FFFFL) // raw -12.50A (charging) -> +12.50A in BMSTelemetry
+        putUInt16LE(synth, 92, 0xFFFF)
+        putUInt16LE(synth, 94, 0xFFFF)
+        putUInt16LE(synth, 102, 780)
+        synth[106] = 63
+        val (tCharge, rCharge) = driver.ingestNotification(makeLuxingModbusReply(synth), tel, 8000L, 8.0)
+        tel = tCharge
+        assertEquals(1, rCharge.validFrames)
+        assertEquals(12.50, tel.currentAmps ?: 0.0, 0.01)
+        assertEquals(-(78.89 * 12.50), tel.dischargePowerWatts ?: 0.0, 1.0)
+        assertEquals(42.0, tel.mosfetTempC ?: 0.0, 0.1)
+        assertEquals(listOf(26.0), tel.temperaturesC)
+        assertNull(tel.minCellVolts)
+        assertNull(tel.maxCellVolts)
+        assertNull(tel.deltaCellMillivolts)
+
+        val sentinelPayload = ByteArray(LuxingBMSDriver.REALTIME_BYTE_COUNT)
+        putUInt32LE(sentinelPayload, 22, 0xFFFF_FFFFL)
+        putUInt32LE(sentinelPayload, 26, Int.MAX_VALUE.toLong())
+        putUInt16LE(sentinelPayload, 102, 0xFFFF)
+        sentinelPayload[106] = 0xFF.toByte()
+        val (_, rSentinel) = LuxingBMSDriver().ingestNotification(makeLuxingModbusReply(sentinelPayload), BMSTelemetry(), 1000L, 1.0)
+        assertEquals(0, rSentinel.validFrames)
+        assertFalse(rSentinel.telemetryUpdated)
+
+        // 6. Modbus 0x83 exception BEFORE valid live data must NOT count as valid frame or hijack AutoDetect
+        val exFrame = hexBytes("01 83 02 C0 F1")
+        val exDriver = LuxingBMSDriver()
+        exDriver.initialHandshakeFrames()
+        val (_, rExBefore) = exDriver.ingestNotification(exFrame, BMSTelemetry(), 1000L, 1.0)
+        assertEquals(0, rExBefore.validFrames)
+        assertTrue(rExBefore.diagnosticMessage != null)
+
+        val autoGuard = AutoDetectBMSDriver()
+        autoGuard.onConnected("CJ01-Test", "FFE0")
+        val (_, rAutoEx) = autoGuard.ingestNotification(exFrame, BMSTelemetry(), 1000L, 1.0)
+        assertEquals(0, rAutoEx.validFrames)
+        assertNull(rAutoEx.detectedKind)
+
+        val (_, rExAfter) = driver.ingestNotification(exFrame, tel, 8500L, 8.5)
+        assertEquals(1, rExAfter.validFrames)
+
+        // 7. AutoDetect with named EM2APP-E005 prefers FFE2 write and locks on first request
+        val namedTransport = MockBMSBLETransport().apply {
+            simulatedDeviceName = "EM2APP-E005"
+            simulatedServiceUUID = "FFE0"
+        }
+        val namedClient = SmartBMSBLEClient(
+            transport = namedTransport,
+            timing = SmartBMSBLEClient.TimingConfig(0.05, 20.0, 5.0, 0.2, 1.0),
+            clockSec = { 10.0 }
+        )
+        namedTransport.onWriteHook = { frame, _ ->
+            if (frame.contentEquals(LuxingBMSDriver.REALTIME_COMMAND)) {
+                namedTransport.simulateNotification(realFrame)
+            }
+        }
+        namedClient.connect(BMSConfig(enabled = true, kind = BMSKind.AUTO, deviceNameHint = "EM2APP-E005", pollIntervalSec = 3.0))
+        namedClient.syncBarrier()
+        namedClient.syncBarrier()
+        namedClient.syncBarrier()
+        assertEquals("FFE2", namedTransport.lastConnectedProfile?.preferredWriteUUIDs?.first())
+        assertEquals(BMSKind.LUXING, namedClient.telemetry.detectedKind)
+        assertEquals(83, namedClient.telemetry.socPercent)
+        namedClient.shutdown()
+
+        // 8. End-to-end AutoDetect on generic FFE0 with renamed LuXing + polarity inversion + strict read-only audit
+        val transport = MockBMSBLETransport().apply {
+            simulatedDeviceName = "MyCustomMeterEM"
+            simulatedServiceUUID = "FFE0"
+        }
+        val clockLock = Any()
+        var nowSec = 120.0
+        val client = SmartBMSBLEClient(
+            transport = transport,
+            timing = SmartBMSBLEClient.TimingConfig(0.05, 25.0, 5.0, 0.2, 1.0),
+            clockSec = { synchronized(clockLock) { nowSec } }
+        )
+        transport.onWriteHook = { frame, _ ->
+            when {
+                frame.contentEquals(LuxingBMSDriver.REALTIME_COMMAND) -> transport.simulateNotification(realFrame)
+                frame.contentEquals(LuxingBMSDriver.RELAY_COMMAND) -> transport.simulateNotification(relayFrame)
+                frame.contentEquals(LuxingBMSDriver.CYCLES_COMMAND) -> transport.simulateNotification(cyclesFrame)
+            }
+        }
+        client.connect(BMSConfig(enabled = true, kind = BMSKind.AUTO, deviceNameHint = "MyCustomMeterEM", pollIntervalSec = 3.0))
+        client.syncBarrier()
+        client.syncBarrier()
+
+        fun advanceAndWait(delta: Double, ready: () -> Boolean) {
+            synchronized(clockLock) { nowSec += delta }
+            val deadlineMs = System.currentTimeMillis() + 2500L
+            while (System.currentTimeMillis() < deadlineMs) {
+                client.syncBarrier()
+                if (ready()) break
+                Thread.sleep(20)
+            }
+            client.syncBarrier()
+        }
+
+        advanceAndWait(2.1) { transport.writtenFrames.any { it.contentEquals(ANTBMSDriver.MODERN_STATUS_COMMAND) } }
+        advanceAndWait(2.1) { transport.writtenFrames.any { it.contentEquals(DalyBMSDriver.MODBUS_D2_COMMAND) } }
+        advanceAndWait(2.1) { transport.writtenFrames.any { it.contentEquals(YanyangBMSDriver.PACK_COMMAND) } }
+        advanceAndWait(2.1) { transport.writtenFrames.any { it.contentEquals(LanbaoBMSDriver.DEFAULT_MAIN_COMMAND) } }
+        advanceAndWait(2.1) { client.telemetry.detectedKind == BMSKind.LUXING && client.telemetry.socPercent == 83 }
+        advanceAndWait(0.5) { client.telemetry.detectedProtocolLabel == "陆行电量计（中继：极空）" }
+
+        assertEquals(BMSKind.LUXING, client.telemetry.detectedKind)
+        assertEquals(83, client.telemetry.socPercent)
+        assertEquals(79.67, client.telemetry.packVoltageVolts ?: 0.0, 0.01)
+        assertEquals(-0.10, client.telemetry.currentAmps ?: 0.0, 0.01)
+        assertEquals("陆行电量计（中继：极空）", client.telemetry.detectedProtocolLabel)
+
+        client.updateConfig(
+            BMSConfig(
+                enabled = true,
+                kind = BMSKind.AUTO,
+                deviceNameHint = "MyCustomMeterEM",
+                pollIntervalSec = 3.0,
+                invertCurrentDirection = true
+            )
+        )
+        client.syncBarrier()
+        assertEquals(0.10, client.telemetry.currentAmps ?: 0.0, 0.01)
+        assertEquals(-7.967, client.telemetry.dischargePowerWatts ?: 0.0, 0.1)
+
+        val allowedStatic = listOf(
+            JikongBMSDriver.DEVICE_INFO_COMMAND,
+            JikongBMSDriver.CELL_INFO_COMMAND,
+            ANTBMSDriver.MODERN_STATUS_COMMAND,
+            ANTBMSDriver.LEGACY_STATUS_COMMAND,
+            DalyBMSDriver.MODBUS_D2_COMMAND,
+            DalyBMSDriver.MODBUS_81_COMMAND,
+            DalyBMSDriver.CLASSIC_A5_COMMAND,
+            YanyangBMSDriver.PACK_COMMAND,
+            LanbaoBMSDriver.DEFAULT_MAIN_COMMAND
+        )
+        assertTrue(transport.writtenFrames.isNotEmpty())
+        for (frame in transport.writtenFrames) {
+            assertTrue(
+                "Non-read-only frame emitted during LuXing auto-detect!",
+                allowedStatic.any { it.contentEquals(frame) } || LuxingBMSDriver.isPermittedReadOnlyCommand(frame)
             )
         }
         client.shutdown()

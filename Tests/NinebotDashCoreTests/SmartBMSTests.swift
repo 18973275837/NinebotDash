@@ -1407,6 +1407,334 @@ final class SmartBMSTests: XCTestCase {
         client.syncBarrier()
     }
 
+    private static func hexBytes(_ hex: String) -> Data {
+        let tokens = hex.split { $0.isWhitespace }
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(tokens.count)
+        for t in tokens {
+            if let v = UInt8(t, radix: 16) {
+                bytes.append(v)
+            }
+        }
+        return Data(bytes)
+    }
+
+    private static func makeLuxingModbusReply(payload: [UInt8]) -> Data {
+        var frame: [UInt8] = [LuxingBMSDriver.defaultSlaveID, 0x03, UInt8(payload.count)]
+        frame.append(contentsOf: payload)
+        let crc = BMSChecksum.crc16Modbus(frame[...])
+        frame.append(UInt8(crc & 0xFF))
+        frame.append(UInt8((crc >> 8) & 0xFF))
+        return Data(frame)
+    }
+
+    private static func makeLuxingRelayFrame(
+        relayVoltageMv: UInt32,
+        brandCode: UInt8,
+        relayName: String
+    ) -> Data {
+        var d = [UInt8](repeating: 0, count: LuxingBMSDriver.relayByteCount)
+        d[0] = 1
+        d[1] = 1
+        putUInt32LE(&d, at: 18, relayVoltageMv)
+        d[50] = brandCode
+        for (idx, b) in relayName.utf8.enumerated() where idx < 33 {
+            d[51 + idx] = b
+        }
+        return makeLuxingModbusReply(payload: d)
+    }
+
+    private static func makeLuxingCyclesFrame(cycles: UInt16) -> Data {
+        var d = [UInt8](repeating: 0, count: LuxingBMSDriver.cyclesByteCount)
+        putUInt16LE(&d, at: 0, cycles)
+        return makeLuxingModbusReply(payload: d)
+    }
+
+    func testLuxingDecodingPollingSafetyAndAutoDetect() {
+        // 1. BLE profile & advertisement inference (EM2APP match, CJ01 explicit exclusion, no bare-FFE0 match)
+        XCTAssertEqual(LuxingBMSDriver.bleProfileStatic.preferredServiceUUIDs, ["FFE0"])
+        XCTAssertEqual(LuxingBMSDriver.bleProfileStatic.preferredNotifyUUIDs, ["FFE1"])
+        XCTAssertEqual(LuxingBMSDriver.bleProfileStatic.preferredWriteUUIDs.first, "FFE2")
+
+        let emDev = BLEDiscoveredDevice(id: "UUID-LX-1", name: "EM2APP-E005", rssi: -55, advertisesNUS: false, advertisedServiceUUIDs: ["FFE0"])
+        XCTAssertEqual(BMSDriverRegistry.inferKind(for: emDev)?.kind, .luxing)
+        XCTAssertEqual(BMSDriverRegistry.inferKind(for: emDev)?.score, 100)
+
+        let emLower = BLEDiscoveredDevice(id: "UUID-LX-2", name: "em2app-a581", rssi: -60, advertisesNUS: false, advertisedServiceUUIDs: [])
+        XCTAssertEqual(BMSDriverRegistry.inferKind(for: emLower)?.kind, .luxing)
+        XCTAssertEqual(BMSDriverRegistry.inferKind(for: emLower)?.score, 95)
+
+        let cj01 = BLEDiscoveredDevice(id: "UUID-CJ01", name: "CJ01-8899", rssi: -58, advertisesNUS: false, advertisedServiceUUIDs: ["FFE0"])
+        XCTAssertEqual(LuxingBMSDriver().matchConfidence(for: cj01), 0)
+        XCTAssertNotEqual(BMSDriverRegistry.inferKind(for: cj01)?.kind, .luxing)
+
+        let bareFFE0 = BLEDiscoveredDevice(id: "UUID-BARE", name: "GenericUART", rssi: -65, advertisesNUS: false, advertisedServiceUUIDs: ["FFE0"])
+        XCTAssertEqual(LuxingBMSDriver().matchConfidence(for: bareFFE0), 0)
+
+        // 2. Exact 4 Modbus FC03 read commands & strict read-only whitelist
+        XCTAssertEqual(LuxingBMSDriver.infoCommand, Self.hexBytes("01 03 0F A0 00 59 86 C6"))
+        XCTAssertEqual(LuxingBMSDriver.realtimeCommand, Self.hexBytes("01 03 0F FC 00 36 06 F8"))
+        XCTAssertEqual(LuxingBMSDriver.relayCommand, Self.hexBytes("01 03 10 68 00 2D 00 CB"))
+        XCTAssertEqual(LuxingBMSDriver.cyclesCommand, Self.hexBytes("01 03 10 38 00 30 C0 D3"))
+
+        for cmd in LuxingBMSDriver.allCommands {
+            XCTAssertTrue(LuxingBMSDriver.isPermittedReadOnlyCommand(cmd))
+        }
+        // Reject FC06 write register command (even with valid Modbus CRC)
+        var fc06: [UInt8] = [0x01, 0x06, 0x0F, 0xFC, 0x00, 0x01]
+        let fc06Crc = BMSChecksum.crc16Modbus(fc06[...])
+        fc06.append(UInt8(fc06Crc & 0xFF))
+        fc06.append(UInt8((fc06Crc >> 8) & 0xFF))
+        XCTAssertFalse(LuxingBMSDriver.isPermittedReadOnlyCommand(Data(fc06)))
+
+        var badCrc = [UInt8](LuxingBMSDriver.realtimeCommand)
+        badCrc[7] ^= 0xFF
+        XCTAssertFalse(LuxingBMSDriver.isPermittedReadOnlyCommand(Data(badCrc)))
+
+        // 3. Authentic EM2APP-A581 hardware capture frame (20S, 79.67V, raw +0.10A discharge -> -0.10A, 83%, 113.0Ah -> 93.79Ah, 24°C)
+        let realFrame = Self.hexBytes(
+            "01 03 6C 14 00 00 00 00 00 00 04 40 40 40 40 00 00 00 00 00 00 40 40 07 00 36 37 01 00 0A 00 00 00 8D 0F 93 0F " +
+            "8E 0F 8E 0F 8E 0F 8F 0F 93 0F 94 0F 8F 0F 8E 0F 8E 0F 90 0F 92 0F 8F 0F 90 0F 8E 0F 8F 0F 8E 0F 8E 0F 93 0F 00 " +
+            "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 07 94 0F 8D 0F 00 00 00 00 00 00 6A 04 6A 04 53 64 96 0F"
+        )
+        XCTAssertEqual(realFrame.count, 113)
+
+        let driver = LuxingBMSDriver()
+        var tel = BMSTelemetry()
+        XCTAssertEqual(driver.initialHandshakeFrames(), [LuxingBMSDriver.realtimeCommand])
+
+        // Leading garbage + false header overlap + 20B BLE MTU chunking
+        var noisyStream = Data([0xAA, 0x55, 0x01, 0x03, 0x6C, 0xFF, 0xFF])
+        noisyStream.append(realFrame)
+        var validCount = 0
+        var offset = 0
+        while offset < noisyStream.count {
+            let end = min(offset + 20, noisyStream.count)
+            let r = driver.ingestNotification(noisyStream.subdata(in: offset..<end), into: &tel, now: Date(), uptime: 1.0)
+            validCount += r.validFrames
+            offset = end
+        }
+        XCTAssertEqual(validCount, 1)
+        XCTAssertEqual(tel.detectedKind, .luxing)
+        XCTAssertEqual(tel.detectedProtocolLabel, "陆行电量计")
+        XCTAssertEqual(tel.packVoltageVolts ?? 0, 79.67, accuracy: 0.005)
+        XCTAssertEqual(tel.currentAmps ?? 0, -0.10, accuracy: 0.005)
+        XCTAssertEqual(tel.dischargePowerWatts ?? 0, 7.967, accuracy: 0.1)
+        XCTAssertEqual(tel.socPercent, 83)
+        XCTAssertEqual(tel.designCapacityAh ?? 0, 113.0, accuracy: 0.05)
+        XCTAssertEqual(tel.remainingCapacityAh ?? 0, 93.79, accuracy: 0.05)
+        XCTAssertEqual(tel.cellCount, 20)
+        XCTAssertEqual(tel.cellVoltagesVolts.count, 20)
+        XCTAssertEqual(tel.minCellVolts ?? 0, 3.981, accuracy: 0.001)
+        XCTAssertEqual(tel.maxCellVolts ?? 0, 3.988, accuracy: 0.001)
+        XCTAssertEqual(tel.deltaCellMillivolts, 7)
+        XCTAssertEqual(tel.temperaturesC, [24.0, 24.0, 24.0, 24.0])
+
+        // 4. Adaptive rotation: Relay (90B) follows realtime #1; relay voltage MUST NOT overwrite pack voltage
+        let relayReq = driver.nextPollFrames(uptime: 1.5, connectedAtUptime: 0.0, lastValidFrameUptime: 1.0, lastPollUptime: 0.0, pollIntervalSec: 3.0)
+        XCTAssertEqual(relayReq, [LuxingBMSDriver.relayCommand])
+
+        let relayFrame = Self.makeLuxingRelayFrame(relayVoltageMv: 79_177, brandCode: 4, relayName: "JK-BD6A24S10P")
+        XCTAssertEqual(relayFrame.count, 95)
+        let rRelay = driver.ingestNotification(relayFrame, into: &tel, now: Date(), uptime: 1.7)
+        XCTAssertEqual(rRelay.validFrames, 1)
+        XCTAssertTrue(rRelay.telemetryUpdated)
+        XCTAssertEqual(tel.packVoltageVolts ?? 0, 79.67, accuracy: 0.005, "Relay board voltage must never merge into pack voltage")
+        XCTAssertEqual(tel.detectedProtocolLabel, "陆行电量计（中继：极空）")
+        XCTAssertEqual(tel.deviceModel, "JK-BD6A24S10P")
+        XCTAssertEqual(LuxingBMSDriver.relayBrandName(for: 6), "达锂")
+        XCTAssertEqual(LuxingBMSDriver.relayBrandName(for: 34), "美顺")
+
+        // Next realtime poll waits pollIntervalSec (3.0s since lastRealtimeCompleteUptime = 1.0)
+        XCTAssertTrue(driver.nextPollFrames(uptime: 3.5, connectedAtUptime: 0.0, lastValidFrameUptime: 1.7, lastPollUptime: 1.5, pollIntervalSec: 3.0).isEmpty)
+        let rtReq2 = driver.nextPollFrames(uptime: 4.1, connectedAtUptime: 0.0, lastValidFrameUptime: 1.7, lastPollUptime: 1.5, pollIntervalSec: 3.0)
+        XCTAssertEqual(rtReq2, [LuxingBMSDriver.realtimeCommand])
+
+        // Cycle #2 realtime reply -> followed by Cycles (96B)
+        _ = driver.ingestNotification(realFrame, into: &tel, now: Date(), uptime: 4.3)
+        let cycReq = driver.nextPollFrames(uptime: 4.7, connectedAtUptime: 0.0, lastValidFrameUptime: 4.3, lastPollUptime: 4.1, pollIntervalSec: 3.0)
+        XCTAssertEqual(cycReq, [LuxingBMSDriver.cyclesCommand])
+
+        let cyclesFrame = Self.makeLuxingCyclesFrame(cycles: 128)
+        XCTAssertEqual(cyclesFrame.count, 101)
+        let rCyc = driver.ingestNotification(cyclesFrame, into: &tel, now: Date(), uptime: 4.9)
+        XCTAssertEqual(rCyc.validFrames, 1)
+        XCTAssertEqual(tel.cycleCount, 128)
+
+        // Info frame (178B) is consumed cleanly without altering telemetry
+        let infoFrame = Self.makeLuxingModbusReply(payload: [UInt8](repeating: 0x22, count: LuxingBMSDriver.infoByteCount))
+        XCTAssertEqual(infoFrame.count, 183)
+        let prevTel = tel
+        let rInfo = driver.ingestNotification(infoFrame, into: &tel, now: Date(), uptime: 5.0)
+        XCTAssertEqual(rInfo.validFrames, 1)
+        XCTAssertFalse(rInfo.telemetryUpdated)
+        XCTAssertEqual(tel, prevTel)
+
+        // 5. Charging/discharging sign, multi-probe MOS/balancer temps, sentinel rejection & stale-cell clearing
+        var synth = [UInt8](repeating: 0, count: LuxingBMSDriver.realtimeByteCount)
+        synth[0] = 0 // standalone mode (no cells)
+        synth[2] = 2 // 2 MOS sensors
+        synth[3] = 82 // 82 - 40 = 42°C
+        synth[4] = 1 // 1 balancer sensor
+        synth[5] = 75 // 75 - 40 = 35°C
+        synth[7] = 2
+        synth[8] = 66 // 26°C
+        synth[9] = 0xFF // invalid sentinel -> ignored
+        Self.putUInt32LE(&synth, at: 22, 78_890) // 78.89V
+        Self.putInt32LE(&synth, at: 26, -1250) // raw -12.50A (charging on wire) -> +12.50A in BMSTelemetry
+        Self.putUInt16LE(&synth, at: 92, 0xFFFF)
+        Self.putUInt16LE(&synth, at: 94, 0xFFFF)
+        Self.putUInt16LE(&synth, at: 102, 780) // 78.0Ah
+        synth[106] = 63
+        let rCharge = driver.ingestNotification(Self.makeLuxingModbusReply(payload: synth), into: &tel, now: Date(), uptime: 8.0)
+        XCTAssertEqual(rCharge.validFrames, 1)
+        XCTAssertEqual(tel.currentAmps ?? 0, 12.50, accuracy: 0.01)
+        XCTAssertEqual(tel.dischargePowerWatts ?? 0, -(78.89 * 12.50), accuracy: 1.0)
+        XCTAssertEqual(tel.mosfetTempC ?? 0, 42.0, accuracy: 0.1)
+        XCTAssertEqual(tel.temperaturesC, [26.0])
+        XCTAssertNil(tel.minCellVolts, "Standalone frame with invalid cell extremes must clear stale minCellVolts")
+        XCTAssertNil(tel.maxCellVolts)
+        XCTAssertNil(tel.deltaCellMillivolts)
+
+        // All-sentinel realtime frame must be rejected cleanly
+        var sentinelPayload = [UInt8](repeating: 0, count: LuxingBMSDriver.realtimeByteCount)
+        Self.putUInt32LE(&sentinelPayload, at: 22, 0xFFFF_FFFF)
+        Self.putInt32LE(&sentinelPayload, at: 26, Int32.max)
+        Self.putUInt16LE(&sentinelPayload, at: 102, 0xFFFF)
+        sentinelPayload[106] = 0xFF
+        var freshTel = BMSTelemetry()
+        let freshDriver = LuxingBMSDriver()
+        let rSentinel = freshDriver.ingestNotification(Self.makeLuxingModbusReply(payload: sentinelPayload), into: &freshTel, now: Date(), uptime: 1.0)
+        XCTAssertEqual(rSentinel.validFrames, 0)
+        XCTAssertFalse(rSentinel.telemetryUpdated)
+
+        // 6. Modbus 0x83 exception BEFORE valid live data must NOT count as valid frame or hijack AutoDetect
+        let exFrame = Self.hexBytes("01 83 02 C0 F1")
+        let exDriver = LuxingBMSDriver()
+        _ = exDriver.initialHandshakeFrames()
+        var exTel = BMSTelemetry()
+        let rExBefore = exDriver.ingestNotification(exFrame, into: &exTel, now: Date(), uptime: 1.0)
+        XCTAssertEqual(rExBefore.validFrames, 0)
+        XCTAssertNotNil(rExBefore.diagnosticMessage)
+
+        // Verify AutoDetect on FFE0 does NOT lock onto Luxing when a Yanyang/CJ01 device sends 01 83 02
+        let autoGuard = AutoDetectBMSDriver()
+        autoGuard.onConnected(deviceName: "CJ01-Test", activeServiceUUID: "FFE0")
+        var guardTel = BMSTelemetry()
+        let rAutoEx = autoGuard.ingestNotification(exFrame, into: &guardTel, now: Date(), uptime: 1.0)
+        XCTAssertEqual(rAutoEx.validFrames, 0)
+        XCTAssertNil(rAutoEx.detectedKind)
+
+        // Exception AFTER valid data advances rotation without dropping session
+        let rExAfter = driver.ingestNotification(exFrame, into: &tel, now: Date(), uptime: 8.5)
+        XCTAssertEqual(rExAfter.validFrames, 1)
+
+        // 7. AutoDetect with named EM2APP-E005 prefers FFE2 write and locks on first request
+        let namedTransport = MockBMSBLETransport()
+        namedTransport.simulatedDeviceName = "EM2APP-E005"
+        namedTransport.simulatedServiceUUID = "FFE0"
+        let namedClient = SmartBMSBLEClient(
+            transport: namedTransport,
+            timing: .init(watchdogTickSec: 0.05, staleFrameMinTimeoutSec: 20.0, writeModeFlipTimeoutSec: 5.0, reconnectBaseDelaySec: 0.2, reconnectMaxDelaySec: 1.0),
+            uptimeProvider: { 10.0 }
+        )
+        namedTransport.onWriteHook = { frame, _ in
+            if frame == LuxingBMSDriver.realtimeCommand {
+                namedTransport.simulateNotification(realFrame)
+            }
+        }
+        namedClient.connect(config: BMSConfig(enabled: true, kind: .auto, deviceNameHint: "EM2APP-E005", pollIntervalSec: 3.0))
+        namedClient.syncBarrier()
+        namedClient.syncBarrier()
+        namedClient.syncBarrier()
+        XCTAssertEqual(namedTransport.lastConnectedProfile?.preferredWriteUUIDs.first, "FFE2")
+        XCTAssertEqual(namedClient.telemetry.detectedKind, .luxing)
+        XCTAssertEqual(namedClient.telemetry.socPercent, 83)
+        namedClient.disconnect()
+        namedClient.syncBarrier()
+
+        // 8. End-to-end AutoDetect on generic FFE0 with renamed LuXing + polarity inversion + strict read-only audit
+        let transport = MockBMSBLETransport()
+        transport.simulatedDeviceName = "MyCustomMeterEM"
+        transport.simulatedServiceUUID = "FFE0"
+
+        let clockLock = NSLock()
+        var nowSec: TimeInterval = 120.0
+        let seenLock = NSLock()
+        var seenFrames: Set<Data> = []
+        let client = SmartBMSBLEClient(
+            transport: transport,
+            timing: .init(watchdogTickSec: 0.05, staleFrameMinTimeoutSec: 25.0, writeModeFlipTimeoutSec: 5.0, reconnectBaseDelaySec: 0.2, reconnectMaxDelaySec: 1.0),
+            uptimeProvider: { clockLock.withLock { nowSec } }
+        )
+        transport.onWriteHook = { frame, _ in
+            seenLock.withLock { _ = seenFrames.insert(frame) }
+            if frame == LuxingBMSDriver.realtimeCommand {
+                transport.simulateNotification(realFrame)
+            } else if frame == LuxingBMSDriver.relayCommand {
+                transport.simulateNotification(relayFrame)
+            } else if frame == LuxingBMSDriver.cyclesCommand {
+                transport.simulateNotification(cyclesFrame)
+            }
+        }
+        client.connect(config: BMSConfig(enabled: true, kind: .auto, deviceNameHint: "MyCustomMeterEM", pollIntervalSec: 3.0))
+        client.syncBarrier()
+        client.syncBarrier()
+
+        func advanceAndWait(_ delta: TimeInterval, until ready: () -> Bool) {
+            clockLock.withLock { nowSec += delta }
+            let deadline = Date().addingTimeInterval(2.5)
+            while Date() < deadline {
+                client.syncBarrier()
+                if ready() { break }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            client.syncBarrier()
+        }
+
+        // Probe order on generic FFE0: JK (0s) -> ANT (2.1s) -> Daly (4.2s) -> Yanyang (6.3s) -> Lanbao (8.4s) -> Luxing (10.5s) -> relay (11.0s)
+        advanceAndWait(2.1) { seenLock.withLock { seenFrames.contains(ANTBMSDriver.modernStatusCommand) } }
+        advanceAndWait(2.1) { seenLock.withLock { seenFrames.contains(DalyBMSDriver.modbusD2Command) } }
+        advanceAndWait(2.1) { seenLock.withLock { seenFrames.contains(YanyangBMSDriver.packCommand) } }
+        advanceAndWait(2.1) { seenLock.withLock { seenFrames.contains(LanbaoBMSDriver.defaultMainCommand) } }
+        advanceAndWait(2.1) { client.telemetry.detectedKind == .luxing && client.telemetry.socPercent == 83 }
+        advanceAndWait(0.5) { client.telemetry.detectedProtocolLabel == "陆行电量计（中继：极空）" }
+
+        XCTAssertEqual(client.telemetry.detectedKind, .luxing)
+        XCTAssertEqual(client.telemetry.socPercent, 83)
+        XCTAssertEqual(client.telemetry.packVoltageVolts ?? 0, 79.67, accuracy: 0.01)
+        XCTAssertEqual(client.telemetry.currentAmps ?? 0, -0.10, accuracy: 0.01)
+        XCTAssertEqual(client.telemetry.detectedProtocolLabel, "陆行电量计（中继：极空）")
+
+        // Polarity inversion toggle works cleanly for LuXing
+        client.updateConfig(BMSConfig(enabled: true, kind: .auto, deviceNameHint: "MyCustomMeterEM", pollIntervalSec: 3.0, invertCurrentDirection: true))
+        client.syncBarrier()
+        XCTAssertEqual(client.telemetry.currentAmps ?? 0, 0.10, accuracy: 0.01)
+        XCTAssertEqual(client.telemetry.dischargePowerWatts ?? 0, -7.967, accuracy: 0.1)
+
+        let allowedStatic: Set<Data> = [
+            JikongBMSDriver.deviceInfoCommand,
+            JikongBMSDriver.cellInfoCommand,
+            ANTBMSDriver.modernStatusCommand,
+            ANTBMSDriver.legacyStatusCommand,
+            DalyBMSDriver.modbusD2Command,
+            DalyBMSDriver.modbus81Command,
+            DalyBMSDriver.classicA5Command,
+            YanyangBMSDriver.packCommand,
+            LanbaoBMSDriver.defaultMainCommand
+        ]
+        XCTAssertFalse(transport.writtenFrames.isEmpty)
+        for frame in transport.writtenFrames {
+            XCTAssertTrue(
+                allowedStatic.contains(frame) || LuxingBMSDriver.isPermittedReadOnlyCommand(frame),
+                "Forbidden non-read-only frame emitted during LuXing auto-detect!"
+            )
+        }
+
+        client.disconnect()
+        client.syncBarrier()
+    }
+
     func testAdaptivePowerCeilingFloatsMonotonicallyAcrossPowerClasses() {
         XCTAssertEqual(adaptivePowerOutputScale(0.0), 500.0, accuracy: 0.01)
         XCTAssertEqual(adaptivePowerOutputScale(420.0), 500.0, accuracy: 0.01)

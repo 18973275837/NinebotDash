@@ -11,7 +11,7 @@ import NinebotDashCore
 
 /// Dedicated battery source & voltage-simulation configuration sheet:
 /// - Live resolved battery status (no phone-battery fallback when disconnected)
-/// - Bluetooth Smart BMS & metering module (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao, strictly read-only)
+/// - Bluetooth Smart BMS & metering module (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao / LuXing, strictly read-only)
 /// - Xiaoha lithium battery periodic BLE broadcast scanner (`HBB...SOCxxx`) + optional binding
 /// - Voltage-based SOC simulation for vehicles without a metering module (auto 48V/72V + Ah input)
 struct BatterySettingsView: View {
@@ -309,7 +309,7 @@ struct BatterySettingsView: View {
         } header: {
             Text("蓝牙 BMS / 计量模块（独立通道 · 仅只读）")
         } footer: {
-            Text("支持极空 (JK)、嘉佰达/小象 (JBD)、蚂蚁 (ANT 新旧双代)、达锂/百衡 (Daly 三代)、天邦达、彦阳 (YYBMS) 保护板及蓝宝 (Lanbao FA50) 计量模块；与九号车机及远驱控制器蓝牙完全独立可同时在线，锁屏后台可持续刷新真实电量。全程仅发送只读状态查询帧，绝不修改保护板或计量模块参数。")
+            Text("支持极空 (JK)、嘉佰达/小象 (JBD)、蚂蚁 (ANT 新旧双代)、达锂/百衡 (Daly 三代)、天邦达、彦阳 (YYBMS) 保护板及蓝宝 (Lanbao FA50) / 陆行 (LuXing EM02) 计量模块；与九号车机及远驱控制器蓝牙完全独立可同时在线，锁屏后台可持续刷新真实电量。全程仅发送只读状态查询帧，绝不修改保护板或计量模块参数。")
         }
     }
 
@@ -373,7 +373,7 @@ struct BatterySettingsView: View {
         guard !t.temperaturesC.isEmpty || t.mosfetTempC != nil || t.faultSummary != nil else { return "" }
         var extra: [String] = []
         if let maxT = t.temperaturesC.max() {
-            let label = (t.detectedKind == .lanbao) ? "温度" : "电芯"
+            let label = (t.detectedKind == .lanbao || (t.detectedKind == .luxing && t.cellVoltagesVolts.isEmpty)) ? "温度" : "电芯"
             extra.append(String(format: "%@ %.1f°C", label, maxT))
         }
         if let mos = t.mosfetTempC {
@@ -381,7 +381,7 @@ struct BatterySettingsView: View {
         }
         if let fault = t.faultSummary {
             extra.append("告警：\(fault)")
-        } else if t.detectedKind != .lanbao {
+        } else if t.detectedKind != .lanbao && t.detectedKind != .luxing {
             extra.append("保护状态正常")
         }
         return extra.joined(separator: " · ")
