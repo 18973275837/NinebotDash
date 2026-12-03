@@ -1244,8 +1244,12 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             "BLE 直启 TFT 投屏（0x23:0x71 白名单）：${if (effective) "已开启（${mode.shortName}）" else offStatus}",
             "BLE"
         )
-        if (effective && _uiState.value.isStreamingToNinebot && _uiState.value.bleState.isConnected) {
-            bleClient.requestTFTProjectionStart(mode, resetDashboardExit = true)
+        if (effective) {
+            synchronized(streamLifecycleLock) {
+                if (_uiState.value.isStreamingToNinebot && _uiState.value.bleState.isConnected) {
+                    bleClient.requestTFTProjectionStart(mode, resetDashboardExit = true)
+                }
+            }
         }
     }
 
@@ -1429,8 +1433,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         lastNotifModelTitle = null
         lastNotifUptimeSec = Double.NEGATIVE_INFINITY
         var fgsRejectedInBg = false
+        val startGen: Long
         synchronized(streamLifecycleLock) {
-            val startGen = streamStartGenCounter.incrementAndGet()
+            startGen = streamStartGenCounter.incrementAndGet()
             activeStreamStartGen = startGen
             _uiState.update { it.copy(isStreamingToNinebot = true) }
             if (_uiState.value.keepAliveEnabled) {
@@ -1454,7 +1459,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
         syncBackgroundPowerState()
         // Permanent feature #2: Auto-connect BLE whenever valid credentials exist on cast start.
-        autoLinkBleForStreaming()
+        autoLinkBleForStreaming(expectedStartGen = startGen)
     }
 
     fun retryExclusivePortRebind() {
@@ -1499,12 +1504,19 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             _uiState.update { it.copy(isStreamingToNinebot = false) }
             streamer.stop()
             DashboardForegroundService.stop(appContext)
+            // Decision #1: Enqueue graceful 0x23:0x71 [0x00] exit inside streamLifecycleLock so it is
+            // strictly FIFO-ordered before any subsequent session's requestTFTProjectionStart().
+            if (sendBleStop &&
+                current.dashboardModel.brand == DashboardBrand.NINEBOT &&
+                current.hasEverConnectedBle &&
+                current.bleProjectionTriggerEnabled &&
+                current.bleState.isConnected &&
+                current.tftProjectionState.isActiveOrStarting
+            ) {
+                bleClient.requestTFTProjectionStop()
+            }
         }
         syncBackgroundPowerState()
-        // Decision #1: Send graceful 0x23:0x71 [0x00] exit if active, while keeping BLE telemetry connected.
-        if (sendBleStop && current.dashboardModel.brand == DashboardBrand.NINEBOT && current.hasEverConnectedBle && current.bleProjectionTriggerEnabled && current.bleState.isConnected && current.tftProjectionState.isActiveOrStarting) {
-            bleClient.requestTFTProjectionStop()
-        }
         appendLog("已停止${current.dashboardModel.shortActionTitle}推流（蓝牙遥测保持当前连接状态）", "NINEBOT")
     }
 
@@ -1698,13 +1710,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         connectBle(disableDemoImmediately = false, isAutoInitiated = true)
     }
 
-    private fun autoLinkBleForStreaming() {
-        autoLinkNinebotBleForStreaming()
+    private fun autoLinkBleForStreaming(expectedStartGen: Long) {
+        autoLinkNinebotBleForStreaming(expectedStartGen)
         autoLinkExternalControllerForStreaming()
         autoLinkBmsForStreaming()
     }
 
-    private fun autoLinkNinebotBleForStreaming() {
+    private fun autoLinkNinebotBleForStreaming(expectedStartGen: Long) {
         val s = _uiState.value
         if (s.dashboardModel.brand != DashboardBrand.NINEBOT) return
         if (s.isBlePairingActive || blePairingClient.state.isActive) return
@@ -1718,10 +1730,14 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 setDemoMode(false)
                 appendLog("车辆蓝牙已在线，开始投屏时已切换为实车遥测模式", "BLE")
             }
-            if (s.hasEverConnectedBle && s.bleProjectionTriggerEnabled) {
-                bleClient.requestTFTProjectionStart(s.bleProjectionMode, resetDashboardExit = true)
-            } else if (resolvedEffectiveTFTNaviTheme(s) != null) {
-                bleClient.resendTFTNaviThemeIfConfigured("开始投屏同步")
+            synchronized(streamLifecycleLock) {
+                val cur = _uiState.value
+                if (activeStreamStartGen != expectedStartGen || !cur.isStreamingToNinebot) return
+                if (cur.hasEverConnectedBle && cur.bleProjectionTriggerEnabled) {
+                    bleClient.requestTFTProjectionStart(cur.bleProjectionMode, resetDashboardExit = true)
+                } else if (resolvedEffectiveTFTNaviTheme(cur) != null) {
+                    bleClient.resendTFTNaviThemeIfConfigured("开始投屏同步")
+                }
             }
             return
         }
@@ -3008,16 +3024,22 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             wasStreamHeartbeatConnected = stats.isConnected
             _uiState.update { it.copy(streamStats = stats) }
             if (stats.isConnected && !wasConnected) {
-                val cur = _uiState.value
-                if (cur.dashboardModel.brand == DashboardBrand.NINEBOT &&
-                    cur.isStreamingToNinebot &&
-                    cur.hasEverConnectedBle &&
-                    cur.bleProjectionTriggerEnabled &&
-                    cur.bleState.isConnected &&
-                    cur.tftProjectionState is NinebotTFTProjectionState.NoAckFallback
-                ) {
+                var didResendStart = false
+                synchronized(streamLifecycleLock) {
+                    val cur = _uiState.value
+                    if (cur.dashboardModel.brand == DashboardBrand.NINEBOT &&
+                        cur.isStreamingToNinebot &&
+                        cur.hasEverConnectedBle &&
+                        cur.bleProjectionTriggerEnabled &&
+                        cur.bleState.isConnected &&
+                        cur.tftProjectionState is NinebotTFTProjectionState.NoAckFallback
+                    ) {
+                        bleClient.requestTFTProjectionStart(cur.bleProjectionMode, resetDashboardExit = false)
+                        didResendStart = true
+                    }
+                }
+                if (didResendStart) {
                     appendLog("仪表 5013 心跳已上线，自动补发一次 0x23:0x71 开屏指令", "BLE")
-                    bleClient.requestTFTProjectionStart(cur.bleProjectionMode, resetDashboardExit = false)
                 }
             }
             if (stats.isConnected && _uiState.value.dashboardModel.brand == DashboardBrand.NINEBOT) {
@@ -3227,10 +3249,16 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                         appendLog("车辆蓝牙已认证上线，已自动关闭模拟骑行模式并切换为实车遥测", "BLE")
                     }
                 }
-                val cur = _uiState.value
-                if (cur.dashboardModel.brand == DashboardBrand.NINEBOT && cur.isStreamingToNinebot && cur.hasEverConnectedBle && cur.bleProjectionTriggerEnabled) {
-                    bleClient.requestTFTProjectionStart(cur.bleProjectionMode, resetDashboardExit = false)
-                } else if (cur.dashboardModel.brand == DashboardBrand.NINEBOT && !cur.isStreamingToNinebot) {
+                val shouldAutoReconnectP2p = synchronized(streamLifecycleLock) {
+                    val cur = _uiState.value
+                    if (cur.dashboardModel.brand == DashboardBrand.NINEBOT && cur.isStreamingToNinebot && cur.hasEverConnectedBle && cur.bleProjectionTriggerEnabled) {
+                        bleClient.requestTFTProjectionStart(cur.bleProjectionMode, resetDashboardExit = false)
+                        false
+                    } else {
+                        cur.dashboardModel.brand == DashboardBrand.NINEBOT && !cur.isStreamingToNinebot
+                    }
+                }
+                if (shouldAutoReconnectP2p) {
                     maybeAutoReconnectP2pAfterBleConnected("车辆蓝牙已连上")
                 }
             } else if (!st.isConnected) {
