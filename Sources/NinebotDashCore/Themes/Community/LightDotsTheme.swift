@@ -1,4 +1,5 @@
 // Copyright (c) 2026 shaun071212-cell <https://github.com/shaun071212-cell>
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
 
@@ -70,13 +71,13 @@ private func dotsDist(_ dx: Double, _ dy: Double) -> Double {
 }
 
 private func dotsWave(_ r: Double, _ age: Double, _ ringR: Double, _ travel: Double, _ width: Double) -> Double {
-    let waveSec = 0.56
+    let waveSec = 0.64
     if age < 0.0 || age >= waveSec {
         return 0.0
     }
     let a = age / waveSec
-    let radius = ringR + travel * 0.2 + travel * (1.0 - (1.0 - a) * (1.0 - a))
-    return 0.8 * (1.0 - a) * dotsGauss((r - radius) / width)
+    let radius = ringR + travel * 0.16 + travel * (1.0 - (1.0 - a) * (1.0 - a))
+    return 0.84 * (1.0 - 0.72 * a) * dotsGauss((r - radius) / width)
 }
 
 private func dotsHeadColor(_ h: Double) -> DashColor {
@@ -89,22 +90,24 @@ private func dotsHeadColor(_ h: Double) -> DashColor {
 private func drawDotsField(canvas: DashCanvas, ctx: DashThemeContext, stage: ResponsiveStage, cx: Double, cy: Double, ringR: Double) {
     let m = ctx.metrics
     let sp = ctx.screen
-    let wr = stage.workRect
     let now = ctx.now
 
     let beat = 0.32
     let age0 = dRem(now, beat)
     let age1 = age0 + beat
     // The 0.32 s pulse keeps beating at a standstill too (continuousDynamic keeps it smooth at red lights).
+    // Spec v3.3: Dynamic shockwave expands across the FULL 0..sp.width x 0..sp.height screen, ignoring keep-outs!
     let flash = dExp(-age0 / 0.17)
     let ringGain = 0.62 + 0.38 * flash
     let gap = mPx(m, 19.0)
-    let travel = mPx(m, 200.0)
-    // Bright dots fade out above the tire-pressure / metrics band so the numbers stay clean.
-    let maskY = stage.lowerLeftSlot.rect.minY
-    let maskFade = gap * 2.5
-    let edgeFade = gap * 2.5
-    let waveW = mPx(m, 24.0)
+    let maxCornerR = dotsDist(dMax(cx, sp.width - cx), dMax(cy, sp.height - cy))
+    let travel = dMax(mPx(m, 340.0), (maxCornerR - ringR) * 0.90)
+    // Gently attenuate right behind the bottom telemetry readout strip so numbers stay crisp while the wave still passes to all edges.
+    let metricsTop = stage.lowerLeftSlot.rect.minY - gap * 0.6
+    let metricsBot = stage.lowerLeftSlot.rect.maxY + gap * 0.4
+    let metricsX0 = stage.lowerLeftSlot.rect.minX - gap * 0.6
+    let metricsX1 = stage.lowerRightSlot.rect.maxX + gap * 0.6
+    let waveW = mPx(m, 26.0)
 
     var xs: [Double] = []
     var ys: [Double] = []
@@ -114,17 +117,12 @@ private func drawDotsField(canvas: DashCanvas, ctx: DashThemeContext, stage: Res
     let faint = rgba(235.0, 232.0, 255.0, 0.55)
     let navOn = stage.navSlot.alpha > 0.5
     var row = 0
-    var y = wr.minY + gap * 0.5
-    while y < wr.maxY {
+    var y = gap * 0.5
+    while y < sp.height {
         var col = 0
-        var x = wr.minX + gap * 0.5
-        while x < wr.maxX {
+        var x = gap * 0.5
+        while x < sp.width {
             var hidden = false
-            if let fk = sp.floatingKeepout {
-                if x >= fk.minX - 2.0 && x <= fk.maxX + 2.0 && y >= fk.minY - 2.0 && y <= fk.maxY + 2.0 {
-                    hidden = true
-                }
-            }
             if navOn {
                 let nr = stage.navSlot.rect
                 if x >= nr.minX && x <= nr.maxX && y >= nr.minY && y <= nr.maxY {
@@ -135,27 +133,23 @@ private func drawDotsField(canvas: DashCanvas, ctx: DashThemeContext, stage: Res
                 let dx = x - cx
                 let dy = y - cy
                 let r = dMax(1.0, dotsDist(dx, dy))
-                // Soft edges: fade toward the top keep-out, the native overlay and the metrics band,
-                // so nothing ends in a hard cut on the pure-black canvas.
-                var edge = dClamp((y - wr.minY) / edgeFade, 0.0, 1.0)
-                edge = dMin(edge, dClamp((maskY - y) / maskFade, 0.0, 1.0))
-                if let fk = sp.floatingKeepout {
-                    let ox = dMax(fk.minX - x, x - fk.maxX)
-                    let oy = dMax(fk.minY - y, y - fk.maxY)
-                    edge = dMin(edge, dClamp(dMax(ox, oy) / edgeFade, 0.0, 1.0))
+                var maskGain = 1.0
+                if x >= metricsX0 && x <= metricsX1 && y >= metricsTop && y <= metricsBot {
+                    let dyIn = dMin(y - metricsTop, metricsBot - y)
+                    let fadeK = dClamp(dyIn / (gap * 1.8), 0.0, 1.0)
+                    maskGain = 1.0 - 0.80 * fadeK
                 }
-                // Background grid only around the ring (no full-screen dot field: keeps H.264 bitrate low).
-                let near = 1.0 - dClamp((r - ringR * 1.5) / (ringR * 1.3), 0.0, 1.0)
-                let faintA = 0.45 * near * edge
+                let near = 1.0 - dClamp((r - ringR * 1.6) / (ringR * 1.6), 0.0, 1.0)
+                let faintA = (0.12 + 0.34 * near) * maskGain
                 if faintA > 0.03 {
                     canvas.fillRect(rect: DashRect(x: x - 0.8, y: y - 0.8, width: 1.6, height: 1.6), color: withAlpha(faint, faintA))
                 }
                 let z = r < ringR ? (ringR - r) / (ringR * 0.23) : (r - ringR) / (ringR * 0.41)
                 let ring = dotsGauss(z)
                 let wave = dMax(dotsWave(r, age0, ringR, travel, waveW), dotsWave(r, age1, ringR, travel, waveW))
-                var h = dMin(1.0, dMax(ring * ringGain, wave)) * edge
+                var h = dMin(1.0, dMax(ring * ringGain, wave)) * maskGain
                 h = h * (0.9 + 0.1 * dSin(hashUnit(row * 64 + col, 7) * DASH_PI * 2.0 + dRem(now, 1000.0) * 3.2))
-                if h > 0.06 {
+                if h > 0.05 {
                     xs.append(x)
                     ys.append(y)
                     hs.append(h)
@@ -250,18 +244,18 @@ public func drawLightDotsTheme(
     let sp = ctx.screen
 
     canvas.fillRect(rect: DashRect(x: 0.0, y: 0.0, width: sp.width, height: sp.height), color: pal.bgPrimary)
-    canvas.save()
-    canvas.clipOutKeepouts()
 
-    // Pure black canvas (no tinted work area): keep-outs blend in and the stream stays cheap to encode.
     let hero = stage.upperHeroSlot.rect
     let cx = hero.midX
-    let cy = hero.midY + mHy(m, 12.0)
-    // Keep the visible ring glow (~1.45 R) below the top keep-out.
-    let headroom = cy - stage.workRect.minY - mHy(m, 4.0)
-    let ringR = dMax(mPx(m, 44.0), dMin(dMin(hero.height * 0.40, hero.width * 0.34), headroom / 1.45))
+    let cy = hero.midY + mHy(m, 10.0)
+    let ringR = dMax(mPx(m, 48.0), dMin(hero.height * 0.42, hero.width * 0.34))
 
+    // 1. Full-screen expanding shockwave & dot field (ignores keep-outs per Spec v3.3)
     drawDotsField(canvas: canvas, ctx: ctx, stage: stage, cx: cx, cy: cy, ringR: ringR)
+
+    // 2. Clip all readable HUD numbers, metrics & navigation strictly outside vehicle keep-outs
+    canvas.save()
+    canvas.clipOutKeepouts()
 
     let glow = rgba(0.0, 0.0, 0.0, 0.8)
     let started = s.speedKmh >= 1.0 || s.maxSpeedKmh >= 1.0

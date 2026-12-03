@@ -186,12 +186,12 @@ private func drawFireflyThemeCore(
     )
     let pulse = 0.5 + 0.5 * dSin(anim.animTime * 2.0 * DASH_PI * 1.15)
 
-    // 1. Pure pitch-black outer canvas so every native keep-out zone stays strictly R+G+B == 0
+    // 1. Full-bleed outer backdrop
     canvas.fillRect(rect: DashRect(x: 0.0, y: 0.0, width: DASH_WIDTH, height: DASH_HEIGHT), color: dashPal.bgPrimary)
 
-    // 2. Clipped backdrop + atmospheric FX + SAM Complete Combustion + Live2D Firefly rig (zero keepout spill!)
+    // 2. Full-screen atmospheric FX + SAM Complete Combustion + Live2D Firefly rig + particles (Spec v3.3: dynamic FX spreads full screen, ignoring keepouts!)
     canvas.save()
-    canvas.clipOutNinebotKeepouts()
+    canvas.clipRect(rect: DashRect(x: 0.0, y: 0.0, width: DASH_WIDTH, height: DASH_HEIGHT))
 
     drawFireflyBackdrop(canvas: canvas, frac: frac, anim: anim, power: pr, inRed: inRed, pulse: pulse, pal: pal)
     drawFireflyHexGrid(canvas: canvas, anim: anim, pal: pal)
@@ -202,7 +202,7 @@ private func drawFireflyThemeCore(
     drawFireflyPlasmaFeathers(canvas: canvas, anim: anim, pal: pal)
     drawFireflyParticles(canvas: canvas, frac: frac, anim: anim, meters: meters, foreground: true, pal: pal)
 
-    // 3. Redline / Complete Combustion subtle breathing frame vignette (inside keepout clip!)
+    // 3. Redline / Complete Combustion full-screen 4-edge breathing vignette
     let combIntensity = dClamp((anim.combustion - 0.72) / 0.28, 0.0, 1.0)
     let redBlend = dClamp((frac - 0.84) / 0.08, 0.0, 1.0)
     let edgeStrength = dMax(redBlend, combIntensity)
@@ -210,9 +210,19 @@ private func drawFireflyThemeCore(
         let edgeAlpha = edgeStrength * (0.16 + 0.14 * pulse)
         let edgeColor = mixColor(mixColor(pal.emerald, pal.flame, combIntensity), pal.crimson, redBlend)
         canvas.fillLinearGradient(
-            rect: DashRect(x: 0.0, y: 48.0, width: 58.0, height: DASH_HEIGHT - 48.0),
+            rect: DashRect(x: 0.0, y: 0.0, width: 58.0, height: DASH_HEIGHT),
             x1: 0.0, y1: 0.0, x2: 58.0, y2: 0.0,
             colors: [withAlpha(edgeColor, edgeAlpha), withAlpha(edgeColor, 0.0)]
+        )
+        canvas.fillLinearGradient(
+            rect: DashRect(x: DASH_WIDTH - 58.0, y: 0.0, width: 58.0, height: DASH_HEIGHT),
+            x1: DASH_WIDTH, y1: 0.0, x2: DASH_WIDTH - 58.0, y2: 0.0,
+            colors: [withAlpha(edgeColor, edgeAlpha), withAlpha(edgeColor, 0.0)]
+        )
+        canvas.fillLinearGradient(
+            rect: DashRect(x: 0.0, y: 0.0, width: DASH_WIDTH, height: 42.0),
+            x1: 0.0, y1: 0.0, x2: 0.0, y2: 42.0,
+            colors: [withAlpha(edgeColor, edgeAlpha * 0.78), withAlpha(edgeColor, 0.0)]
         )
         canvas.fillLinearGradient(
             rect: DashRect(x: 0.0, y: DASH_HEIGHT - 46.0, width: DASH_WIDTH, height: 46.0),
@@ -222,6 +232,10 @@ private func drawFireflyThemeCore(
     }
 
     canvas.restore()
+
+    // Clip all HUD text, gauges, pods & navigation strictly outside Ninebot native keep-outs
+    canvas.save()
+    canvas.clipOutNinebotKeepouts()
 
     // 4. Official Firefly HSR PV Logo & live source indicator (strictly below y=48 and left of x=616)
     drawFireflyHeader(canvas: canvas, s: s, anim: anim, frac: frac, pal: pal)
@@ -257,6 +271,8 @@ private func drawFireflyThemeCore(
 
     // 7. Sleek Bottom Chamfered Mecha Dock (y: 414..466)
     drawFireflyBottomDock(canvas: canvas, s: s, power: pr, hasBLEMode: hasBLEMode, ctx: ctx, dashPal: dashPal, pal: pal)
+
+    canvas.restore()
 }
 
 private func stepFireflyAnimation(
@@ -785,24 +801,24 @@ private func drawFireflyStarGlint(canvas: DashCanvas, cx: Double, cy: Double, rx
 }
 
 private func drawFireflyPlasmaFeathers(canvas: DashCanvas, anim: FireflyAnimSample, pal: FireflyPalette) {
-    // Stylized luminous SAM emerald-gold plasma feather embers rising smoothly via integrated featherTravel
+    // Stylized luminous SAM emerald-gold plasma feather embers rising across the full screen via integrated featherTravel
     let k = anim.combustion
-    let spanH = 380.0
+    let spanH = 448.0
     for i in 0..<8 {
         let seedX = hashUnit(i, 103)
         let seedY = hashUnit(i, 131)
         let rateK = 0.72 + 0.56 * hashUnit(i, 149)
         let yProg = dRem(seedY * spanH + anim.featherTravel * rateK, spanH)
-        let py = 448.0 - yProg
-        let px = 318.0 + seedX * 288.0 + dSin(anim.animTime * 1.15 + seedX * 10.0) * 14.0 - anim.wind * 16.0 * (yProg / spanH)
+        let py = 456.0 - yProg
+        let px = 290.0 + seedX * 480.0 + dSin(anim.animTime * 1.15 + seedX * 10.0) * 16.0 - anim.wind * 16.0 * (yProg / spanH)
 
         // Smoothly fade feathers away around Firefly's face (zero sudden pop!)
         let fdx = (px - 470.0) / 56.0
         let fdy = (py - 236.0) / 62.0
         let faceClear = dClamp((fdx * fdx + fdy * fdy - 0.85) / 0.65, 0.0, 1.0)
 
-        let fadeB = dClamp((448.0 - py) / 46.0, 0.0, 1.0)
-        let fadeT = dClamp((py - 68.0) / 56.0, 0.0, 1.0)
+        let fadeB = dClamp((456.0 - py) / 42.0, 0.0, 1.0)
+        let fadeT = dClamp((py - 6.0) / 42.0, 0.0, 1.0)
         let a = fadeB * fadeT * faceClear * (0.16 + 0.42 * k)
         if a < 0.02 {
             continue
@@ -835,8 +851,8 @@ private func drawFireflyParticles(
     foreground: Bool,
     pal: FireflyPalette
 ) {
-    // Smooth bioluminescent firefly orbs driven strictly by integrated particleTravel (zero teleport!)
-    let spanH = 420.0
+    // Smooth bioluminescent firefly orbs drifting edge-to-edge across the full 848x480 screen
+    let spanH = 476.0
     let startIdx = foreground ? 16 : 0
     let endIdx = foreground ? 26 : 16
     let flameMix = dClamp((anim.combustion - 0.28) / 0.38, 0.0, 1.0)
@@ -845,9 +861,9 @@ private func drawFireflyParticles(
         let seedY = hashUnit(i, 31)
         let speedK = 0.65 + 0.70 * hashUnit(i, 47)
         let yMoved = dRem(seedY * spanH + anim.particleTravel * speedK + meters * 1.1 * speedK, spanH)
-        let py = 468.0 - yMoved
+        let py = 478.0 - yMoved
 
-        let baseX = 36.0 + seedX * 776.0
+        let baseX = 18.0 + seedX * 812.0
         let wander = dSin(anim.animTime * (0.75 + 0.45 * speedK) + seedX * 12.0) * (12.0 + 8.0 * speedK)
         let px = baseX + wander - anim.wind * 20.0 * (yMoved / spanH)
 
@@ -859,8 +875,8 @@ private func drawFireflyParticles(
             faceClear = dClamp((pdx * pdx + pdy * pdy - 0.85) / 0.65, 0.0, 1.0)
         }
 
-        let fadeBottom = dClamp((468.0 - py) / 48.0, 0.0, 1.0)
-        let fadeTop = dClamp((py - 56.0) / 56.0, 0.0, 1.0)
+        let fadeBottom = dClamp((478.0 - py) / 42.0, 0.0, 1.0)
+        let fadeTop = dClamp((py - 4.0) / 38.0, 0.0, 1.0)
         let twinkle = 0.62 + 0.38 * dSin(anim.animTime * (1.6 + speedK * 1.2) + toDouble(i) * 1.7)
         let depthScale = foreground ? 1.0 : 0.72
         let alpha = fadeBottom * fadeTop * faceClear * twinkle * (0.48 + 0.40 * anim.combustion) * depthScale
@@ -912,8 +928,6 @@ private func drawFireflyHeader(
     let logoCy = 90.0
     let auraBreath = 0.5 + 0.5 * dSin(anim.broochPhase * 0.7)
 
-    canvas.save()
-    canvas.clipOutNinebotKeepouts()
     canvas.drawRadialGlow(
         cx: logoCx + 4.0, cy: logoCy + 2.0, radius: 72.0 + 10.0 * anim.combustion,
         innerColor: withAlpha(mixColor(pal.emerald, pal.gold, 0.35 + 0.35 * anim.combustion), 0.14 + 0.14 * anim.combustion + 0.04 * auraBreath),
@@ -925,7 +939,6 @@ private func drawFireflyHeader(
         anchorX: 0.5, anchorY: 0.5, rotationDeg: 0.0,
         scaleX: 1.0, scaleY: 1.0, alpha: 0.98, additive: false
     )
-    canvas.restore()
 
     // Frameless Live Telemetry Source Indicator (x: 484..606, y: 54..78 — zero bordered pill per Spec v3.2)
     let info = sourceIndicator(s: s, darkStyle: true)

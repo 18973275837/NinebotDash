@@ -820,8 +820,8 @@ public final class HTTPPreviewServer {
             const tpEl = document.getElementById('v-tpms');
             if (tpEl) {
               if (typeof d.frontTireBar === 'number' || typeof d.rearTireBar === 'number') {
-                const f = typeof d.frontTireBar === 'number' ? 'F ' + d.frontTireBar.toFixed(1) + 'bar' : 'F --';
-                const r = typeof d.rearTireBar === 'number' ? 'R ' + d.rearTireBar.toFixed(1) + 'bar' : 'R --';
+                const f = typeof d.frontTireBar === 'number' ? 'F ' + d.frontTireBar.toFixed(1) : 'F --';
+                const r = typeof d.rearTireBar === 'number' ? 'R ' + d.rearTireBar.toFixed(1) : 'R --';
                 tpEl.textContent = f + ' · ' + r;
               } else {
                 tpEl.textContent = '未接入（已拔出）';
