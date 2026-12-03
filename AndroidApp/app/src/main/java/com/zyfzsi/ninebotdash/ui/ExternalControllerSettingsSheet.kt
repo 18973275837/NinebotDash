@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zyfzsi.ninebotdash.core.ble.BLEDiscoveredDevice
@@ -86,17 +87,21 @@ fun ExternalControllerSettingsSheet(
     val cfg = state.externalControllerConfig
 
     var deviceNameDraft by remember { mutableStateOf(cfg.deviceNameHint) }
+    var lingboPasswordDraft by remember { mutableStateOf(cfg.lingboBondPassword) }
     var wheelCircDraft by remember { mutableStateOf(String.format(Locale.US, "%.2f", cfg.wheelCircumferenceMeters)) }
     var polePairsDraft by remember { mutableStateOf(cfg.motorPolePairs.toString()) }
     var gearRatioDraft by remember { mutableStateOf(String.format(Locale.US, "%.2f", cfg.gearRatio)) }
     var calibrationPercent by remember { mutableFloatStateOf((cfg.speedCalibrationFactor * 100.0).roundToInt().toFloat()) }
     var feedbackText by remember { mutableStateOf<String?>(null) }
     var feedbackError by remember { mutableStateOf(false) }
+    var pinFeedbackText by remember { mutableStateOf<String?>(null) }
+    var pinFeedbackError by remember { mutableStateOf(false) }
     var showScannerDialog by remember { mutableStateOf(false) }
     var showGuide by remember { mutableStateOf(false) }
 
     LaunchedEffect(cfg) {
         deviceNameDraft = cfg.deviceNameHint
+        lingboPasswordDraft = cfg.lingboBondPassword
         wheelCircDraft = String.format(Locale.US, "%.2f", cfg.wheelCircumferenceMeters)
         polePairsDraft = cfg.motorPolePairs.toString()
         gearRatioDraft = String.format(Locale.US, "%.2f", cfg.gearRatio)
@@ -145,7 +150,7 @@ fun ExternalControllerSettingsSheet(
                 if (!cfg.enabled) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "适用于加装或改装第三方控制器（如远驱等）的车辆；关闭后不会扫描或占用蓝牙资源。",
+                        "适用于加装或改装第三方控制器（如远驱、凌博、APT 等）的车辆；关闭后不会扫描或占用蓝牙资源。",
                         color = DashColors.TextSecondary,
                         fontSize = 11.5.sp
                     )
@@ -153,29 +158,96 @@ fun ExternalControllerSettingsSheet(
                     Spacer(Modifier.height(10.dp))
                     Text("控制器品牌", color = Color.White, fontSize = 13.sp)
                     Spacer(Modifier.height(6.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ExternalControllerKind.entries.forEach { kind ->
-                            val isSel = cfg.kind == kind
-                            Surface(
-                                modifier = Modifier.weight(1f),
-                                onClick = { onUpdateConfig(cfg.copy(kind = kind)) },
-                                color = if (isSel) DashColors.CyanMuted else Color(0x0AFFFFFF),
-                                border = BorderStroke(1.dp, if (isSel) DashColors.Cyan else DashColors.CardBorder),
-                                shape = RoundedCornerShape(8.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ExternalControllerKind.entries.chunked(2).forEach { rowKinds ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text(
-                                    kind.displayName,
-                                    color = if (isSel) DashColors.Cyan else Color.White,
-                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 12.5.sp,
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
-                                    maxLines = 1
-                                )
+                                rowKinds.forEach { kind ->
+                                    val isSel = cfg.kind == kind
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onUpdateConfig(cfg.copy(kind = kind)) },
+                                        color = if (isSel) DashColors.CyanMuted else Color(0x0AFFFFFF),
+                                        border = BorderStroke(1.dp, if (isSel) DashColors.Cyan else DashColors.CardBorder),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            kind.displayName,
+                                            color = if (isSel) DashColors.Cyan else Color.White,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                if (rowKinds.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(cfg.kind.subtitle, color = DashColors.TextSecondary, fontSize = 11.5.sp)
+
+                    if (cfg.kind == ExternalControllerKind.LINGBO) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = lingboPasswordDraft,
+                                onValueChange = { raw ->
+                                    lingboPasswordDraft = raw.take(16)
+                                },
+                                label = { Text("连接密码（可选，6 位数字）") },
+                                placeholder = { Text("无密码留空") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val trimmed = lingboPasswordDraft.trim()
+                                    val isExactSixDigits = trimmed.length == 6 && trimmed.all { it in '0'..'9' }
+                                    if (trimmed.isNotEmpty() && !isExactSixDigits) {
+                                        pinFeedbackText = "密码必须为精确 6 位数字（当前输入 ${trimmed.length} 位），或留空表示无密码"
+                                        pinFeedbackError = true
+                                    } else {
+                                        onUpdateConfig(cfg.copy(lingboBondPassword = trimmed))
+                                        pinFeedbackText = if (trimmed.isEmpty()) "已清除凌博连接密码" else "已保存凌博连接密码"
+                                        pinFeedbackError = false
+                                    }
+                                },
+                                border = BorderStroke(1.dp, DashColors.Cyan.copy(alpha = 0.6f))
+                            ) {
+                                Text("保存密码", color = DashColors.Cyan, fontSize = 12.sp)
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            if (cfg.lingboBondPassword.length == 6) {
+                                "已设置 6 位连接密码（无密码车型清空保存即可）"
+                            } else {
+                                "无密码车型留空即可，填好后在连接时自动校验"
+                            },
+                            color = if (cfg.lingboBondPassword.length == 6) DashColors.Green else DashColors.TextSecondary,
+                            fontSize = 11.sp
+                        )
+                        if (pinFeedbackText != null) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                pinFeedbackText!!,
+                                color = if (pinFeedbackError) DashColors.Red else DashColors.Green,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    }
                 }
             }
 
@@ -305,15 +377,22 @@ fun ExternalControllerSettingsSheet(
                                 if (trimmed.isEmpty()) {
                                     feedbackText = "请输入控制器蓝牙名称，或点击上方扫描选择"
                                     feedbackError = true
+                                } else if (BLEDiscoveredDevice(id = "", name = trimmed, rssi = 0, advertisesNUS = false).looksLikeNinebotSN) {
+                                    feedbackText = "不可将九号车辆主蓝牙 SN 作为外接控制器设备"
+                                    feedbackError = true
                                 } else {
                                     val changed = !cfg.deviceNameHint.equals(trimmed, ignoreCase = true)
                                     onUpdateConfig(
                                         cfg.copy(
                                             deviceNameHint = trimmed,
                                             preferredDeviceID = if (changed) null else cfg.preferredDeviceID,
+                                            lingboBondPassword = if (changed) "" else cfg.lingboBondPassword,
                                             lastAutoSyncedSummary = if (changed) null else cfg.lastAutoSyncedSummary
                                         )
                                     )
+                                    if (changed) {
+                                        lingboPasswordDraft = ""
+                                    }
                                     feedbackText = "已保存控制器名称：$trimmed"
                                     feedbackError = false
                                 }
@@ -331,10 +410,13 @@ fun ExternalControllerSettingsSheet(
                                         cfg.copy(
                                             deviceNameHint = "",
                                             preferredDeviceID = null,
+                                            lingboBondPassword = "",
                                             lastAutoSyncedSummary = null
                                         )
                                     )
                                     deviceNameDraft = ""
+                                    lingboPasswordDraft = ""
+                                    pinFeedbackText = null
                                     feedbackText = "已清除已保存的控制器设备"
                                     feedbackError = false
                                 },
@@ -449,14 +531,16 @@ fun ExternalControllerSettingsSheet(
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
-                        OutlinedTextField(
-                            value = polePairsDraft,
-                            onValueChange = { polePairsDraft = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("电机极对数") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
+                        if (cfg.kind.usesPolePairsForSpeed) {
+                            OutlinedTextField(
+                                value = polePairsDraft,
+                                onValueChange = { polePairsDraft = it.filter { ch -> ch.isDigit() } },
+                                label = { Text("电机极对数") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                         OutlinedTextField(
                             value = gearRatioDraft,
                             onValueChange = { gearRatioDraft = it },
@@ -468,7 +552,11 @@ fun ExternalControllerSettingsSheet(
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "直驱轮毂电机传动比保持 1.0，中置电机按实际减速比填写",
+                        if (cfg.kind.usesPolePairsForSpeed) {
+                            "直驱轮毂电机传动比保持 1.0，中置电机按实际减速比填写"
+                        } else {
+                            "当前控制器直接输出电机转速，无需设置极对数；直驱轮毂电机传动比保持 1.0"
+                        },
                         color = DashColors.TextSecondary,
                         fontSize = 11.sp
                     )
@@ -510,14 +598,14 @@ fun ExternalControllerSettingsSheet(
                     Button(
                         onClick = {
                             val circ = wheelCircDraft.trim().toDoubleOrNull()
-                            val poles = polePairsDraft.trim().toIntOrNull()
+                            val poles = if (cfg.kind.usesPolePairsForSpeed) polePairsDraft.trim().toIntOrNull() else cfg.motorPolePairs
                             val ratio = gearRatioDraft.trim().toDoubleOrNull()
                             when {
                                 circ == null || circ !in 0.50..3.00 -> {
                                     feedbackText = "请输入 0.50 ~ 3.00 米之间的有效轮胎周长"
                                     feedbackError = true
                                 }
-                                poles == null || poles !in 1..64 -> {
+                                cfg.kind.usesPolePairsForSpeed && (poles == null || poles !in 1..64) -> {
                                     feedbackText = "请输入 1 ~ 64 之间的有效电机极对数"
                                     feedbackError = true
                                 }
@@ -526,13 +614,14 @@ fun ExternalControllerSettingsSheet(
                                     feedbackError = true
                                 }
                                 else -> {
+                                    val finalPoles = poles ?: cfg.motorPolePairs
                                     val next = cfg.copy(
                                         wheelCircumferenceMeters = circ,
-                                        motorPolePairs = poles,
+                                        motorPolePairs = finalPoles,
                                         gearRatio = ratio,
                                         speedCalibrationFactor = calibrationPercent.roundToInt() / 100.0,
                                         manualOverrideWheelCircumference = cfg.manualOverrideWheelCircumference || abs(cfg.wheelCircumferenceMeters - circ) >= 0.005,
-                                        manualOverridePolePairs = cfg.manualOverridePolePairs || cfg.motorPolePairs != poles,
+                                        manualOverridePolePairs = cfg.manualOverridePolePairs || cfg.motorPolePairs != finalPoles,
                                         manualOverrideGearRatio = cfg.manualOverrideGearRatio || abs(cfg.gearRatio - ratio) >= 0.01
                                     )
                                     onUpdateConfig(next)
@@ -627,7 +716,7 @@ fun ExternalControllerSettingsSheet(
                         }
                     } else {
                         state.discoveredControllerDevices.forEach { dev ->
-                            val matched = ExternalControllerRegistry.matchedKind(dev)
+                            val badgeText = ExternalControllerRegistry.scannerBadgeText(dev)
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -641,7 +730,7 @@ fun ExternalControllerSettingsSheet(
                                     },
                                 color = Color(0x14FFFFFF),
                                 shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, if (matched != null) DashColors.Cyan.copy(alpha = 0.55f) else DashColors.CardBorder)
+                                border = BorderStroke(1.dp, if (badgeText != null) DashColors.Cyan.copy(alpha = 0.55f) else DashColors.CardBorder)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(10.dp),
@@ -649,8 +738,8 @@ fun ExternalControllerSettingsSheet(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(dev.name, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-                                        if (matched != null) {
-                                            Text(matched.displayName, color = DashColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        if (badgeText != null) {
+                                            Text(badgeText, color = DashColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                     val signalText = when {

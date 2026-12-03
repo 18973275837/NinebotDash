@@ -5,6 +5,7 @@
 package com.zyfzsi.ninebotdash.core.controller
 
 import com.zyfzsi.ninebotdash.core.ble.BLEDiscoveredDevice
+import com.zyfzsi.ninebotdash.core.ble.NinebotNUSConstants
 
 data class ControllerDecodeResult(
     val telemetry: ExternalControllerTelemetry,
@@ -17,6 +18,28 @@ data class ControllerDecodeResult(
     val diagnosticMessage: String? = null
 )
 
+data class ControllerOutboundFrame(
+    val data: ByteArray,
+    val delayAfterMs: Int = 0
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ControllerOutboundFrame) return false
+        return delayAfterMs == other.delayAfterMs && data.contentEquals(other.data)
+    }
+
+    override fun hashCode(): Int = 31 * data.contentHashCode() + delayAfterMs
+}
+
+data class ControllerTickPlan(
+    val frames: List<ControllerOutboundFrame> = emptyList(),
+    val diagnosticMessage: String? = null
+) {
+    companion object {
+        val NONE = ControllerTickPlan()
+    }
+}
+
 /**
  * Strictly read-only protocol driver boundary for external motor controllers.
  * Exact 1:1 Kotlin port of Swift `ExternalControllerDriver.swift`.
@@ -25,8 +48,14 @@ interface ExternalControllerDriver {
     val kind: ExternalControllerKind
     val bleProfile: ControllerBLEProfile
 
+    val preferredTickIntervalSec: Double get() = 0.5
+    val extraHandshakeGraceSec: Double get() = 0.0
+    val supportsWriteModeAutoFlip: Boolean get() = false
+
     fun reset()
     fun matchesDiscoveredDevice(device: BLEDiscoveredDevice): Boolean
+
+    fun bleProfile(config: ExternalControllerConfig): ControllerBLEProfile = bleProfile
 
     fun ingestNotification(
         chunk: ByteArray,
@@ -47,21 +76,58 @@ interface ExternalControllerDriver {
         lastValidFrameUptimeSec: Double?,
         lastKeepaliveUptimeSec: Double?
     ): ByteArray?
+
+    fun initialReadOnlyFrames(config: ExternalControllerConfig): List<ControllerOutboundFrame> = emptyList()
+
+    fun nextReadOnlyFrames(
+        uptimeSec: Double,
+        connectedAtUptimeSec: Double,
+        lastValidFrameUptimeSec: Double?,
+        lastWriteUptimeSec: Double?,
+        currentTelemetry: ExternalControllerTelemetry,
+        config: ExternalControllerConfig
+    ): ControllerTickPlan {
+        val pkt = makeReadOnlyKeepaliveIfNeeded(
+            uptimeSec = uptimeSec,
+            connectedAtUptimeSec = connectedAtUptimeSec,
+            lastValidFrameUptimeSec = lastValidFrameUptimeSec,
+            lastKeepaliveUptimeSec = lastWriteUptimeSec
+        )
+        return if (pkt != null) {
+            ControllerTickPlan(frames = listOf(ControllerOutboundFrame(pkt)))
+        } else {
+            ControllerTickPlan.NONE
+        }
+    }
+
+    fun onWriteModeFlipped(uptimeSec: Double) {}
 }
 
 object ExternalControllerRegistry {
     fun makeDriver(kind: ExternalControllerKind): ExternalControllerDriver =
         when (kind) {
             ExternalControllerKind.FARDRIVER -> FarDriverControllerDriver()
+            ExternalControllerKind.LINGBO -> LingBoControllerDriver()
+            ExternalControllerKind.APT_LEGACY -> APTControllerDriver(ExternalControllerKind.APT_LEGACY)
+            ExternalControllerKind.APT_A8 -> APTControllerDriver(ExternalControllerKind.APT_A8)
+            ExternalControllerKind.APT_AUSI -> APTControllerDriver(ExternalControllerKind.APT_AUSI)
         }
 
     fun profile(kind: ExternalControllerKind): ControllerBLEProfile =
-        when (kind) {
-            ExternalControllerKind.FARDRIVER -> FarDriverControllerDriver.BLE_PROFILE
-        }
+        makeDriver(kind).bleProfile
+
+    fun profile(kind: ExternalControllerKind, config: ExternalControllerConfig): ControllerBLEProfile =
+        makeDriver(kind).bleProfile(config)
 
     fun matchedKind(device: BLEDiscoveredDevice): ExternalControllerKind? {
-        for (kind in ExternalControllerKind.entries) {
+        val probeOrder = listOf(
+            ExternalControllerKind.FARDRIVER,
+            ExternalControllerKind.LINGBO,
+            ExternalControllerKind.APT_AUSI,
+            ExternalControllerKind.APT_A8,
+            ExternalControllerKind.APT_LEGACY
+        )
+        for (kind in probeOrder) {
             if (makeDriver(kind).matchesDiscoveredDevice(device)) {
                 return kind
             }
@@ -69,11 +135,23 @@ object ExternalControllerRegistry {
         return null
     }
 
+    fun scannerBadgeText(device: BLEDiscoveredDevice): String? {
+        val kind = matchedKind(device) ?: return null
+        if (kind.isAPTVariant && !APTControllerDriver.hasExplicitVariantHint(device.name)) {
+            return "APT 控制器"
+        }
+        return kind.displayName
+    }
+
     val allCandidateServiceUUIDs: List<String>
         get() {
+            val excludedNUS = NinebotNUSConstants.SERVICE_UUID.uppercase()
             val out = LinkedHashSet<String>()
             for (kind in ExternalControllerKind.entries) {
-                profile(kind).allCandidateServiceUUIDs.forEach { out.add(it.uppercase()) }
+                profile(kind).allCandidateServiceUUIDs.forEach { raw ->
+                    val norm = raw.uppercase()
+                    if (norm != excludedNUS) out.add(norm)
+                }
             }
             return out.toList()
         }

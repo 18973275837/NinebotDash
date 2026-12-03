@@ -1768,23 +1768,30 @@ final class DashboardController: ObservableObject {
         pipeline.update(controllerConfig: normalized)
         externalControllerClient.updateConfig(normalized)
         if prev.enabled && !normalized.enabled {
-            externalControllerClient.disconnect()
             appendLog("已关闭外接控制器连接并断开链路", category: "CTRL")
-        } else if prev.kind != normalized.kind && isControllerActive {
-            externalControllerClient.connect(config: normalized)
         }
     }
 
     func selectExternalControllerDevice(_ device: BLEDiscoveredDevice) {
+        guard !device.looksLikeNinebotSN && !device.advertisesNUS else {
+            appendLog("已忽略九号车辆主蓝牙设备（不可作为外接控制器）：\(device.name)", category: "CTRL")
+            return
+        }
         var next = externalControllerConfig
-        let matched = ExternalControllerRegistry.matchedKind(for: device)
-        if let matched {
-            next.kind = matched
+        if let matched = ExternalControllerRegistry.matchedKind(for: device) {
+            let keepChosenAPTVariant = next.kind.isAPTVariant
+                && matched.isAPTVariant
+                && !APTControllerDriver.hasExplicitVariantHint(deviceName: device.name)
+            if !keepChosenAPTVariant {
+                next.kind = matched
+            }
         }
         let changedDevice = next.deviceNameHint.caseInsensitiveCompare(device.name) != .orderedSame
+            || next.preferredDeviceID != device.id
         next.deviceNameHint = device.name
         next.preferredDeviceID = device.id
         if changedDevice {
+            next.lingboBondPassword = ""
             next.lastAutoSyncedSummary = nil
             next.manualOverridePolePairs = false
             next.manualOverrideWheelCircumference = false
