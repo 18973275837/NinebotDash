@@ -399,6 +399,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     private var idle5013Counter: Long = 9000L
     @Volatile
     private var wasStreamHeartbeatConnected: Boolean = false
+    private val streamStartGenCounter = AtomicLong(0L)
     @Volatile
     private var activeStreamStartGen: Long = 0L
     @Volatile
@@ -1079,13 +1080,16 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     )
                 }
                 streamer.setP2pGroupFormed(p2pState.isGroupFormed)
-                activeStreamStartGen = streamer.start(
+                val switchGen = streamStartGenCounter.incrementAndGet()
+                activeStreamStartGen = switchGen
+                streamer.start(
                     targetIP = targetIp,
                     preferP2pInterface = zeehoRoute?.preferP2pInterface ?: endpoint.preferP2pInterface,
                     preferredInterfaceName = zeehoRoute?.preferredInterfaceName ?: endpoint.interfaceName,
                     allowP2pInterfaceFallback = zeehoRoute?.allowP2pInterfaceFallback ?: true,
                     model = model,
-                    fps = _uiState.value.targetFps
+                    fps = _uiState.value.targetFps,
+                    sessionGeneration = switchGen
                 )
             }
         }
@@ -1428,13 +1432,16 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
         streamer.setPowerSavingEnabled(_uiState.value.powerSavingEnabled)
         streamer.setP2pGroupFormed(_uiState.value.p2pState.isGroupFormed)
-        activeStreamStartGen = streamer.start(
+        val startGen = streamStartGenCounter.incrementAndGet()
+        activeStreamStartGen = startGen
+        streamer.start(
             targetIP = targetIp,
             preferP2pInterface = zeehoRoute?.preferP2pInterface ?: endpoint.preferP2pInterface,
             preferredInterfaceName = zeehoRoute?.preferredInterfaceName ?: endpoint.interfaceName,
             allowP2pInterfaceFallback = zeehoRoute?.allowP2pInterfaceFallback ?: true,
             model = model,
-            fps = _uiState.value.targetFps
+            fps = _uiState.value.targetFps,
+            sessionGeneration = startGen
         )
         syncBackgroundPowerState()
         // Permanent feature #2: Auto-connect BLE whenever valid credentials exist on cast start.

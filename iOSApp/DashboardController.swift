@@ -841,7 +841,23 @@ private final class RenderPipeline {
                     fixUptime: liveCoord?.fixUptime,
                     simpleMode: curSimpleNav
                 )
-                snap.navigation = navOut.hudState
+                if navOut.hudState.status == .arrived {
+                    let arrivedDestination = navOut.hudState.destinationName
+                    let travelMode = navOut.hudState.travelMode
+                    navEngine.stopNavigation()
+                    tileProcessor.clearCache()
+                    renderer.setDynamicMapBackdrop(nil)
+                    snap.navigation = NavigationHUDState(travelMode: travelMode)
+                    lastReportedNavStatus = .idle
+                    lastReportedNavUptime = now
+                    frameGate.reset()
+                    onNavigationArrived?(arrivedDestination)
+                } else {
+                    snap.navigation = navOut.hudState
+                    if navOut.shouldRequestReroute, let gcj = navOut.currentGcj02 {
+                        onRequestReroute?(gcj)
+                    }
+                }
             }
             if !curAmapKey.isEmpty && curWeatherAlert {
                 snap.weather = weatherService.current

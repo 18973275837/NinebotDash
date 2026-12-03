@@ -599,6 +599,18 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             this.allowBackgroundConnectScan = allowBackgroundConnectScan
             this.lowPowerConnectionPriority = lowPowerConnectionPriority
 
+            if (!inBackground) {
+                standbyReconnectScanStopFuture?.cancel(false)
+                standbyReconnectScanStopFuture = null
+                standbyReconnectScanUntilMs = 0L
+            } else if (!allowBackgroundConnectScan &&
+                fallbackScanWhileConnecting &&
+                connectedDeviceAddress == null &&
+                standbyReconnectScanUntilMs == 0L
+            ) {
+                armStandbyReconnectScanWindowOnWorker()
+            }
+
             if (priorityChanged) {
                 applyConnectionPriorityOnWorker()
             }
@@ -975,6 +987,18 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         }
     }
 
+    private fun armStandbyReconnectScanWindowOnWorker() {
+        // Bounded 12s low-power scan window so a transiently disconnected known
+        // vehicle can still recover in background without unbounded scanning.
+        standbyReconnectScanUntilMs = SystemClock.elapsedRealtime() + 12_000L
+        standbyReconnectScanStopFuture?.cancel(false)
+        standbyReconnectScanStopFuture = worker.schedule({
+            standbyReconnectScanStopFuture = null
+            standbyReconnectScanUntilMs = 0L
+            syncUnderlyingScanOnWorker()
+        }, 12_050L, TimeUnit.MILLISECONDS)
+    }
+
     @SuppressLint("MissingPermission")
     private fun initiateGattConnection(device: BluetoothDevice, isSavedMacAttempt: Boolean = false) {
         cleanupGatt(closeGatt = true)
@@ -992,15 +1016,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                 if (activeGatt == gatt && connectedDeviceAddress == null) {
                     fallbackScanWhileConnecting = true
                     if (appInBackground && !allowBackgroundConnectScan) {
-                        // Bounded 12s low-power scan window so a transiently disconnected known
-                        // vehicle can still recover in background without unbounded scanning.
-                        standbyReconnectScanUntilMs = SystemClock.elapsedRealtime() + 12_000L
-                        standbyReconnectScanStopFuture?.cancel(false)
-                        standbyReconnectScanStopFuture = worker.schedule({
-                            standbyReconnectScanStopFuture = null
-                            standbyReconnectScanUntilMs = 0L
-                            syncUnderlyingScanOnWorker()
-                        }, 12_050L, TimeUnit.MILLISECONDS)
+                        armStandbyReconnectScanWindowOnWorker()
                     }
                     onLog?.invoke("已记住的设备地址 (${device.address}) 暂未响应，同步开启广播扫描兜底…")
                     val alt = findConnectedNinebotDeviceOnWorker(excludingAddress = device.address)

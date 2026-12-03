@@ -688,6 +688,7 @@ class AndroidZeehoStreamer(private val appContext: Context) {
     private var stagingBitmap: Bitmap? = null
     private var stagingCanvas: Canvas? = null
     private var hasFrame = false
+    private var activeFrameOwnerGen: Long = 0L
     private var frameSessionSeq: Long = 0L
     private var activeFrameSessionGen: Long = 0L
     private var latestFrameGen: Long = 0L
@@ -748,6 +749,7 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         }
         runCatching { prevConn?.close() }
         synchronized(frameLock) {
+            activeFrameOwnerGen = gen
             activeFrameSessionGen = 0L
             hasFrame = false
             latestFrameGen = 0L
@@ -856,6 +858,7 @@ class AndroidZeehoStreamer(private val appContext: Context) {
             )
         }
         synchronized(frameLock) {
+            activeFrameOwnerGen = 0L
             activeFrameSessionGen = 0L
             hasFrame = false
             latestFrameGen = 0L
@@ -1056,12 +1059,15 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         var hasPendingPullRequest = false
         var pendingPullWaitMs = 0L
         val sessionGen = synchronized(frameLock) {
+            // Never clear or clobber a newer start()'s frame ingress if this worker is already superseded.
+            if (activeFrameOwnerGen != gen) return@synchronized 0L
             frameSessionSeq += 1L
             activeFrameSessionGen = 0L
             hasFrame = false
             latestFrameGen = 0L
             frameSessionSeq
         }
+        if (sessionGen == 0L || !isCurrent(gen)) return
 
         synchronized(stateLock) {
             if (isCurrent(gen)) {
@@ -1103,7 +1109,7 @@ class AndroidZeehoStreamer(private val appContext: Context) {
                     if (!isCurrent(gen)) break
                     hasPendingPullRequest = true
                     synchronized(frameLock) {
-                        if (isCurrent(gen)) {
+                        if (activeFrameOwnerGen == gen && isCurrent(gen)) {
                             activeFrameSessionGen = sessionGen
                         }
                     }

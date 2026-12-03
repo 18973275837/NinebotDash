@@ -87,18 +87,22 @@ class DashboardForegroundService : Service() {
                 action = ACTION_START
                 putExtra(EXTRA_TITLE, title)
             }
-            synchronized(fgsStateLock) {
+            var failure: Throwable? = null
+            val started = synchronized(fgsStateLock) {
                 stopRequestedWhilePending = false
-                pendingForegroundStarts += 1
-            }
-            val result = runCatching {
-                ContextCompat.startForegroundService(context, intent)
-            }
-            result.onFailure { t ->
-                synchronized(fgsStateLock) {
-                    if (pendingForegroundStarts > 0) pendingForegroundStarts -= 1
-                    if (pendingForegroundStarts == 0) stopRequestedWhilePending = false
+                val result = runCatching {
+                    ContextCompat.startForegroundService(context, intent)
                 }
+                if (result.isSuccess) {
+                    pendingForegroundStarts += 1
+                    true
+                } else {
+                    failure = result.exceptionOrNull()
+                    if (pendingForegroundStarts == 0) stopRequestedWhilePending = false
+                    false
+                }
+            }
+            failure?.let { t ->
                 runCatching {
                     DashboardRuntime.get(context).appendLog(
                         "⚠️ 启动前台保活服务失败（可能受系统后台启动限制）：${t.message ?: t.javaClass.simpleName}",
@@ -106,7 +110,7 @@ class DashboardForegroundService : Service() {
                     )
                 }
             }
-            return result.isSuccess
+            return started
         }
 
         fun updateNotification(
@@ -124,21 +128,17 @@ class DashboardForegroundService : Service() {
         }
 
         fun stop(context: Context) {
-            val shouldDeferStop = synchronized(fgsStateLock) {
+            synchronized(fgsStateLock) {
                 if (pendingForegroundStarts > 0) {
                     // A startForegroundService() call is in flight to the OS; let onStartCommand()
                     // fulfill startForeground() first and immediately tear down by startId so
                     // Android 8+ never throws ForegroundServiceDidNotStartInTimeException.
                     stopRequestedWhilePending = true
-                    true
                 } else {
                     stopRequestedWhilePending = false
-                    false
-                }
-            }
-            if (!shouldDeferStop) {
-                runCatching {
-                    context.stopService(Intent(context, DashboardForegroundService::class.java))
+                    runCatching {
+                        context.stopService(Intent(context, DashboardForegroundService::class.java))
+                    }
                 }
             }
         }

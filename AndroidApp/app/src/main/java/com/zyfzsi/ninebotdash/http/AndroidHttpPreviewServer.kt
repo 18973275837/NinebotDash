@@ -132,12 +132,20 @@ class AndroidHttpPreviewServer {
     }
     /** Bounded pool reserved for short HTTP requests (`/`, `/frame.jpg`, `/api/status`, `/api/logs`). */
     private val requestPool = ThreadPoolExecutor(
-        2, 4, 30L, TimeUnit.SECONDS, ArrayBlockingQueue(16)
-    ) { r -> Thread(r, "NinebotDash-HttpReq").apply { isDaemon = true } }
-    /** Isolated bounded pool strictly for MJPEG frame writes so slow viewers never starve short requests. */
+        4, 4, 30L, TimeUnit.SECONDS, ArrayBlockingQueue(16)
+    ) { r -> Thread(r, "NinebotDash-HttpReq").apply { isDaemon = true } }.apply {
+        allowCoreThreadTimeOut(true)
+    }
+    /**
+     * Isolated bounded pool strictly for MJPEG frame writes. Core size equals `MAX_STREAM_CLIENTS`
+     * with `allowCoreThreadTimeOut(true)` so each concurrent viewer gets its own writer thread
+     * (never blocked behind one slow viewer) while idling down to 0 threads when unused.
+     */
     private val mjpegPool = ThreadPoolExecutor(
-        1, 4, 30L, TimeUnit.SECONDS, ArrayBlockingQueue(16)
-    ) { r -> Thread(r, "NinebotDash-HttpMjpeg").apply { isDaemon = true } }
+        MAX_STREAM_CLIENTS, MAX_STREAM_CLIENTS, 30L, TimeUnit.SECONDS, ArrayBlockingQueue(MAX_STREAM_CLIENTS * 2)
+    ) { r -> Thread(r, "NinebotDash-HttpMjpeg").apply { isDaemon = true } }.apply {
+        allowCoreThreadTimeOut(true)
+    }
     private val writeWatchdog = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "NinebotDash-HttpWatchdog").apply { isDaemon = true }
     }
@@ -273,9 +281,40 @@ class AndroidHttpPreviewServer {
         }
     }
 
+    private data class DetachedResources(
+        val generation: Long,
+        val serverSocket: ServerSocket?,
+        val streamClients: List<MjpegClient>,
+        val requestSockets: List<Socket>
+    )
+
+    private fun detachAllLocked(): DetachedResources {
+        val nextGen = serverGeneration.incrementAndGet()
+        running.set(false)
+        jpegCachePrimed.set(false)
+        statusCachePrimed.set(false)
+        val sock = serverSocket
+        serverSocket = null
+        val clients = streamClients.toList()
+        streamClients.clear()
+        val reqSockets = activeRequestSockets.toList()
+        activeRequestSockets.clear()
+        return DetachedResources(nextGen, sock, clients, reqSockets)
+    }
+
+    private fun closeDetached(res: DetachedResources) {
+        runCatching { res.serverSocket?.close() }
+        for (c in res.streamClients) c.close()
+        for (s in res.requestSockets) runCatching { s.close() }
+        if (res.streamClients.isNotEmpty()) notifyStreamClientCountChanged(0)
+    }
+
     fun start(requestedPort: Int = 9888) {
-        stop()
-        val expectedGen = synchronized(lifecycleLock) { serverGeneration.incrementAndGet() }
+        // Atomically stop any prior generation and claim the next generation in one critical section
+        // so overlapping start() calls can never leave an older accept() blocking the executor.
+        val detached = synchronized(lifecycleLock) { detachAllLocked() }
+        closeDetached(detached)
+        val expectedGen = detached.generation
         acceptExecutor.execute {
             if (synchronized(lifecycleLock) { serverGeneration.get() != expectedGen }) return@execute
             try {
@@ -365,25 +404,8 @@ class AndroidHttpPreviewServer {
     }
 
     fun stop() {
-        val sockToClose: ServerSocket?
-        val clientsToClose: List<MjpegClient>
-        val reqSocketsToClose: List<Socket>
-        synchronized(lifecycleLock) {
-            serverGeneration.incrementAndGet()
-            running.set(false)
-            jpegCachePrimed.set(false)
-            statusCachePrimed.set(false)
-            sockToClose = serverSocket
-            serverSocket = null
-            clientsToClose = streamClients.toList()
-            streamClients.clear()
-            reqSocketsToClose = activeRequestSockets.toList()
-            activeRequestSockets.clear()
-        }
-        runCatching { sockToClose?.close() }
-        for (c in clientsToClose) c.close()
-        for (s in reqSocketsToClose) runCatching { s.close() }
-        if (clientsToClose.isNotEmpty()) notifyStreamClientCountChanged(0)
+        val detached = synchronized(lifecycleLock) { detachAllLocked() }
+        closeDetached(detached)
     }
 
     fun updateFrame(jpeg: ByteArray, status: PreviewStatusPayload) {

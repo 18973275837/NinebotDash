@@ -322,7 +322,8 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         fps: Int = 15,
         bitrate: Int? = null,
         videoPort: Int = NinebotPacketizer.VIDEO_PORT,
-        controlPort: Int = NinebotPacketizer.CONTROL_PORT
+        controlPort: Int = NinebotPacketizer.CONTROL_PORT,
+        sessionGeneration: Long? = null
     ): Long {
         val clampedFps = fps.coerceIn(8, model.maxFps)
         if (model.codec == NinebotTransportCodec.H264_ZEEHO_TCP) {
@@ -346,7 +347,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 fps = clampedFps,
                 bitrate = bitrate
             )
-            return myGen
+            return sessionGeneration ?: myGen
         }
 
         val resolvedBitrate = bitrate ?: model.recommendedBitrate(clampedFps)
@@ -357,6 +358,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             usingZeeho = false
             startGeneration to prev
         }
+        val callbackGen = sessionGeneration ?: myGen
         if (wasZeeho) {
             zeehoStreamer.stop()
         }
@@ -365,6 +367,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             stopOnWorker(publishFinalStats = false)
             startOnWorker(
                 expectedGen = myGen,
+                callbackGen = callbackGen,
                 targetIP = targetIP,
                 localIP = localIP,
                 preferP2pInterface = preferP2pInterface,
@@ -376,7 +379,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 controlPort = controlPort
             )
         }
-        return myGen
+        return callbackGen
     }
 
     /**
@@ -731,6 +734,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
 
     private fun startOnWorker(
         expectedGen: Long,
+        callbackGen: Long,
         targetIP: String,
         localIP: String?,
         preferP2pInterface: Boolean,
@@ -888,7 +892,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             }
             publishStats()
             stopOnWorker(publishFinalStats = true)
-            mainHandler.post { onFatalStartFailure?.invoke(expectedGen, errMsg) }
+            mainHandler.post { onFatalStartFailure?.invoke(callbackGen, errMsg) }
         }
     }
 

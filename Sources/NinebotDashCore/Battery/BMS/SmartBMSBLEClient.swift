@@ -53,7 +53,8 @@ public final class SmartBMSBLEClient {
     private var hasFlippedWriteModeInSession = false
     private var watchdogTimer: DispatchSourceTimer?
     private var reconnectWorkItem: DispatchWorkItem?
-    private var pendingTailWorkItems: [DispatchWorkItem] = []
+    private var pendingTailWorkItems: [UInt64: DispatchWorkItem] = [:]
+    private var tailWriteSeq: UInt64 = 0
 
     private var _state: BMSConnectionState = .disconnected
     private var _rawTelemetry = BMSTelemetry()
@@ -408,17 +409,15 @@ public final class SmartBMSBLEClient {
                 transport.write(frame, preferWithResponse: mode)
             } else {
                 let delayMs = idx * 140
-                var workItem: DispatchWorkItem?
+                tailWriteSeq &+= 1
+                let seq = tailWriteSeq
                 let item = DispatchWorkItem { [weak self] in
                     guard let self else { return }
-                    if let current = workItem {
-                        self.pendingTailWorkItems.removeAll { $0 === current }
-                    }
+                    self.pendingTailWorkItems.removeValue(forKey: seq)
                     guard self.userWantsConnection, self.state.isConnected, !self.backgroundStandbyMode else { return }
                     self.transport.write(frame, preferWithResponse: self.preferWriteWithResponse)
                 }
-                workItem = item
-                pendingTailWorkItems.append(item)
+                pendingTailWorkItems[seq] = item
                 queue.asyncAfter(deadline: .now() + .milliseconds(delayMs), execute: item)
             }
         }
@@ -528,7 +527,7 @@ public final class SmartBMSBLEClient {
         watchdogTimer = nil
         reconnectWorkItem?.cancel()
         reconnectWorkItem = nil
-        for item in pendingTailWorkItems {
+        for item in pendingTailWorkItems.values {
             item.cancel()
         }
         pendingTailWorkItems.removeAll()

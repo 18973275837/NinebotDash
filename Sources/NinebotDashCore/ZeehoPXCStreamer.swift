@@ -889,6 +889,7 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
     private let frameScaler = NinebotFrameScaler()
 
     private var generation: UInt64 = 0
+    private var activeFrameOwnerGeneration: UInt64 = 0
     private var frameSessionSequence: UInt64 = 0
     private var activeFrameSessionGeneration: UInt64 = 0
     private var active = false
@@ -961,6 +962,7 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
 
         prevConn?.close()
         frameCondition.lock()
+        activeFrameOwnerGeneration = myGen
         activeFrameSessionGeneration = 0
         latestFrame = nil
         latestFrameGeneration = 0
@@ -1045,6 +1047,7 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
         stateLock.unlock()
 
         frameCondition.lock()
+        activeFrameOwnerGeneration = 0
         activeFrameSessionGeneration = 0
         latestFrame = nil
         latestFrameGeneration = 0
@@ -1209,12 +1212,15 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
         var hasPendingPullRequest = false
         var pendingPullWait: TimeInterval = 0
         let sessionGen: UInt64 = frameCondition.withLock {
+            // Never clear or clobber a newer start()'s frame ingress if this worker is already superseded.
+            guard activeFrameOwnerGeneration == gen else { return 0 }
             frameSessionSequence &+= 1
             activeFrameSessionGeneration = 0
             latestFrame = nil
             latestFrameGeneration = 0
             return frameSessionSequence
         }
+        guard sessionGen != 0, isCurrent(gen) else { return }
 
         stateLock.withLock {
             guard active && generation == gen else { return }
@@ -1272,7 +1278,7 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
                 guard isCurrent(gen) else { break }
                 hasPendingPullRequest = true
                 frameCondition.withLock {
-                    if isCurrent(gen) {
+                    if activeFrameOwnerGeneration == gen && isCurrent(gen) {
                         activeFrameSessionGeneration = sessionGen
                     }
                 }
