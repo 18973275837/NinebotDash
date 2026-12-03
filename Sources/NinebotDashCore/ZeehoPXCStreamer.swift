@@ -714,7 +714,7 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
                     height: Int(ZeehoPXCProtocol.uint16LE(request.payload, 2))
                 )
                 guard let negotiated = ZeehoFrameSize.negotiateSixTwoInch(reported: reported) else {
-                    throw ZeehoPXCError.protocolFailure("极核 6.2 寸不支持仪表上报尺寸：\(reported)")
+                    throw ZeehoPXCError.protocolFailure("极核仪表不支持上报尺寸：\(reported)")
                 }
                 let deadline = Date().addingTimeInterval(5.0)
                 condition.lock()
@@ -939,7 +939,7 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
         currentStats = NinebotStreamStats(
             isRunning: true,
             isConnected: false,
-            statusText: "正在连接极核 6.2 寸仪表…",
+            statusText: "正在连接\(model.shortActionTitle)…",
             dashboardModel: model,
             activeBitrateKbps: initialBitrate / 1000,
             targetIP: cleanedIP.isEmpty ? "自动查找" : cleanedIP,
@@ -1061,7 +1061,7 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
         model: NinebotDashboardModel,
         ports: ZeehoPXCPorts
     ) {
-        let phone = ZeehoPhoneInfo.current()
+        let phone = ZeehoPhoneInfo.current(width: model.width, height: model.height)
         var attempt = 0
 
         while isCurrent(gen) {
@@ -1087,7 +1087,7 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
             updateStatus(
                 generation: gen,
                 isConnected: false,
-                statusText: attempt == 1 ? "正在连接极核 6.2 寸仪表…" : "正在重新连接极核仪表（第 \(attempt) 次）…",
+                statusText: attempt == 1 ? "正在连接\(model.shortActionTitle)…" : "正在重新连接极核仪表（第 \(attempt) 次）…",
                 localIP: localIP,
                 portConflict: false,
                 portConflictMsg: nil

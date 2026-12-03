@@ -2083,7 +2083,7 @@ private struct SettingsSheet: View {
     }
 
     private var fpsHintIsWarning: Bool {
-        if controller.dashboardModel == .zeehoSixTwoInch {
+        if controller.dashboardModel.brand == .zeeho {
             return controller.targetFps >= 60
         }
         return controller.targetFps > 15
@@ -2096,6 +2096,11 @@ private struct SettingsSheet: View {
                 return "60 FPS 为极核实验高帧率，实际帧率取决于仪表拉帧上限与 Wi-Fi 稳定性。"
             }
             return "极核 6.2 寸支持最高 60 FPS（常用 25 / 30 FPS，可切换 60 FPS 测试）。"
+        case .zeehoAE3FiveInch:
+            if controller.targetFps >= 60 {
+                return "60 FPS 为极核实验高帧率，实际帧率取决于仪表拉帧上限与 Wi-Fi 稳定性。"
+            }
+            return "极核 AE3 支持最高 60 FPS（推荐 30 FPS，1600×770 原生渲染）。"
         case .fourThreeInch:
             if controller.targetFps > 15 {
                 return "高于 15 FPS 会明显增加仪表画面与车速显示延迟；4.3 寸仪表最高自动限制为 10 FPS。"

@@ -64,6 +64,7 @@ import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.stream.NinebotPacketizer
 import com.zyfzsi.ninebotdash.core.stream.NinebotStreamStats
 import com.zyfzsi.ninebotdash.core.stream.NinebotTransportCodec
+import com.zyfzsi.ninebotdash.core.stream.ZeehoPxcDiscovery
 import com.zyfzsi.ninebotdash.core.whatsnew.WhatsNewCatalog
 import com.zyfzsi.ninebotdash.core.whatsnew.WhatsNewPolicy
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
@@ -877,13 +878,25 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             val cur = _uiState.value
             streamer.setP2pGroupFormed(cur.p2pState.isGroupFormed)
             val endpoint = linkManager.resolveEndpoint()
-            val useZeehoWifi = cur.dashboardModel.brand == DashboardBrand.ZEEHO &&
-                (endpoint.mode != LinkMode.WIFI_DIRECT_P2P || !cur.p2pState.isGroupFormed || cur.p2pState.isVerifiedNinebotGo)
-            if (useZeehoWifi) {
+            if (cur.dashboardModel.brand == DashboardBrand.ZEEHO) {
+                val zeehoRoute = ZeehoPxcDiscovery.resolveStreamRoute(
+                    isP2pLinkMode = endpoint.mode == LinkMode.WIFI_DIRECT_P2P,
+                    isGroupFormed = cur.p2pState.isGroupFormed,
+                    isGroupOwner = cur.p2pState.isGroupOwner,
+                    isVerifiedDashboardGo = cur.p2pState.isVerifiedNinebotGo,
+                    groupOwnerAddress = cur.p2pState.groupOwnerAddress,
+                    p2pInterfaceName = cur.p2pState.interfaceName,
+                    connectedPeerName = cur.p2pState.connectedDeviceName,
+                    manualTargetIp = cur.manualTargetIp
+                )
+                zeehoRoute.ignoredUnverifiedPeerName?.let { peer ->
+                    appendLog("当前 Wi-Fi Direct 直连设备（$peer）未识别为极核仪表，已忽略该 P2P 链路（仅使用普通 Wi-Fi）", "P2P")
+                }
                 streamer.updateRoute(
-                    targetIP = cur.manualTargetIp.trim().ifEmpty { cur.dashboardModel.defaultIp },
-                    preferP2pInterface = false,
-                    preferredInterfaceName = null
+                    targetIP = zeehoRoute.targetIp.ifEmpty { cur.dashboardModel.defaultIp },
+                    preferP2pInterface = zeehoRoute.preferP2pInterface,
+                    preferredInterfaceName = zeehoRoute.preferredInterfaceName,
+                    allowP2pInterfaceFallback = zeehoRoute.allowP2pInterfaceFallback
                 )
             } else {
                 val canApply = endpoint.targetIp.isNotBlank() &&
@@ -941,9 +954,21 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         if (current.isStreamingToNinebot) {
             val endpoint = linkManager.resolveEndpoint()
             val p2pState = _uiState.value.p2pState
-            val useWifiFallback = model.brand == DashboardBrand.ZEEHO &&
-                (endpoint.mode != LinkMode.WIFI_DIRECT_P2P || !p2pState.isGroupFormed || p2pState.isVerifiedNinebotGo)
-            val targetIp = if (useWifiFallback) _uiState.value.manualTargetIp.trim() else endpoint.targetIp.trim()
+            val zeehoRoute = if (model.brand == DashboardBrand.ZEEHO) {
+                ZeehoPxcDiscovery.resolveStreamRoute(
+                    isP2pLinkMode = endpoint.mode == LinkMode.WIFI_DIRECT_P2P,
+                    isGroupFormed = p2pState.isGroupFormed,
+                    isGroupOwner = p2pState.isGroupOwner,
+                    isVerifiedDashboardGo = p2pState.isVerifiedNinebotGo,
+                    groupOwnerAddress = p2pState.groupOwnerAddress,
+                    p2pInterfaceName = p2pState.interfaceName,
+                    connectedPeerName = p2pState.connectedDeviceName,
+                    manualTargetIp = _uiState.value.manualTargetIp
+                )
+            } else {
+                null
+            }
+            val targetIp = zeehoRoute?.targetIp ?: endpoint.targetIp.trim()
             if (targetIp.isNotEmpty() || model.brand == DashboardBrand.ZEEHO) {
                 renderExecutor.execute { frameGate.reset() }
                 if (current.keepAliveEnabled) {
@@ -956,8 +981,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 streamer.setP2pGroupFormed(p2pState.isGroupFormed)
                 streamer.start(
                     targetIP = targetIp,
-                    preferP2pInterface = if (useWifiFallback) false else endpoint.preferP2pInterface,
-                    preferredInterfaceName = if (useWifiFallback) null else endpoint.interfaceName,
+                    preferP2pInterface = zeehoRoute?.preferP2pInterface ?: endpoint.preferP2pInterface,
+                    preferredInterfaceName = zeehoRoute?.preferredInterfaceName ?: endpoint.interfaceName,
+                    allowP2pInterfaceFallback = zeehoRoute?.allowP2pInterfaceFallback ?: true,
                     model = model,
                     fps = _uiState.value.targetFps
                 )
@@ -1223,8 +1249,23 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val model = _uiState.value.dashboardModel
         val endpoint = linkManager.resolveEndpoint()
         val p2pState = _uiState.value.p2pState
-        val useZeehoWifiDirectCast = model.brand == DashboardBrand.ZEEHO &&
-            (endpoint.mode != LinkMode.WIFI_DIRECT_P2P || !p2pState.isGroupFormed || p2pState.isVerifiedNinebotGo)
+        val zeehoRoute = if (model.brand == DashboardBrand.ZEEHO) {
+            ZeehoPxcDiscovery.resolveStreamRoute(
+                isP2pLinkMode = endpoint.mode == LinkMode.WIFI_DIRECT_P2P,
+                isGroupFormed = p2pState.isGroupFormed,
+                isGroupOwner = p2pState.isGroupOwner,
+                isVerifiedDashboardGo = p2pState.isVerifiedNinebotGo,
+                groupOwnerAddress = p2pState.groupOwnerAddress,
+                p2pInterfaceName = p2pState.interfaceName,
+                connectedPeerName = p2pState.connectedDeviceName,
+                manualTargetIp = _uiState.value.manualTargetIp
+            )
+        } else {
+            null
+        }
+        zeehoRoute?.ignoredUnverifiedPeerName?.let { peer ->
+            appendLog("当前 Wi-Fi Direct 直连设备（$peer）未识别为极核仪表，已忽略该 P2P 链路（仅使用普通 Wi-Fi）；如需直连极核请先在连接面板断开", "P2P")
+        }
 
         if (model.brand == DashboardBrand.NINEBOT && !endpoint.ready && !forceUnverifiedP2p) {
             if (endpoint.mode == LinkMode.WIFI_DIRECT_P2P && !_uiState.value.p2pState.isGroupFormed) {
@@ -1242,11 +1283,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             appendLog(endpoint.warningMessage ?: "仪表连接未就绪", "NINEBOT")
         }
         setPendingStreamAfterP2p(false)
-        val targetIp = if (useZeehoWifiDirectCast) {
-            _uiState.value.manualTargetIp.trim()
-        } else {
-            endpoint.targetIp.trim()
-        }
+        val targetIp = zeehoRoute?.targetIp ?: endpoint.targetIp.trim()
         if (targetIp.isEmpty() && model.brand != DashboardBrand.ZEEHO) {
             appendLog("请先填写有效的仪表 IP 地址（默认 ${model.defaultIp}）", "NINEBOT")
             return
@@ -1256,7 +1293,11 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         confirmedPowerOffSinceDashboardExit = false
         lastIdle5013Reachable = null
         wasStreamHeartbeatConnected = false
-        val linkDesc = if (useZeehoWifiDirectCast) "极核 Wi-Fi 直投（自动查找）" else endpoint.mode.displayName
+        val linkDesc = if (zeehoRoute != null) {
+            if (zeehoRoute.preferP2pInterface) "极核 Wi-Fi Direct 直连" else "极核 Wi-Fi 直投（自动查找）"
+        } else {
+            endpoint.mode.displayName
+        }
         logEnvironmentSnapshot("启动仪表投屏 (${model.displayName} · $linkDesc -> ${targetIp.ifEmpty { "自动查找" }})")
         renderExecutor.execute { frameGate.reset() }
         _uiState.update { it.copy(isStreamingToNinebot = true) }
@@ -1267,8 +1308,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         streamer.setP2pGroupFormed(_uiState.value.p2pState.isGroupFormed)
         streamer.start(
             targetIP = targetIp,
-            preferP2pInterface = if (useZeehoWifiDirectCast) false else endpoint.preferP2pInterface,
-            preferredInterfaceName = if (useZeehoWifiDirectCast) null else endpoint.interfaceName,
+            preferP2pInterface = zeehoRoute?.preferP2pInterface ?: endpoint.preferP2pInterface,
+            preferredInterfaceName = zeehoRoute?.preferredInterfaceName ?: endpoint.interfaceName,
+            allowP2pInterfaceFallback = zeehoRoute?.allowP2pInterfaceFallback ?: true,
             model = model,
             fps = _uiState.value.targetFps
         )
@@ -2584,11 +2626,21 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
         linkManager.p2pManager.onGoReady = { goIp, name, ifaceName ->
             val ifaceNote = ifaceName?.let { " / $it" } ?: ""
-            appendLog("Wi-Fi Direct 已直连九号仪表 $name ($goIp$ifaceNote)", "P2P")
+            appendLog("Wi-Fi Direct 已直连仪表 $name ($goIp$ifaceNote)", "P2P")
             val cur = _uiState.value
             val startFromPendingTap = pendingStreamStartAfterP2pReconnect
             setPendingStreamAfterP2p(false)
-            if (cur.dashboardModel.brand != DashboardBrand.NINEBOT) {
+            if (cur.dashboardModel.brand == DashboardBrand.ZEEHO) {
+                streamer.setP2pGroupFormed(true)
+                if (cur.isStreamingToNinebot && cur.linkMode == LinkMode.WIFI_DIRECT_P2P) {
+                    streamer.updateRoute(
+                        targetIP = goIp,
+                        preferP2pInterface = true,
+                        preferredInterfaceName = ifaceName,
+                        allowP2pInterfaceFallback = true
+                    )
+                }
+            } else if (cur.dashboardModel.brand != DashboardBrand.NINEBOT) {
                 streamer.setP2pGroupFormed(true)
             } else if (cur.isStreamingToNinebot && cur.linkMode == LinkMode.WIFI_DIRECT_P2P) {
                 streamer.updateRoute(

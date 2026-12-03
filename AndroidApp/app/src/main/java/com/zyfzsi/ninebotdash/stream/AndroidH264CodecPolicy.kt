@@ -31,6 +31,31 @@ object H264CodecSelectionPolicy {
         MINIMAL_CORE("minimal-core")
     }
 
+    enum class AvcLevelTier {
+        LEVEL_3_1,
+        LEVEL_4_0,
+        LEVEL_4_2,
+        LEVEL_5_0
+    }
+
+    /**
+     * Selects the minimum H.264/AVC level satisfying macroblocks-per-frame and macroblocks-per-second
+     * ceilings (ITU-T H.264 Table A-1) so high-resolution ZEEHO panels (e.g. AE3 `1600x770 @ 60 FPS` =
+     * `294,000 MB/s` > Level 4.0 `245,760 MB/s`) don't fail hardware MediaCodec `configure()`.
+     */
+    fun recommendedAvcLevel(width: Int, height: Int, fps: Int): AvcLevelTier {
+        val mbW = (width.coerceAtLeast(16) + 15) / 16
+        val mbH = (height.coerceAtLeast(16) + 15) / 16
+        val mbPerFrame = mbW.toLong() * mbH.toLong()
+        val mbPerSec = mbPerFrame * fps.coerceAtLeast(1).toLong()
+        return when {
+            mbPerFrame <= 3_600L && mbPerSec <= 108_000L -> AvcLevelTier.LEVEL_3_1
+            mbPerFrame <= 8_192L && mbPerSec <= 245_760L -> AvcLevelTier.LEVEL_4_0
+            mbPerFrame <= 8_704L && mbPerSec <= 522_240L -> AvcLevelTier.LEVEL_4_2
+            else -> AvcLevelTier.LEVEL_5_0
+        }
+    }
+
     data class CodecDescriptor(
         val name: String,
         val isSoftware: Boolean,

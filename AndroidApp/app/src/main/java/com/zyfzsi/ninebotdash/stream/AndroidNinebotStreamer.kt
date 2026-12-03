@@ -241,6 +241,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         localIP: String? = null,
         preferP2pInterface: Boolean = false,
         preferredInterfaceName: String? = null,
+        allowP2pInterfaceFallback: Boolean = true,
         model: NinebotDashboardModel = NinebotDashboardModel.FIVE_INCH,
         fps: Int = 15,
         bitrate: Int? = null,
@@ -259,6 +260,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 localIP = localIP,
                 preferP2pInterface = preferP2pInterface,
                 preferredInterfaceName = preferredInterfaceName,
+                allowP2pInterfaceFallback = allowP2pInterfaceFallback,
                 model = model,
                 fps = clampedFps,
                 bitrate = bitrate
@@ -360,14 +362,15 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         targetIP: String,
         preferP2pInterface: Boolean,
         preferredInterfaceName: String?,
-        forceReconnectIfDisconnected: Boolean = false
+        forceReconnectIfDisconnected: Boolean = false,
+        allowP2pInterfaceFallback: Boolean = true
     ) {
         val cleaned = targetIP.trim()
-        if (cleaned.isEmpty()) return
         if (usingZeeho) {
-            zeehoStreamer.updateRoute(cleaned, preferP2pInterface, preferredInterfaceName)
+            zeehoStreamer.updateRoute(cleaned, preferP2pInterface, preferredInterfaceName, allowP2pInterfaceFallback)
             return
         }
+        if (cleaned.isEmpty()) return
         worker.execute {
             if (!synchronized(lock) { active }) return@execute
             val now = uptimeSec()
