@@ -29,12 +29,33 @@ data class BLEDiscoveredDevice(
     val rssi: Int,
     val advertisesNUS: Boolean,
     val advertisedServiceUUIDs: List<String> = emptyList(),
-    val manufacturerIds: List<Int> = emptyList()
+    val manufacturerIds: List<Int> = emptyList(),
+    val ninebotAdvertisement: NinebotBLEAdvertisement? = null,
+    val isConnectable: Boolean = true
 ) {
     val looksLikeNinebotSN: Boolean
         get() {
             val trimmed = name.trim()
             return trimmed.length == 14 && trimmed.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
+        }
+
+    val isNinebotCandidate: Boolean
+        get() = ninebotAdvertisement != null || looksLikeNinebotSN || advertisesNUS
+
+    val supportsOneClickPairing: Boolean
+        get() {
+            val trimmed = name.trim()
+            if (trimmed.isEmpty() ||
+                trimmed.startsWith("Ninebot BLE") ||
+                trimmed.startsWith("BMS") ||
+                trimmed.startsWith("外接控制器") ||
+                trimmed.startsWith("Controller BLE") ||
+                !isConnectable
+            ) {
+                return false
+            }
+            val adv = ninebotAdvertisement
+            return if (adv != null) adv.supportsLocalPairing else (looksLikeNinebotSN || advertisesNUS)
         }
 
     val xiaohaReading: XiaohaBatteryReading?
@@ -140,18 +161,26 @@ class MockNinebotV2VehicleResponder(
     }
 
     private val snData: ByteArray = sn.toByteArray(Charsets.US_ASCII)
-    private val bleKeyData: ByteArray = NinebotHex.decodeOrNull(bleKeyHex)
+    private var bleKeyData: ByteArray = NinebotHex.decodeOrNull(bleKeyHex)
         ?: throw NinebotV2CryptoException.InvalidKeyLength(0)
     private val lock = Any()
     private val txLock = Any()
     private var sessionCipher: NinebotV2SessionCipher? = null
+    private var pairingCipher: NinebotV2SessionCipher? = null
     private var lastVehicleCounter: Long = 1L
+    private var currentSessionAuthParam: ByteArray? = null
+    private var pairingProbeCountInSession: Int = 0
+    private var pairingReadyEmittedInSession: Boolean = false
+    private var pairingReadyProbesInSession: Int = 0
+    private var dropAllPairingProbesInCurrentSession: Boolean = false
+    private var manualPButtonPressed: Boolean = false
 
     var authParamToReturn: ByteArray = byteArrayOf(
         0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
         0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F
     )
     var preCommIndexToReturn: Int = 1
+    var preCommExtraTrailingBytes: ByteArray = ByteArray(0)
     var authIndexToReturn: Int = 1
     var corruptAuthMAC: Boolean = false
     var splitAuthIntoChunks: Int = 1
@@ -161,6 +190,21 @@ class MockNinebotV2VehicleResponder(
     var tftAckPayload: ByteArray = ByteArray(0)
     var corruptNextMACCount: Int = 0
     val registerValues = HashMap<Int, ByteArray>()
+
+    /** Opt-in simulation for explicit `0x5C SET_PWD` pairing tests (default OFF). */
+    var enablePairingSimulation: Boolean = false
+    var pairingReadyDelayProbes: Int = 0
+    var autoConfirmButtonAfterReadyProbes: Int? = 1
+    var corruptPreReadyPairingReplyCount: Int = 0
+    var dropAllPairingProbesForSessions: Int = 0
+    var disconnectAfterSetPwdAckOnce: Boolean = false
+    @Volatile
+    var committedPairingKey: ByteArray? = null
+        private set
+
+    fun triggerPButtonPress() {
+        synchronized(lock) { manualPButtonPressed = true }
+    }
 
     private val _auditedRequests = ArrayList<AuditedRequest>()
     val auditedRequests: List<AuditedRequest> get() = synchronized(lock) { _auditedRequests.toList() }
@@ -264,26 +308,147 @@ class MockNinebotV2VehicleResponder(
             var pairedIdx = 1
             var authParam = authParamToReturn
             var chunks = 1
+            var trailing = ByteArray(0)
             synchronized(lock) {
                 _auditedRequests.add(AuditedRequest(p[4].toInt() and 0xFF, 0x5B, p[6].toInt() and 0xFF, 0L))
                 _seenCountersPerSession.add(ArrayList())
                 val nextCipher = NinebotV2SessionCipher()
                 nextCipher.activateAuthSession(bleKeyData, authParamToReturn)
                 sessionCipher = nextCipher
+                if (enablePairingSimulation) {
+                    val nextPair = NinebotV2SessionCipher()
+                    nextPair.activatePairingSession(bleName, authParamToReturn)
+                    pairingCipher = nextPair
+                } else {
+                    pairingCipher = null
+                }
+                currentSessionAuthParam = authParamToReturn.copyOf()
+                pairingProbeCountInSession = 0
+                pairingReadyEmittedInSession = false
+                pairingReadyProbesInSession = 0
+                if (dropAllPairingProbesForSessions > 0) {
+                    dropAllPairingProbesForSessions -= 1
+                    dropAllPairingProbesInCurrentSession = true
+                } else {
+                    dropAllPairingProbesInCurrentSession = false
+                }
                 lastVehicleCounter = 1L
                 pairedIdx = preCommIndexToReturn
                 authParam = authParamToReturn.copyOf()
                 chunks = max(1, splitAuthIntoChunks)
+                trailing = preCommExtraTrailingBytes.copyOf()
             }
 
+            val snPayload = if (trailing.isEmpty()) snData else (snData + trailing)
             val resp5B = preCommCipher.encryptMockVehiclePreCommResponse(
                 sourceBoard = p[4].toInt() and 0xFF,
                 pairedIndex = pairedIdx,
                 authParam = authParam,
-                vehicleSN = snData
+                vehicleSN = snPayload
             )
             deliver(resp5B, chunks, transport)
             return
+        }
+
+        // Opt-in `0x5C SET_PWD` pairing simulation
+        val maybePairCipher = synchronized(lock) { if (enablePairingSimulation) pairingCipher else null }
+        if (maybePairCipher != null) {
+            val pairDec = try { maybePairCipher.decryptFrame(wire) } catch (_: Exception) { null }
+            if (pairDec != null && pairDec.plain.size >= 7 && (pairDec.plain[5].toInt() and 0xFF) == 0x5C) {
+                val pp = pairDec.plain
+                val lenByte = pp[2].toInt() and 0xFF
+                if (7 + lenByte > pp.size) return
+                val reqPayload = pp.copyOfRange(7, 7 + lenByte)
+                val board = pp[4].toInt() and 0xFF
+                val reg = pp[6].toInt() and 0xFF
+                synchronized(txLock) {
+                    var actionType = 0 // 0=drop, 1=corruptPreReady, 2=reply
+                    var statusIdx = 0
+                    var replyCtr = pairDec.counter
+                    var shouldDisconnectAfter = false
+                    var authParamSnap: ByteArray? = null
+                    synchronized(lock) {
+                        _auditedRequests.add(AuditedRequest(board, 0x5C, reg, pairDec.counter, reqPayload))
+                        if (_seenCountersPerSession.isNotEmpty()) {
+                            _seenCountersPerSession.last().add(pairDec.counter)
+                        }
+                        if (dropAllPairingProbesInCurrentSession) {
+                            pairingProbeCountInSession += 1
+                            actionType = 0
+                        } else {
+                            pairingProbeCountInSession += 1
+                            if (!pairingReadyEmittedInSession && corruptPreReadyPairingReplyCount > 0) {
+                                corruptPreReadyPairingReplyCount -= 1
+                                replyCtr = maxOf(pairDec.counter, lastVehicleCounter + 1L)
+                                lastVehicleCounter = replyCtr
+                                actionType = 1
+                            } else if (pairingProbeCountInSession <= pairingReadyDelayProbes) {
+                                actionType = 0
+                            } else {
+                                replyCtr = maxOf(pairDec.counter, lastVehicleCounter + 1L)
+                                lastVehicleCounter = replyCtr
+                                if (!pairingReadyEmittedInSession) {
+                                    pairingReadyEmittedInSession = true
+                                    pairingReadyProbesInSession = 0
+                                    actionType = 2
+                                    statusIdx = 0
+                                } else {
+                                    pairingReadyProbesInSession += 1
+                                    val autoLimit = autoConfirmButtonAfterReadyProbes
+                                    val confirmedByAuto = autoLimit != null && pairingReadyProbesInSession >= autoLimit
+                                    val ap = currentSessionAuthParam
+                                    if ((manualPButtonPressed || confirmedByAuto) && reqPayload.size == 32 && ap != null) {
+                                        manualPButtonPressed = false
+                                        bleKeyData = reqPayload.copyOf()
+                                        committedPairingKey = reqPayload.copyOf()
+                                        preCommIndexToReturn = 1
+                                        maybePairCipher.transitionPairingToAuthSession(reqPayload, ap)
+                                        sessionCipher = maybePairCipher
+                                        pairingCipher = null
+                                        shouldDisconnectAfter = disconnectAfterSetPwdAckOnce
+                                        disconnectAfterSetPwdAckOnce = false
+                                        authParamSnap = ap.copyOf()
+                                        actionType = 2
+                                        statusIdx = 1
+                                    } else {
+                                        actionType = 2
+                                        statusIdx = 0
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    when (actionType) {
+                        1 -> {
+                            val bad = maybePairCipher.encryptMockVehicleSetPasswordResponse(board, 0, replyCtr)
+                            if (bad.size >= 6) {
+                                bad[bad.size - 4] = (bad[bad.size - 4].toInt() xor 0xFF).toByte()
+                            }
+                            transport.simulateNotification(bad)
+                        }
+                        2 -> {
+                            val replyCipher = if (statusIdx == 1 && authParamSnap != null) {
+                                NinebotV2SessionCipher(replyCtr - 1L, replyCtr - 1L).apply {
+                                    setKeyAndAuthParamForTesting(
+                                        NinebotV2SessionCipher.bleNameKeyMaterial(bleName),
+                                        authParamSnap,
+                                        authParamSnap!!
+                                    )
+                                }
+                            } else {
+                                maybePairCipher
+                            }
+                            val resp5C = replyCipher.encryptMockVehicleSetPasswordResponse(board, statusIdx, replyCtr)
+                            transport.simulateNotification(resp5C)
+                            if (shouldDisconnectAfter) {
+                                transport.simulateUnexpectedDisconnect("模拟 P 键确认后瞬断")
+                            }
+                        }
+                    }
+                }
+                return
+            }
         }
 
         val activeCipher = synchronized(lock) { sessionCipher } ?: return

@@ -196,7 +196,8 @@ interface NinebotReadOnlySessionProtocol {
 class NinebotV2ReadOnlySession(
     bleName: String,
     sn: String,
-    private val bleKeyData: ByteArray
+    private val bleKeyData: ByteArray,
+    advertisedSNLength: Int? = null
 ) : NinebotReadOnlySessionProtocol {
     override val kind: NinebotBLEProtocolKind = NinebotBLEProtocolKind.V2_AUTH
     override var isAuthenticated: Boolean = false
@@ -206,6 +207,7 @@ class NinebotV2ReadOnlySession(
 
     private val bleName: String = bleName.trim()
     private val fallbackSN: String = sn.trim().uppercase(Locale.US)
+    private val advertisedSNLength: Int? = advertisedSNLength?.takeIf { it in 1..64 }
     private val cipher = NinebotV2SessionCipher()
 
     private var pendingPreCommIndex: Int = 0
@@ -269,7 +271,13 @@ class NinebotV2ReadOnlySession(
         }
 
         val authParam = payload.copyOfRange(0, 16)
-        val vehicleSN = payload.copyOfRange(16, payload.size)
+        val remainingSN = payload.size - 16
+        val effectiveSNLen = if (advertisedSNLength != null && advertisedSNLength in 1..64 && remainingSN >= advertisedSNLength) {
+            advertisedSNLength
+        } else {
+            remainingSN
+        }
+        val vehicleSN = payload.copyOfRange(16, 16 + effectiveSNLen)
         pendingPreCommIndex = idx
         pendingVehicleSN = vehicleSN
         preCommCompleted = true

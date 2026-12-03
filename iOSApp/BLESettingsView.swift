@@ -16,11 +16,8 @@ import NinebotDashCore
 /// - Select vehicle board/register profile preset or customize hex overrides
 /// - Built-in usage & safety notes (credential preparation is left to the user)
 struct BLESettingsView: View {
-    private static let credentialGuideURLString = "https://github.com/liberty322/NinebotKey"
-
     @ObservedObject var controller: DashboardController
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
 
     @State private var snInput: String = ""
     @State private var credentialInput: String = ""
@@ -30,8 +27,8 @@ struct BLESettingsView: View {
     @State private var parseIsError: Bool = false
 
     @State private var showScannerSheet = false
-    @State private var showCredentialGuideSheet = false
-    @State private var copiedGuideURL = false
+    @State private var showOneClickPairingScanner = false
+    @State private var showDeletePairedKeyConfirm = false
     @State private var showAdvancedProfile = false
     @State private var showUsageGuide = false
 
@@ -49,6 +46,7 @@ struct BLESettingsView: View {
         NavigationStack {
             Form {
                 statusAndPrioritySection
+                oneClickPairingSection
                 if controller.hasEverConnectedBLE {
                     tftProjectionSection
                     if controller.dashboardModel == .fiveInch {
@@ -63,11 +61,50 @@ struct BLESettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                    Button("完成") {
+                        if controller.isBLEPairingActive {
+                            controller.cancelBLEPairing()
+                        }
+                        dismiss()
+                    }
                 }
             }
             .onAppear { loadDraftFromController() }
-            .onDisappear { credentialInput = "" }
+            .onChange(of: controller.bleCredentials) { creds in
+                if let creds {
+                    snInput = creds.sn
+                    selectedPeripheralID = creds.preferredPeripheralID
+                    selectedDeviceName = creds.preferredDeviceName
+                }
+            }
+            .onDisappear {
+                credentialInput = ""
+                if controller.isBLEPairingActive {
+                    controller.cancelBLEPairing()
+                }
+            }
+            .sheet(isPresented: $showOneClickPairingScanner) {
+                BLEOneClickPairingScannerSheet(controller: controller) { device in
+                    showOneClickPairingScanner = false
+                    controller.startOneClickBLEPairing(device: device)
+                }
+            }
+            .confirmationDialog(
+                "删除本机配对密钥？",
+                isPresented: $showDeletePairedKeyConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("删除本机配对密钥", role: .destructive) {
+                    controller.clearPairedBLECredentials()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                if controller.bleCredentials?.isConfigured == true {
+                    Text("仅删除通过一键配对生成的本机密钥，保留已导入的手动离线凭证；后续如需使用可重新一键配对。")
+                } else {
+                    Text("删除后将断开当前车辆蓝牙连接；如需继续使用可重新一键配对或导入手动离线凭证。")
+                }
+            }
             .sheet(isPresented: $showScannerSheet) {
                 BLEScannerSheet(controller: controller) { device in
                     let rawName = device.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -79,9 +116,6 @@ struct BLESettingsView: View {
                     selectedPeripheralID = device.id
                     showScannerSheet = false
                 }
-            }
-            .sheet(isPresented: $showCredentialGuideSheet) {
-                credentialGuideSheet
             }
         }
     }
@@ -101,23 +135,47 @@ struct BLESettingsView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(controller.isBLEActive ? DS.red : DS.accent)
                 .foregroundStyle(DS.onAccent)
-                .disabled(!controller.hasValidBLECredentials && !controller.isBLEActive)
+                .disabled((!controller.hasValidBLECredentials && !controller.isBLEActive) || controller.isBLEPairingActive)
             }
 
             Toggle("优先使用车辆蓝牙数据（断连自动改用手机测速）", isOn: $controller.preferBLETelemetry)
 
-            if let creds = controller.bleCredentials {
+            if !controller.orderedBLECandidates.isEmpty {
                 let keyInvalidMessage: String? = {
                     if case .keyInvalid(let msg) = controller.bleState { return msg }
                     return nil
+                }()
+                let candidates = controller.orderedBLECandidates
+                let summaryTitle: String = {
+                    if let keyInvalidMessage { return keyInvalidMessage }
+                    if controller.bleState.isConnected, let active = controller.activeBLECredentialSource {
+                        return "当前生效：\(active.displayName)"
+                    }
+                    if candidates.count > 1 {
+                        return "密钥读取顺序：优先离线凭证 → 本机配对密钥"
+                    }
+                    if let first = candidates.first {
+                        return "\(first.source.displayName)\(first.credentials.authorizationStatusSummary())"
+                    }
+                    return "已配置蓝牙密钥"
+                }()
+                let summaryDetail: String = {
+                    if let manual = controller.bleCredentials, manual.isConfigured,
+                       let paired = controller.pairedBLECredentials, paired.isConfigured {
+                        return "离线 \(manual.sn) ｜ 配对 \(paired.sn) · 离线未通过时自动尝试配对密钥"
+                    }
+                    if let first = candidates.first {
+                        return "车辆 SN：\(first.credentials.sn) ｜ 已加密存于本机"
+                    }
+                    return "已加密存于本机"
                 }()
                 HStack {
                     Image(systemName: keyInvalidMessage != nil ? "exclamationmark.triangle.fill" : "checkmark.shield.fill")
                         .foregroundStyle(keyInvalidMessage != nil ? DS.red : DS.green)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(keyInvalidMessage ?? "离线蓝牙凭证\(creds.authorizationStatusSummary())")
+                        Text(summaryTitle)
                             .font(.caption.weight(.semibold))
-                        Text("车辆 SN：\(creds.sn) | 已加密存于本机")
+                        Text(summaryDetail)
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
                     }
@@ -127,6 +185,153 @@ struct BLESettingsView: View {
             Text(connectionStatusHeaderText)
         } footer: {
             Text("避免与官方「九号出行」App 后台并发连接车辆，以免触发断线或投屏延迟。")
+        }
+    }
+
+    private var pairingStatusTint: Color {
+        switch controller.blePairingState {
+        case .readyForButtonPress, .succeeded: return DS.green
+        case .failed: return DS.red
+        case .reconnecting: return DS.amber
+        case .connecting, .handshaking, .waitingVehicleReady, .verifying: return DS.accentText
+        case .idle: return .secondary
+        }
+    }
+
+    private var oneClickPairingSection: some View {
+        let isKeyInvalid: Bool = {
+            if case .keyInvalid = controller.bleState { return true }
+            return false
+        }()
+        return Section {
+            if controller.blePairingState != .idle {
+                let tint = pairingStatusTint
+                let isReady = controller.blePairingState.isReadyForButtonPress
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .center, spacing: 10) {
+                        if controller.isBLEPairingActive && !isReady {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(tint)
+                        } else if isReady || {
+                            if case .succeeded = controller.blePairingState { return true }
+                            return false
+                        }() {
+                            Image(systemName: isReady ? "hand.tap.fill" : "checkmark.circle.fill")
+                                .foregroundStyle(tint)
+                        } else {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(tint)
+                        }
+                        Text(controller.blePairingState.statusText)
+                            .font(isReady ? .subheadline.weight(.bold) : .caption.weight(.medium))
+                            .foregroundStyle(isReady ? tint : .primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(tint.opacity(isReady ? 0.16 : 0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay {
+                        if isReady {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(tint.opacity(0.4), lineWidth: 1)
+                        }
+                    }
+
+                    if controller.isBLEPairingActive {
+                        Button(role: .destructive) {
+                            controller.cancelBLEPairing()
+                        } label: {
+                            Label("取消配对", systemImage: "xmark.circle")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            if let paired = controller.pairedBLECredentials {
+                let isPairedActive = controller.bleState.isConnected && controller.activeBLECredentialSource == .oneClickPaired
+                let hasOfflineHigherPriority = controller.bleCredentials?.isConfigured == true
+                let badgeText: String = isPairedActive ? "当前使用中" : (hasOfflineHigherPriority ? "备用 · 离线优先" : "已配对")
+                let badgeColor: Color = isPairedActive ? DS.green : (hasOfflineHigherPriority ? DS.amber : DS.accentText)
+                HStack(spacing: 10) {
+                    Image(systemName: "key.horizontal.fill")
+                        .font(.title3)
+                        .foregroundStyle(badgeColor)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("本机配对密钥")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text(badgeText)
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(badgeColor.opacity(0.14))
+                                .foregroundStyle(badgeColor)
+                                .clipShape(Capsule())
+                        }
+                        Text("车辆 SN：\(paired.sn) · 左滑删除密钥")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button(role: .destructive) {
+                        showDeletePairedKeyConfirm = true
+                    } label: {
+                        Label("删除密钥", systemImage: "trash")
+                    }
+                }
+            }
+
+            Button {
+                showOneClickPairingScanner = true
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "bolt.horizontal.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(DS.accentText)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("扫描并一键配对九号车辆")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text("车旁按一下 P 键即可自动建立本机安全连接，无需手动提取凭证")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .disabled(controller.isBLEPairingActive)
+
+            if let creds = controller.pairedBLECredentials ?? controller.bleCredentials {
+                Button {
+                    controller.rePairSavedBLEVehicle()
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.title3)
+                            .foregroundStyle(isKeyInvalid ? DS.red : DS.amber)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("一键重新配对当前车辆（按 P 键）")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(isKeyInvalid ? DS.red : .primary)
+                            Text("直接重配 \(creds.sn)，无需删除记录或重新扫描")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .disabled(controller.isBLEPairingActive)
+            }
+        } header: {
+            Text("一键蓝牙配对（推荐 · 按 P 键确认）")
+        } footer: {
+            Text("配对前请给车辆通电、靠近车头并彻底关闭官方「九号出行」后台。发起配对后请等待提示「车机已就绪」并震动后再短按车上的 P 键。已保存的本机配对密钥可左滑删除；若同时导入了手动离线凭证，连接时始终优先读取离线凭证。")
         }
     }
 
@@ -256,14 +461,6 @@ struct BLESettingsView: View {
                 Label("扫描附近九号车辆自动填入 SN", systemImage: "dot.radiowaves.left.and.right")
             }
 
-            Button {
-                copiedGuideURL = false
-                showCredentialGuideSheet = true
-            } label: {
-                Label("如何获取蓝牙凭证？（免费开源指路）", systemImage: "questionmark.circle")
-                    .foregroundStyle(DS.amber)
-            }
-
             VStack(alignment: .leading, spacing: 6) {
                 Text("离线蓝牙凭证（粘贴您自行准备的 32 位或 64 位十六进制离线凭证）")
                     .font(.caption)
@@ -292,21 +489,21 @@ struct BLESettingsView: View {
                 Spacer()
 
                 if controller.bleCredentials != nil {
-                    Button("清除凭证", role: .destructive) {
+                    Button("清除离线凭证", role: .destructive) {
                         controller.clearBLECredentials()
                         snInput = ""
                         credentialInput = ""
                         selectedPeripheralID = nil
                         selectedDeviceName = nil
-                        parseFeedback = "已清除本机离线蓝牙凭证"
+                        parseFeedback = "已清除手动离线蓝牙凭证"
                         parseIsError = false
                     }
                 }
             }
         } header: {
-            Text("车辆离线凭证（仅加密存于本机）")
+            Text("手动离线凭证（优先读取 · 仅加密存于本机）")
         } footer: {
-            Text("凭证仅加密保存在本机安全存储中，绝不上传网络，导出诊断日志时也不会输出任何凭证内容。")
+            Text("若同时存在本机配对密钥，连接车辆时始终优先读取此处保存的离线凭证，仅在验证不通过时自动回退至本机配对密钥。凭证仅加密保存在本机安全存储中，绝不上传网络。")
         }
     }
 
@@ -384,19 +581,19 @@ struct BLESettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
-                    Text("1. 自行准备车辆 SN 与离线凭证")
+                    Text("1. 一键蓝牙配对（推荐）")
                         .font(.subheadline.weight(.bold))
-                    Text("• SN：站在通电车辆旁点上方「扫描附近九号车辆自动填入 SN」，或手动输入 14 位车架号。\n• 离线凭证：本应用不内置获取功能，可点击上方「如何获取蓝牙凭证？」查看第三方免费开源项目指路（风险自负），请妥善保管切勿泄露给他人。")
+                    Text("• 车辆通电并靠近车头，提前彻底关闭后台官方「九号出行」。\n• 点击上方「扫描并一键配对九号车辆」点选本车，等待约 5–8 秒提示「车机已就绪」并震动后，短按车上的 P 键确认即可自动保存、自动开启「投屏时自动开启仪表画面」并直连。\n• 若后续用「九号出行」连过蓝牙导致本机连接失效，直接点「一键重新配对」即可恢复。")
                         .font(.caption)
 
-                    Text("2. 导入并保存")
+                    Text("2. 或手动导入离线凭证（优先读取）")
                         .font(.subheadline.weight(.bold))
-                    Text("将自行准备的离线凭证粘贴到上方输入框，点击「保存到本机」即可。凭证仅加密保存在本机安全存储中，绝不上传网络。")
+                    Text("若已备好本车离线凭证并希望与官方 App 共用，也可在上方手动粘贴保存。同时存在离线凭证和本机配对密钥时，连接始终优先读取离线凭证；本机配对密钥支持左滑单独删除。")
                         .font(.caption)
 
                     Text("3. 上车使用提醒")
                         .font(.subheadline.weight(.bold))
-                    Text("蓝牙连接仅读取数据，不会修改任何车辆参数；使用前请从手机后台上划彻底关闭官方「九号出行」，避免双端同时抢连导致断线或画面延迟。")
+                    Text("蓝牙连接仅用于读取骑行数据与可选的仪表画面联动，绝不修改任何车辆控制参数；使用前请关闭官方「九号出行」后台避免双端抢连。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -404,70 +601,6 @@ struct BLESettingsView: View {
             }
         } header: {
             Text("帮助与安全提示")
-        }
-    }
-
-    private var credentialGuideSheet: some View {
-        NavigationStack {
-            List {
-                Section("第三方开源项目指路") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("本应用仅支持离线导入蓝牙凭证，不内置凭证提取功能。如需自行获取本车蓝牙凭证，可参考以下第三方开源项目：")
-                            .font(.subheadline)
-                        Text(Self.credentialGuideURLString)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(DS.accentText)
-                            .textSelection(.enabled)
-                    }
-                    .padding(.vertical, 4)
-
-                    Button {
-                        if let url = URL(string: Self.credentialGuideURLString) {
-                            openURL(url)
-                        }
-                    } label: {
-                        Label("在浏览器中打开 NinebotKey", systemImage: "safari")
-                    }
-
-                    Button {
-                        UIPasteboard.general.string = Self.credentialGuideURLString
-                        copiedGuideURL = true
-                    } label: {
-                        Label(
-                            copiedGuideURL ? "已复制项目链接" : "复制 GitHub 项目链接",
-                            systemImage: copiedGuideURL ? "checkmark.circle.fill" : "doc.on.doc"
-                        )
-                        .foregroundStyle(copiedGuideURL ? DS.green : DS.accentText)
-                    }
-                }
-
-                Section("免费与风险自负声明") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("获取方式完全免费", systemImage: "checkmark.seal.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(DS.green)
-                        Text("蓝牙凭证的开源获取方式完全免费，请勿向任何个人或机构付费购买，也不要向陌生人提供账号、密码或验证码。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-
-                        Label("获取与使用风险自负", systemImage: "exclamationmark.triangle.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(DS.amber)
-                            .padding(.top, 4)
-                        Text("本应用与上述第三方开源项目无任何隶属或合作关系，仅作信息指路。自行获取及使用蓝牙凭证所产生的全部风险（包括但不限于账号安全、协议变动或隐私泄露等）均由您自行承担，请妥善保管凭证切勿外泄。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-            .navigationTitle("蓝牙凭证获取提示")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("关闭") { showCredentialGuideSheet = false }
-                }
-            }
         }
     }
 
@@ -621,7 +754,7 @@ private struct BLEScannerSheet: View {
                                         Text(device.name)
                                             .font(.subheadline.weight(.bold).monospaced())
                                             .foregroundStyle(.primary)
-                                        if device.looksLikeNinebotSN || device.advertisesNUS {
+                                        if device.isNinebotCandidate {
                                             Text("九号")
                                                 .font(.caption2.weight(.bold))
                                                 .padding(.horizontal, 6)
@@ -657,6 +790,104 @@ private struct BLEScannerSheet: View {
             .onAppear { controller.startBLEScan() }
             .onDisappear { controller.stopBLEScan() }
         }
+    }
+}
+
+private struct BLEOneClickPairingScannerSheet: View {
+    @ObservedObject var controller: DashboardController
+    let onSelect: (BLEDiscoveredDevice) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private var candidateDevices: [BLEDiscoveredDevice] {
+        controller.discoveredBLEDevices.filter { $0.isNinebotCandidate }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    if candidateDevices.isEmpty {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("正在扫描附近九号车辆…（请确保车辆已通电、靠近车头且已关闭官方「九号出行」）")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 12)
+                    } else {
+                        ForEach(candidateDevices) { device in
+                            let eligible = device.supportsOneClickPairing
+                            Button {
+                                onSelect(device)
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text(device.name)
+                                                .font(.subheadline.weight(.bold).monospaced())
+                                                .foregroundStyle(eligible ? .primary : .secondary)
+                                            Text(eligible ? "可一键配对" : "暂不可配对")
+                                                .font(.caption2.weight(.bold))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background((eligible ? DS.green : DS.amber).opacity(0.14))
+                                                .foregroundStyle(eligible ? DS.green : DS.amber)
+                                                .clipShape(Capsule())
+                                        }
+                                        Text(deviceDetailText(for: device))
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if device.rssi == 0 {
+                                        Text("系统已连")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(DS.accentText)
+                                    } else {
+                                        Text(device.rssi >= -65 ? "信号强" : (device.rssi >= -80 ? "信号中" : "信号弱"))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .disabled(!eligible)
+                        }
+                    }
+                } header: {
+                    Text("附近的九号车辆")
+                } footer: {
+                    Text("点选您的车辆后会自动建立蓝牙握手；请等待屏幕提示「车机已就绪」后再短按车上的 P 键确认。")
+                }
+            }
+            .navigationTitle("选择九号车辆配对")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .onAppear { controller.startBLEScan() }
+            .onDisappear { controller.stopBLEScan() }
+        }
+    }
+
+    private func deviceDetailText(for device: BLEDiscoveredDevice) -> String {
+        if let adv = device.ninebotAdvertisement {
+            if !adv.supportsLocalPairing {
+                return "当前车辆广播暂不支持本机一键配对"
+            }
+            if !device.isConnectable {
+                return "已识别九号广播，等待车辆进入可连接状态"
+            }
+            if device.name.hasPrefix("Ninebot BLE") {
+                return "已识别九号广播，等待车辆上报蓝牙名称…"
+            }
+            return "已识别受支持的九号车辆，点击开始按 P 键配对"
+        }
+        if !device.supportsOneClickPairing {
+            return "等待完整车辆蓝牙名称或可连接广播…"
+        }
+        return "检测到九号车辆蓝牙，点击开始按 P 键配对"
     }
 }
 #endif

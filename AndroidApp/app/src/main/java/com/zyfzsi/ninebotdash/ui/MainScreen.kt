@@ -585,6 +585,7 @@ fun MainScreen(
             state = state,
             onDismiss = {
                 runtime.stopBleScan()
+                runtime.cancelBlePairing()
                 showBleSettings = false
             },
             onToggleBle = {
@@ -594,6 +595,21 @@ fun MainScreen(
                     runtime.toggleBleConnection()
                 }
             },
+            onStartOneClickPair = { device ->
+                if (!AndroidBleTransport.hasPermissions(context)) {
+                    onRequestBlePermissions()
+                } else {
+                    runtime.startOneClickBlePairing(device)
+                }
+            },
+            onRePairSavedVehicle = {
+                if (!AndroidBleTransport.hasPermissions(context)) {
+                    onRequestBlePermissions()
+                } else {
+                    runtime.rePairSavedBleVehicle()
+                }
+            },
+            onCancelPairing = { runtime.cancelBlePairing() },
             onPreferBleChange = { runtime.setPreferBleTelemetry(it) },
             onBleProjectionTriggerChange = { runtime.setBleProjectionTriggerEnabled(it) },
             onBleProjectionModeChange = { runtime.setBleProjectionMode(it) },
@@ -603,6 +619,7 @@ fun MainScreen(
             onManualTftStop = { runtime.triggerTFTProjectionStopNow() },
             onSaveCredentials = { runtime.saveBleCredentials(it) },
             onClearCredentials = { runtime.clearBleCredentials() },
+            onClearPairedCredentials = { runtime.clearPairedBleCredentials() },
             onUpdateProfile = { runtime.updateVehicleProfile(it) },
             onStartScan = {
                 if (!AndroidBleTransport.hasPermissions(context)) {

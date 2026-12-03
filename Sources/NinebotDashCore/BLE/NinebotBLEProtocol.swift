@@ -308,13 +308,14 @@ public final class NinebotV2ReadOnlySession: NinebotReadOnlySessionProtocol {
     private let bleName: String
     private let fallbackSN: String
     private let bleKeyData: Data
+    private let advertisedSNLength: Int?
     private let cipher = NinebotV2SessionCipher()
 
     private var pendingPreCommIndex: UInt8 = 0
     private var pendingVehicleSN: Data?
     private var preCommCompleted: Bool = false
 
-    public init(bleName: String, sn: String, bleKey: Data) throws {
+    public init(bleName: String, sn: String, bleKey: Data, advertisedSNLength: Int? = nil) throws {
         let cleanedName = bleName.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanedSN = sn.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard !cleanedName.isEmpty, !cleanedSN.isEmpty else {
@@ -326,6 +327,7 @@ public final class NinebotV2ReadOnlySession: NinebotReadOnlySessionProtocol {
         self.bleName = cleanedName
         self.fallbackSN = cleanedSN
         self.bleKeyData = bleKey
+        self.advertisedSNLength = advertisedSNLength.flatMap { (1...64).contains($0) ? $0 : nil }
     }
 
     public func reset() {
@@ -373,7 +375,14 @@ public final class NinebotV2ReadOnlySession: NinebotReadOnlySessionProtocol {
         }
 
         let authParam = Data(payload.prefix(16))
-        let vehicleSN = Data(payload.dropFirst(16))
+        let remainingSN = payload.count - 16
+        let effectiveSNLen: Int
+        if let advLen = advertisedSNLength, (1...64).contains(advLen), remainingSN >= advLen {
+            effectiveSNLen = advLen
+        } else {
+            effectiveSNLen = remainingSN
+        }
+        let vehicleSN = Data(payload.dropFirst(16).prefix(effectiveSNLen))
         pendingPreCommIndex = idx
         pendingVehicleSN = vehicleSN
         preCommCompleted = true
