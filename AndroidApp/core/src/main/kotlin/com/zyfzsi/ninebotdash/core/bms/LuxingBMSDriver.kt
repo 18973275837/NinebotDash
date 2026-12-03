@@ -67,22 +67,28 @@ class LuxingBMSDriver : BMSDriver {
             return frame
         }
 
-        val INFO_COMMAND: ByteArray = makeReadCommand(INFO_START_ADDR, INFO_REG_COUNT)
-        val REALTIME_COMMAND: ByteArray = makeReadCommand(REALTIME_START_ADDR, REALTIME_REG_COUNT)
-        val RELAY_COMMAND: ByteArray = makeReadCommand(RELAY_START_ADDR, RELAY_REG_COUNT)
-        val CYCLES_COMMAND: ByteArray = makeReadCommand(CYCLES_START_ADDR, CYCLES_REG_COUNT)
+        // Keep authoritative command frames private so callers cannot mutate the whitelist in place.
+        private val infoCommandBytes: ByteArray = makeReadCommand(INFO_START_ADDR, INFO_REG_COUNT)
+        private val realtimeCommandBytes: ByteArray = makeReadCommand(REALTIME_START_ADDR, REALTIME_REG_COUNT)
+        private val relayCommandBytes: ByteArray = makeReadCommand(RELAY_START_ADDR, RELAY_REG_COUNT)
+        private val cyclesCommandBytes: ByteArray = makeReadCommand(CYCLES_START_ADDR, CYCLES_REG_COUNT)
+        private val allCommandBytes: List<ByteArray> =
+            listOf(infoCommandBytes, realtimeCommandBytes, relayCommandBytes, cyclesCommandBytes)
 
-        val ALL_COMMANDS: List<ByteArray> =
-            listOf(INFO_COMMAND, REALTIME_COMMAND, RELAY_COMMAND, CYCLES_COMMAND)
+        val INFO_COMMAND: ByteArray get() = infoCommandBytes.copyOf()
+        val REALTIME_COMMAND: ByteArray get() = realtimeCommandBytes.copyOf()
+        val RELAY_COMMAND: ByteArray get() = relayCommandBytes.copyOf()
+        val CYCLES_COMMAND: ByteArray get() = cyclesCommandBytes.copyOf()
+        val ALL_COMMANDS: List<ByteArray> get() = allCommandBytes.map { it.copyOf() }
 
         /** Boundary read-only whitelist verifying [data] byte-for-byte equals one of the four FC03 requests. */
         fun isPermittedReadOnlyCommand(data: ByteArray): Boolean =
-            ALL_COMMANDS.any { it.contentEquals(data) }
+            allCommandBytes.any { it.contentEquals(data) }
 
         fun commandForStep(step: Int): ByteArray = when (step % STEP_COUNT) {
-            STEP_REALTIME -> REALTIME_COMMAND
-            STEP_RELAY -> RELAY_COMMAND
-            else -> CYCLES_COMMAND
+            STEP_REALTIME -> realtimeCommandBytes.copyOf()
+            STEP_RELAY -> relayCommandBytes.copyOf()
+            else -> cyclesCommandBytes.copyOf()
         }
 
         fun expectedByteCountForStep(step: Int): Int = when (step % STEP_COUNT) {
@@ -106,6 +112,10 @@ class LuxingBMSDriver : BMSDriver {
             if (upper.startsWith("CJ01")) return false
             return upper.startsWith("EM2APP")
         }
+
+        /** Returns `true` for known incompatible `CJ01` devices so [AutoDetectBMSDriver] excludes LuXing probing. */
+        fun isExcludedDeviceName(rawName: String): Boolean =
+            rawName.trim().uppercase().startsWith("CJ01")
 
         /** Maps LuXing's relayed BMS vendor ID (`d[50]` in the 90B relay block) to a concise Chinese brand label. */
         fun relayBrandName(code: Int): String? = when (code) {
@@ -145,11 +155,16 @@ class LuxingBMSDriver : BMSDriver {
             else -> null
         }
 
-        /** Temperature register encoding: `°C = raw - 40`; raw `0` (-40°C) and `0xFF` denote unconnected / invalid. */
+        /**
+         * Temperature register encoding (`EM02.js` signed `Int8 - 40`):
+         * `0x00` (-40°C) and `0xFF` denote unconnected/invalid; negative `Int8` (`0x80..0xFE`)
+         * falls below `-39°C` and is rejected.
+         */
         private fun decodeOffsetTemp(raw: Int): Double? {
-            if (raw <= 0 || raw >= 0xFF) return null
-            val c = raw.toDouble() - 40.0
-            return if (c in -39.0..140.0) c else null
+            val u = raw and 0xFF
+            if (u == 0x00 || u == 0xFF) return null
+            val c = u.toByte().toInt() - 40
+            return if (c in -39..87) c.toDouble() else null
         }
     }
 
@@ -185,10 +200,10 @@ class LuxingBMSDriver : BMSDriver {
 
     override fun matchConfidence(device: BLEDiscoveredDevice): Int {
         val rawName = device.name.trim()
-        val upper = rawName.uppercase()
-        if (upper.startsWith("CJ01")) return 0
+        if (isExcludedDeviceName(rawName)) return 0
 
         var score = 0
+        val upper = rawName.uppercase()
         val hasFFE0 = device.advertisedServiceUUIDs.any { BMSChecksum.uuidMatches(it, "FFE0") }
         if (upper.startsWith("EM2APP")) {
             score += 95
@@ -210,7 +225,7 @@ class LuxingBMSDriver : BMSDriver {
         cycleCounter = 0
         val cmd = commandForStep(STEP_REALTIME)
         if (!isPermittedReadOnlyCommand(cmd)) return emptyList()
-        return listOf(cmd.copyOf())
+        return listOf(cmd)
     }
 
     override fun nextPollFrames(
@@ -224,12 +239,15 @@ class LuxingBMSDriver : BMSDriver {
 
         if (pendingStep != null) {
             if (uptimeSec - lastSent < REQUEST_TIMEOUT_SEC) return emptyList()
+            // Drop any incomplete / corrupted tail bytes from the timed-out exchange before issuing the next read.
+            frameBuffer.clear()
             if (!hasReceivedValidDataFrame && lastValidFrameUptimeSec == null) {
                 // Retry realtime block until the first valid live reading arrives.
                 pendingStep = STEP_REALTIME
                 pendingSentUptimeSec = uptimeSec
-                if (!isPermittedReadOnlyCommand(REALTIME_COMMAND)) return emptyList()
-                return listOf(REALTIME_COMMAND.copyOf())
+                val cmd = realtimeCommandBytes.copyOf()
+                if (!isPermittedReadOnlyCommand(cmd)) return emptyList()
+                return listOf(cmd)
             }
             // Data is already flowing: skip the timed-out block without retry and advance.
             completePendingAdvance(uptimeSec)
@@ -246,7 +264,7 @@ class LuxingBMSDriver : BMSDriver {
         pendingSentUptimeSec = uptimeSec
         val cmd = commandForStep(current)
         if (!isPermittedReadOnlyCommand(cmd)) return emptyList()
-        return listOf(cmd.copyOf())
+        return listOf(cmd)
     }
 
     override fun ingestNotification(
@@ -286,7 +304,17 @@ class LuxingBMSDriver : BMSDriver {
                     continue
                 }
                 val totalLen = byteCount + 5
-                if (frameBuffer.size < totalLen) break
+                if (frameBuffer.size < totalLen) {
+                    // If a false long-frame header (e.g. `01 03 B2` expecting 183B) sits ahead of an
+                    // already-complete CRC-verified FC03 reply, drop the corrupt prefix immediately.
+                    val embeddedIdx = findEmbeddedValidFC03FrameStart()
+                    if (embeddedIdx != null) {
+                        dropHead(embeddedIdx)
+                        droppedBytes += embeddedIdx
+                        continue
+                    }
+                    break
+                }
 
                 val frame = ByteArray(totalLen) { frameBuffer[it] }
                 val expectedCrc = BMSChecksum.crc16Modbus(frame, 0, totalLen - 2)
@@ -316,13 +344,16 @@ class LuxingBMSDriver : BMSDriver {
                         }
                     }
                     RELAY_BYTE_COUNT -> {
-                        val decoded = decodeRelay(payload, tel, nowWallMs, uptimeSec)
+                        val decoded = decodeRelay(payload, tel, uptimeSec)
                         if (decoded != null) {
                             tel = decoded
-                            validFrames += 1
+                            // Metadata-only block: never increments `validFrames` (prevents pre-realtime AutoDetect
+                            // lock and prevents stale live readings from indefinitely defeating the watchdog).
                             if (tel.hasValidBatteryData) telemetryUpdated = true
-                            detectedKind = BMSKind.LUXING
-                            protocolLabel = tel.detectedProtocolLabel
+                            if (hasReceivedValidDataFrame) {
+                                detectedKind = BMSKind.LUXING
+                                protocolLabel = tel.detectedProtocolLabel
+                            }
                             val expected = pendingStep
                             if (expected != null && expectedByteCountForStep(expected) == byteCount) {
                                 completePendingAdvance(uptimeSec)
@@ -330,13 +361,14 @@ class LuxingBMSDriver : BMSDriver {
                         }
                     }
                     CYCLES_BYTE_COUNT -> {
-                        val decoded = decodeCycles(payload, tel, nowWallMs, uptimeSec)
+                        val decoded = decodeCycles(payload, tel, uptimeSec)
                         if (decoded != null) {
                             tel = decoded
-                            validFrames += 1
                             if (tel.hasValidBatteryData) telemetryUpdated = true
-                            detectedKind = BMSKind.LUXING
-                            protocolLabel = tel.detectedProtocolLabel
+                            if (hasReceivedValidDataFrame) {
+                                detectedKind = BMSKind.LUXING
+                                protocolLabel = tel.detectedProtocolLabel
+                            }
                             val expected = pendingStep
                             if (expected != null && expectedByteCountForStep(expected) == byteCount) {
                                 completePendingAdvance(uptimeSec)
@@ -344,10 +376,7 @@ class LuxingBMSDriver : BMSDriver {
                         }
                     }
                     else -> {
-                        // Info block (178B): pacing-only, never decoded into telemetry.
-                        if (hasReceivedValidDataFrame) {
-                            validFrames += 1
-                        }
+                        // Info block (178B): pacing-only, never decoded into telemetry and never refreshes liveness.
                     }
                 }
                 continue
@@ -365,11 +394,9 @@ class LuxingBMSDriver : BMSDriver {
                     continue
                 }
                 dropHead(5)
-                // Never count an exception as a valid frame before live data has arrived,
-                // preventing incompatible FFE0 Modbus boards (e.g. Yanyang / CJ01) from falsely locking AutoDetect.
-                if (hasReceivedValidDataFrame) {
-                    validFrames += 1
-                }
+                // Never count an exception as a valid live frame: prevents incompatible FFE0 Modbus boards
+                // (e.g. Yanyang / CJ01) from locking AutoDetect and ensures persistent realtime errors still
+                // trigger the client's stale-data reconnect watchdog.
                 val active = pendingStep
                 if (active != null) {
                     if (active == STEP_REALTIME && !hasReceivedValidDataFrame) {
@@ -471,15 +498,16 @@ class LuxingBMSDriver : BMSDriver {
             else -> -(rawCurrentCentiA / 100.0)
         }
 
+        // Align strictly with `BMSTelemetry.withRefreshedDerivedMetrics()` (`0.5 < v < 5.5` -> `501..5499 mV`).
         val cells = ArrayList<Double>(cellCount)
         for (i in 0 until cellCount) {
             val mv = BMSChecksum.readUInt16LE(d, 30 + i * 2)
-            if (mv in 500..5500) cells.add(mv / 1000.0)
+            if (mv in 501..5499) cells.add(mv / 1000.0)
         }
         val rawMaxCellMv = BMSChecksum.readUInt16LE(d, 92)
         val rawMinCellMv = BMSChecksum.readUInt16LE(d, 94)
-        val explicitCellsValid = rawMinCellMv in 500..5500 &&
-            rawMaxCellMv in 500..5500 &&
+        val explicitCellsValid = rawMinCellMv in 501..5499 &&
+            rawMaxCellMv in 501..5499 &&
             rawMinCellMv <= rawMaxCellMv
 
         val rawDesignDeciAh = BMSChecksum.readUInt16LE(d, 102)
@@ -493,52 +521,69 @@ class LuxingBMSDriver : BMSDriver {
         val socRaw = d[106].toInt() and 0xFF
         val soc = if (socRaw <= 100) socRaw else null
 
-        // Validity gate: at least one live electrical reading must be present.
-        if (voltageVolts == null && currentAmps == null && soc == null && cells.isEmpty()) return null
+        // Validity gates:
+        // 1. Before initial lock, require a plausible pack voltage (>= 5.0V) so all-zero or non-LuXing
+        //    108B frames cannot falsely lock `AutoDetectBMSDriver`.
+        // 2. After initial lock, still reject all-zero / all-sentinel frames with no meaningful data.
+        val hasPlausibleVoltage = (voltageVolts ?: 0.0) >= 5.0
+        if (!hasReceivedValidDataFrame) {
+            if (!hasPlausibleVoltage) return null
+        } else {
+            val hasAnyLiveSignal = voltageVolts != null ||
+                cells.isNotEmpty() ||
+                explicitCellsValid ||
+                (currentAmps != null && currentAmps != 0.0) ||
+                (soc != null && soc != 0) ||
+                designAh != null
+            if (!hasAnyLiveSignal) return null
+        }
 
-        val resolvedDesign = designAh ?: telemetry.designCapacityAh
-        val resolvedSoc = soc ?: telemetry.socPercent
-        val computedRemainingAh = if (resolvedDesign != null && resolvedSoc != null && resolvedDesign > 0.0 && resolvedDesign <= 2000.0) {
-            resolvedDesign * resolvedSoc / 100.0
+        val computedRemainingAh = if (designAh != null && soc != null) {
+            designAh * soc / 100.0
         } else {
             null
         }
 
-        val cellsEmpty = cells.isEmpty()
+        // Overwrite live fields cleanly from this frame so invalid/sentinel transitions clear stale data.
         val updated = telemetry.copy(
-            cellCount = if (cellCount in 1..30) cellCount else telemetry.cellCount,
+            cellCount = if (cellCount in 1..30) cellCount else null,
             cellVoltagesVolts = cells,
-            minCellVolts = when {
-                !cellsEmpty -> telemetry.minCellVolts
-                explicitCellsValid -> rawMinCellMv / 1000.0
-                else -> null
-            },
-            maxCellVolts = when {
-                !cellsEmpty -> telemetry.maxCellVolts
-                explicitCellsValid -> rawMaxCellMv / 1000.0
-                else -> null
-            },
-            deltaCellMillivolts = when {
-                !cellsEmpty -> null
-                explicitCellsValid -> rawMaxCellMv - rawMinCellMv
-                else -> null
-            },
-            packVoltageVolts = voltageVolts ?: telemetry.packVoltageVolts,
-            currentAmps = currentAmps ?: telemetry.currentAmps,
-            socPercent = soc ?: telemetry.socPercent,
-            designCapacityAh = designAh ?: telemetry.designCapacityAh,
-            remainingCapacityAh = computedRemainingAh ?: telemetry.remainingCapacityAh,
-            temperaturesC = if (temps.isNotEmpty()) temps else telemetry.temperaturesC,
-            mosfetTempC = mosTemp ?: telemetry.mosfetTempC
+            minCellVolts = null,
+            maxCellVolts = null,
+            deltaCellMillivolts = null,
+            packVoltageVolts = voltageVolts,
+            currentAmps = currentAmps,
+            dischargePowerWatts = null,
+            socPercent = soc,
+            designCapacityAh = designAh,
+            remainingCapacityAh = computedRemainingAh,
+            temperaturesC = temps,
+            mosfetTempC = mosTemp
         )
-        return stampProtocolMeta(updated, nowWallMs, uptimeSec).withRefreshedDerivedMetrics()
+        val refreshed = stampProtocolMeta(
+            telemetry = updated,
+            nowWallMs = nowWallMs,
+            uptimeSec = uptimeSec,
+            updateLiveTimestamp = true
+        ).withRefreshedDerivedMetrics()
+
+        // Prefer explicit frame cell extremes when valid (handles standalone summary-only frames and
+        // partial cell arrays where some channels report 0xFFFF unconnected).
+        return if (explicitCellsValid) {
+            refreshed.copy(
+                minCellVolts = rawMinCellMv / 1000.0,
+                maxCellVolts = rawMaxCellMv / 1000.0,
+                deltaCellMillivolts = rawMaxCellMv - rawMinCellMv
+            )
+        } else {
+            refreshed
+        }
     }
 
     /** Relay block (byteCount 90): bound/connection flags, brand ID, ASCII name, MAC. */
     private fun decodeRelay(
         d: ByteArray,
         telemetry: BMSTelemetry,
-        nowWallMs: Long,
         uptimeSec: Double
     ): BMSTelemetry? {
         if (d.size < RELAY_BYTE_COUNT) return null
@@ -549,41 +594,62 @@ class LuxingBMSDriver : BMSDriver {
         cachedRelayBrand = brandName
         cachedRelayName = relayName.ifEmpty { null }
         lastRelayUptimeSec = uptimeSec
-        return stampProtocolMeta(telemetry, nowWallMs, uptimeSec)
+        return stampProtocolMeta(
+            telemetry = telemetry,
+            nowWallMs = null,
+            uptimeSec = null,
+            updateLiveTimestamp = false
+        )
     }
 
-    /** Cycles block (byteCount 96): charge cycle count as `u16 LE` (`0` and `0xFFFF` ignored). */
+    /** Cycles block (byteCount 96): charge cycle count as `u16 LE` (`0xFFFF` invalid; `0..65534` valid). */
     private fun decodeCycles(
         d: ByteArray,
         telemetry: BMSTelemetry,
-        nowWallMs: Long,
         uptimeSec: Double
     ): BMSTelemetry? {
         if (d.size < CYCLES_BYTE_COUNT) return null
         val cycles = BMSChecksum.readUInt16LE(d, 0)
-        val next = if (cycles in 1..65_534) telemetry.copy(cycleCount = cycles) else telemetry
+        val next = if (hasReceivedValidDataFrame) {
+            telemetry.copy(cycleCount = if (cycles <= 65_534) cycles else null)
+        } else {
+            telemetry
+        }
         lastCyclesUptimeSec = uptimeSec
-        return stampProtocolMeta(next, nowWallMs, uptimeSec)
+        return stampProtocolMeta(
+            telemetry = next,
+            nowWallMs = null,
+            uptimeSec = null,
+            updateLiveTimestamp = false
+        )
     }
 
     private fun stampProtocolMeta(
         telemetry: BMSTelemetry,
-        nowWallMs: Long,
-        uptimeSec: Double
+        nowWallMs: Long?,
+        uptimeSec: Double?,
+        updateLiveTimestamp: Boolean
     ): BMSTelemetry {
         val nonSelfBrand = cachedRelayBrand?.takeIf { it != "陆行电量计" }
         val relayLabel = nonSelfBrand ?: cachedRelayName
-        val model = cachedRelayName ?: nonSelfBrand ?: telemetry.deviceModel
-        return telemetry.copy(
-            detectedKind = BMSKind.LUXING,
-            detectedProtocolLabel = if (!relayLabel.isNullOrEmpty()) "陆行电量计（中继：$relayLabel）" else "陆行电量计",
-            deviceModel = model,
-            lastUpdatedMs = nowWallMs,
-            lastUpdatedUptimeSec = uptimeSec
-        )
+        var next = telemetry
+        if (hasReceivedValidDataFrame || updateLiveTimestamp) {
+            next = next.copy(
+                detectedKind = BMSKind.LUXING,
+                detectedProtocolLabel = if (!relayLabel.isNullOrEmpty()) "陆行电量计（中继：$relayLabel）" else "陆行电量计",
+                deviceModel = cachedRelayName ?: nonSelfBrand
+            )
+        }
+        if (updateLiveTimestamp && nowWallMs != null && uptimeSec != null) {
+            next = next.copy(
+                lastUpdatedMs = nowWallMs,
+                lastUpdatedUptimeSec = uptimeSec
+            )
+        }
+        return next
     }
 
-    // MARK: - Adaptive Rotation
+    // MARK: - Adaptive Rotation & Resync Helpers
 
     private fun completePendingAdvance(uptimeSec: Double) {
         val finished = pendingStep ?: return
@@ -621,6 +687,25 @@ class LuxingBMSDriver : BMSDriver {
             }
         }
         return STEP_REALTIME
+    }
+
+    private fun findEmbeddedValidFC03FrameStart(): Int? {
+        val minFrameLen = RELAY_BYTE_COUNT + 5 // shortest valid FC03 frame (95B)
+        if (frameBuffer.size <= minFrameLen) return null
+        val maxStart = frameBuffer.size - minFrameLen
+        for (idx in 1..maxStart) {
+            if ((frameBuffer[idx].toInt() and 0xFF) != DEFAULT_SLAVE_ID) continue
+            if ((frameBuffer[idx + 1].toInt() and 0xFF) != 0x03) continue
+            val bc = frameBuffer[idx + 2].toInt() and 0xFF
+            if (!isKnownResponseByteCount(bc)) continue
+            val totalLen = bc + 5
+            if (idx + totalLen > frameBuffer.size) continue
+            val candidate = ByteArray(totalLen) { frameBuffer[idx + it] }
+            val expectedCrc = BMSChecksum.crc16Modbus(candidate, 0, totalLen - 2)
+            val actualCrc = BMSChecksum.readUInt16LE(candidate, totalLen - 2)
+            if (expectedCrc == actualCrc) return idx
+        }
+        return null
     }
 
     private fun findNextHeader(from: Int): Int? {

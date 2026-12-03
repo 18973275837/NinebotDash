@@ -373,7 +373,7 @@ struct BatterySettingsView: View {
         guard !t.temperaturesC.isEmpty || t.mosfetTempC != nil || t.faultSummary != nil else { return "" }
         var extra: [String] = []
         if let maxT = t.temperaturesC.max() {
-            let label = (t.detectedKind == .lanbao || (t.detectedKind == .luxing && t.cellVoltagesVolts.isEmpty)) ? "温度" : "电芯"
+            let label = (t.detectedKind == .lanbao || t.detectedKind == .luxing) ? "温度" : "电芯"
             extra.append(String(format: "%@ %.1f°C", label, maxT))
         }
         if let mos = t.mosfetTempC {

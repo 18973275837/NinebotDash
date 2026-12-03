@@ -221,56 +221,58 @@ public final class AutoDetectBMSDriver: BMSDriver {
         let upperName = rawName.uppercased()
         let normSvc = activeServiceUUID.map { BMSChecksum.normalizeUUID($0) } ?? ""
         let looksLuxing = LuxingBMSDriver.looksLikeLuxingDeviceName(rawName)
+        let excludeLuxing = LuxingBMSDriver.isExcludedDeviceName(rawName)
         let looksLanbao = LanbaoBMSDriver.looksLikeLanbaoDeviceName(rawName)
         let looksYanyang = upperName.hasPrefix("YY-") || upperName.hasPrefix("YY_")
             || upperName.contains("YYBMS") || upperName.contains("YANYANG")
             || upperName.contains("YYBCU") || rawName.contains("彦阳")
             || upperName.hasPrefix("NIU_") || upperName.contains("HELTEC")
 
-        let orderedKinds: [BMSKind]
+        let baseOrderedKinds: [BMSKind]
         if BMSChecksum.uuidMatches(normSvc, expected: "FF00") {
             if looksYanyang {
-                orderedKinds = [.yanyang, .jbd, .tianpower]
+                baseOrderedKinds = [.yanyang, .jbd, .tianpower]
             } else if upperName.hasPrefix("TP_") {
-                orderedKinds = [.tianpower, .jbd]
+                baseOrderedKinds = [.tianpower, .jbd]
             } else {
-                orderedKinds = [.jbd, .tianpower]
+                baseOrderedKinds = [.jbd, .tianpower]
             }
         } else if BMSChecksum.uuidMatches(normSvc, expected: "FFF0") {
-            orderedKinds = looksYanyang ? [.yanyang, .daly, .jbd] : [.daly, .jbd, .yanyang]
+            baseOrderedKinds = looksYanyang ? [.yanyang, .daly, .jbd] : [.daly, .jbd, .yanyang]
         } else if BMSChecksum.uuidMatches(normSvc, expected: "FFE0") {
             if looksLuxing {
-                orderedKinds = [.luxing, .lanbao, .yanyang, .jikong, .ant, .daly]
+                baseOrderedKinds = [.luxing, .lanbao, .yanyang, .jikong, .ant, .daly]
             } else if looksLanbao {
-                orderedKinds = [.lanbao, .yanyang, .jikong, .ant, .daly, .luxing]
+                baseOrderedKinds = [.lanbao, .yanyang, .jikong, .ant, .daly, .luxing]
             } else if looksYanyang {
-                orderedKinds = [.yanyang, .jikong, .ant, .daly, .lanbao, .luxing]
+                baseOrderedKinds = [.yanyang, .jikong, .ant, .daly, .lanbao, .luxing]
             } else if upperName.hasPrefix("ANT") {
-                orderedKinds = [.ant, .jikong, .daly, .yanyang, .lanbao, .luxing]
+                baseOrderedKinds = [.ant, .jikong, .daly, .yanyang, .lanbao, .luxing]
             } else if upperName.hasPrefix("DL-") {
-                orderedKinds = [.daly, .jikong, .ant, .yanyang, .lanbao, .luxing]
+                baseOrderedKinds = [.daly, .jikong, .ant, .yanyang, .lanbao, .luxing]
             } else {
-                orderedKinds = [.jikong, .ant, .daly, .yanyang, .lanbao, .luxing]
+                baseOrderedKinds = [.jikong, .ant, .daly, .yanyang, .lanbao, .luxing]
             }
         } else {
             if looksLuxing {
-                orderedKinds = [.luxing, .lanbao, .jikong, .jbd, .ant, .daly, .tianpower, .yanyang]
+                baseOrderedKinds = [.luxing, .lanbao, .jikong, .jbd, .ant, .daly, .tianpower, .yanyang]
             } else if looksLanbao {
-                orderedKinds = [.lanbao, .jikong, .jbd, .ant, .daly, .tianpower, .yanyang, .luxing]
+                baseOrderedKinds = [.lanbao, .jikong, .jbd, .ant, .daly, .tianpower, .yanyang, .luxing]
             } else if looksYanyang {
-                orderedKinds = [.yanyang, .jikong, .jbd, .ant, .daly, .tianpower, .lanbao, .luxing]
+                baseOrderedKinds = [.yanyang, .jikong, .jbd, .ant, .daly, .tianpower, .lanbao, .luxing]
             } else if upperName.hasPrefix("ANT") {
-                orderedKinds = [.ant, .jikong, .jbd, .daly, .tianpower, .yanyang, .lanbao, .luxing]
+                baseOrderedKinds = [.ant, .jikong, .jbd, .daly, .tianpower, .yanyang, .lanbao, .luxing]
             } else if upperName.hasPrefix("JBD") || upperName.contains("XIAOXIANG") {
-                orderedKinds = [.jbd, .tianpower, .jikong, .ant, .daly, .yanyang, .lanbao, .luxing]
+                baseOrderedKinds = [.jbd, .tianpower, .jikong, .ant, .daly, .yanyang, .lanbao, .luxing]
             } else if upperName.hasPrefix("DL-") {
-                orderedKinds = [.daly, .jikong, .jbd, .ant, .tianpower, .yanyang, .lanbao, .luxing]
+                baseOrderedKinds = [.daly, .jikong, .jbd, .ant, .tianpower, .yanyang, .lanbao, .luxing]
             } else if upperName.hasPrefix("TP_") {
-                orderedKinds = [.tianpower, .jbd, .jikong, .ant, .daly, .yanyang, .lanbao, .luxing]
+                baseOrderedKinds = [.tianpower, .jbd, .jikong, .ant, .daly, .yanyang, .lanbao, .luxing]
             } else {
-                orderedKinds = [.jikong, .jbd, .ant, .daly, .tianpower, .yanyang, .lanbao, .luxing]
+                baseOrderedKinds = [.jikong, .jbd, .ant, .daly, .tianpower, .yanyang, .lanbao, .luxing]
             }
         }
+        let orderedKinds = excludeLuxing ? baseOrderedKinds.filter { $0 != .luxing } : baseOrderedKinds
 
         candidates = orderedKinds.map { kind in
             let d = BMSDriverRegistry.makeDriver(for: kind, lanbaoMatchCode: lanbaoMatchCode)

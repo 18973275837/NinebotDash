@@ -12,7 +12,8 @@ import Foundation
 /// - Standard Modbus RTU over BLE UART bridge: Service `FFE0`, Notify `FFE1`, Write `FFE2` (fallback `FFE1`).
 /// - Slave address fixed `0x01`; strictly read-only function code `0x03` (Read Holding Registers); CRC-16/MODBUS LE.
 /// - Adaptive three-block rotation with single request in flight:
-///   - Realtime `0x0FFC` x54 (108B): sole source of live voltage, current, SOC, cells, temperatures, rated Ah.
+///   - Realtime `0x0FFC` x54 (108B): sole source of live voltage, current, SOC, cells, temperatures, rated Ah,
+///     and the only frame that refreshes live telemetry timestamps / client watchdog liveness (`validFrames`).
 ///   - Relay `0x1068` x45 (90B): relayed BMS brand & name metadata (relay voltage is deliberately never merged into pack voltage).
 ///   - Cycles `0x1038` x48 (96B): charge cycle count metadata.
 ///   - Device info `0x0FA0` x89 (178B): whitelisted and cleanly consumed if received, never scheduled (pacing-only).
@@ -122,6 +123,11 @@ public final class LuxingBMSDriver: BMSDriver {
         return upper.hasPrefix("EM2APP")
     }
 
+    /// Returns `true` for known incompatible `CJ01` devices so `AutoDetectBMSDriver` excludes LuXing probing.
+    public static func isExcludedDeviceName(_ rawName: String) -> Bool {
+        rawName.trimmingCharacters(in: .whitespacesAndNewlines).uppercased().hasPrefix("CJ01")
+    }
+
     /// Maps LuXing's relayed BMS vendor ID (`d[50]` in the 90B relay block) to a concise Chinese brand label.
     public static func relayBrandName(for code: UInt8) -> String? {
         switch code {
@@ -162,12 +168,13 @@ public final class LuxingBMSDriver: BMSDriver {
         }
     }
 
-    /// Temperature register encoding: `°C = raw - 40`; raw `0` (-40°C) and `0xFF` denote unconnected / invalid.
+    /// Temperature register encoding (`EM02.js` signed `Int8 - 40`):
+    /// `0x00` (-40°C) and `0xFF` denote unconnected/invalid; negative `Int8` (`0x80..0xFE`) falls below `-39°C` and is rejected.
     private static func decodeOffsetTemp(_ raw: UInt8) -> Double? {
-        guard raw > 0 && raw < 0xFF else { return nil }
-        let c = Double(raw) - 40.0
-        guard c >= -39.0 && c <= 140.0 else { return nil }
-        return c
+        guard raw != 0x00 && raw != 0xFF else { return nil }
+        let c = Int(Int8(bitPattern: raw)) - 40
+        guard c >= -39 && c <= 87 else { return nil }
+        return Double(c)
     }
 
     public var kind: BMSKind { .luxing }
@@ -204,10 +211,10 @@ public final class LuxingBMSDriver: BMSDriver {
 
     public func matchConfidence(for device: BLEDiscoveredDevice) -> Int {
         let rawName = device.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let upper = rawName.uppercased()
-        if upper.hasPrefix("CJ01") { return 0 }
+        if Self.isExcludedDeviceName(rawName) { return 0 }
 
         var score = 0
+        let upper = rawName.uppercased()
         let hasFFE0 = device.advertisedServiceUUIDs.contains { BMSChecksum.uuidMatches($0, expected: "FFE0") }
         if upper.hasPrefix("EM2APP") {
             score += 95
@@ -243,6 +250,8 @@ public final class LuxingBMSDriver: BMSDriver {
 
         if pendingStep != nil {
             guard (uptime - lastSent) >= Self.requestTimeoutSec else { return [] }
+            // Drop any incomplete / corrupted tail bytes from the timed-out exchange before issuing the next read.
+            frameBuffer.removeAll(keepingCapacity: true)
             if !hasReceivedValidDataFrame && lastValidFrameUptime == nil {
                 // Retry realtime block until the first valid live reading arrives.
                 pendingStep = Self.stepRealtime
@@ -299,7 +308,16 @@ public final class LuxingBMSDriver: BMSDriver {
                     continue
                 }
                 let totalLen = byteCount + 5
-                guard frameBuffer.count >= totalLen else { break }
+                if frameBuffer.count < totalLen {
+                    // If a false long-frame header (e.g. `01 03 B2` expecting 183B) sits ahead of an
+                    // already-complete CRC-verified FC03 reply, drop the corrupt prefix immediately.
+                    if let embeddedIdx = findEmbeddedValidFC03FrameStart(in: frameBuffer) {
+                        frameBuffer.removeFirst(embeddedIdx)
+                        result.droppedBytes += embeddedIdx
+                        continue
+                    }
+                    break
+                }
 
                 let frame = Array(frameBuffer[0..<totalLen])
                 let expectedCrc = BMSChecksum.crc16Modbus(frame[0..<(totalLen - 2)])
@@ -386,39 +404,43 @@ public final class LuxingBMSDriver: BMSDriver {
                 }
             }
         case Self.relayByteCount:
-            if decodeRelay(payload, into: &telemetry, now: now, uptime: uptime) {
-                result.validFrames += 1
-                result.telemetryUpdated = telemetry.hasValidBatteryData
-                result.detectedKind = .luxing
-                result.protocolLabel = telemetry.detectedProtocolLabel
+            if decodeRelay(payload, into: &telemetry, uptime: uptime) {
+                // Metadata-only block: never increments `validFrames` (prevents pre-realtime AutoDetect
+                // lock and prevents stale live readings from indefinitely defeating the watchdog).
+                if telemetry.hasValidBatteryData {
+                    result.telemetryUpdated = true
+                }
+                if hasReceivedValidDataFrame {
+                    result.detectedKind = .luxing
+                    result.protocolLabel = telemetry.detectedProtocolLabel
+                }
                 if let expected = pendingStep, Self.expectedByteCountForStep(expected) == byteCount {
                     completePendingAdvance(uptime: uptime)
                 }
             }
         case Self.cyclesByteCount:
-            if decodeCycles(payload, into: &telemetry, now: now, uptime: uptime) {
-                result.validFrames += 1
-                result.telemetryUpdated = telemetry.hasValidBatteryData
-                result.detectedKind = .luxing
-                result.protocolLabel = telemetry.detectedProtocolLabel
+            if decodeCycles(payload, into: &telemetry, uptime: uptime) {
+                if telemetry.hasValidBatteryData {
+                    result.telemetryUpdated = true
+                }
+                if hasReceivedValidDataFrame {
+                    result.detectedKind = .luxing
+                    result.protocolLabel = telemetry.detectedProtocolLabel
+                }
                 if let expected = pendingStep, Self.expectedByteCountForStep(expected) == byteCount {
                     completePendingAdvance(uptime: uptime)
                 }
             }
         default:
-            // Info block (178B): pacing-only, never decoded into telemetry.
-            if hasReceivedValidDataFrame {
-                result.validFrames += 1
-            }
+            // Info block (178B): pacing-only, never decoded into telemetry and never refreshes liveness.
+            break
         }
     }
 
     private func handleModbusException(code: UInt8, uptime: TimeInterval, result: inout BMSDecodeResult) {
-        // Never count an exception as a valid frame before live data has arrived,
-        // preventing incompatible FFE0 Modbus boards (e.g. Yanyang / CJ01) from falsely locking AutoDetect.
-        if hasReceivedValidDataFrame {
-            result.validFrames += 1
-        }
+        // Never count an exception as a valid live frame: prevents incompatible FFE0 Modbus boards
+        // (e.g. Yanyang / CJ01) from locking AutoDetect and ensures persistent realtime errors still
+        // trigger the client's stale-data reconnect watchdog.
         guard let active = pendingStep else { return }
         if active == Self.stepRealtime && !hasReceivedValidDataFrame {
             result.diagnosticMessage = String(format: "陆行电量计实时数据块返回 Modbus 异常 0x%02X", code)
@@ -486,69 +508,82 @@ public final class LuxingBMSDriver: BMSDriver {
             currentAmps = -(Double(rawCurrentCentiA) / 100.0)
         }
 
+        // Align strictly with `BMSTelemetry.refreshDerivedMetrics()` (`0.5 < v < 5.5` -> `501...5499 mV`).
         var cells: [Double] = []
         cells.reserveCapacity(cellCount)
         for i in 0..<cellCount {
             let mv = BMSChecksum.readUInt16LE(d, at: 30 + i * 2)
-            if mv >= 500 && mv <= 5500 {
+            if mv >= 501 && mv <= 5499 {
                 cells.append(Double(mv) / 1000.0)
             }
         }
         let rawMaxCellMv = BMSChecksum.readUInt16LE(d, at: 92)
         let rawMinCellMv = BMSChecksum.readUInt16LE(d, at: 94)
-        let explicitCellsValid = rawMinCellMv >= 500 && rawMinCellMv <= 5500
-            && rawMaxCellMv >= 500 && rawMaxCellMv <= 5500
+        let explicitCellsValid = rawMinCellMv >= 501 && rawMinCellMv <= 5499
+            && rawMaxCellMv >= 501 && rawMaxCellMv <= 5499
             && rawMinCellMv <= rawMaxCellMv
 
         let rawDesignDeciAh = BMSChecksum.readUInt16LE(d, at: 102)
-        let designAh: Double? = (rawDesignDeciAh == 0xFFFF || rawDesignDeciAh == 0)
-            ? nil
-            : Double(rawDesignDeciAh) / 10.0
+        let designAh: Double?
+        if rawDesignDeciAh == 0xFFFF || rawDesignDeciAh == 0 {
+            designAh = nil
+        } else {
+            let ah = Double(rawDesignDeciAh) / 10.0
+            designAh = (ah <= 2000.0) ? ah : nil
+        }
 
         let socRaw = Int(d[106])
         let soc: Int? = (socRaw <= 100) ? socRaw : nil
 
-        // Validity gate: at least one live electrical reading must be present.
-        guard voltageVolts != nil || currentAmps != nil || soc != nil || !cells.isEmpty else {
-            return false
+        // Validity gates:
+        // 1. Before initial lock, require a plausible pack voltage (>= 5.0V) so all-zero or non-LuXing
+        //    108B frames cannot falsely lock `AutoDetectBMSDriver`.
+        // 2. After initial lock, still reject all-zero / all-sentinel frames with no meaningful data.
+        let hasPlausibleVoltage = (voltageVolts ?? 0.0) >= 5.0
+        if !hasReceivedValidDataFrame {
+            guard hasPlausibleVoltage else { return false }
+        } else {
+            let hasAnyLiveSignal = voltageVolts != nil
+                || !cells.isEmpty
+                || explicitCellsValid
+                || (currentAmps != nil && currentAmps != 0.0)
+                || (soc != nil && soc != 0)
+                || designAh != nil
+            guard hasAnyLiveSignal else { return false }
         }
 
-        let resolvedDesign = designAh ?? telemetry.designCapacityAh
-        let resolvedSoc = soc ?? telemetry.socPercent
         let computedRemainingAh: Double?
-        if let des = resolvedDesign, let s = resolvedSoc, des > 0.0 && des <= 2000.0 {
+        if let des = designAh, let s = soc {
             computedRemainingAh = des * Double(s) / 100.0
         } else {
             computedRemainingAh = nil
         }
 
-        if (1...30).contains(cellCount) {
-            telemetry.cellCount = cellCount
-        }
+        // Overwrite live fields cleanly from this frame so invalid/sentinel transitions clear stale data.
+        telemetry.cellCount = (1...30).contains(cellCount) ? cellCount : nil
         telemetry.cellVoltagesVolts = cells
-        if !cells.isEmpty {
-            // Clear stale delta so `refreshDerivedMetrics()` recomputes exact min/max/delta from this frame.
-            telemetry.deltaCellMillivolts = nil
-        } else if explicitCellsValid {
+        telemetry.minCellVolts = nil
+        telemetry.maxCellVolts = nil
+        telemetry.deltaCellMillivolts = nil
+        telemetry.packVoltageVolts = voltageVolts
+        telemetry.currentAmps = currentAmps
+        telemetry.dischargePowerWatts = nil
+        telemetry.socPercent = soc
+        telemetry.designCapacityAh = designAh
+        telemetry.remainingCapacityAh = computedRemainingAh
+        telemetry.temperaturesC = temps
+        telemetry.mosfetTempC = mosTemp
+
+        stampProtocolMeta(into: &telemetry, now: now, uptime: uptime, updateLiveTimestamp: true)
+        telemetry.refreshDerivedMetrics()
+
+        // Prefer explicit frame cell extremes when valid (handles standalone summary-only frames and
+        // partial cell arrays where some channels report 0xFFFF unconnected).
+        if explicitCellsValid {
             telemetry.minCellVolts = Double(rawMinCellMv) / 1000.0
             telemetry.maxCellVolts = Double(rawMaxCellMv) / 1000.0
             telemetry.deltaCellMillivolts = Int(rawMaxCellMv - rawMinCellMv)
-        } else {
-            telemetry.minCellVolts = nil
-            telemetry.maxCellVolts = nil
-            telemetry.deltaCellMillivolts = nil
         }
-
-        if let v = voltageVolts { telemetry.packVoltageVolts = v }
-        if let i = currentAmps { telemetry.currentAmps = i }
-        if let s = soc { telemetry.socPercent = s }
-        if let des = designAh, des <= 2000.0 { telemetry.designCapacityAh = des }
-        if let rem = computedRemainingAh { telemetry.remainingCapacityAh = rem }
-        if !temps.isEmpty { telemetry.temperaturesC = temps }
-        if let mos = mosTemp { telemetry.mosfetTempC = mos }
-
-        stampProtocolMeta(into: &telemetry, now: now, uptime: uptime)
-        telemetry.refreshDerivedMetrics()
         return true
     }
 
@@ -556,7 +591,6 @@ public final class LuxingBMSDriver: BMSDriver {
     private func decodeRelay(
         _ d: [UInt8],
         into telemetry: inout BMSTelemetry,
-        now: Date,
         uptime: TimeInterval
     ) -> Bool {
         guard d.count >= Self.relayByteCount else { return false }
@@ -567,46 +601,50 @@ public final class LuxingBMSDriver: BMSDriver {
         cachedRelayBrand = brandName
         cachedRelayName = relayName.isEmpty ? nil : relayName
         lastRelayUptime = uptime
-        stampProtocolMeta(into: &telemetry, now: now, uptime: uptime)
+        stampProtocolMeta(into: &telemetry, now: nil, uptime: nil, updateLiveTimestamp: false)
         return true
     }
 
-    /// Cycles block (byteCount 96): charge cycle count as `u16 LE` (`0` and `0xFFFF` ignored).
+    /// Cycles block (byteCount 96): charge cycle count as `u16 LE` (`0xFFFF` invalid; `0..65534` valid).
     private func decodeCycles(
         _ d: [UInt8],
         into telemetry: inout BMSTelemetry,
-        now: Date,
         uptime: TimeInterval
     ) -> Bool {
         guard d.count >= Self.cyclesByteCount else { return false }
         let cycles = Int(BMSChecksum.readUInt16LE(d, at: 0))
-        if cycles >= 1 && cycles <= 65_534 {
-            telemetry.cycleCount = cycles
+        if hasReceivedValidDataFrame {
+            telemetry.cycleCount = (cycles <= 65_534) ? cycles : nil
         }
         lastCyclesUptime = uptime
-        stampProtocolMeta(into: &telemetry, now: now, uptime: uptime)
+        stampProtocolMeta(into: &telemetry, now: nil, uptime: nil, updateLiveTimestamp: false)
         return true
     }
 
-    private func stampProtocolMeta(into telemetry: inout BMSTelemetry, now: Date, uptime: TimeInterval) {
+    private func stampProtocolMeta(
+        into telemetry: inout BMSTelemetry,
+        now: Date?,
+        uptime: TimeInterval?,
+        updateLiveTimestamp: Bool
+    ) {
         let nonSelfBrand = (cachedRelayBrand != "陆行电量计") ? cachedRelayBrand : nil
         let relayLabel = nonSelfBrand ?? cachedRelayName
-        telemetry.detectedKind = .luxing
-        if let label = relayLabel, !label.isEmpty {
-            telemetry.detectedProtocolLabel = "陆行电量计（中继：\(label)）"
-        } else {
-            telemetry.detectedProtocolLabel = "陆行电量计"
+        if hasReceivedValidDataFrame || updateLiveTimestamp {
+            telemetry.detectedKind = .luxing
+            if let label = relayLabel, !label.isEmpty {
+                telemetry.detectedProtocolLabel = "陆行电量计（中继：\(label)）"
+            } else {
+                telemetry.detectedProtocolLabel = "陆行电量计"
+            }
+            telemetry.deviceModel = cachedRelayName ?? nonSelfBrand
         }
-        if let name = cachedRelayName, !name.isEmpty {
-            telemetry.deviceModel = name
-        } else if let brand = nonSelfBrand, !brand.isEmpty {
-            telemetry.deviceModel = brand
+        if updateLiveTimestamp, let now, let uptime {
+            telemetry.lastUpdatedAt = now
+            telemetry.lastUpdatedUptime = uptime
         }
-        telemetry.lastUpdatedAt = now
-        telemetry.lastUpdatedUptime = uptime
     }
 
-    // MARK: - Adaptive Rotation
+    // MARK: - Adaptive Rotation & Resync Helpers
 
     private func completePendingAdvance(uptime: TimeInterval) {
         guard let finished = pendingStep else { return }
@@ -639,6 +677,25 @@ public final class LuxingBMSDriver: BMSDriver {
             return (relayRef! <= cyclesRef!) ? Self.stepRelay : Self.stepCycles
         }
         return Self.stepRealtime
+    }
+
+    private func findEmbeddedValidFC03FrameStart(in buf: [UInt8]) -> Int? {
+        let minFrameLen = Self.relayByteCount + 5 // shortest valid FC03 frame (95B)
+        guard buf.count > minFrameLen else { return nil }
+        let maxStart = buf.count - minFrameLen
+        for idx in 1...maxStart {
+            guard buf[idx] == Self.defaultSlaveID, buf[idx + 1] == 0x03 else { continue }
+            let bc = Int(buf[idx + 2])
+            guard Self.isKnownResponseByteCount(bc) else { continue }
+            let totalLen = bc + 5
+            guard idx + totalLen <= buf.count else { continue }
+            let expectedCrc = BMSChecksum.crc16Modbus(buf[idx..<(idx + totalLen - 2)])
+            let actualCrc = BMSChecksum.readUInt16LE(buf, at: idx + totalLen - 2)
+            if expectedCrc == actualCrc {
+                return idx
+            }
+        }
+        return nil
     }
 
     private func findNextHeader(in buf: [UInt8], from start: Int) -> Int? {

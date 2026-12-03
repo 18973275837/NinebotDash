@@ -180,13 +180,14 @@ class AutoDetectBMSDriver(
         val upperName = rawName.uppercase()
         val normSvc = activeServiceUUID?.let { BMSChecksum.normalizeUUID(it) }.orEmpty()
         val looksLuxing = LuxingBMSDriver.looksLikeLuxingDeviceName(rawName)
+        val excludeLuxing = LuxingBMSDriver.isExcludedDeviceName(rawName)
         val looksLanbao = LanbaoBMSDriver.looksLikeLanbaoDeviceName(rawName)
         val looksYanyang = upperName.startsWith("YY-") || upperName.startsWith("YY_") ||
             upperName.contains("YYBMS") || upperName.contains("YANYANG") ||
             upperName.contains("YYBCU") || rawName.contains("彦阳") ||
             upperName.startsWith("NIU_") || upperName.contains("HELTEC")
 
-        val orderedKinds = when {
+        val baseOrderedKinds = when {
             BMSChecksum.uuidMatches(normSvc, "FF00") -> when {
                 looksYanyang -> listOf(BMSKind.YANYANG, BMSKind.JBD, BMSKind.TIANPOWER)
                 upperName.startsWith("TP_") -> listOf(BMSKind.TIANPOWER, BMSKind.JBD)
@@ -215,6 +216,7 @@ class AutoDetectBMSDriver(
                 else -> listOf(BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.YANYANG, BMSKind.LANBAO, BMSKind.LUXING)
             }
         }
+        val orderedKinds = if (excludeLuxing) baseOrderedKinds.filter { it != BMSKind.LUXING } else baseOrderedKinds
 
         candidates = orderedKinds.map { k ->
             BMSDriverRegistry.makeDriver(k, lanbaoMatchCode).also { it.onConnected(deviceName, activeServiceUUID) }
