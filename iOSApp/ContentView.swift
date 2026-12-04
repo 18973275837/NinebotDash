@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 #if os(iOS)
 import SwiftUI
@@ -125,7 +126,7 @@ struct ContentView: View {
     @State private var hasVisitedThemesTab = false
     @Namespace private var primaryTabNamespace
     @State private var showSettings = false
-    @State private var showBLESettings = false
+    @State private var vehicleBluetoothPage: BLESettingsView.Page?
     @State private var showControllerSettings = false
     @State private var showBatterySettings = false
     @State private var showNavigationSheet = false
@@ -182,7 +183,7 @@ struct ContentView: View {
                 SettingsSheet(
                     controller: controller,
                     appearance: $panelAppearance,
-                    onOpenBLESettings: { presentAfterSettings { showBLESettings = true } },
+                    onOpenBLESettings: { presentAfterSettings { vehicleBluetoothPage = .settings } },
                     onOpenControllerSettings: { presentAfterSettings { showControllerSettings = true } },
                     onOpenBatterySettings: { presentAfterSettings { showBatterySettings = true } },
                     onOpenNavigationSettings: { presentAfterSettings { showNavigationSheet = true } },
@@ -190,8 +191,8 @@ struct ContentView: View {
                     onOpenWelcomeNotice: { presentAfterSettings { controller.reopenWelcomeNotice() } }
                 )
             }
-            .sheet(isPresented: $showBLESettings) {
-                BLESettingsView(controller: controller)
+            .sheet(item: $vehicleBluetoothPage) { page in
+                BLESettingsView(controller: controller, initialPage: page)
             }
             .sheet(isPresented: $showControllerSettings) {
                 ExternalControllerSettingsView(controller: controller)
@@ -248,7 +249,7 @@ struct ContentView: View {
         }
         .onChange(of: controller.dashboardModel) { model in
             if model.brand == .zeeho {
-                showBLESettings = false
+                vehicleBluetoothPage = nil
             }
         }
     }
@@ -798,14 +799,14 @@ struct ContentView: View {
         let needsSetup = !controller.hasValidBLECredentials && !controller.isBLEActive
         return ListRow(
             title: "九号车辆蓝牙",
-            subtitle: needsSetup ? "未导入凭证，不影响手机测速" : controller.bleState.statusText,
+            subtitle: needsSetup ? "与车辆配对后，iPhone 会自动保存蓝牙凭证" : controller.bleState.statusText,
             subtitleColor: bleSubtitleColor,
             icon: "antenna.radiowaves.left.and.right",
             tint: bleTint,
-            action: { showBLESettings = true }
+            action: { vehicleBluetoothPage = needsSetup ? .pairing : .settings }
         ) {
             if needsSetup {
-                PillButton(title: "配置", filled: false) { showBLESettings = true }
+                PillButton(title: "配对") { vehicleBluetoothPage = .pairing }
             } else if controller.isBLEActive {
                 PillButton(title: "断开", color: DS.red, filled: false) { controller.toggleBLEConnection() }
             } else {
@@ -1837,8 +1838,8 @@ private struct SettingsSheet: View {
                         SettingsNavRow(
                             title: "九号车辆蓝牙",
                             subtitle: controller.hasValidBLECredentials
-                                ? "已导入凭证，\(controller.bleState.statusText)"
-                                : "车辆 SN、离线凭证与车型",
+                                ? "已保存凭证，\(controller.bleState.statusText)"
+                                : "按车上 P 键配对，或导入已有凭证",
                             icon: "antenna.radiowaves.left.and.right",
                             tint: DS.blue,
                             action: onOpenBLESettings
