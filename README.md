@@ -135,21 +135,22 @@ flowchart LR
 
 ## 内置主题
 
-基于 **FluxCluster 流光座舱引擎** 构建，支持在 App 内实时切换；全部 11 套主题均采用无框车机座舱 UI（Spec v3.2），原生支持 **可插拔高德导航视口**、**紧凑胎压胎温优显**、**功率 `W` ↔ 纵向 `±G` 同组件切换** 以及 `60 / 80 / 100 / 120 km/h` 最高刻度调节，由作者 [@Fancy](https://github.com/zyfzsi) 制作并内置于 NinebotDash：
+基于 **FluxCluster 流光座舱引擎** 构建，支持在 App 内实时切换；全部 12 套主题均采用无框车机座舱 UI（Spec v3.3），原生支持 **可插拔高德导航视口**、**紧凑胎压胎温优显**、**功率 `W` ↔ 纵向 `±G` 同组件切换** 以及 `60 / 80 / 100 / 120 km/h` 最高刻度调节，由作者 [@Fancy](https://github.com/zyfzsi) 制作并内置于 NinebotDash：
 
 | 主题 | 预览 | 简介 | 作者 / 来源 |
 | :--- | :---: | :--- | :--- |
-| **1. 钛曜巨盘**<br>`apex` | <img src="assets/apex.jpg" alt="钛曜巨盘" width="220" /> | 克制原厂风巨型单表盘座舱：纯白与钛灰单色主视觉搭配高区朱红警示，超大座拱主车速盘占据大幅视野，右翼集成时间与线性刀锋功率/纵向 G 共用推进槽，底部单轴无框呈现紧凑胎压、内联电量条与单次里程，支持导航视口热插拔让位。更多视图：[高功率态](assets/apex-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **2. 曲速穿梭**<br>`warp` | <img src="assets/warp.jpg" alt="曲速穿梭" width="220" /> | 动态科幻穿梭风格：3D 透视八角曲速隧道、56 道随速拉长星流光束、跑道脉冲与轻微转向视差，居中大车速搭配双侧速度瞄准弧及宽幅等离子功率/G 值共用推进带（支持可插拔导航视口、待机柔顺漂移与红线/回收色域联动）。更多视图：[高功率态](assets/warp-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **3. 战机导航**<br>`navhud` | <img src="assets/navhud.jpg" alt="战机导航" width="220" /> | 战机平视座舱风格：无框暗角融合导航视口（未开启导航时展示巡航电子罗盘与航向），居中大字车速搭配双侧标尺与底部双向功率/G 值推进带，可切换简易大箭头导航模式。更多视图：[简易导航](assets/navhud-simple.jpg) · [高功率态](assets/navhud-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **4. 超跑座舱**<br>`cockpit` | <img src="assets/cockpit.jpg" alt="超跑座舱" width="220" /> | 双表盘金属座舱风格：居中指针车速大表盘配红区刻度，左上为功率/纵向 G 共用副圆表，搭配无框对称遥测读数、紧凑胎压条与可插拔导航视口。更多视图：[高功率态](assets/cockpit-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **5. 动能竞速**<br>`kinetik` | <img src="assets/kinetik.jpg" alt="动能竞速" width="220" /> | 红白居中功率圆环风格：中间开放式圆环展示实时整瓦功率输出与左下动能回收（无功率时同环切为纵向 G 值），搭配底部无框能量条、右侧遥测读数与可插拔导航视口。更多视图：[高功率态](assets/kinetik-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **6. 锋线竞速**<br>`blade` | <img src="assets/blade.jpg" alt="锋线竞速" width="220" /> | 橙黑折线功率条风格：斜体大字车速搭配折线形功率/纵向 G 推进带与回收槽，右侧无框展示实时功率、峰值与骑行统计，支持导航视口动态让位。更多视图：[高功率态](assets/blade-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **7. 超维引擎**<br>`hyper` | <img src="assets/hyper.jpg" alt="超维引擎" width="220" /> | 超维环形仪表风格：分段式圆形速度环、随里程旋转的装饰外环与功率/纵向 G 能量弧，支持导航接入时自动平移主环。更多视图：[高功率态](assets/hyper-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **8. Moto Sport**<br>`motosport` | <img src="assets/motosport.jpg" alt="Moto Sport" width="220" /> | 机车全彩 TFT 座舱：高挑斜体大车速搭配经典弧形拐角三色渐升速度带、20 段锥形功率/纵向 G 量程弧，左侧配备可随导航热插拔动态折叠的 9 阶斜切电量阶梯柱与紧凑胎压栏。更多视图：[高功率态](assets/motosport-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **9. 运动霓虹**<br>`cyber` | <img src="assets/cyber.jpg" alt="运动霓虹" width="220" /> | 赛博霓虹车机风格：青紫双色霓虹速度环与高对比度车速，搭配无框遥测读数、紧凑胎压状态与功率/纵向 G 圆表，适合夜间骑行。 | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **10. 赛道遥测**<br>`track` | <img src="assets/track.jpg" alt="赛道遥测" width="220" /> | 赛道遥测横条风格：顶部全宽分段式速度/红线负荷灯带，搭配大字号车速、双向功率/纵向 G 计量条与无框遥测分区。 | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
-| **11. 极简高亮**<br>`daylight` | <img src="assets/daylight.jpg" alt="极简高亮" width="220" /> | 白底黑字日间高反差风格：纯白底色配粗黑大号车速、高对比度刻度条与深色紧凑胎压/电量读数，适合正午强光阅读。 | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **1. 极光弦澜**<br>`aurorachord` | <img src="assets/aurorachord.jpg" alt="极光弦澜" width="220" /> | 全动态流体弦波座舱：多层谐振极光丝带与垂幕光束在全屏无界流动，随车速、转向倾角与电驱/回收方向实时改变波速、色温与光子流向；主车速配动态声纹谐振双翼，中部采用双向驻波弦包一体呈现整瓦功率与纵向 G 值。更多视图：[高功率态](assets/aurorachord-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **2. 钛曜巨盘**<br>`apex` | <img src="assets/apex.jpg" alt="钛曜巨盘" width="220" /> | 克制原厂风巨型单表盘座舱：纯白与钛灰单色主视觉搭配高区朱红警示，超大座拱主车速盘占据大幅视野，右翼集成时间与线性刀锋功率/纵向 G 共用推进槽，底部单轴无框呈现紧凑胎压、内联电量条与单次里程，支持导航视口热插拔让位。更多视图：[高功率态](assets/apex-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **3. 曲速穿梭**<br>`warp` | <img src="assets/warp.jpg" alt="曲速穿梭" width="220" /> | 动态科幻穿梭风格：3D 透视八角曲速隧道、56 道随速拉长星流光束、跑道脉冲与轻微转向视差，居中大车速搭配双侧速度瞄准弧及宽幅等离子功率/G 值共用推进带（支持可插拔导航视口、待机柔顺漂移与红线/回收色域联动）。更多视图：[高功率态](assets/warp-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **4. 战机导航**<br>`navhud` | <img src="assets/navhud.jpg" alt="战机导航" width="220" /> | 战机平视座舱风格：无框暗角融合导航视口（未开启导航时展示巡航电子罗盘与航向），居中大字车速搭配双侧标尺与底部双向功率/G 值推进带，可切换简易大箭头导航模式。更多视图：[简易导航](assets/navhud-simple.jpg) · [高功率态](assets/navhud-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **5. 超跑座舱**<br>`cockpit` | <img src="assets/cockpit.jpg" alt="超跑座舱" width="220" /> | 双表盘金属座舱风格：居中指针车速大表盘配红区刻度，左上为功率/纵向 G 共用副圆表，搭配无框对称遥测读数、紧凑胎压条与可插拔导航视口。更多视图：[高功率态](assets/cockpit-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **6. 动能竞速**<br>`kinetik` | <img src="assets/kinetik.jpg" alt="动能竞速" width="220" /> | 红白居中功率圆环风格：中间开放式圆环展示实时整瓦功率输出与左下动能回收（无功率时同环切为纵向 G 值），搭配底部无框能量条、右侧遥测读数与可插拔导航视口。更多视图：[高功率态](assets/kinetik-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **7. 锋线竞速**<br>`blade` | <img src="assets/blade.jpg" alt="锋线竞速" width="220" /> | 橙黑折线功率条风格：斜体大字车速搭配折线形功率/纵向 G 推进带与回收槽，右侧无框展示实时功率、峰值与骑行统计，支持导航视口动态让位。更多视图：[高功率态](assets/blade-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **8. 超维引擎**<br>`hyper` | <img src="assets/hyper.jpg" alt="超维引擎" width="220" /> | 超维环形仪表风格：分段式圆形速度环、随里程旋转的装饰外环与功率/纵向 G 能量弧，支持导航接入时自动平移主环。更多视图：[高功率态](assets/hyper-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **9. Moto Sport**<br>`motosport` | <img src="assets/motosport.jpg" alt="Moto Sport" width="220" /> | 机车全彩 TFT 座舱：高挑斜体大车速搭配经典弧形拐角三色渐升速度带、20 段锥形功率/纵向 G 量程弧，左侧配备可随导航热插拔动态折叠的 9 阶斜切电量阶梯柱与紧凑胎压栏。更多视图：[高功率态](assets/motosport-redline.jpg) | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **10. 运动霓虹**<br>`cyber` | <img src="assets/cyber.jpg" alt="运动霓虹" width="220" /> | 赛博霓虹车机风格：青紫双色霓虹速度环与高对比度车速，搭配无框遥测读数、紧凑胎压状态与功率/纵向 G 圆表，适合夜间骑行。 | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **11. 赛道遥测**<br>`track` | <img src="assets/track.jpg" alt="赛道遥测" width="220" /> | 赛道遥测横条风格：顶部全宽分段式速度/红线负荷灯带，搭配大字号车速、双向功率/纵向 G 计量条与无框遥测分区。 | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
+| **12. 极简高亮**<br>`daylight` | <img src="assets/daylight.jpg" alt="极简高亮" width="220" /> | 白底黑字日间高反差风格：纯白底色配粗黑大号车速、高对比度刻度条与深色紧凑胎压/电量读数，适合正午强光阅读。 | 作者：[@Fancy](https://github.com/zyfzsi)<br>来源：NinebotDash |
 
 ### 社区主题与投稿共创
 

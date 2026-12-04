@@ -1083,11 +1083,13 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(DashboardTheme.fromSaved("apex"), .apexDial)
         XCTAssertTrue(DashboardTheme.warpTunnel.isContinuousDynamic)
         XCTAssertTrue(DashboardTheme.firefly.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.auroraChord.isContinuousDynamic)
         XCTAssertFalse(DashboardTheme.hyperdrive.isContinuousDynamic)
         XCTAssertFalse(DashboardTheme.apexDial.isContinuousDynamic)
         XCTAssertEqual(DashboardTheme.fromSaved("firefly"), .firefly)
+        XCTAssertEqual(DashboardTheme.fromSaved("aurorachord"), .auroraChord)
         XCTAssertNil(DashboardTheme.fromSaved(""))
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 12)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 13)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -1697,6 +1699,53 @@ final class NinebotDashCoreTests: XCTestCase {
             }
             XCTAssertGreaterThan(lit, 0, "continuousDynamic warp tunnel must spread FX full-screen across keep-out zones per Spec v3.3")
         }
+    }
+
+    func testAuroraChordContinuousDynamicMotionAndFullScreenSpread() throws {
+        let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        let t0 = Date(timeIntervalSinceReferenceDate: 50_000.0)
+        let parked0 = TelemetrySnapshot(speedKmh: 0.0, longitudinalG: 0.0, vehiclePowerWatts: 0.0, timestamp: t0, isSimulated: false)
+        XCTAssertTrue(gate.shouldSend(snapshot: parked0, theme: .auroraChord, uptime: 500.0))
+        XCTAssertFalse(gate.shouldSend(snapshot: parked0, theme: .auroraChord, uptime: 500.04))
+        XCTAssertTrue(gate.shouldSend(snapshot: parked0, theme: .auroraChord, uptime: 500.09))
+
+        let renderer = DashboardRenderer()
+        let pb0 = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: parked0, theme: .auroraChord))
+        let cg0 = try XCTUnwrap(renderer.makeCGImage(from: pb0))
+        let jpg0 = try XCTUnwrap(renderer.encodeJPEG(from: cg0, quality: 0.85))
+
+        var parked1 = parked0
+        parked1.timestamp = t0.addingTimeInterval(0.35)
+        let pb1 = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: parked1, theme: .auroraChord))
+        let cg1 = try XCTUnwrap(renderer.makeCGImage(from: pb1))
+        let jpg1 = try XCTUnwrap(renderer.encodeJPEG(from: cg1, quality: 0.85))
+        XCTAssertNotEqual(jpg0, jpg1, "AuroraChord must continuously animate even when parked at 0 km/h")
+
+        let regen = TelemetrySnapshot(
+            speedKmh: 34.0, maxSpeedKmh: 72.0, avgSpeedKmh: 40.0, tripDistanceKm: 16.4,
+            headingDegrees: 305.0, longitudinalG: -0.45, telemetrySource: .vehicleBLE,
+            vehiclePowerWatts: -680.0, peakPowerWatts: 3200.0, peakRegenWatts: -750.0,
+            vehicleBatteryPercent: 76, vehicleBatteryVoltage: 77.2, vehicleRangeKm: 51.0,
+            bleConnected: true, timestamp: t0.addingTimeInterval(1.2), tirePressure: .samplePreview
+        )
+        let pbRegen = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: regen, theme: .auroraChord))
+        CVPixelBufferLockBaseAddress(pbRegen, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pbRegen, .readOnly) }
+        let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pbRegen)).assumingMemoryBound(to: UInt8.self)
+        let bpr = CVPixelBufferGetBytesPerRow(pbRegen)
+        var keepoutLit = 0
+        for y in stride(from: 0, to: 268, by: 2) {
+            for x in stride(from: 0, to: 848, by: 2) {
+                let inTop = y < 48
+                let inBox = x >= 616 && x < 844 && y >= 48
+                guard inTop || inBox else { continue }
+                let o = y * bpr + x * 4
+                if Int(base[o]) + Int(base[o + 1]) + Int(base[o + 2]) > 12 {
+                    keepoutLit += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(keepoutLit, 0, "AuroraChord must spread full-screen dynamic field across keep-out zones per Spec v3.3")
     }
 
     func testAllSixThemesRenderNoBatteryXiaohaAndVoltageEstimatedStates() throws {
@@ -4140,7 +4189,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(stageMirrored.workRect.maxY, 540.0 - 34.0, accuracy: 0.01, "Bottom dock inset must lift lower slots automatically")
 
         // 3. Auto-Registry & Full Matrix Pixel Audit: All Registered Themes x Declared Screen Topologies x (Cruise + GPS-Only + Nav+TPMS)
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 12)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 13)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -4159,7 +4208,7 @@ final class NinebotDashCoreTests: XCTestCase {
             XCTAssertTrue(theme.capabilities.supportsNavigation, "\(theme.rawValue) must support pluggable navigation")
             XCTAssertTrue(theme.capabilities.usesMapBackdrop, "\(theme.rawValue) must advertise map backdrop support")
             if theme.tier == .official {
-                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel || theme == .firefly)
+                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel || theme == .firefly || theme == .auroraChord)
             }
             XCTAssertLessThanOrEqual(theme.styleTags.count, 3, "\(theme.rawValue) may declare at most 3 style tags")
             XCTAssertEqual(Set(theme.styleTags).count, theme.styleTags.count, "\(theme.rawValue) styleTags must be unique")

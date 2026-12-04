@@ -255,6 +255,7 @@ class NinebotDashCoreTest {
         assertEquals(DashboardTheme.WARP_TUNNEL, DashboardTheme.fromRaw("warp"))
         assertTrue(DashboardTheme.WARP_TUNNEL.isContinuousDynamic)
         assertTrue(DashboardTheme.FIREFLY.isContinuousDynamic)
+        assertTrue(DashboardTheme.AURORA_CHORD.isContinuousDynamic)
         assertFalse(DashboardTheme.HYPERDRIVE.isContinuousDynamic)
         assertEquals(DashboardTheme.FIREFLY, DashboardTheme.fromRaw("firefly"))
 

@@ -66,6 +66,7 @@
 		477E074DB7D91D352708F6D3 /* TelemetryModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36B9C9286C26D77A4F8DEB2E /* TelemetryModels.swift */; };
 		0A481D9C861301537427683F /* ThemeFavorites.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A1867D1569CDE0B3D61704 /* ThemeFavorites.swift */; };
 		6CA53A5F777BFFDD3840E439 /* ApexDialTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DC62A2C5B198036F9015E19 /* ApexDialTheme.swift */; };
+		443B05DDA110D31961EA96BB /* AuroraChordTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = C528A72D23F86217ED5ED5FE /* AuroraChordTheme.swift */; };
 		BDB87FD54A192C00330E6DA6 /* BladeSportTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = C339F7941C5E76C073A50597 /* BladeSportTheme.swift */; };
 		FFDE89BFD58A7139BDF19282 /* CoinOpTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0067B613E2032D2132179291 /* CoinOpTheme.swift */; };
 		ADC18E46F5C5DB65080DA0DB /* LightDotsTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD657A8C112B44C0F0103C39 /* LightDotsTheme.swift */; };
@@ -185,6 +186,7 @@
 		36B9C9286C26D77A4F8DEB2E /* TelemetryModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TelemetryModels.swift"; path = "Sources/NinebotDashCore/TelemetryModels.swift"; sourceTree = "<group>"; };
 		A0A1867D1569CDE0B3D61704 /* ThemeFavorites.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ThemeFavorites.swift"; path = "Sources/NinebotDashCore/ThemeFavorites.swift"; sourceTree = "<group>"; };
 		8DC62A2C5B198036F9015E19 /* ApexDialTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ApexDialTheme.swift"; path = "Sources/NinebotDashCore/Themes/ApexDialTheme.swift"; sourceTree = "<group>"; };
+		C528A72D23F86217ED5ED5FE /* AuroraChordTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AuroraChordTheme.swift"; path = "Sources/NinebotDashCore/Themes/AuroraChordTheme.swift"; sourceTree = "<group>"; };
 		C339F7941C5E76C073A50597 /* BladeSportTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BladeSportTheme.swift"; path = "Sources/NinebotDashCore/Themes/BladeSportTheme.swift"; sourceTree = "<group>"; };
 		0067B613E2032D2132179291 /* CoinOpTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CoinOpTheme.swift"; path = "Sources/NinebotDashCore/Themes/Community/CoinOpTheme.swift"; sourceTree = "<group>"; };
 		CD657A8C112B44C0F0103C39 /* LightDotsTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LightDotsTheme.swift"; path = "Sources/NinebotDashCore/Themes/Community/LightDotsTheme.swift"; sourceTree = "<group>"; };
@@ -325,6 +327,7 @@
 				36B9C9286C26D77A4F8DEB2E /* TelemetryModels.swift */,
 				A0A1867D1569CDE0B3D61704 /* ThemeFavorites.swift */,
 				8DC62A2C5B198036F9015E19 /* ApexDialTheme.swift */,
+				C528A72D23F86217ED5ED5FE /* AuroraChordTheme.swift */,
 				C339F7941C5E76C073A50597 /* BladeSportTheme.swift */,
 				0067B613E2032D2132179291 /* CoinOpTheme.swift */,
 				CD657A8C112B44C0F0103C39 /* LightDotsTheme.swift */,
@@ -538,6 +541,7 @@
 				477E074DB7D91D352708F6D3 /* TelemetryModels.swift in Sources */,
 				0A481D9C861301537427683F /* ThemeFavorites.swift in Sources */,
 				6CA53A5F777BFFDD3840E439 /* ApexDialTheme.swift in Sources */,
+				443B05DDA110D31961EA96BB /* AuroraChordTheme.swift in Sources */,
 				BDB87FD54A192C00330E6DA6 /* BladeSportTheme.swift in Sources */,
 				FFDE89BFD58A7139BDF19282 /* CoinOpTheme.swift in Sources */,
 				ADC18E46F5C5DB65080DA0DB /* LightDotsTheme.swift in Sources */,

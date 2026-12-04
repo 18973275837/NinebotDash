@@ -78,7 +78,7 @@ class DashCanvasMathTest {
 
     @Test
     fun allAutoRegisteredThemesDrawAcrossDeclaredScreenProfilesWithoutThrowing() {
-        assertEquals(12, DashboardTheme.officialThemes.size)
+        assertEquals(13, DashboardTheme.officialThemes.size)
         assertEquals(
             DashboardTheme.entries.size,
             DashboardTheme.officialThemes.size + DashboardTheme.communityThemes.size
@@ -98,7 +98,7 @@ class DashCanvasMathTest {
             assertTrue("${theme.rawValue} must advertise map backdrop", theme.capabilities.usesMapBackdrop)
             if (theme.tier == ThemeTier.OFFICIAL) {
                 assertEquals(
-                    theme == DashboardTheme.WARP_TUNNEL || theme == DashboardTheme.FIREFLY,
+                    theme == DashboardTheme.WARP_TUNNEL || theme == DashboardTheme.FIREFLY || theme == DashboardTheme.AURORA_CHORD,
                     theme.isContinuousDynamic
                 )
             }
