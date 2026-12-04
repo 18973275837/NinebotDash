@@ -11,391 +11,356 @@ import Foundation
 // tier: official
 // order: 120
 // name: 极光弦澜
-// shortTag: 全屏流体弦波
-// subtitle: 全屏极光干涉场 · 随速声纹双翼 · 驻波弦包负载
-// description: 全动态流体弦波座舱：多层谐振极光丝带与垂幕光束在全屏无界流动，随车速、转向倾角与电驱/回收方向实时改变波速、色温与光子流向；主车速配动态声纹谐振双翼，中部采用双向驻波弦包一体呈现整瓦功率与纵向 G 值。
+// shortTag: 极简天际光幕
+// subtitle: 全屏丝绸光幕 · 随速天际流翼 · 潮汐峰脊负载
+// description: 极简全动态丝绸天际座舱：两层柔滑流光帷幕与极夜呼吸天光在全屏无界漫游，留出纯粹深邃的读数视野；超大号雕塑车速配随速展开的天际光翼，中部以单峰潮汐光脊一体呈现整瓦功率与纵向 G 值。
 // author: @Fancy
 // authorUrl: https://github.com/zyfzsi
 // appearance: dark
 // brands: all
 // screens: all
-// tags: scifi, minimal
+// tags: minimal, scifi
 // entry: drawAuroraChordTheme
 // reactive: true
 // navigation: true
 // mapBackdrop: true
 // continuousDynamic: true
 
-// MARK: - Official Dynamic Theme: AURORA CHORD 极光弦澜 (Spec v3.3 Full-Screen Continuous Dynamic)
+// MARK: - Official Dynamic Theme: AURORA CHORD 极光弦澜 (Spec v3.3 Clean Full-Screen Horizon Veil)
 // Auto-synced to Android Kotlin via `Tools/sync_themes.py`.
+//
+// Motion Continuity Invariant:
+//   - Ambient phases use `periodicRad(now, periodSec)` which wraps at exact 2*PI multiples (zero jump).
+//   - Speed-coupled phases (`ctx.fx.warpPhase`, `ctx.fx.starPhase`) are ONLY ever multiplied by exact
+//     integers (1x or 2x of 2*PI) and blended smoothly via `dLerp` (never fractional multipliers or sign flips).
 
-private struct AuroraChordMotion {
-    let idleRad: Double
-    let flowRad: Double
-    let fastRad: Double
+private struct AuroraVeilMotion {
+    let slowA: Double
+    let slowB: Double
+    let silkFrontRad: Double
+    let silkBackRad: Double
+    let breathRad: Double
     let pulseRad: Double
     let speedFrac: Double
     let outFrac: Double
     let regFrac: Double
     let holdFrac: Double
     let redline: Double
-    let regenMix: Double
-    let bankShiftY: Double
+    let regenBlend: Double
+    let bankTiltY: Double
 }
 
-private func makeAuroraChordPalette(redline: Double) -> DashThemePalette {
-    let jade = rgba(32.0, 242.0, 198.0)
-    let iris = rgba(98.0, 156.0, 255.0)
-    let coral = rgba(255.0, 86.0, 134.0)
-    let primary = mixColor(jade, coral, redline * 0.65)
+private func periodicRad(now: Double, periodSec: Double) -> Double {
+    let cyc = dRem(dAbs(now), periodSec)
+    return (cyc / periodSec) * DASH_PI * 2.0
+}
+
+private func makeAuroraVeilPalette(speedHeat: Double) -> DashThemePalette {
+    let glacialSky = rgba(76.0, 206.0, 255.0)
+    let mistIndigo = rgba(132.0, 148.0, 255.0)
+    let sunsetRose = rgba(255.0, 102.0, 138.0)
+    let seaMint = rgba(56.0, 234.0, 168.0)
+
+    let primary = mixColor(glacialSky, sunsetRose, speedHeat * 0.68)
+
     return DashThemePalette(
         isDark: true,
-        bgPrimary: rgba(4.0, 11.0, 20.0),
-        surfaceFill: rgba(10.0, 22.0, 36.0),
-        surfaceStroke: withAlpha(primary, 0.34),
-        trackFill: rgba(118.0, 152.0, 188.0, 0.20),
-        textPrimary: rgba(244.0, 250.0, 255.0),
-        textSecondary: rgba(182.0, 206.0, 228.0),
-        textMuted: rgba(118.0, 146.0, 174.0),
+        bgPrimary: rgba(4.0, 8.0, 16.0),
+        surfaceFill: rgba(10.0, 18.0, 32.0),
+        surfaceStroke: withAlpha(primary, 0.30),
+        trackFill: rgba(136.0, 164.0, 198.0, 0.16),
+        textPrimary: rgba(246.0, 250.0, 255.0),
+        textSecondary: rgba(180.0, 200.0, 224.0),
+        textMuted: rgba(114.0, 138.0, 168.0),
         accentPrimary: primary,
-        accentSecondary: iris,
-        accentWarn: rgba(255.0, 192.0, 72.0),
-        accentDanger: rgba(255.0, 64.0, 104.0),
-        accentRegen: rgba(68.0, 244.0, 148.0)
+        accentSecondary: mistIndigo,
+        accentWarn: rgba(255.0, 188.0, 76.0),
+        accentDanger: rgba(255.0, 78.0, 112.0),
+        accentRegen: seaMint
     )
 }
 
-private func buildAuroraMotion(ctx: DashThemeContext) -> AuroraChordMotion {
-    let wrappedSec = dRem(dAbs(ctx.now), 3600.0)
-    let idleRad = wrappedSec * 1.28
-    let flowRad = ctx.fx.warpPhase * DASH_PI * 2.0
-    let fastRad = ctx.fx.starPhase * DASH_PI * 2.0
-    let pulseRad = ctx.fx.railPulsePhase * DASH_PI * 2.0
+private func buildAuroraVeilMotion(ctx: DashThemeContext) -> AuroraVeilMotion {
+    // Pure wall-clock exact 2*PI periodic phases (9s / 12s / 18s / 24s) so the background glides
+    // at ~2.5 px/frame with zero throttle-induced lurching and zero modulo wrap jumps.
+    let slowA = periodicRad(now: ctx.now, periodSec: 18.0)
+    let slowB = periodicRad(now: ctx.now, periodSec: 24.0)
+    let silkFrontRad = periodicRad(now: ctx.now, periodSec: 9.5)
+    let silkBackRad = periodicRad(now: ctx.now, periodSec: 13.5)
+    let breathRad = periodicRad(now: ctx.now, periodSec: 6.0)
+    let pulseRad = periodicRad(now: ctx.now, periodSec: 3.2)
+
     let outF = dClamp(ctx.fx.loadOutFrac, 0.0, 1.0)
     let regF = dClamp(ctx.fx.loadRegenFrac, 0.0, 1.0)
-    let regenDom = regF > outF + 0.02 ? dClamp((regF - outF) * 1.65, 0.0, 1.0) : 0.0
-    let bankY = dClamp(ctx.fx.rollOffset / 14.0, -1.0, 1.0) * ctx.screen.height * 0.055
-    return AuroraChordMotion(
-        idleRad: idleRad,
-        flowRad: flowRad,
-        fastRad: fastRad,
+    let rawRegen = dClamp((regF - outF + 0.02) * 2.2, 0.0, 1.0)
+    let regenBlend = smoothstep(rawRegen)
+    let bankY = dClamp(ctx.fx.rollOffset / 14.0, -1.0, 1.0) * ctx.screen.height * 0.032
+
+    return AuroraVeilMotion(
+        slowA: slowA,
+        slowB: slowB,
+        silkFrontRad: silkFrontRad,
+        silkBackRad: silkBackRad,
+        breathRad: breathRad,
         pulseRad: pulseRad,
         speedFrac: dClamp(ctx.fx.speedFrac, 0.0, 1.0),
         outFrac: outF,
         regFrac: regF,
         holdFrac: dClamp(ctx.fx.loadHoldFrac, 0.0, 1.0),
         redline: dClamp(ctx.fx.redlineGlow, 0.0, 1.0),
-        regenMix: regenDom,
-        bankShiftY: bankY
+        regenBlend: regenBlend,
+        bankTiltY: bankY
     )
 }
 
-private func auroraSpectrumColor(u: Double, motion: AuroraChordMotion, pal: DashThemePalette) -> DashColor {
-    let jade = rgba(32.0, 242.0, 198.0)
-    let iris = rgba(98.0, 156.0, 255.0)
-    let champagne = rgba(255.0, 220.0, 168.0)
-    let coral = rgba(255.0, 74.0, 124.0)
-    let base: DashColor
-    if u < 0.46 {
-        base = mixColor(jade, iris, u / 0.46)
-    } else if u < 0.78 {
-        base = mixColor(iris, champagne, (u - 0.46) / 0.32)
-    } else {
-        base = mixColor(champagne, coral, (u - 0.78) / 0.22)
-    }
-    let heat = dClamp(motion.outFrac * 0.48 + motion.redline * 0.62, 0.0, 1.0)
-    let heated = mixColor(base, coral, heat * (0.25 + 0.55 * u))
-    return mixColor(heated, pal.accentRegen, motion.regenMix * 0.78)
-}
-
-private func auroraRibbonY(
-    bandIndex: Int,
-    bandCount: Int,
+private func silkWaveY(
+    baseY: Double,
+    amp: Double,
+    wavelengths: Double,
+    phaseRad: Double,
+    subPhaseRad: Double,
+    phaseOffset: Double,
     u: Double,
-    sp: DashScreenProfile,
-    motion: AuroraChordMotion
+    bankTiltY: Double
 ) -> Double {
-    let bandFrac = (toDouble(bandIndex) + 0.5) / toDouble(iMax(1, bandCount))
-    let baseY = sp.height * (0.055 + 0.89 * bandFrac)
-    let dirSign = motion.regenMix > 0.5 ? 1.0 : -1.0
-    let travel = motion.flowRad * dirSign + motion.idleRad * 0.45
-    let seed = toDouble(bandIndex) * 1.17 + hashUnit(bandIndex, 19) * 2.4
-    let ampScale = sp.height * (0.020 + 0.032 * motion.speedFrac + 0.022 * (motion.outFrac + motion.regFrac * 0.7))
-    let h1 = dSin(u * DASH_PI * 2.15 + travel + seed)
-    let h2 = 0.52 * dSin(u * DASH_PI * 4.30 - travel * 1.35 + seed * 1.7)
-    let h3 = 0.26 * dCos(u * DASH_PI * 6.10 + motion.fastRad * dirSign + seed * 0.8)
-    let tilt = (u - 0.5) * 2.0 * motion.bankShiftY * (1.0 - dAbs(bandFrac - 0.5) * 0.55)
-    return baseY + (h1 + h2 + h3) * ampScale + tilt
+    let spatial = u * DASH_PI * 2.0 * wavelengths + phaseOffset
+    let wave = dSin(spatial - phaseRad) + 0.32 * dSin(spatial * 1.6 - subPhaseRad)
+    let bank = (u - 0.5) * 2.0 * bankTiltY
+    return baseY + wave * amp + bank
 }
 
-private func drawAuroraFullScreenField(
+private func drawSilkVeilLayer(
+    canvas: DashCanvas,
+    sp: DashScreenProfile,
+    m: DashScaleMetrics,
+    baseY: Double,
+    amp: Double,
+    veilDepth: Double,
+    wavelengths: Double,
+    phaseRad: Double,
+    subPhaseRad: Double,
+    phaseOffset: Double,
+    crestColor: DashColor,
+    veilAlpha: Double,
+    rimAlpha: Double,
+    rimWidth: Double,
+    bankTiltY: Double
+) {
+    let segs = 20
+    var xs: [Double] = []
+    var ys: [Double] = []
+    var minY = sp.height
+    var maxY = 0.0
+
+    for idx in 0...segs {
+        let u = toDouble(idx) / toDouble(segs)
+        let px = sp.width * u
+        let py = silkWaveY(
+            baseY: baseY,
+            amp: amp,
+            wavelengths: wavelengths,
+            phaseRad: phaseRad,
+            subPhaseRad: subPhaseRad,
+            phaseOffset: phaseOffset,
+            u: u,
+            bankTiltY: bankTiltY
+        )
+        xs.append(px)
+        ys.append(py)
+        if py < minY {
+            minY = py
+        }
+        if py > maxY {
+            maxY = py
+        }
+    }
+
+    let rimPath = DashPath()
+    let veilPath = DashPath()
+    rimPath.moveTo(xs[0], ys[0])
+    veilPath.moveTo(xs[0], ys[0])
+
+    for idx in 0..<segs {
+        let mx = (xs[idx] + xs[idx + 1]) * 0.5
+        let my = (ys[idx] + ys[idx + 1]) * 0.5
+        if idx == segs - 1 {
+            rimPath.quadTo(xs[idx], ys[idx], xs[idx + 1], ys[idx + 1])
+            veilPath.quadTo(xs[idx], ys[idx], xs[idx + 1], ys[idx + 1])
+        } else {
+            rimPath.quadTo(xs[idx], ys[idx], mx, my)
+            veilPath.quadTo(xs[idx], ys[idx], mx, my)
+        }
+    }
+
+    let botY = dMin(sp.height, maxY + veilDepth)
+    veilPath.lineTo(sp.width, botY)
+    veilPath.lineTo(0.0, botY)
+    veilPath.close()
+
+    canvas.save()
+    canvas.clipPath(path: veilPath, evenOdd: false)
+    canvas.fillLinearGradient(
+        rect: DashRect(x: 0.0, y: minY - 2.0, width: sp.width, height: dMax(8.0, botY - minY + 4.0)),
+        x1: sp.width * 0.5,
+        y1: minY,
+        x2: sp.width * 0.5,
+        y2: botY,
+        colors: [
+            withAlpha(crestColor, veilAlpha),
+            withAlpha(crestColor, veilAlpha * 0.35),
+            withAlpha(crestColor, 0.0)
+        ],
+        locations: [0.0, 0.45, 1.0]
+    )
+    canvas.restore()
+
+    if rimAlpha > 0.01 {
+        canvas.strokePath(
+            path: rimPath,
+            color: withAlpha(lightenColor(crestColor, 0.28), rimAlpha),
+            lineWidth: mLine(m, rimWidth),
+            cap: DashLineCap.round,
+            join: DashLineJoin.round,
+            dash: nil
+        )
+    }
+}
+
+private func drawAuroraCleanFullScreenBackdrop(
     canvas: DashCanvas,
     ctx: DashThemeContext,
-    stage: ResponsiveStage,
     pal: DashThemePalette,
-    motion: AuroraChordMotion
+    motion: AuroraVeilMotion
 ) {
     let sp = ctx.screen
     let m = ctx.metrics
     let fullRect = DashRect(x: 0.0, y: 0.0, width: sp.width, height: sp.height)
 
-    // 1. Living dichroic sky base across full 0..W x 0..H (guarantees rich borealis depth in all edge/keepout zones)
-    let topSky = mixColor(
-        rgba(6.0, 18.0, 30.0),
-        mixColor(rgba(26.0, 12.0, 28.0), rgba(6.0, 26.0, 24.0), motion.regenMix),
-        dClamp(motion.redline * 0.75 + motion.regenMix * 0.65, 0.0, 1.0)
-    )
-    let midSky = rgba(4.0, 10.0, 18.0)
-    let botSky = mixColor(
-        rgba(5.0, 15.0, 26.0),
-        rgba(8.0, 24.0, 22.0),
-        motion.regenMix * 0.7
-    )
+    // 1. Calm nocturnal velvet sky (decoupled from fast power blips so the backdrop never flashes or twitches)
+    let speedHeat = smoothstep(dClamp((motion.speedFrac - 0.74) / 0.26, 0.0, 1.0))
+    let topSky = mixColor(rgba(7.0, 15.0, 28.0), rgba(22.0, 12.0, 26.0), speedHeat * 0.65)
+    let midSky = rgba(4.0, 9.0, 17.0)
+    let botSky = rgba(4.0, 8.0, 15.0)
+
     canvas.fillLinearGradient(
         rect: fullRect,
-        x1: sp.width * 0.35,
+        x1: sp.width * 0.5,
         y1: 0.0,
-        x2: sp.width * 0.65,
+        x2: sp.width * 0.5,
         y2: sp.height,
         colors: [topSky, midSky, botSky],
-        locations: [0.0, 0.54, 1.0]
+        locations: [0.0, 0.58, 1.0]
     )
 
-    // 2. Three wandering full-screen borealis nebulae (drifting seamlessly through top bar & floating overlays)
-    let nebAx = sp.width * (0.24 + 0.10 * dSin(motion.idleRad * 0.72))
-    let nebAy = sp.height * (0.16 + 0.08 * dCos(motion.idleRad * 0.58))
-    let nebACol = auroraSpectrumColor(u: 0.12, motion: motion, pal: pal)
+    // 2. Two slow-breathing Turrell-style diffuse atmospheric domes (18s / 24s exact periodic cycles)
+    let domeAx = sp.width * (0.34 + 0.14 * dSin(motion.slowA))
+    let domeAy = sp.height * (0.14 + 0.06 * dCos(motion.slowB))
     canvas.drawRadialGlow(
-        cx: nebAx,
-        cy: nebAy,
-        radius: dMax(sp.width, sp.height) * 0.48,
-        innerColor: withAlpha(nebACol, 0.19 + 0.06 * motion.speedFrac),
-        outerColor: withAlpha(nebACol, 0.0)
+        cx: domeAx,
+        cy: domeAy,
+        radius: dMax(sp.width, sp.height) * 0.56,
+        innerColor: withAlpha(pal.accentPrimary, 0.16 + 0.05 * motion.speedFrac),
+        outerColor: withAlpha(pal.accentPrimary, 0.0)
     )
 
-    let nebBx = sp.width * (0.78 + 0.09 * dCos(motion.idleRad * 0.64 + 1.2))
-    let nebBy = sp.height * (0.22 + 0.09 * dSin(motion.idleRad * 0.81 + 0.6))
-    let nebBCol = auroraSpectrumColor(u: 0.68, motion: motion, pal: pal)
+    let domeBx = sp.width * (0.74 + 0.12 * dCos(motion.slowB))
+    let domeBy = sp.height * (0.50 + 0.07 * dSin(motion.slowA))
+    let secondaryGlowCol = mixColor(pal.accentSecondary, pal.accentDanger, speedHeat * 0.55)
     canvas.drawRadialGlow(
-        cx: nebBx,
-        cy: nebBy,
-        radius: dMax(sp.width, sp.height) * 0.46,
-        innerColor: withAlpha(nebBCol, 0.18 + 0.08 * (motion.outFrac + motion.redline * 0.5)),
-        outerColor: withAlpha(nebBCol, 0.0)
+        cx: domeBx,
+        cy: domeBy,
+        radius: dMax(sp.width, sp.height) * 0.50,
+        innerColor: withAlpha(secondaryGlowCol, 0.14 + 0.05 * motion.speedFrac),
+        outerColor: withAlpha(secondaryGlowCol, 0.0)
     )
 
-    let nebCx = sp.width * (0.52 + 0.14 * dSin(motion.idleRad * 0.51 + 2.4))
-    let nebCy = sp.height * (0.78 + 0.06 * dCos(motion.idleRad * 0.69))
-    let nebCCol = auroraSpectrumColor(u: 0.36, motion: motion, pal: pal)
-    canvas.drawRadialGlow(
-        cx: nebCx,
-        cy: nebCy,
-        radius: dMax(sp.width, sp.height) * 0.42,
-        innerColor: withAlpha(nebCCol, 0.13 + 0.07 * (motion.regFrac + motion.outFrac * 0.5)),
-        outerColor: withAlpha(nebCCol, 0.0)
+    // 3. Soft upper-sky northern mist crest (stays high near top edge so hero speed sits in clean velvet air)
+    let skyAmp = sp.height * (0.015 + 0.008 * motion.speedFrac)
+    drawSilkVeilLayer(
+        canvas: canvas,
+        sp: sp,
+        m: m,
+        baseY: sp.height * 0.095,
+        amp: skyAmp,
+        veilDepth: sp.height * 0.20,
+        wavelengths: 0.90,
+        phaseRad: motion.slowA,
+        subPhaseRad: motion.slowB,
+        phaseOffset: 0.6,
+        crestColor: mixColor(pal.accentPrimary, pal.accentSecondary, 0.45),
+        veilAlpha: 0.11 + 0.03 * motion.speedFrac,
+        rimAlpha: 0.16 + 0.05 * motion.speedFrac,
+        rimWidth: 1.5,
+        bankTiltY: motion.bankTiltY * 0.5
     )
 
-    // 3. Seven slanted high-altitude borealis curtain rays descending from y = 0 across the full width
-    let curtainCount = 7
-    for cIdx in 0..<curtainCount {
-        let baseU = (toDouble(cIdx) + 0.5) / toDouble(curtainCount)
-        let sway = 0.055 * dSin(motion.idleRad * 0.85 + toDouble(cIdx) * 1.13 + motion.flowRad * 0.25)
-        let topCx = sp.width * (baseU + sway)
-        let curtainW = sp.width * (0.075 + 0.035 * hashUnit(cIdx, 31))
-        let slantX = sp.width * 0.065 + motion.bankShiftY * 0.9
-        let reachY = sp.height * (0.48 + 0.20 * hashUnit(cIdx, 47))
-        let shimmer = 0.55 + 0.45 * dSin(motion.idleRad * 1.6 + toDouble(cIdx) * 1.9 + motion.pulseRad * 0.5)
-        let rayAlpha = (0.042 + 0.052 * shimmer) * (0.85 + 0.35 * motion.speedFrac)
-        let rayCol = auroraSpectrumColor(u: baseU, motion: motion, pal: pal)
+    // 4. Sculptural Dual-Silk Horizon Veil (pure 9.5s / 13.5s inertial glide, zero throttle/regen twitch)
+    let backAmp = sp.height * (0.022 + 0.012 * motion.speedFrac)
+    drawSilkVeilLayer(
+        canvas: canvas,
+        sp: sp,
+        m: m,
+        baseY: sp.height * 0.545,
+        amp: backAmp,
+        veilDepth: sp.height * 0.24,
+        wavelengths: 0.85,
+        phaseRad: motion.silkBackRad,
+        subPhaseRad: motion.slowB,
+        phaseOffset: 2.1,
+        crestColor: mixColor(pal.accentSecondary, pal.accentPrimary, 0.35),
+        veilAlpha: 0.12 + 0.04 * motion.speedFrac,
+        rimAlpha: 0.20 + 0.06 * motion.speedFrac,
+        rimWidth: 1.5,
+        bankTiltY: motion.bankTiltY
+    )
 
-        let rayPath = DashPath()
-        rayPath.moveTo(topCx - curtainW * 0.5, 0.0)
-        rayPath.lineTo(topCx + curtainW * 0.5, 0.0)
-        rayPath.lineTo(topCx + curtainW * 0.95 + slantX, reachY)
-        rayPath.lineTo(topCx - curtainW * 0.35 + slantX, reachY)
-        rayPath.close()
-
-        canvas.save()
-        canvas.clipPath(path: rayPath, evenOdd: false)
-        let minRx = dMin(topCx - curtainW, topCx - curtainW + slantX)
-        let maxRx = dMax(topCx + curtainW, topCx + curtainW + slantX)
-        canvas.fillLinearGradient(
-            rect: DashRect(x: minRx, y: 0.0, width: dMax(8.0, maxRx - minRx), height: reachY),
-            x1: topCx,
-            y1: 0.0,
-            x2: topCx + slantX,
-            y2: reachY,
-            colors: [
-                withAlpha(rayCol, rayAlpha * 0.92),
-                withAlpha(rayCol, rayAlpha * 0.48),
-                withAlpha(rayCol, 0.0)
-            ],
-            locations: [0.0, 0.46, 1.0]
-        )
-        canvas.restore()
-    }
-
-    // 4. Seven full-screen multi-harmonic laminar silk ribbons (0..W across full 0..H) + traveling photon gliders
-    let bandCount = 7
-    let segs = 16
-    let navFade = dClamp(stage.navSlot.alpha, 0.0, 1.0)
-    let deckTopY = stage.lowerLeftSlot.rect.minY - mHy(m, 6.0)
-
-    for bIdx in 0..<bandCount {
-        let bandNorm = toDouble(bIdx) / toDouble(bandCount - 1)
-        let ribbonCol = auroraSpectrumColor(u: bandNorm, motion: motion, pal: pal)
-        var xs: [Double] = []
-        var ys: [Double] = []
-        for sIdx in 0...segs {
-            let u = toDouble(sIdx) / toDouble(segs)
-            let px = sp.width * u
-            let py = auroraRibbonY(bandIndex: bIdx, bandCount: bandCount, u: u, sp: sp, motion: motion)
-            xs.append(px)
-            ys.append(py)
-        }
-
-        // Soften lower-deck ribbons slightly so subordinate numbers stay razor-sharp while keeping continuous flow
-        let avgY = ys[segs / 2]
-        let deckAtten = avgY > deckTopY ? 0.56 : 1.0
-        let navAtten = (navFade > 0.05 && bIdx >= 1 && bIdx <= 3) ? (1.0 - 0.32 * navFade) : 1.0
-        let gain = deckAtten * navAtten
-
-        let crestPath = DashPath()
-        let veilPath = DashPath()
-        let veilThickness = mHy(m, 14.0 + 10.0 * hashUnit(bIdx, 73)) * (0.85 + 0.45 * motion.speedFrac)
-
-        crestPath.moveTo(xs[0], ys[0])
-        veilPath.moveTo(xs[0], ys[0])
-        for sIdx in 0..<segs {
-            let mx = (xs[sIdx] + xs[sIdx + 1]) * 0.5
-            let my = (ys[sIdx] + ys[sIdx + 1]) * 0.5
-            if sIdx == segs - 1 {
-                crestPath.quadTo(xs[sIdx], ys[sIdx], xs[sIdx + 1], ys[sIdx + 1])
-                veilPath.quadTo(xs[sIdx], ys[sIdx], xs[sIdx + 1], ys[sIdx + 1])
-            } else {
-                crestPath.quadTo(xs[sIdx], ys[sIdx], mx, my)
-                veilPath.quadTo(xs[sIdx], ys[sIdx], mx, my)
-            }
-        }
-        var revIdx = segs
-        while revIdx >= 0 {
-            let uRev = toDouble(revIdx) / toDouble(segs)
-            let taper = 0.45 + 0.55 * dSin(uRev * DASH_PI)
-            veilPath.lineTo(xs[revIdx], ys[revIdx] + veilThickness * taper)
-            revIdx -= 1
-        }
-        veilPath.close()
-
-        let veilAlpha = (0.048 + 0.036 * motion.speedFrac + 0.026 * motion.outFrac) * gain
-        canvas.fillPath(path: veilPath, color: withAlpha(ribbonCol, veilAlpha))
-
-        let strokeAlpha = (0.20 + 0.16 * motion.speedFrac + 0.10 * (motion.outFrac + motion.regFrac)) * gain
-        let strokeW = mLine(m, bIdx % 2 == 0 ? 2.0 : 1.5)
-        canvas.strokePath(
-            path: crestPath,
-            color: withAlpha(lightenColor(ribbonCol, 0.22), strokeAlpha),
-            lineWidth: strokeW,
-            cap: DashLineCap.round,
-            join: DashLineJoin.round,
-            dash: nil
-        )
-
-        // Two traveling photon gliders riding along each laminar wave string
-        let gliderSpanU = 0.055 + 0.095 * motion.speedFrac + 0.055 * (motion.outFrac + motion.regFrac)
-        for gIdx in 0..<2 {
-            let phaseSeed = hashUnit(bIdx * 7 + gIdx, 91)
-            let rawCycle = dRem(ctx.fx.starPhase * (0.72 + 0.18 * toDouble(bIdx % 3)) + phaseSeed, 1.0)
-            let headU = motion.regenMix > 0.5 ? (1.0 - rawCycle) : rawCycle
-            let tailSign = motion.regenMix > 0.5 ? 1.0 : -1.0
-            let tailU = dClamp(headU + tailSign * gliderSpanU, 0.0, 1.0)
-            if dAbs(headU - tailU) > 0.012 {
-                let midU = (headU + tailU) * 0.5
-                let hx = sp.width * headU
-                let hy = auroraRibbonY(bandIndex: bIdx, bandCount: bandCount, u: headU, sp: sp, motion: motion)
-                let mx = sp.width * midU
-                let my = auroraRibbonY(bandIndex: bIdx, bandCount: bandCount, u: midU, sp: sp, motion: motion)
-                let tx = sp.width * tailU
-                let ty = auroraRibbonY(bandIndex: bIdx, bandCount: bandCount, u: tailU, sp: sp, motion: motion)
-
-                let edgeFade = dSin(dClamp(headU, 0.0, 1.0) * DASH_PI)
-                let gliderA = (0.34 + 0.38 * motion.speedFrac + 0.22 * (motion.outFrac + motion.regFrac)) * edgeFade * gain
-                if gliderA > 0.04 {
-                    let gPath = DashPath()
-                    gPath.moveTo(tx, ty)
-                    gPath.quadTo(mx, my, hx, hy)
-                    canvas.strokePath(
-                        path: gPath,
-                        color: withAlpha(lightenColor(ribbonCol, 0.52), gliderA),
-                        lineWidth: mLine(m, 2.7),
-                        cap: DashLineCap.round,
-                        join: DashLineJoin.round,
-                        dash: nil
-                    )
-                    canvas.fillCircle(
-                        cx: hx,
-                        cy: hy,
-                        radius: mPx(m, 2.3),
-                        color: rgba(248.0, 252.0, 255.0, dMin(0.95, gliderA * 1.25))
-                    )
-                }
-            }
-        }
-    }
+    let frontAmp = sp.height * (0.026 + 0.014 * motion.speedFrac)
+    drawSilkVeilLayer(
+        canvas: canvas,
+        sp: sp,
+        m: m,
+        baseY: sp.height * 0.585,
+        amp: frontAmp,
+        veilDepth: sp.height * 0.25,
+        wavelengths: 1.10,
+        phaseRad: motion.silkFrontRad,
+        subPhaseRad: motion.slowA,
+        phaseOffset: 0.0,
+        crestColor: pal.accentPrimary,
+        veilAlpha: 0.16 + 0.05 * motion.speedFrac,
+        rimAlpha: 0.32 + 0.10 * motion.speedFrac,
+        rimWidth: 1.9,
+        bankTiltY: motion.bankTiltY
+    )
 }
 
-private func drawHarmonicDiamond(
-    canvas: DashCanvas,
-    cx: Double,
-    cy: Double,
-    rx: Double,
-    ry: Double,
-    color: DashColor
-) {
-    let p = DashPath()
-    p.moveTo(cx, cy - ry)
-    p.lineTo(cx + rx, cy)
-    p.lineTo(cx, cy + ry)
-    p.lineTo(cx - rx, cy)
-    p.close()
-    canvas.fillPath(path: p, color: color)
-}
-
-private func drawAuroraHeroStage(
+private func drawAuroraMinimalHero(
     canvas: DashCanvas,
     ctx: DashThemeContext,
     stage: ResponsiveStage,
     pal: DashThemePalette,
-    motion: AuroraChordMotion
+    motion: AuroraVeilMotion
 ) {
     let hero = stage.upperHeroSlot.rect
     let m = ctx.metrics
     let s = ctx.s
 
-    // 1. Frameless upper whisper strip: Live telemetry source/compass on left + Mandatory Clock (HH:mm) on right
+    // 1. Minimalist top whisper row: live source dot + label on left, mandatory HH:mm clock on right
     let headerY = hero.minY + hero.height * 0.125
     let src = sourceIndicator(s: s, darkStyle: true)
-    let pulseBeat = 0.65 + 0.35 * dSin(motion.idleRad * 2.4)
-    let diaR = mPx(m, 4.2)
-    drawHarmonicDiamond(
-        canvas: canvas,
-        cx: hero.minX + diaR,
+    let dotBreath = 0.72 + 0.28 * dSin(motion.breathRad)
+    let dotR = mPx(m, 3.6)
+    canvas.fillCircle(
+        cx: hero.minX + dotR,
         cy: headerY,
-        rx: diaR,
-        ry: diaR * 1.18,
-        color: withAlpha(src.color, 0.78 + 0.22 * pulseBeat)
+        radius: dotR,
+        color: withAlpha(src.color, dotBreath)
     )
 
-    let deg = iMax(0, roundInt(s.headingDegrees)) % 360
-    let srcLabelText: String
-    if hero.width >= mWx(m, 330.0) {
-        srcLabelText = "\(src.label)  ·  \(s.compassLabel) \(fmtDeg3(toDouble(deg)))°"
-    } else {
-        srcLabelText = truncateLabel(src.label, 9)
-    }
     let headerTagPt = dMin(mSp(m, 13.0), hero.height * 0.105)
     canvas.drawText(
-        text: srcLabelText,
-        x: hero.minX + diaR * 2.0 + mWx(m, 7.0),
+        text: truncateLabel(src.label, hero.width >= mWx(m, 300.0) ? 14 : 9),
+        x: hero.minX + dotR * 2.0 + mWx(m, 7.0),
         y: headerY,
         size: headerTagPt,
         weight: DashFontWeight.bold,
@@ -404,10 +369,9 @@ private func drawAuroraHeroStage(
         monoDigits: true
     )
 
-    let clockStr = snapshotClockText(s)
     let clockPt = dClamp(dMin(mSp(m, 20.5), hero.height * 0.135), m.isCompactScreen ? 10.5 : 17.5, mSp(m, 24.0))
     canvas.drawText(
-        text: clockStr,
+        text: snapshotClockText(s),
         x: hero.maxX,
         y: headerY,
         size: clockPt,
@@ -417,48 +381,32 @@ private func drawAuroraHeroStage(
         monoDigits: true
     )
 
-    if s.weather.hasData && hero.width >= mWx(m, 420.0) {
-        if let tempC = s.weather.temperatureC {
-            let wStr = "\(s.weather.conditionText) \(roundInt(tempC))°"
-            canvas.drawText(
-                text: wStr,
-                x: hero.maxX - clockPt * 3.15,
-                y: headerY + mHy(m, 0.5),
-                size: headerTagPt,
-                weight: DashFontWeight.semibold,
-                color: pal.textMuted,
-                align: DashTextAlign.right,
-                monoDigits: true
-            )
-        }
-    }
-
-    // 2. Sculptural L1 Hero Speed Numerals with dichroic vertical gradient & soft borealis aura
+    // 2. Spacious Sculptural Hero Speed (zero side clutter)
     let speedVal = iMax(0, roundInt(s.speedKmh))
     let speedText = "\(speedVal)"
     let isThreeDigit = strLen(speedText) >= 3
-    let baseSpeedPt = isThreeDigit ? 114.0 : 144.0
+    let baseSpeedPt = isThreeDigit ? 120.0 : 154.0
     let speedPt = dMin(
         mSp(m, baseSpeedPt),
-        dMin(hero.height * 0.64, hero.width * (isThreeDigit ? 0.42 : 0.48))
+        dMin(hero.height * 0.67, hero.width * (isThreeDigit ? 0.46 : 0.56))
     )
     let speedCx = hero.midX
     let speedCy = hero.minY + hero.height * 0.535
 
-    let auraCol = auroraSpectrumColor(u: 0.25 + 0.65 * motion.speedFrac, motion: motion, pal: pal)
+    let haloPulse = 0.88 + 0.12 * dSin(motion.breathRad)
     canvas.drawRadialGlow(
         cx: speedCx,
         cy: speedCy,
-        radius: speedPt * 0.92,
-        innerColor: withAlpha(auraCol, 0.14 + 0.14 * motion.speedFrac),
-        outerColor: withAlpha(auraCol, 0.0)
+        radius: speedPt * 0.96,
+        innerColor: withAlpha(pal.accentPrimary, (0.10 + 0.12 * motion.speedFrac) * haloPulse),
+        outerColor: withAlpha(pal.accentPrimary, 0.0)
     )
 
     let gradTop = rgba(252.0, 254.0, 255.0)
-    let gradMid = mixColor(rgba(222.0, 248.0, 244.0), rgba(255.0, 224.0, 232.0), motion.redline)
+    let gradMid = mixColor(rgba(234.0, 246.0, 255.0), rgba(255.0, 228.0, 236.0), motion.redline * 0.8)
     let gradBot = mixColor(
-        mixColor(rgba(130.0, 240.0, 218.0), rgba(146.0, 188.0, 255.0), 0.45),
-        rgba(255.0, 112.0, 150.0),
+        mixColor(rgba(168.0, 226.0, 255.0), rgba(164.0, 244.0, 214.0), motion.regenBlend),
+        rgba(255.0, 128.0, 156.0),
         motion.redline * 0.85
     )
     canvas.drawGradientText(
@@ -467,14 +415,14 @@ private func drawAuroraHeroStage(
         y: speedCy,
         size: speedPt,
         colors: [gradTop, gradMid, gradBot],
-        glowColor: withAlpha(auraCol, 0.42 + 0.25 * motion.redline),
+        glowColor: withAlpha(pal.accentPrimary, 0.34 + 0.24 * motion.redline),
         skew: 0.0,
         align: DashTextAlign.center,
-        kern: isThreeDigit ? -2.2 : -1.4,
+        kern: isThreeDigit ? -2.4 : -1.6,
         horizontal: false
     )
 
-    // 3. Unit baseline & dynamic harmonic tuning whiskers
+    // 3. Single Architectural Horizon Light-Wing beneath the speed
     let unitY = hero.maxY - hero.height * 0.105
     let unitPt = dMin(mSp(m, 13.5), hero.height * 0.095)
     canvas.drawText(
@@ -482,356 +430,269 @@ private func drawAuroraHeroStage(
         x: speedCx,
         y: unitY,
         size: unitPt,
-        weight: DashFontWeight.heavy,
-        color: pal.accentPrimary,
+        weight: DashFontWeight.bold,
+        color: pal.textSecondary,
         align: DashTextAlign.center,
-        kern: 1.6
+        kern: 1.5
     )
 
-    let whiskerGap = unitPt * 2.45
-    let whiskerSpan = dClamp(hero.width * (0.10 + 0.12 * motion.speedFrac), mWx(m, 18.0), hero.width * 0.28)
-    if whiskerGap + whiskerSpan < hero.width * 0.48 {
-        let wCol = withAlpha(pal.accentPrimary, 0.48 + 0.32 * motion.speedFrac)
+    let innerGap = unitPt * 2.45
+    let maxWingSpan = hero.width * 0.36 - innerGap
+    if maxWingSpan > mWx(m, 20.0) {
+        // Subtle dim reference track
+        let trackCol = rgba(148.0, 176.0, 210.0, 0.14)
+        let trackW = mLine(m, 1.6)
         canvas.drawLine(
-            x1: speedCx - whiskerGap - whiskerSpan,
+            x1: speedCx - innerGap - maxWingSpan,
             y1: unitY,
-            x2: speedCx - whiskerGap,
+            x2: speedCx - innerGap,
             y2: unitY,
-            color: wCol,
-            width: mLine(m, 1.8),
+            color: trackCol,
+            width: trackW,
             cap: DashLineCap.round
         )
         canvas.drawLine(
-            x1: speedCx + whiskerGap,
+            x1: speedCx + innerGap,
             y1: unitY,
-            x2: speedCx + whiskerGap + whiskerSpan,
+            x2: speedCx + innerGap + maxWingSpan,
             y2: unitY,
-            color: wCol,
-            width: mLine(m, 1.8),
+            color: trackCol,
+            width: trackW,
             cap: DashLineCap.round
         )
-    }
 
-    // 4. Symmetric Flanking "Harmonic Resonance Wings" (voiceprint reeds reactive to speed + live phase)
-    let digitHalfSpan = speedPt * (isThreeDigit ? 0.96 : (strLen(speedText) == 1 ? 0.42 : 0.68)) + mWx(m, 16.0)
-    let wingAvail = hero.width * 0.5 - digitHalfSpan - mWx(m, 4.0)
-    let reedStep = dMax(6.2, mWx(m, 10.5))
-    if wingAvail >= reedStep * 2.6 {
-        let reedCount = iClamp(floorInt(wingAvail / reedStep), 3, 13)
-        let maxHalfH = hero.height * 0.285
-        let minHalfH = mHy(m, 5.0)
-        let reedW = mLine(m, 3.0)
+        // Dynamic lit horizon wing (gentle idle breath at 0 km/h, expands symmetrically with speed)
+        let idleStub = 0.07 + 0.03 * dSin(motion.breathRad)
+        let wingFrac = dClamp(idleStub + (1.0 - idleStub) * motion.speedFrac, 0.0, 1.0)
+        let litSpan = maxWingSpan * wingFrac
+        let wingCol = mixColor(pal.accentPrimary, pal.accentDanger, motion.redline * 0.65)
+        let litW = mLine(m, 2.4)
 
-        for rIdx in 0..<reedCount {
-            let u = reedCount > 1 ? (toDouble(rIdx) / toDouble(reedCount - 1)) : 0.0
-            let dx = digitHalfSpan + toDouble(rIdx) * reedStep
-            let lx = speedCx - dx
-            let rx = speedCx + dx
+        let leftTipX = speedCx - innerGap - litSpan
+        let rightTipX = speedCx + innerGap + litSpan
+        canvas.drawLine(
+            x1: leftTipX,
+            y1: unitY,
+            x2: speedCx - innerGap,
+            y2: unitY,
+            color: withAlpha(wingCol, 0.88),
+            width: litW,
+            cap: DashLineCap.round
+        )
+        canvas.drawLine(
+            x1: speedCx + innerGap,
+            y1: unitY,
+            x2: rightTipX,
+            y2: unitY,
+            color: withAlpha(wingCol, 0.88),
+            width: litW,
+            cap: DashLineCap.round
+        )
 
-            let thresh = 0.035 + u * 0.885
-            let activeMix = dClamp((motion.speedFrac - thresh) / 0.085, 0.0, 1.0)
-            let idleWave = 0.20 + 0.12 * dSin(motion.idleRad * 2.2 - toDouble(rIdx) * 0.62)
-            let liveWave = 0.72 + 0.28 * dSin(motion.fastRad - toDouble(rIdx) * 0.66 + motion.idleRad)
-            let archEnvelope = dSin((1.0 - u * 0.68) * DASH_PI * 0.5)
-
-            let blendedLevel = idleWave * (1.0 - activeMix) + activeMix * liveWave
-            let halfH = minHalfH + maxHalfH * archEnvelope * blendedLevel
-            let reedCol = auroraSpectrumColor(u: u, motion: motion, pal: pal)
-            let alpha = 0.24 + 0.68 * activeMix
-
-            canvas.drawLine(
-                x1: lx,
-                y1: speedCy - halfH,
-                x2: lx,
-                y2: speedCy + halfH,
-                color: withAlpha(reedCol, alpha),
-                width: reedW,
-                cap: DashLineCap.round
+        if motion.speedFrac > 0.02 {
+            let glowR = mPx(m, 9.0)
+            canvas.drawRadialGlow(
+                cx: leftTipX,
+                cy: unitY,
+                radius: glowR,
+                innerColor: withAlpha(wingCol, 0.45),
+                outerColor: withAlpha(wingCol, 0.0)
             )
-            canvas.drawLine(
-                x1: rx,
-                y1: speedCy - halfH,
-                x2: rx,
-                y2: speedCy + halfH,
-                color: withAlpha(reedCol, alpha),
-                width: reedW,
-                cap: DashLineCap.round
+            canvas.drawRadialGlow(
+                cx: rightTipX,
+                cy: unitY,
+                radius: glowR,
+                innerColor: withAlpha(wingCol, 0.45),
+                outerColor: withAlpha(wingCol, 0.0)
             )
-
-            // Floating harmonic overtone beads off the tips of energized reeds
-            if activeMix > 0.35 {
-                let beadGap = mHy(m, 5.5) + mHy(m, 2.5) * dSin(motion.pulseRad + toDouble(rIdx) * 0.8)
-                let beadR = mPx(m, 1.8)
-                let beadCol = withAlpha(lightenColor(reedCol, 0.45), 0.68 * activeMix)
-                canvas.fillCircle(cx: lx, cy: speedCy - halfH - beadGap, radius: beadR, color: beadCol)
-                canvas.fillCircle(cx: rx, cy: speedCy - halfH - beadGap, radius: beadR, color: beadCol)
-            }
         }
     }
 }
 
-private func drawStandingWavePacket(
+private func drawTideLoadCrest(
     canvas: DashCanvas,
     xStart: Double,
     xEnd: Double,
-    centerY: Double,
-    maxAmp: Double,
-    fillFrac: Double,
-    phaseRad: Double,
-    cNear: DashColor,
-    cFar: DashColor,
+    baseY: Double,
+    peakHeight: Double,
+    directionSign: Double,
+    crestColor: DashColor,
     m: DashScaleMetrics
 ) {
     let span = xEnd - xStart
-    if dAbs(span) < 3.0 || fillFrac <= 0.006 {
+    if dAbs(span) < 3.0 || peakHeight < 1.2 {
         return
     }
-    let samples = 14
-    let amp = maxAmp * (0.28 + 0.72 * dClamp(fillFrac, 0.0, 1.0))
-
+    let samples = 16
     var xs: [Double] = []
-    var envYs: [Double] = []
+    var ys: [Double] = []
     for idx in 0...samples {
         let u = toDouble(idx) / toDouble(samples)
         let px = xStart + span * u
-        let bell = dSin(u * DASH_PI)
-        let breathe = 0.90 + 0.10 * dSin(phaseRad + u * DASH_PI * 2.0)
+        // Smooth raised-cosine bell crest (zero kinks at both ends, sleek luminous apex)
+        let bell = 0.5 * (1.0 - dCos(u * DASH_PI * 2.0))
+        let skewedU = u < 0.65 ? (u / 0.65 * 0.5) : (0.5 + (u - 0.65) / 0.35 * 0.5)
+        let shape = 0.5 * (1.0 - dCos(skewedU * DASH_PI * 2.0))
+        let h = peakHeight * (0.35 * bell + 0.65 * shape)
         xs.append(px)
-        envYs.append(amp * bell * breathe)
+        ys.append(baseY + directionSign * h)
     }
 
-    let upperPath = DashPath()
-    let lowerPath = DashPath()
-    let packetPath = DashPath()
-
-    upperPath.moveTo(xs[0], centerY - envYs[0])
-    lowerPath.moveTo(xs[0], centerY + envYs[0])
-    packetPath.moveTo(xs[0], centerY - envYs[0])
+    let rimPath = DashPath()
+    let fillPath = DashPath()
+    rimPath.moveTo(xs[0], ys[0])
+    fillPath.moveTo(xs[0], baseY)
+    fillPath.lineTo(xs[0], ys[0])
 
     for idx in 0..<samples {
         let mx = (xs[idx] + xs[idx + 1]) * 0.5
-        let upMy = centerY - (envYs[idx] + envYs[idx + 1]) * 0.5
-        let loMy = centerY + (envYs[idx] + envYs[idx + 1]) * 0.5
+        let my = (ys[idx] + ys[idx + 1]) * 0.5
         if idx == samples - 1 {
-            upperPath.quadTo(xs[idx], centerY - envYs[idx], xs[idx + 1], centerY - envYs[idx + 1])
-            lowerPath.quadTo(xs[idx], centerY + envYs[idx], xs[idx + 1], centerY + envYs[idx + 1])
-            packetPath.quadTo(xs[idx], centerY - envYs[idx], xs[idx + 1], centerY - envYs[idx + 1])
+            rimPath.quadTo(xs[idx], ys[idx], xs[idx + 1], ys[idx + 1])
+            fillPath.quadTo(xs[idx], ys[idx], xs[idx + 1], ys[idx + 1])
         } else {
-            upperPath.quadTo(xs[idx], centerY - envYs[idx], mx, upMy)
-            lowerPath.quadTo(xs[idx], centerY + envYs[idx], mx, loMy)
-            packetPath.quadTo(xs[idx], centerY - envYs[idx], mx, upMy)
+            rimPath.quadTo(xs[idx], ys[idx], mx, my)
+            fillPath.quadTo(xs[idx], ys[idx], mx, my)
         }
     }
-
-    var rev = samples
-    while rev >= 0 {
-        packetPath.lineTo(xs[rev], centerY + envYs[rev])
-        rev -= 1
-    }
-    packetPath.close()
+    fillPath.lineTo(xs[samples], baseY)
+    fillPath.close()
 
     let leftX = dMin(xStart, xEnd)
     let rightX = dMax(xStart, xEnd)
+    let topY = dMin(baseY, baseY + directionSign * peakHeight)
+    let botY = dMax(baseY, baseY + directionSign * peakHeight)
+
     canvas.save()
-    canvas.clipPath(path: packetPath, evenOdd: false)
+    canvas.clipPath(path: fillPath, evenOdd: false)
     canvas.fillLinearGradient(
-        rect: DashRect(x: leftX, y: centerY - amp - 2.0, width: dMax(4.0, rightX - leftX), height: amp * 2.0 + 4.0),
-        x1: xStart,
-        y1: centerY,
-        x2: xEnd,
-        y2: centerY,
-        colors: [withAlpha(cNear, 0.16), withAlpha(mixColor(cNear, cFar, 0.55), 0.34), withAlpha(cFar, 0.46)],
-        locations: [0.0, 0.62, 1.0]
+        rect: DashRect(x: leftX, y: topY - 2.0, width: dMax(4.0, rightX - leftX), height: dMax(4.0, botY - topY + 4.0)),
+        x1: (leftX + rightX) * 0.5,
+        y1: baseY + directionSign * peakHeight,
+        x2: (leftX + rightX) * 0.5,
+        y2: baseY,
+        colors: [withAlpha(crestColor, 0.46), withAlpha(crestColor, 0.05)],
+        locations: [0.0, 1.0]
     )
     canvas.restore()
 
-    // Internal vibrating harmonic strings inside the wave spindle
-    for hMode in 0..<2 {
-        let freq = hMode == 0 ? 2.0 : 3.0
-        let hSign = hMode == 0 ? 1.0 : -0.72
-        let hPath = DashPath()
-        for idx in 0...samples {
-            let u = toDouble(idx) / toDouble(samples)
-            let osc = dSin(u * DASH_PI * freq - phaseRad * (1.2 + 0.5 * toDouble(hMode)))
-            let py = centerY + envYs[idx] * 0.72 * osc * hSign
-            if idx == 0 {
-                hPath.moveTo(xs[idx], py)
-            } else {
-                hPath.lineTo(xs[idx], py)
-            }
-        }
-        canvas.strokePath(
-            path: hPath,
-            color: withAlpha(lightenColor(cFar, 0.35), hMode == 0 ? 0.52 : 0.34),
-            lineWidth: mLine(m, 1.5),
-            cap: DashLineCap.round,
-            join: DashLineJoin.round,
-            dash: nil
-        )
-    }
-
-    let rimCol = withAlpha(lightenColor(cFar, 0.25), 0.88)
-    let rimW = mLine(m, 2.0)
-    canvas.strokePath(path: upperPath, color: rimCol, lineWidth: rimW, cap: DashLineCap.round, join: DashLineJoin.round, dash: nil)
-    canvas.strokePath(path: lowerPath, color: rimCol, lineWidth: rimW, cap: DashLineCap.round, join: DashLineJoin.round, dash: nil)
+    canvas.strokePath(
+        path: rimPath,
+        color: withAlpha(lightenColor(crestColor, 0.25), 0.92),
+        lineWidth: mLine(m, 2.2),
+        cap: DashLineCap.round,
+        join: DashLineJoin.round,
+        dash: nil
+    )
 
     canvas.drawRadialGlow(
         cx: xEnd,
-        cy: centerY,
-        radius: mPx(m, 14.0),
-        innerColor: withAlpha(cFar, 0.52),
-        outerColor: withAlpha(cFar, 0.0)
+        cy: baseY,
+        radius: mPx(m, 11.0),
+        innerColor: withAlpha(crestColor, 0.50),
+        outerColor: withAlpha(crestColor, 0.0)
     )
-    canvas.fillCircle(cx: xEnd, cy: centerY, radius: mPx(m, 3.4), color: rgba(250.0, 253.0, 255.0, 0.96))
+    canvas.fillCircle(cx: xEnd, cy: baseY, radius: mPx(m, 2.8), color: rgba(248.0, 252.0, 255.0, 0.95))
 }
 
-private func drawAuroraSharedLoadString(
+private func drawAuroraTideLoadInstrument(
     canvas: DashCanvas,
     ctx: DashThemeContext,
     stage: ResponsiveStage,
     pal: DashThemePalette,
-    motion: AuroraChordMotion
+    motion: AuroraVeilMotion
 ) {
     let midR = stage.midLoadSlot.rect
     let m = ctx.metrics
     let pm = dClamp(ctx.fx.powerMix, 0.0, 1.0)
     let gm = dClamp(1.0 - ctx.fx.powerMix, 0.0, 1.0)
 
-    let readoutW = dClamp(midR.width * 0.275, mWx(m, 144.0), mWx(m, 226.0))
-    let stringX0 = midR.minX
-    let stringX1 = dMax(stringX0 + mWx(m, 90.0), midR.maxX - readoutW - mWx(m, 18.0))
-    let stringW = stringX1 - stringX0
-    let stringY = midR.minY + midR.height * 0.46
-    let originX = stringX0 + stringW * 0.30
-    let leftSpan = originX - stringX0
-    let rightSpan = stringX1 - originX
-    let maxAmp = dMax(mHy(m, 10.0), midR.height * 0.36)
+    let readoutW = dClamp(midR.width * 0.28, mWx(m, 146.0), mWx(m, 228.0))
+    let axisX0 = midR.minX
+    let axisX1 = dMax(axisX0 + mWx(m, 90.0), midR.maxX - readoutW - mWx(m, 22.0))
+    let axisW = axisX1 - axisX0
+    let axisY = midR.minY + midR.height * 0.54
+    let originX = axisX0 + axisW * 0.28
+    let leftSpan = originX - axisX0
+    let rightSpan = axisX1 - originX
+    let maxCrestH = dMax(mHy(m, 12.0), midR.height * 0.42)
 
-    // 1. Taut baseline reference string + subtle idle carrier hum + harmonic scale nodes
+    // 1. Clean hairline horizon axis
     canvas.drawLine(
-        x1: stringX0,
-        y1: stringY,
-        x2: stringX1,
-        y2: stringY,
-        color: rgba(154.0, 188.0, 222.0, 0.24),
+        x1: axisX0,
+        y1: axisY,
+        x2: axisX1,
+        y2: axisY,
+        color: rgba(156.0, 184.0, 218.0, 0.20),
         width: mLine(m, 1.5),
         cap: DashLineCap.round
     )
 
-    let idleHumFade = dClamp(1.0 - (motion.outFrac + motion.regFrac) * 5.0, 0.0, 1.0)
-    if idleHumFade > 0.04 {
-        let humPath = DashPath()
-        let humSegs = 20
-        let humAmp = mHy(m, 3.4) * idleHumFade
-        for hIdx in 0...humSegs {
-            let u = toDouble(hIdx) / toDouble(humSegs)
-            let hx = stringX0 + stringW * u
-            let taper = dSin(u * DASH_PI)
-            let hy = stringY + humAmp * taper * dSin(u * DASH_PI * 3.0 - motion.idleRad * 2.6)
-            if hIdx == 0 {
-                humPath.moveTo(hx, hy)
-            } else {
-                humPath.lineTo(hx, hy)
-            }
-        }
-        canvas.strokePath(
-            path: humPath,
-            color: withAlpha(pal.accentPrimary, 0.34 * idleHumFade),
-            lineWidth: mLine(m, 1.5),
-            cap: DashLineCap.round,
-            join: DashLineJoin.round,
-            dash: nil
+    // Subtle idle breathing wave when parked at 0 load
+    let idleFade = dClamp(1.0 - (motion.outFrac + motion.regFrac) * 6.0, 0.0, 1.0)
+    if idleFade > 0.04 {
+        let breathW = rightSpan * (0.28 + 0.08 * dSin(motion.breathRad))
+        let breathH = mHy(m, 4.5) * (0.65 + 0.35 * dSin(motion.breathRad)) * idleFade
+        drawTideLoadCrest(
+            canvas: canvas,
+            xStart: originX,
+            xEnd: originX + breathW,
+            baseY: axisY,
+            peakHeight: breathH,
+            directionSign: -1.0,
+            crestColor: withAlpha(pal.accentPrimary, 0.55 * idleFade),
+            m: m
         )
     }
 
-    for nIdx in 1...3 {
-        let nx = originX + rightSpan * (toDouble(nIdx) / 4.0)
-        canvas.drawLine(
-            x1: nx,
-            y1: stringY - mHy(m, 3.2),
-            x2: nx,
-            y2: stringY + mHy(m, 3.2),
-            color: rgba(154.0, 188.0, 222.0, 0.24),
-            width: mLine(m, 1.4),
-            cap: DashLineCap.round
-        )
-    }
-
-    // 2. Drive Output / +G Standing-Wave Envelope (originX -> right)
-    if motion.outFrac > 0.006 {
+    // 2. Upward Tide Crest for Drive Output (W > 0) or +G Acceleration
+    if motion.outFrac > 0.008 {
         let actX = originX + rightSpan * motion.outFrac
-        let outFarCol = mixColor(
-            mixColor(pal.accentPrimary, pal.accentSecondary, dClamp(motion.outFrac * 1.1, 0.0, 1.0)),
+        let crestH = maxCrestH * (0.22 + 0.78 * motion.outFrac)
+        let outCol = mixColor(
+            pal.accentPrimary,
             pal.accentDanger,
-            dClamp((motion.outFrac - 0.68) / 0.32, 0.0, 1.0)
+            dClamp((motion.outFrac - 0.65) / 0.35, 0.0, 1.0)
         )
-        drawStandingWavePacket(
+        drawTideLoadCrest(
             canvas: canvas,
             xStart: originX,
             xEnd: actX,
-            centerY: stringY,
-            maxAmp: maxAmp,
-            fillFrac: motion.outFrac,
-            phaseRad: motion.fastRad,
-            cNear: rgba(32.0, 242.0, 198.0),
-            cFar: outFarCol,
+            baseY: axisY,
+            peakHeight: crestH,
+            directionSign: -1.0,
+            crestColor: outCol,
             m: m
         )
     }
 
-    // 3. Regen / -G Braking Standing-Wave Envelope (originX -> left)
-    if motion.regFrac > 0.006 {
+    // 3. Downward Tide Crest for Regenerative Braking (W < 0) or -G Braking
+    if motion.regFrac > 0.008 {
         let regX = originX - leftSpan * motion.regFrac
+        let crestH = maxCrestH * 0.85 * (0.24 + 0.76 * motion.regFrac)
         let regCol = pm >= 0.5 ? pal.accentRegen : pal.accentWarn
-        drawStandingWavePacket(
+        drawTideLoadCrest(
             canvas: canvas,
             xStart: originX,
             xEnd: regX,
-            centerY: stringY,
-            maxAmp: maxAmp * 0.92,
-            fillFrac: motion.regFrac,
-            phaseRad: -motion.fastRad,
-            cNear: regCol,
-            cFar: lightenColor(regCol, 0.25),
+            baseY: axisY,
+            peakHeight: crestH,
+            directionSign: 1.0,
+            crestColor: regCol,
             m: m
         )
     }
 
-    // 4. Zero-node anchor & Peak-Hold harmonic tuning diamond
-    let zeroPulse = 0.72 + 0.28 * dSin(motion.idleRad * 2.0)
-    drawHarmonicDiamond(
-        canvas: canvas,
-        cx: originX,
-        cy: stringY,
-        rx: mPx(m, 3.8),
-        ry: mPx(m, 6.2),
-        color: withAlpha(pal.textPrimary, 0.75 * zeroPulse)
-    )
-
-    if motion.holdFrac > 0.03 {
+    // Origin anchor pearl + subtle peak-hold pearl
+    canvas.fillCircle(cx: originX, cy: axisY, radius: mPx(m, 2.6), color: rgba(226.0, 238.0, 252.0, 0.72))
+    if motion.holdFrac > 0.04 {
         let holdX = originX + rightSpan * motion.holdFrac
-        drawHarmonicDiamond(
-            canvas: canvas,
-            cx: holdX,
-            cy: stringY,
-            rx: mPx(m, 3.4),
-            ry: mPx(m, 7.6),
-            color: withAlpha(pal.accentWarn, 0.88)
-        )
+        canvas.fillCircle(cx: holdX, cy: axisY, radius: mPx(m, 2.6), color: withAlpha(pal.accentWarn, 0.85))
     }
 
-    // Subordinate scale hints below the taut string
-    let scaleY = midR.maxY - mHy(m, 6.0)
-    let scalePt = dMin(mSp(m, 11.2), midR.height * 0.16)
-    let leftHint = pm >= 0.5 ? "回收" : "制动"
-    let rightHint = pm >= 0.5 ? "\(roundInt(ctx.fx.scaleKW * 1000.0))W" : "+0.6G"
-    canvas.drawText(text: leftHint, x: stringX0, y: scaleY, size: scalePt, weight: DashFontWeight.semibold, color: pal.textMuted, align: DashTextAlign.left)
-    canvas.drawText(text: "0", x: originX, y: scaleY, size: scalePt, weight: DashFontWeight.bold, color: pal.textMuted, align: DashTextAlign.center, monoDigits: true)
-    canvas.drawText(text: rightHint, x: stringX1, y: scaleY, size: scalePt, weight: DashFontWeight.semibold, color: pal.textMuted, align: DashTextAlign.right, monoDigits: true)
-
-    // 5. Shared Focal Readout Bay: Integer Watts (W) <-> Longitudinal G-Force (±G) seamless crossfade
-    let valY = midR.minY + midR.height * 0.40
-    let subY = midR.maxY - mHy(m, 6.0)
+    // 4. Right Focal Readout: Shared Integer Watts (W) <-> Longitudinal G-Force (±G)
+    let valY = midR.minY + midR.height * 0.42
+    let subY = midR.maxY - mHy(m, 5.0)
     let subPt = dMin(mSp(m, 12.2), midR.height * 0.17)
 
     if pm > 0.02 {
@@ -846,8 +707,7 @@ private func drawAuroraSharedLoadString(
         let redHot = liveW < -40.0 ? 0.0 : dClamp((motion.outFrac - 0.70) / 0.30, 0.0, 1.0)
         let wCol = liveW < -40.0
             ? lightenColor(pal.accentRegen, 0.18)
-            : mixColor(mixColor(pal.textPrimary, pal.accentWarn, dClamp((motion.outFrac - 0.45) / 0.30, 0.0, 1.0)), pal.accentDanger, redHot)
-        let wGlow = liveW < -40.0 ? pal.accentRegen : mixColor(pal.accentPrimary, pal.accentDanger, redHot)
+            : mixColor(mixColor(pal.textPrimary, pal.accentWarn, dClamp((motion.outFrac - 0.48) / 0.30, 0.0, 1.0)), pal.accentDanger, redHot)
 
         canvas.drawText(
             text: wStr,
@@ -858,7 +718,7 @@ private func drawAuroraSharedLoadString(
             color: withAlpha(wCol, pm),
             align: DashTextAlign.right,
             monoDigits: true,
-            glowColor: withAlpha(wGlow, 0.34 * pm),
+            glowColor: withAlpha(liveW < -40.0 ? pal.accentRegen : pal.accentPrimary, 0.28 * pm),
             kern: -0.8
         )
         canvas.drawText(
@@ -878,7 +738,7 @@ private func drawAuroraSharedLoadString(
             x: midR.maxX,
             y: subY,
             size: subPt,
-            weight: DashFontWeight.bold,
+            weight: DashFontWeight.semibold,
             color: withAlpha(pal.textMuted, pm),
             align: DashTextAlign.right,
             monoDigits: true
@@ -893,7 +753,7 @@ private func drawAuroraSharedLoadString(
         let numRightX = midR.maxX - unitPt * 1.18
 
         let gCol = gVal < -0.04
-            ? lightenColor(pal.accentWarn, 0.18)
+            ? lightenColor(pal.accentWarn, 0.16)
             : mixColor(pal.textPrimary, pal.accentPrimary, dClamp(motion.outFrac, 0.0, 1.0))
 
         canvas.drawText(
@@ -905,7 +765,7 @@ private func drawAuroraSharedLoadString(
             color: withAlpha(gCol, gm),
             align: DashTextAlign.right,
             monoDigits: true,
-            glowColor: withAlpha(pal.accentPrimary, 0.30 * gm),
+            glowColor: withAlpha(pal.accentPrimary, 0.24 * gm),
             kern: -0.6
         )
         canvas.drawText(
@@ -926,7 +786,7 @@ private func drawAuroraSharedLoadString(
             x: midR.maxX,
             y: subY,
             size: subPt,
-            weight: DashFontWeight.bold,
+            weight: DashFontWeight.semibold,
             color: withAlpha(pal.textMuted, gm),
             align: DashTextAlign.right,
             monoDigits: true
@@ -934,7 +794,7 @@ private func drawAuroraSharedLoadString(
     }
 }
 
-private func auroraTireAlertLevel(pressure: Double?, tempC: Double?) -> Int {
+private func auroraCleanTireAlert(pressure: Double?, tempC: Double?) -> Int {
     let p = pressure ?? 2.4
     let t = tempC ?? 25.0
     if (pressure != nil && (p < 1.55 || p > 3.35)) || (tempC != nil && t >= 62.0) {
@@ -946,7 +806,7 @@ private func auroraTireAlertLevel(pressure: Double?, tempC: Double?) -> Int {
     return 0
 }
 
-private func drawAuroraWheelTire(
+private func drawAuroraCleanWheelTire(
     canvas: DashCanvas,
     x0: Double,
     cy: Double,
@@ -957,17 +817,17 @@ private func drawAuroraWheelTire(
     pal: DashThemePalette,
     alpha: Double
 ) {
-    let alert = auroraTireAlertLevel(pressure: pressure, tempC: tempC)
-    let markCol: DashColor
+    let alert = auroraCleanTireAlert(pressure: pressure, tempC: tempC)
+    let dotCol: DashColor
     let valCol: DashColor
     if alert == 2 {
-        markCol = pal.accentDanger
+        dotCol = pal.accentDanger
         valCol = pal.accentDanger
     } else if alert == 1 {
-        markCol = pal.accentWarn
+        dotCol = pal.accentWarn
         valCol = pal.accentWarn
     } else {
-        markCol = pal.accentPrimary
+        dotCol = pal.accentPrimary
         valCol = pal.textPrimary
     }
 
@@ -977,26 +837,23 @@ private func drawAuroraWheelTire(
     // Spec v3.3: Frameless, zero `bar` unit, enlarged subordinate value (~17.5pt on 5", strictly inside 16.0..19.0pt)
     let valPt = m.isCompactScreen ? dClamp(mSp(m, 17.5), 10.5, 15.0) : dClamp(mSp(m, 17.5), 16.5, 18.5)
     let tagPt = m.isCompactScreen ? mSp(m, 13.0) : dClamp(mSp(m, 13.5), 12.5, 14.5)
-    let diaRx = mPx(m, 3.2)
-    let diaRy = mPx(m, 4.6)
+    let dotR = mPx(m, 2.8)
 
-    drawHarmonicDiamond(
-        canvas: canvas,
-        cx: x0 + diaRx,
+    canvas.fillCircle(
+        cx: x0 + dotR,
         cy: cy,
-        rx: diaRx,
-        ry: diaRy,
-        color: withAlpha(markCol, (alert > 0 ? 1.0 : 0.88) * alpha)
+        radius: dotR,
+        color: withAlpha(dotCol, (alert > 0 ? 1.0 : 0.85) * alpha)
     )
 
-    let tagX = x0 + diaRx * 2.0 + mWx(m, 4.5)
+    let tagX = x0 + dotR * 2.0 + mWx(m, 5.0)
     canvas.drawText(
         text: wheelTag,
         x: tagX,
         y: cy,
         size: tagPt,
-        weight: DashFontWeight.heavy,
-        color: withAlpha(alert > 0 ? markCol : pal.textMuted, alpha),
+        weight: DashFontWeight.bold,
+        color: withAlpha(alert > 0 ? dotCol : pal.textMuted, alpha),
         align: DashTextAlign.left,
         monoDigits: true
     )
@@ -1020,14 +877,14 @@ private func drawAuroraWheelTire(
         x: tempX,
         y: cy + mHy(m, 0.5),
         size: tagPt,
-        weight: DashFontWeight.bold,
-        color: withAlpha(tempHot ? markCol : pal.textSecondary, 0.92 * alpha),
+        weight: DashFontWeight.semibold,
+        color: withAlpha(tempHot ? dotCol : pal.textSecondary, 0.90 * alpha),
         align: DashTextAlign.left,
         monoDigits: true
     )
 }
 
-private func drawAuroraMetricPair(
+private func drawAuroraCleanStat(
     canvas: DashCanvas,
     x: Double,
     y: Double,
@@ -1042,7 +899,7 @@ private func drawAuroraMetricPair(
     rightAligned: Bool
 ) {
     if rightAligned {
-        let unitCharFactor = strLen(unit) <= 2 ? 0.76 : 0.62
+        let unitCharFactor = strLen(unit) <= 2 ? 0.78 : 0.62
         let unitW = strLen(unit) > 0 ? (subPt * toDouble(strLen(unit)) * unitCharFactor + mWx(m, 5.0)) : 0.0
         if strLen(unit) > 0 {
             canvas.drawText(
@@ -1066,13 +923,13 @@ private func drawAuroraMetricPair(
             align: DashTextAlign.right,
             monoDigits: true
         )
-        let approxValW = valPt * toDouble(iMax(2, strLen(value))) * 0.60 + mWx(m, 5.5)
+        let approxValW = valPt * toDouble(iMax(2, strLen(value))) * 0.60 + mWx(m, 6.0)
         canvas.drawText(
             text: label,
             x: valRightX - approxValW,
             y: y + valPt * 0.10,
             size: subPt,
-            weight: DashFontWeight.bold,
+            weight: DashFontWeight.semibold,
             color: pal.textMuted,
             align: DashTextAlign.right
         )
@@ -1082,11 +939,11 @@ private func drawAuroraMetricPair(
             x: x,
             y: y + valPt * 0.10,
             size: subPt,
-            weight: DashFontWeight.bold,
+            weight: DashFontWeight.semibold,
             color: pal.textMuted,
             align: DashTextAlign.left
         )
-        let valX = x + subPt * toDouble(strLen(label)) * 1.05 + mWx(m, 5.5)
+        let valX = x + subPt * toDouble(strLen(label)) * 1.06 + mWx(m, 6.0)
         canvas.drawText(
             text: value,
             x: valX,
@@ -1098,7 +955,7 @@ private func drawAuroraMetricPair(
             monoDigits: true
         )
         if strLen(unit) > 0 {
-            let unitX = valX + valPt * toDouble(strLen(value)) * 0.62 + mWx(m, 3.5)
+            let unitX = valX + valPt * toDouble(strLen(value)) * 0.62 + mWx(m, 4.5)
             canvas.drawText(
                 text: unit,
                 x: unitX,
@@ -1112,52 +969,30 @@ private func drawAuroraMetricPair(
     }
 }
 
-private func drawAuroraLowerDeck(
+private func drawAuroraCleanLowerDeck(
     canvas: DashCanvas,
     ctx: DashThemeContext,
     stage: ResponsiveStage,
     pal: DashThemePalette,
-    motion: AuroraChordMotion
+    motion: AuroraVeilMotion
 ) {
     let leftR = stage.lowerLeftSlot.rect
     let rightR = stage.lowerRightSlot.rect
     let m = ctx.metrics
     let s = ctx.s
 
-    // Subtle single-edge open-cockpit hairline whispers (zero boxes)
-    let whisperW = leftR.width * 0.42
-    canvas.drawLine(
-        x1: leftR.minX,
-        y1: leftR.minY,
-        x2: leftR.minX + whisperW,
-        y2: leftR.minY,
-        color: withAlpha(pal.accentPrimary, 0.30),
-        width: mLine(m, 1.5),
-        cap: DashLineCap.round
-    )
-    canvas.drawLine(
-        x1: rightR.maxX - whisperW,
-        y1: rightR.minY,
-        x2: rightR.maxX,
-        y2: rightR.minY,
-        color: withAlpha(pal.accentSecondary, 0.30),
-        width: mLine(m, 1.5),
-        cap: DashLineCap.round
-    )
-
-    let row1Y = leftR.minY + leftR.height * 0.29
-    let row2Y = leftR.minY + leftR.height * 0.76
-    let valPt = dMin(mSp(m, 20.5), leftR.height * 0.34)
+    let row1Y = leftR.minY + leftR.height * 0.28
+    let row2Y = leftR.minY + leftR.height * 0.77
+    let valPt = dMin(mSp(m, 21.0), leftR.height * 0.35)
     let subPt = dMin(mSp(m, 12.2), leftR.height * 0.20)
 
-    // Left Wing Row 1: Trip Distance (Gen2-prioritized `displayedTripDistanceKm`) + Range / Max Speed
-    let tripKm = fmt1(dMax(0.0, s.displayedTripDistanceKm))
-    drawAuroraMetricPair(
+    // Left Wing Row 1: Trip Distance + Range (or Max Speed when range unavailable)
+    drawAuroraCleanStat(
         canvas: canvas,
         x: leftR.minX,
         y: row1Y,
         label: "里程",
-        value: tripKm,
+        value: fmt1(dMax(0.0, s.displayedTripDistanceKm)),
         unit: "km",
         valPt: valPt,
         subPt: subPt,
@@ -1168,7 +1003,7 @@ private func drawAuroraLowerDeck(
     )
 
     if let rng = s.vehicleRangeKm {
-        drawAuroraMetricPair(
+        drawAuroraCleanStat(
             canvas: canvas,
             x: leftR.maxX,
             y: row1Y,
@@ -1182,23 +1017,8 @@ private func drawAuroraLowerDeck(
             m: m,
             rightAligned: true
         )
-    } else if ctx.signals.hasBLEMode {
-        drawAuroraMetricPair(
-            canvas: canvas,
-            x: leftR.maxX,
-            y: row1Y,
-            label: "极速",
-            value: fmt1(dMax(0.0, s.maxSpeedKmh)),
-            unit: "km/h",
-            valPt: valPt,
-            subPt: subPt,
-            valColor: pal.accentWarn,
-            pal: pal,
-            m: m,
-            rightAligned: true
-        )
     } else {
-        drawAuroraMetricPair(
+        drawAuroraCleanStat(
             canvas: canvas,
             x: leftR.maxX,
             y: row1Y,
@@ -1214,12 +1034,12 @@ private func drawAuroraLowerDeck(
         )
     }
 
-    // Left Wing Row 2: Priority Frameless TPMS (0px collapse when absent -> Average & Max Speed)
+    // Left Wing Row 2: Priority Frameless TPMS (or spacious single Avg Speed when TPMS absent)
     let tpAlpha = dClamp(ctx.fx.tireMix, 0.0, 1.0)
     if tpAlpha > 0.02 {
         let tp = ctx.effectiveTires
         let halfW = leftR.width * 0.5
-        drawAuroraWheelTire(
+        drawAuroraCleanWheelTire(
             canvas: canvas,
             x0: leftR.minX,
             cy: row2Y,
@@ -1230,9 +1050,9 @@ private func drawAuroraLowerDeck(
             pal: pal,
             alpha: tpAlpha
         )
-        drawAuroraWheelTire(
+        drawAuroraCleanWheelTire(
             canvas: canvas,
-            x0: leftR.minX + halfW + mWx(m, 4.0),
+            x0: leftR.minX + halfW + mWx(m, 6.0),
             cy: row2Y,
             wheelTag: "R",
             pressure: tp.rearPressureBar,
@@ -1242,7 +1062,7 @@ private func drawAuroraLowerDeck(
             alpha: tpAlpha
         )
     } else {
-        drawAuroraMetricPair(
+        drawAuroraCleanStat(
             canvas: canvas,
             x: leftR.minX,
             y: row2Y,
@@ -1251,30 +1071,14 @@ private func drawAuroraLowerDeck(
             unit: "km/h",
             valPt: valPt * 0.92,
             subPt: subPt,
-            valColor: pal.accentSecondary,
+            valColor: pal.textSecondary,
             pal: pal,
             m: m,
             rightAligned: false
         )
-        if s.vehicleRangeKm != nil {
-            drawAuroraMetricPair(
-                canvas: canvas,
-                x: leftR.maxX,
-                y: row2Y,
-                label: "极速",
-                value: fmt1(dMax(0.0, s.maxSpeedKmh)),
-                unit: "km/h",
-                valPt: valPt * 0.92,
-                subPt: subPt,
-                valColor: pal.accentWarn,
-                pal: pal,
-                m: m,
-                rightAligned: true
-            )
-        }
     }
 
-    // Right Wing: Vehicle Energy + Mandatory Live Voltage + Harmonic String Gauge (or GPS Velocity Wave when no BLE/battery)
+    // Right Wing: Vehicle Energy + Mandatory Live Voltage + Single Continuous Luminous Filament
     let bat = ctx.battery
     if bat.hasData || ctx.signals.hasBLEMode {
         let batCol: DashColor
@@ -1301,7 +1105,7 @@ private func drawAuroraLowerDeck(
             }
         }
 
-        drawAuroraMetricPair(
+        drawAuroraCleanStat(
             canvas: canvas,
             x: rightR.minX,
             y: row1Y,
@@ -1318,7 +1122,7 @@ private func drawAuroraLowerDeck(
 
         if let vt = bat.voltageText {
             if bat.percent != nil {
-                drawAuroraMetricPair(
+                drawAuroraCleanStat(
                     canvas: canvas,
                     x: rightR.maxX,
                     y: row1Y,
@@ -1332,71 +1136,68 @@ private func drawAuroraLowerDeck(
                     m: m,
                     rightAligned: true
                 )
-            } else {
-                drawAuroraMetricPair(
-                    canvas: canvas,
-                    x: rightR.maxX,
-                    y: row1Y,
-                    label: "均速",
-                    value: fmt1(dMax(0.0, s.avgSpeedKmh)),
-                    unit: "km/h",
-                    valPt: valPt * 0.92,
-                    subPt: subPt,
-                    valColor: pal.accentSecondary,
-                    pal: pal,
-                    m: m,
-                    rightAligned: true
-                )
             }
-        } else {
-            drawAuroraMetricPair(
+        } else if s.vehicleRangeKm != nil {
+            drawAuroraCleanStat(
                 canvas: canvas,
                 x: rightR.maxX,
                 y: row1Y,
-                label: "均速",
-                value: fmt1(dMax(0.0, s.avgSpeedKmh)),
+                label: "极速",
+                value: fmt1(dMax(0.0, s.maxSpeedKmh)),
                 unit: "km/h",
                 valPt: valPt * 0.92,
                 subPt: subPt,
-                valColor: pal.accentSecondary,
+                valColor: pal.accentWarn,
                 pal: pal,
                 m: m,
                 rightAligned: true
             )
         }
 
-        // 18-string Harmonic Energy Array (ripples in reverse Emerald during regenerative braking)
-        let stringTicks = 18
-        let batFill = bat.hasData ? dClamp(ctx.fx.batFrac, 0.0, 1.0) : 0.0
-        let gaugeMaxHalf = dMin(mHy(m, 8.5), rightR.height * 0.16)
-        let slant = mWx(m, 2.2)
-        for tIdx in 0..<stringTicks {
-            let u = toDouble(tIdx) / toDouble(stringTicks - 1)
-            let tx = rightR.minX + (rightR.width - slant) * u
-            let lit = dClamp((batFill - u * 0.96) / 0.06, 0.0, 1.0)
-            let regenWave = motion.regenMix > 0.05
-                ? (0.72 + 0.28 * dSin(motion.fastRad * 1.4 + toDouble(tIdx) * 0.55))
-                : 1.0
-            let contour = 0.62 + 0.38 * dSin(u * DASH_PI)
-            let halfH = gaugeMaxHalf * contour * (0.45 + 0.55 * lit) * regenWave
-            let tickCol = lit > 0.05
-                ? mixColor(batCol, pal.accentPrimary, u * 0.42 * (1.0 - motion.regenMix))
-                : rgba(130.0, 158.0, 188.0, 0.22)
-            let tickAlpha = lit > 0.05 ? (0.35 + 0.62 * lit) : 0.22
+        // Sleek single continuous luminous energy filament (zero choppy ticks)
+        let barY = row2Y
+        let barW = rightR.width
+        let lineH = mLine(m, 3.2)
+        canvas.drawLine(
+            x1: rightR.minX,
+            y1: barY,
+            x2: rightR.maxX,
+            y2: barY,
+            color: rgba(140.0, 168.0, 204.0, 0.16),
+            width: lineH,
+            cap: DashLineCap.round
+        )
+
+        let fillFrac = bat.hasData ? dClamp(ctx.fx.batFrac, 0.0, 1.0) : 0.0
+        let fillW = barW * fillFrac
+        if fillW > 2.0 {
+            let tipX = rightR.minX + fillW
             canvas.drawLine(
-                x1: tx + slant,
-                y1: row2Y - halfH,
-                x2: tx,
-                y2: row2Y + halfH,
-                color: withAlpha(tickCol, tickAlpha),
-                width: mLine(m, 2.8),
+                x1: rightR.minX,
+                y1: barY,
+                x2: tipX,
+                y2: barY,
+                color: withAlpha(batCol, 0.88),
+                width: lineH,
                 cap: DashLineCap.round
             )
+            // Subtle traveling charge shimmer during regen (exact 1x integer phase wrap)
+            let shimmerX = rightR.minX + fillW * (0.5 + 0.45 * dSin(motion.pulseRad))
+            if motion.regenBlend > 0.05 {
+                canvas.drawRadialGlow(
+                    cx: shimmerX,
+                    cy: barY,
+                    radius: mPx(m, 14.0),
+                    innerColor: withAlpha(lightenColor(pal.accentRegen, 0.40), 0.55 * motion.regenBlend),
+                    outerColor: withAlpha(pal.accentRegen, 0.0)
+                )
+            }
+            canvas.fillCircle(cx: tipX, cy: barY, radius: mPx(m, 2.6), color: rgba(246.0, 252.0, 255.0, 0.92))
         }
     } else {
-        // Pure GPS + IMU mode: zero 99% phone battery leak; show heading + smooth velocity harmonic wave
+        // Pure GPS+IMU mode: zero phone battery leak, spacious heading + smooth velocity filament
         let deg = iMax(0, roundInt(s.headingDegrees)) % 360
-        drawAuroraMetricPair(
+        drawAuroraCleanStat(
             canvas: canvas,
             x: rightR.minX,
             y: row1Y,
@@ -1411,34 +1212,22 @@ private func drawAuroraLowerDeck(
             rightAligned: false
         )
 
-        let gpsInfo = sourceIndicator(s: s, darkStyle: true)
-        canvas.drawText(
-            text: gpsInfo.label,
-            x: rightR.maxX,
-            y: row1Y,
-            size: subPt * 1.05,
-            weight: DashFontWeight.bold,
-            color: gpsInfo.color,
-            align: DashTextAlign.right,
-            monoDigits: true
-        )
+        let hist = s.speedHistory
+        let hCount = hist.count
+        let maxS = dMax(40.0, s.maxScaleKmh)
+        let waveTop = row2Y - dMin(mHy(m, 9.0), rightR.height * 0.16)
+        let waveBot = row2Y + dMin(mHy(m, 5.0), rightR.height * 0.10)
+        let waveH = dMax(6.0, waveBot - waveTop)
 
-        // Smooth velocity ribbon along row2
-        let waveTop = row2Y - dMin(mHy(m, 11.0), rightR.height * 0.18)
-        let waveBot = row2Y + dMin(mHy(m, 7.0), rightR.height * 0.14)
-        let waveH = dMax(8.0, waveBot - waveTop)
         canvas.drawLine(
             x1: rightR.minX,
             y1: waveBot,
             x2: rightR.maxX,
             y2: waveBot,
-            color: rgba(130.0, 158.0, 188.0, 0.22),
-            width: mLine(m, 1.5),
+            color: rgba(140.0, 168.0, 204.0, 0.16),
+            width: mLine(m, 1.6),
             cap: DashLineCap.round
         )
-        let hist = s.speedHistory
-        let hCount = hist.count
-        let maxS = dMax(40.0, s.maxScaleKmh)
         if hCount >= 2 {
             let ribbon = DashPath()
             var lastX = rightR.minX
@@ -1457,13 +1246,13 @@ private func drawAuroraLowerDeck(
             }
             canvas.strokePath(
                 path: ribbon,
-                color: withAlpha(pal.accentPrimary, 0.86),
+                color: withAlpha(pal.accentPrimary, 0.78),
                 lineWidth: mLine(m, 2.0),
                 cap: DashLineCap.round,
                 join: DashLineJoin.round,
                 dash: nil
             )
-            canvas.fillCircle(cx: lastX, cy: lastY, radius: mPx(m, 2.6), color: pal.textPrimary)
+            canvas.fillCircle(cx: lastX, cy: lastY, radius: mPx(m, 2.4), color: pal.textPrimary)
         }
     }
 }
@@ -1481,15 +1270,15 @@ public func drawAuroraChordTheme(
         powerFX: powerFX,
         s: s
     )
-    let motion = buildAuroraMotion(ctx: ctx)
-    let pal = makeAuroraChordPalette(redline: motion.redline)
+    let motion = buildAuroraVeilMotion(ctx: ctx)
+    let speedHeat = smoothstep(dClamp((motion.speedFrac - 0.74) / 0.26, 0.0, 1.0))
+    let pal = makeAuroraVeilPalette(speedHeat: speedHeat)
     let stage = resolveResponsiveStage(ctx: ctx, policy: UpperLayoutPolicy.expandHeroWhenNoNav)
 
-    // Pass 1 (Spec v3.3): Full-screen continuous dynamic field (`0..screen.width x 0..screen.height`),
-    // flowing seamlessly across native keep-out zones without artificial black cutouts.
-    drawAuroraFullScreenField(canvas: canvas, ctx: ctx, stage: stage, pal: pal, motion: motion)
+    // Pass 1 (Spec v3.3): Calm, spacious full-screen silk horizon & atmospheric domes (`0..W x 0..H`)
+    drawAuroraCleanFullScreenBackdrop(canvas: canvas, ctx: ctx, pal: pal, motion: motion)
 
-    // Pass 2 (Spec v3.3): Strictly clip out native firmware overlays before drawing any HUD readouts or navigation.
+    // Pass 2 (Spec v3.3): Clip out native firmware keep-outs before drawing HUD readouts & navigation
     canvas.save()
     canvas.clipOutKeepouts()
 
@@ -1502,9 +1291,9 @@ public func drawAuroraChordTheme(
         frameStyle: NavFrameStyle.seamlessVignette
     )
 
-    drawAuroraHeroStage(canvas: canvas, ctx: ctx, stage: stage, pal: pal, motion: motion)
-    drawAuroraSharedLoadString(canvas: canvas, ctx: ctx, stage: stage, pal: pal, motion: motion)
-    drawAuroraLowerDeck(canvas: canvas, ctx: ctx, stage: stage, pal: pal, motion: motion)
+    drawAuroraMinimalHero(canvas: canvas, ctx: ctx, stage: stage, pal: pal, motion: motion)
+    drawAuroraTideLoadInstrument(canvas: canvas, ctx: ctx, stage: stage, pal: pal, motion: motion)
+    drawAuroraCleanLowerDeck(canvas: canvas, ctx: ctx, stage: stage, pal: pal, motion: motion)
 
     canvas.restore()
 }

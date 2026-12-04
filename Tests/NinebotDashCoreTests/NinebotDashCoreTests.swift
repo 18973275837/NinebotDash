@@ -1746,6 +1746,60 @@ final class NinebotDashCoreTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(keepoutLit, 0, "AuroraChord must spread full-screen dynamic field across keep-out zones per Spec v3.3")
+
+        // Verify 60 consecutive 30-FPS frames across multiple warpPhase 1->0 wraps & drive->regen transitions have zero twitch spikes
+        let smoothRenderer = DashboardRenderer()
+        var prevBytes: [UInt8]? = nil
+        var maxFrameMeanAbsDiff = 0.0
+        for f in 0..<60 {
+            let tSec = Double(f) / 30.0
+            let power = 700.0 * cos(tSec * 2.2) // crosses +700W -> 0W -> -700W smoothly
+            let frameSnap = TelemetrySnapshot(
+                speedKmh: 46.0,
+                maxSpeedKmh: 68.0,
+                avgSpeedKmh: 38.0,
+                tripDistanceKm: 12.0 + tSec * 0.012,
+                headingDegrees: 120.0,
+                longitudinalG: power / 2200.0,
+                telemetrySource: .vehicleBLE,
+                vehiclePowerWatts: power,
+                peakPowerWatts: 2800.0,
+                vehicleBatteryPercent: 82,
+                vehicleRangeKm: 54.0,
+                bleConnected: true,
+                timestamp: t0.addingTimeInterval(10.0 + tSec),
+                tirePressure: .samplePreview
+            )
+            let pb = try XCTUnwrap(smoothRenderer.renderPixelBuffer(snapshot: frameSnap, theme: .auroraChord))
+            CVPixelBufferLockBaseAddress(pb, .readOnly)
+            let ptr = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
+            let rowBytes = CVPixelBufferGetBytesPerRow(pb)
+            // Sample pure background field above midLoadSlot (y: 0..<265, excluding hero speed & header text)
+            var cur: [UInt8] = []
+            cur.reserveCapacity(3600 * 3)
+            for y in stride(from: 0, to: 265, by: 4) {
+                for x in stride(from: 0, to: 848, by: 4) {
+                    if y >= 50 && y <= 258 && x <= 610 { continue }
+                    let o = y * rowBytes + x * 4
+                    cur.append(ptr[o])
+                    cur.append(ptr[o + 1])
+                    cur.append(ptr[o + 2])
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(pb, .readOnly)
+            if let prev = prevBytes {
+                var diffSum = 0
+                for idx in 0..<cur.count {
+                    diffSum += abs(Int(cur[idx]) - Int(prev[idx]))
+                }
+                let mad = Double(diffSum) / Double(cur.count)
+                if mad > maxFrameMeanAbsDiff {
+                    maxFrameMeanAbsDiff = mad
+                }
+            }
+            prevBytes = cur
+        }
+        XCTAssertLessThan(maxFrameMeanAbsDiff, 0.8, "AuroraChord background silk transition must remain ultra-silky (<0.8 gray/frame) with zero wrap or power twitch (maxMAD=\(maxFrameMeanAbsDiff))")
     }
 
     func testAllSixThemesRenderNoBatteryXiaohaAndVoltageEstimatedStates() throws {

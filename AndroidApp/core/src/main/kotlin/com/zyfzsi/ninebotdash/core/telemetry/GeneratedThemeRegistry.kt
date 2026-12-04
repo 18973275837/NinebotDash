@@ -32,7 +32,7 @@ enum class DashboardTheme(
     NAV_HUD("navhud", "战机导航", "自适应高德地图 · 对称战机HUD · 骑行转向指引", "对称地图导航", "战机平视座舱风格：专为高德骑行导航深度打造，采用无框暗角融合导航视口（巡航待机时自动展示电子罗盘与航向），居中大车速配双侧标尺与底部双向功率/G 值推进带，并支持简易大箭头模式。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
     WARP_TUNNEL("warp", "曲速穿梭", "动态3D曲速隧道 · 随速星流穿梭 · 等离子能量翼", "动态科幻穿梭", "动态科幻穿梭风格：内置 3D 透视八角曲速隧道、56 道随速拉长星流光束、跑道脉冲与转向视差，居中大车速配双侧瞄准弧与宽幅等离子功率/G 值推进带，静止待机时亦保持柔顺动态漂移。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
     APEX_DIAL("apex", "钛曜巨盘", "纯白巨型座拱表盘 · 极简线性功率 · 单轴无框底栏", "超大主表盘", "克制原厂风巨型单表盘座舱：采用纯白与钛灰单色主视觉配高区朱红警示，超大座拱主车速盘占据大幅画面，右翼集成时间与线性功率/纵向 G 共用推进槽，底部单轴无框排布紧凑胎压、内联电量条与里程。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
-    AURORA_CHORD("aurorachord", "极光弦澜", "全屏极光干涉场 · 随速声纹双翼 · 驻波弦包负载", "全屏流体弦波", "全动态流体弦波座舱：多层谐振极光丝带与垂幕光束在全屏无界流动，随车速、转向倾角与电驱/回收方向实时改变波速、色温与光子流向；主车速配动态声纹谐振双翼，中部采用双向驻波弦包一体呈现整瓦功率与纵向 G 值。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
+    AURORA_CHORD("aurorachord", "极光弦澜", "全屏丝绸光幕 · 随速天际流翼 · 潮汐峰脊负载", "极简天际光幕", "极简全动态丝绸天际座舱：两层柔滑流光帷幕与极夜呼吸天光在全屏无界漫游，留出纯粹深邃的读数视野；超大号雕塑车速配随速展开的天际光翼，中部以单峰潮汐光脊一体呈现整瓦功率与纵向 G 值。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
     WINDLINE("windline", "风切线", "朱红骑手 · 赛道弯线 · 冲线旗", "弯线赛道", "骑手望向中央时速，靛蓝弯线接入双向负载条。底部并排显示本次极速、当前时间与单程里程，导航开启时骑手让位。", ThemeTier.COMMUNITY, "cixiangtao", "https://github.com/cixiangtao", false),
     ORBITAL_POST("orbitalpost", "星轨邮局", "暗夜星河 · 月牙刻度 · 星兔邮差", "深夜星邮", "星兔沿深蓝夜空送信，月牙环抱实时车速与负载。左下显示当前时间，右侧依次显示本次极速和单程里程，导航开启时替换星兔。", ThemeTier.COMMUNITY, "cixiangtao", "https://github.com/cixiangtao", false),
     MOON("moon", "月球", "矢量月面 · 随负荷变色光环 · 双向功率弧", "月面光环", "纯矢量月球居中承载大车速，月面外的光环在静止时偏冷蓝、输出功率时转暖橙红、动能回收时转绿，左侧弧线同步显示驱动与回收；下方整瓦功率/纵向 G 共用读数，底部无框排布时间、电压、里程、电量与续航，导航时地图自动让位。", ThemeTier.COMMUNITY, "@shaun071212-cell", "https://github.com/shaun071212-cell", false),
@@ -103,7 +103,7 @@ enum class DashboardTheme(
             NAV_HUD -> listOf(ThemeStyleTag.NAVIGATION, ThemeStyleTag.SCIFI)
             WARP_TUNNEL -> listOf(ThemeStyleTag.SCIFI)
             APEX_DIAL -> listOf(ThemeStyleTag.MECHANICAL, ThemeStyleTag.MINIMAL)
-            AURORA_CHORD -> listOf(ThemeStyleTag.SCIFI, ThemeStyleTag.MINIMAL)
+            AURORA_CHORD -> listOf(ThemeStyleTag.MINIMAL, ThemeStyleTag.SCIFI)
             WINDLINE -> listOf(ThemeStyleTag.RACING)
             ORBITAL_POST -> listOf(ThemeStyleTag.SCIFI)
             MOON -> listOf(ThemeStyleTag.MINIMAL, ThemeStyleTag.SCIFI)
