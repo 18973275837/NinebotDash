@@ -511,3 +511,45 @@ class NinebotHeartbeatPacer(
         )
     }
 }
+
+/**
+ * Centralized cross-platform background power & on-demand rendering policy.
+ * Mirrors Swift `BackgroundPowerPolicy` 1:1.
+ */
+object BackgroundPowerPolicy {
+    /**
+     * Returns true only when at least one consumer needs rendered frames right now:
+     * - App UI is in the foreground, OR
+     * - At least one LAN browser is actively reading `/stream`, OR
+     * - Dashboard streaming is enabled AND the underlying streamer is ready to accept video frames.
+     */
+    fun shouldRunRenderLoop(
+        appForeground: Boolean,
+        isStreaming: Boolean,
+        streamerAcceptsVideoFrames: Boolean,
+        hasHttpStreamClients: Boolean
+    ): Boolean = appForeground || hasHttpStreamClients || (isStreaming && streamerAcceptsVideoFrames)
+
+    /**
+     * Returns true when vehicle BLE should throttle down to low-power background standby
+     * (0.5 Hz power/lock register polling, balanced connection priority, no background connect scan).
+     */
+    fun shouldUseBleBackgroundStandby(
+        appForeground: Boolean,
+        isStreaming: Boolean,
+        hasHttpStreamClients: Boolean,
+        powerSavingEnabled: Boolean
+    ): Boolean = powerSavingEnabled && !appForeground && !isStreaming && !hasHttpStreamClients
+
+    /**
+     * Returns true when GPS + 50 Hz IMU sensors should pause in background.
+     * Pauses only when Power Saving Mode is enabled, app is backgrounded, not streaming to a
+     * dashboard, and no LAN HTTP `/stream` viewer is actively consuming live telemetry.
+     */
+    fun shouldPauseSensorsInBackground(
+        appForeground: Boolean,
+        isStreaming: Boolean,
+        hasHttpStreamClients: Boolean = false,
+        powerSavingEnabled: Boolean = true
+    ): Boolean = powerSavingEnabled && !appForeground && !isStreaming && !hasHttpStreamClients
+}

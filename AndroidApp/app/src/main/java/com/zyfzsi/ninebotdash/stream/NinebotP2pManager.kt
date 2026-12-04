@@ -255,7 +255,11 @@ class NinebotP2pManager(private val appContext: Context) {
     private var channel: WifiP2pManager.Channel? = null
     private var receiverRegistered = false
     private var requestedTargetPeer: P2pPeerItem? = null
+    @Volatile
     private var pendingAutoConnectSaved: SavedP2pDashboard? = null
+
+    val hasPendingAutoReconnect: Boolean
+        get() = pendingAutoConnectSaved != null || (_state.value.isConnecting && !_state.value.isGroupFormed)
     private var errorDiscoverRetriedForMac: String? = null
     private var connectTimeoutRunnable: Runnable? = null
     private var ipReadyRunnable: Runnable? = null

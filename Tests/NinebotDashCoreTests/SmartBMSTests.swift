@@ -1947,5 +1947,84 @@ final class SmartBMSTests: XCTestCase {
         XCTAssertEqual(adaptivePowerRegenScale(1400.0), 1500.0, accuracy: 0.01)
         XCTAssertEqual(adaptivePowerRegenScale(3200.0), 3500.0, accuracy: 0.01)
     }
+
+    func testSmartBMSBackgroundStandbyPausesPollingAndDefersReconnect() {
+        let transport = MockBMSBLETransport()
+        transport.simulatedDeviceName = "JK-BMS-Standby"
+        transport.simulatedServiceUUID = "FFE0"
+        let clockLock = NSLock()
+        var nowSec = 10.0
+        let client = SmartBMSBLEClient(
+            transport: transport,
+            timing: SmartBMSBLEClient.TimingConfig(
+                watchdogTickSec: 0.04,
+                staleFrameMinTimeoutSec: 20.0,
+                writeModeFlipTimeoutSec: 5.0,
+                reconnectBaseDelaySec: 0.04,
+                reconnectMaxDelaySec: 0.08
+            ),
+            uptimeProvider: { clockLock.withLock { nowSec } }
+        )
+        client.connect(config: BMSConfig(enabled: true, kind: .jikong, deviceNameHint: "JK-BMS-Standby", pollIntervalSec: 0.2))
+        client.syncBarrier()
+        Thread.sleep(forTimeInterval: 0.1)
+        client.syncBarrier()
+        XCTAssertGreaterThan(transport.writtenFrames.count, 0)
+
+        client.setBackgroundStandbyMode(true)
+        client.syncBarrier()
+        let writesAtStandby = transport.writtenFrames.count
+        clockLock.withLock { nowSec += 10.0 }
+        Thread.sleep(forTimeInterval: 0.18)
+        client.syncBarrier()
+        XCTAssertEqual(transport.writtenFrames.count, writesAtStandby, "BMS must not emit poll writes in standby")
+
+        let connectsBeforeDrop = transport.connectCount
+        transport.simulateUnexpectedDisconnect(reason: "后台断链")
+        Thread.sleep(forTimeInterval: 0.18)
+        client.syncBarrier()
+        XCTAssertEqual(transport.connectCount, connectsBeforeDrop, "BMS must defer reconnect during standby")
+
+        client.setBackgroundStandbyMode(false)
+        let waitReconn = Date().addingTimeInterval(1.0)
+        while Date() < waitReconn && transport.connectCount <= connectsBeforeDrop {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertGreaterThan(transport.connectCount, connectsBeforeDrop, "Exiting BMS standby must resume deferred reconnect")
+        client.disconnect()
+        client.syncBarrier()
+
+        // Connecting while already in standby must defer initial 0x97 handshake until wake
+        let bgTransport = MockBMSBLETransport()
+        bgTransport.simulatedDeviceName = "JK-BMS-BgConnect"
+        bgTransport.simulatedServiceUUID = "FFE0"
+        let bgClient = SmartBMSBLEClient(
+            transport: bgTransport,
+            timing: SmartBMSBLEClient.TimingConfig(
+                watchdogTickSec: 0.04,
+                staleFrameMinTimeoutSec: 20.0,
+                writeModeFlipTimeoutSec: 5.0,
+                reconnectBaseDelaySec: 0.04,
+                reconnectMaxDelaySec: 0.08
+            ),
+            uptimeProvider: { clockLock.withLock { nowSec } }
+        )
+        bgClient.setBackgroundStandbyMode(true)
+        bgClient.connect(config: BMSConfig(enabled: true, kind: .jikong, deviceNameHint: "JK-BMS-BgConnect", pollIntervalSec: 0.5))
+        bgClient.syncBarrier()
+        Thread.sleep(forTimeInterval: 0.1)
+        bgClient.syncBarrier()
+        XCTAssertTrue(bgClient.state.isConnected)
+        XCTAssertEqual(bgTransport.writtenFrames.count, 0, "Connected-in-standby BMS must not write handshake while suspended")
+
+        bgClient.setBackgroundStandbyMode(false)
+        bgClient.syncBarrier()
+        XCTAssertTrue(
+            bgTransport.writtenFrames.contains(JikongBMSDriver.deviceInfoCommand),
+            "Exiting standby after background connect must immediately emit JK 0x97 initialHandshakeFrames"
+        )
+        bgClient.disconnect()
+        bgClient.syncBarrier()
+    }
 }
 #endif

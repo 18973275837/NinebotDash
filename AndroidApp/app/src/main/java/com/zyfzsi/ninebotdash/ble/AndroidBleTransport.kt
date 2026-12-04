@@ -157,6 +157,8 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
     @Volatile
     private var fallbackScanWhileConnecting = false
     private var savedMacFallbackFuture: ScheduledFuture<*>? = null
+    private var standbyReconnectScanStopFuture: ScheduledFuture<*>? = null
+    private var standbyReconnectScanUntilMs: Long = 0L
     private var gattConnectTimeoutFuture: ScheduledFuture<*>? = null
     private var deferredReconnectFuture: ScheduledFuture<*>? = null
     @Volatile
@@ -190,6 +192,12 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
     private var xiaohaPausedForBackground = false
     @Volatile
     private var appInBackground = false
+    @Volatile
+    private var allowBackgroundConnectScan = true
+    @Volatile
+    private var lowPowerConnectionPriority = false
+    private var activeGattLowPowerPriorityApplied: Boolean? = null
+    private var controllerGattLowPowerPriorityApplied: Boolean? = null
     private var xiaohaBestInWindow: XiaohaBatteryReading? = null
     private var lastPublishedXiaohaPrefix: String? = null
     private var lastPublishedXiaohaDeviceId: String? = null
@@ -575,18 +583,47 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         }
     }
 
-    fun setAppBackgroundState(inBackground: Boolean, pauseXiaoha: Boolean) {
+    fun setAppBackgroundState(
+        inBackground: Boolean,
+        pauseXiaoha: Boolean,
+        allowBackgroundConnectScan: Boolean = true,
+        lowPowerConnectionPriority: Boolean = false
+    ) {
         worker.execute {
             val prevPaused = xiaohaPausedForBackground
             val bgChanged = appInBackground != inBackground
+            val allowScanChanged = this.allowBackgroundConnectScan != allowBackgroundConnectScan
+            val priorityChanged = this.lowPowerConnectionPriority != lowPowerConnectionPriority
             appInBackground = inBackground
             xiaohaPausedForBackground = pauseXiaoha
+            this.allowBackgroundConnectScan = allowBackgroundConnectScan
+            this.lowPowerConnectionPriority = lowPowerConnectionPriority
+
+            if (!inBackground) {
+                standbyReconnectScanStopFuture?.cancel(false)
+                standbyReconnectScanStopFuture = null
+                standbyReconnectScanUntilMs = 0L
+            } else if (!allowBackgroundConnectScan &&
+                fallbackScanWhileConnecting &&
+                connectedDeviceAddress == null &&
+                standbyReconnectScanUntilMs == 0L
+            ) {
+                armStandbyReconnectScanWindowOnWorker()
+            }
+
+            if (priorityChanged) {
+                applyConnectionPriorityOnWorker()
+            }
+
             if (pauseXiaoha) {
                 stopXiaohaCycleOnWorker()
             } else if (xiaohaEnabled && (prevPaused || xiaohaCycleFuture == null)) {
                 rebuildXiaohaCycleOnWorker(fireImmediately = true)
-            } else if (bgChanged) {
-                if (!inBackground && xiaohaEnabled) {
+                if (bgChanged || allowScanChanged) {
+                    syncUnderlyingScanOnWorker()
+                }
+            } else if (bgChanged || allowScanChanged) {
+                if (!inBackground && xiaohaEnabled && bgChanged) {
                     beginXiaohaWindowOnWorker()
                 } else {
                     syncUnderlyingScanOnWorker()
@@ -594,6 +631,42 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             } else if (xiaohaWindowActive) {
                 syncUnderlyingScanOnWorker()
             }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun applyConnectionPriorityOnWorker(allowRetry: Boolean = true) {
+        if (!hasPermissions(appContext)) return
+        val desiredLowPower = lowPowerConnectionPriority
+        val targetPriority = if (desiredLowPower) {
+            BluetoothGatt.CONNECTION_PRIORITY_BALANCED
+        } else {
+            BluetoothGatt.CONNECTION_PRIORITY_HIGH
+        }
+        var needsRetry = false
+        val gatt = activeGatt
+        if (gatt != null && connectedDeviceAddress != null && activeGattLowPowerPriorityApplied != desiredLowPower) {
+            val accepted = runCatching { gatt.requestConnectionPriority(targetPriority) }.getOrDefault(false)
+            if (accepted) {
+                activeGattLowPowerPriorityApplied = desiredLowPower
+            } else {
+                needsRetry = true
+            }
+        }
+        val ctrlGatt = controllerGatt
+        val skipMtu = controllerProfile?.skipMtuRequest ?: true
+        if (ctrlGatt != null && controllerConnectedAddress != null && !skipMtu &&
+            controllerGattLowPowerPriorityApplied != desiredLowPower
+        ) {
+            val accepted = runCatching { ctrlGatt.requestConnectionPriority(targetPriority) }.getOrDefault(false)
+            if (accepted) {
+                controllerGattLowPowerPriorityApplied = desiredLowPower
+            } else {
+                needsRetry = true
+            }
+        }
+        if (needsRetry && allowRetry) {
+            worker.schedule({ applyConnectionPriorityOnWorker(allowRetry = false) }, 600L, TimeUnit.MILLISECONDS)
         }
     }
 
@@ -824,9 +897,17 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
 
     @SuppressLint("MissingPermission")
     private fun syncUnderlyingScanOnWorker() {
-        val wantScan = userScanning || needsScanForNinebotConnect ||
-            controllerUserScanning || needsScanForControllerConnect ||
-            bmsUserScanning || needsScanForBmsConnect || xiaohaWindowActive
+        val allowConnectScan = !appInBackground || allowBackgroundConnectScan
+        val standbyNinebotFallback = appInBackground &&
+            !allowBackgroundConnectScan &&
+            fallbackScanWhileConnecting &&
+            SystemClock.elapsedRealtime() < standbyReconnectScanUntilMs
+        val scanForNinebot = (allowConnectScan || standbyNinebotFallback) && needsScanForNinebotConnect
+        val scanForController = allowConnectScan && needsScanForControllerConnect
+        val scanForBms = allowConnectScan && needsScanForBmsConnect
+        val wantScan = userScanning || scanForNinebot ||
+            controllerUserScanning || scanForController ||
+            bmsUserScanning || scanForBms || xiaohaWindowActive
         if (!wantScan) {
             stopUnderlyingScan()
             return
@@ -835,11 +916,14 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         if (!adapter.isEnabled || !hasPermissions(appContext)) return
         val scanner = adapter.bluetoothLeScanner ?: return
 
-        // Use explicit ScanFilter whenever only scanning for Xiaoha in background so Android 8.1+
-        // continues delivering broadcasts with the screen completely off (even when unbound).
-        val xiaohaOnly = !userScanning && !needsScanForNinebotConnect &&
-            !controllerUserScanning && !needsScanForControllerConnect &&
-            !bmsUserScanning && !needsScanForBmsConnect
+        // Use explicit ScanFilter whenever only scanning for Xiaoha or bounded standby vehicle
+        // reconnect in background so Android 8.1+ continues delivering broadcasts with screen off.
+        val xiaohaOnly = !userScanning && !scanForNinebot &&
+            !controllerUserScanning && !scanForController &&
+            !bmsUserScanning && !scanForBms
+        val standbyFallbackOnly = standbyNinebotFallback &&
+            !userScanning && !controllerUserScanning && !scanForController &&
+            !bmsUserScanning && !scanForBms && !xiaohaWindowActive
         val boundMac = xiaohaBoundDeviceID?.takeIf { xiaohaOnly && BluetoothAdapter.checkBluetoothAddress(it) }
         val autoLockedMac = if (boundMac == null && xiaohaOnly && appInBackground) {
             lastPublishedXiaohaDeviceId?.takeIf { BluetoothAdapter.checkBluetoothAddress(it) }
@@ -859,6 +943,15 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                 filters = xiaohaKnownServiceUuids.map { ScanFilter.Builder().setServiceUuid(it).build() }
                 filterSignature = "uuid:" + xiaohaKnownServiceUuids.joinToString(",") { it.uuid.toString() }
             }
+            standbyFallbackOnly -> {
+                val list = ArrayList<ScanFilter>(2)
+                pendingDeviceAddress?.takeIf { BluetoothAdapter.checkBluetoothAddress(it) }?.let { addr ->
+                    list.add(ScanFilter.Builder().setDeviceAddress(addr).build())
+                }
+                list.add(ScanFilter.Builder().setServiceUuid(ParcelUuid(NUS_SERVICE_UUID)).build())
+                filters = list
+                filterSignature = "standby-nb:${pendingDeviceAddress ?: "nus"}"
+            }
             else -> {
                 filters = null
                 filterSignature = "all:${if (appInBackground) "bg" else "fg"}"
@@ -868,7 +961,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         if (isScanning && currentScanFilterSignature == filterSignature) return
         if (isScanning) stopUnderlyingScan()
 
-        val scanMode = if (appInBackground && xiaohaOnly) {
+        val scanMode = if (appInBackground && (xiaohaOnly || standbyFallbackOnly)) {
             ScanSettings.SCAN_MODE_LOW_POWER
         } else {
             ScanSettings.SCAN_MODE_LOW_LATENCY
@@ -894,6 +987,18 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         }
     }
 
+    private fun armStandbyReconnectScanWindowOnWorker() {
+        // Bounded 12s low-power scan window so a transiently disconnected known
+        // vehicle can still recover in background without unbounded scanning.
+        standbyReconnectScanUntilMs = SystemClock.elapsedRealtime() + 12_000L
+        standbyReconnectScanStopFuture?.cancel(false)
+        standbyReconnectScanStopFuture = worker.schedule({
+            standbyReconnectScanStopFuture = null
+            standbyReconnectScanUntilMs = 0L
+            syncUnderlyingScanOnWorker()
+        }, 12_050L, TimeUnit.MILLISECONDS)
+    }
+
     @SuppressLint("MissingPermission")
     private fun initiateGattConnection(device: BluetoothDevice, isSavedMacAttempt: Boolean = false) {
         cleanupGatt(closeGatt = true)
@@ -910,6 +1015,9 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             savedMacFallbackFuture = worker.schedule({
                 if (activeGatt == gatt && connectedDeviceAddress == null) {
                     fallbackScanWhileConnecting = true
+                    if (appInBackground && !allowBackgroundConnectScan) {
+                        armStandbyReconnectScanWindowOnWorker()
+                    }
                     onLog?.invoke("已记住的设备地址 (${device.address}) 暂未响应，同步开启广播扫描兜底…")
                     val alt = findConnectedNinebotDeviceOnWorker(excludingAddress = device.address)
                     if (alt != null) {
@@ -988,6 +1096,9 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         serviceDiscoveryWatchdogFuture = null
         savedMacFallbackFuture?.cancel(false)
         savedMacFallbackFuture = null
+        standbyReconnectScanStopFuture?.cancel(false)
+        standbyReconnectScanStopFuture = null
+        standbyReconnectScanUntilMs = 0L
         gattConnectTimeoutFuture?.cancel(false)
         gattConnectTimeoutFuture = null
         deferredReconnectFuture?.cancel(false)
@@ -996,6 +1107,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         fallbackScanWhileConnecting = false
         val g = activeGatt
         activeGatt = null
+        activeGattLowPowerPriorityApplied = null
         connectedDeviceAddress = null
         writeChar = null
         notifyChar = null
@@ -1256,6 +1368,9 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                     if (gatt != activeGatt) return@execute
                     savedMacFallbackFuture?.cancel(false)
                     savedMacFallbackFuture = null
+                    standbyReconnectScanStopFuture?.cancel(false)
+                    standbyReconnectScanStopFuture = null
+                    standbyReconnectScanUntilMs = 0L
                     gattConnectTimeoutFuture?.cancel(false)
                     gattConnectTimeoutFuture = null
                     fallbackScanWhileConnecting = false
@@ -1264,8 +1379,30 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                         connectedDeviceAddress = addr
                         onConnectedDeviceAddress?.invoke(addr)
                     }
-                    onLog?.invoke("BLE 物理建链成功，请求高优先级连接与 MTU=247…")
-                    runCatching { gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
+                    val useLowPowerPriority = lowPowerConnectionPriority
+                    val priority = if (useLowPowerPriority) {
+                        BluetoothGatt.CONNECTION_PRIORITY_BALANCED
+                    } else {
+                        BluetoothGatt.CONNECTION_PRIORITY_HIGH
+                    }
+                    onLog?.invoke(
+                        if (useLowPowerPriority) {
+                            "BLE 物理建链成功（后台待机模式），请求平衡连接优先级与 MTU=247…"
+                        } else {
+                            "BLE 物理建链成功，请求高优先级连接与 MTU=247…"
+                        }
+                    )
+                    val accepted = runCatching { gatt.requestConnectionPriority(priority) }.getOrDefault(false)
+                    if (accepted) {
+                        activeGattLowPowerPriorityApplied = useLowPowerPriority
+                    } else {
+                        activeGattLowPowerPriorityApplied = null
+                        worker.schedule({
+                            if (activeGatt == gatt) {
+                                applyConnectionPriorityOnWorker(allowRetry = false)
+                            }
+                        }, 600L, TimeUnit.MILLISECONDS)
+                    }
                     val mtuRequested = runCatching { gatt.requestMtu(247) }.getOrDefault(false)
                     if (!mtuRequested) {
                         startServiceDiscoveryOnce(gatt)
@@ -1834,6 +1971,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         controllerFallbackScanWhileConnecting = false
         val g = controllerGatt
         controllerGatt = null
+        controllerGattLowPowerPriorityApplied = null
         controllerConnectedAddress = null
         controllerWriteChar = null
         controllerNotifyChar = null
@@ -1867,8 +2005,23 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                         controllerChannelAdapter.onLog?.invoke("外接控制器物理建链成功（跳过 MTU 协商直连模式），开始发现 GATT 服务…")
                         startControllerServiceDiscoveryOnce(gatt)
                     } else {
-                        controllerChannelAdapter.onLog?.invoke("外接控制器物理建链成功，请求高优先级并发现服务…")
-                        runCatching { gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
+                        val useLowPowerPriority = lowPowerConnectionPriority
+                        val priority = if (useLowPowerPriority) {
+                            BluetoothGatt.CONNECTION_PRIORITY_BALANCED
+                        } else {
+                            BluetoothGatt.CONNECTION_PRIORITY_HIGH
+                        }
+                        controllerChannelAdapter.onLog?.invoke(
+                            if (useLowPowerPriority) {
+                                "外接控制器物理建链成功（后台待机模式），请求平衡优先级并发现服务…"
+                            } else {
+                                "外接控制器物理建链成功，请求高优先级并发现服务…"
+                            }
+                        )
+                        val accepted = runCatching { gatt.requestConnectionPriority(priority) }.getOrDefault(false)
+                        if (accepted) {
+                            controllerGattLowPowerPriorityApplied = useLowPowerPriority
+                        }
                         startControllerServiceDiscoveryOnce(gatt)
                     }
                 }

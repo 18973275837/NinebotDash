@@ -42,6 +42,9 @@ public final class SmartBMSBLEClient {
     private var activeConfig: BMSConfig = .default
 
     private var userWantsConnection = false
+    private var backgroundStandbyMode = false
+    private var deferredReconnectAfterStandby = false
+    private var hasSentInitialHandshake = false
     private var isReconnectingDisconnect = false
     private var reconnectAttempt = 0
     private var connectedAtUptime: TimeInterval = 0
@@ -51,6 +54,8 @@ public final class SmartBMSBLEClient {
     private var hasFlippedWriteModeInSession = false
     private var watchdogTimer: DispatchSourceTimer?
     private var reconnectWorkItem: DispatchWorkItem?
+    private var pendingTailWorkItems: [UInt64: DispatchWorkItem] = [:]
+    private var tailWriteSeq: UInt64 = 0
 
     private var _state: BMSConnectionState = .disconnected
     private var _rawTelemetry = BMSTelemetry()
@@ -183,6 +188,8 @@ public final class SmartBMSBLEClient {
         queue.async { [weak self] in
             guard let self else { return }
             self.userWantsConnection = false
+            self.deferredReconnectAfterStandby = false
+            self.hasSentInitialHandshake = false
             self.isReconnectingDisconnect = false
             self.cancelTimers()
             self.driver.reset()
@@ -213,6 +220,72 @@ public final class SmartBMSBLEClient {
                 return self._telemetry
             }
             self.onTelemetryUpdated?(updated)
+        }
+    }
+
+    /// Suspends periodic BMS polling, watchdog timers, and reconnect loops while the app is
+    /// backgrounded without active projection or HTTP preview clients.
+    public func setBackgroundStandbyMode(_ enabled: Bool) {
+        queue.async { [weak self] in
+            guard let self, self.backgroundStandbyMode != enabled else { return }
+            self.backgroundStandbyMode = enabled
+            if enabled {
+                let hadPendingReconnect = (self.reconnectWorkItem != nil)
+                self.cancelTimers()
+                if self.userWantsConnection && !self.state.isConnected && hadPendingReconnect {
+                    self.deferredReconnectAfterStandby = true
+                }
+                if self.userWantsConnection {
+                    self.emitLog("未推流退入后台，蓝牙 BMS 已进入低功耗待机（暂停轮询与后台重连）")
+                }
+            } else {
+                guard self.userWantsConnection else {
+                    self.deferredReconnectAfterStandby = false
+                    return
+                }
+                let now = self.uptimeProvider()
+                if self.state.isConnected {
+                    self.connectedAtUptime = now
+                    if self.lastValidFrameUptime != nil {
+                        self.lastValidFrameUptime = now
+                    }
+                    self.lastPollUptime = nil
+                    self.emitLog("回到前台或开始推流，蓝牙 BMS 已恢复电量采集")
+                    self.startWatchdogTimerOnQueue()
+                    if !self.hasSentInitialHandshake || self.lastValidFrameUptime == nil {
+                        self.hasSentInitialHandshake = true
+                        let handshake = self.driver.initialHandshakeFrames()
+                        if !handshake.isEmpty {
+                            self.sendFramesOnQueue(handshake, now: now)
+                        }
+                    } else {
+                        let pollFrames = self.driver.nextPollFrames(
+                            uptime: now,
+                            connectedAtUptime: self.connectedAtUptime,
+                            lastValidFrameUptime: self.lastValidFrameUptime,
+                            lastPollUptime: nil,
+                            pollIntervalSec: self.activeConfig.pollIntervalSec
+                        )
+                        if !pollFrames.isEmpty {
+                            self.sendFramesOnQueue(pollFrames, now: now)
+                        }
+                    }
+                } else if self.deferredReconnectAfterStandby || self.reconnectWorkItem == nil {
+                    self.deferredReconnectAfterStandby = false
+                    if case .connecting = self.state {
+                        return
+                    }
+                    self.reconnectAttempt = 0
+                    self.isReconnectingDisconnect = false
+                    self.setState(.connecting)
+                    self.emitLog("回到前台或开始推流，蓝牙 BMS 恢复重连…")
+                    self.transport.connect(
+                        deviceID: self.activeConfig.preferredDeviceID,
+                        nameHint: self.activeConfig.deviceNameHint,
+                        profile: self.driver.bleProfile(forDeviceNameHint: self.activeConfig.deviceNameHint)
+                    )
+                }
+            }
         }
     }
 
@@ -259,9 +332,13 @@ public final class SmartBMSBLEClient {
         emitLog("蓝牙 BMS 已建链（\(displayLabel) · 服务=\(activeServiceUUID ?? "默认")），开始只读采集电量…")
         onConnectedDeviceUpdated?(displayLabel, deviceID)
 
-        let handshake = driver.initialHandshakeFrames()
-        sendFramesOnQueue(handshake, now: now)
-        startWatchdogTimerOnQueue()
+        hasSentInitialHandshake = false
+        if !backgroundStandbyMode {
+            hasSentInitialHandshake = true
+            let handshake = driver.initialHandshakeFrames()
+            sendFramesOnQueue(handshake, now: now)
+            startWatchdogTimerOnQueue()
+        }
     }
 
     private func handleDisconnectedOnQueue(reason: String?) {
@@ -271,6 +348,7 @@ public final class SmartBMSBLEClient {
         }
         cancelTimers()
         driver.reset()
+        hasSentInitialHandshake = false
         lastValidFrameUptime = nil
         lastPollUptime = nil
 
@@ -293,7 +371,7 @@ public final class SmartBMSBLEClient {
     }
 
     private func handleNotificationOnQueue(_ chunk: Data) {
-        guard userWantsConnection else { return }
+        guard userWantsConnection, !backgroundStandbyMode else { return }
         let nowUptime = uptimeProvider()
         let nowDate = Date()
         var decodeResult = BMSDecodeResult()
@@ -337,7 +415,7 @@ public final class SmartBMSBLEClient {
     }
 
     private func sendFramesOnQueue(_ frames: [Data], now: TimeInterval) {
-        guard !frames.isEmpty else { return }
+        guard !frames.isEmpty, !backgroundStandbyMode else { return }
         lastPollUptime = now
         let mode = preferWriteWithResponse
         for (idx, frame) in frames.enumerated() {
@@ -345,10 +423,16 @@ public final class SmartBMSBLEClient {
                 transport.write(frame, preferWithResponse: mode)
             } else {
                 let delayMs = idx * 140
-                queue.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
-                    guard let self, self.userWantsConnection, self.state.isConnected else { return }
+                tailWriteSeq &+= 1
+                let seq = tailWriteSeq
+                let item = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.pendingTailWorkItems.removeValue(forKey: seq)
+                    guard self.userWantsConnection, self.state.isConnected, !self.backgroundStandbyMode else { return }
                     self.transport.write(frame, preferWithResponse: self.preferWriteWithResponse)
                 }
+                pendingTailWorkItems[seq] = item
+                queue.asyncAfter(deadline: .now() + .milliseconds(delayMs), execute: item)
             }
         }
     }
@@ -427,6 +511,11 @@ public final class SmartBMSBLEClient {
     private func scheduleReconnectOnQueue(reason: String) {
         reconnectWorkItem?.cancel()
         guard userWantsConnection else { return }
+        if backgroundStandbyMode {
+            deferredReconnectAfterStandby = true
+            setState(.reconnecting(attempt: reconnectAttempt, reason: "后台低功耗待机暂停重连"))
+            return
+        }
         reconnectAttempt += 1
         let expFactor = pow(1.6, Double(min(reconnectAttempt - 1, 6)))
         let delay = min(timing.reconnectMaxDelaySec, timing.reconnectBaseDelaySec * expFactor)
@@ -452,6 +541,10 @@ public final class SmartBMSBLEClient {
         watchdogTimer = nil
         reconnectWorkItem?.cancel()
         reconnectWorkItem = nil
+        for item in pendingTailWorkItems.values {
+            item.cancel()
+        }
+        pendingTailWorkItems.removeAll()
     }
 
     private func setState(_ newState: BMSConnectionState) {

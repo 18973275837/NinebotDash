@@ -687,17 +687,24 @@ class AndroidZeehoStreamer(private val appContext: Context) {
 
     private var stagingBitmap: Bitmap? = null
     private var stagingCanvas: Canvas? = null
-    private var encodeBitmap: Bitmap? = null
-    private var encodeCanvas: Canvas? = null
     private var hasFrame = false
+    private var activeFrameOwnerGen: Long = 0L
+    private var frameSessionSeq: Long = 0L
+    private var activeFrameSessionGen: Long = 0L
+    private var latestFrameGen: Long = 0L
 
     private var currentStats = NinebotStreamStats(dashboardModel = NinebotDashboardModel.ZEEHO_SIX_TWO_INCH)
+    @Volatile private var acceptsFrames = false
 
     var onStats: ((NinebotStreamStats) -> Unit)? = null
     var onLog: ((String) -> Unit)? = null
+    var onVideoDemandChanged: ((Boolean) -> Unit)? = null
 
     val stats: NinebotStreamStats
         get() = synchronized(stateLock) { currentStats }
+
+    val acceptsVideoFrames: Boolean
+        get() = acceptsFrames
 
     fun start(
         targetIP: String,
@@ -711,10 +718,14 @@ class AndroidZeehoStreamer(private val appContext: Context) {
     ) {
         val clampedFps = fps.coerceIn(8, model.maxFps)
         val cleanedIp = targetIP.trim()
-        val gen = generationCounter.incrementAndGet()
+        val gen: Long
         val prevConn: AndroidZeehoPxcConnection?
+        val demandChanged: Boolean
         synchronized(stateLock) {
+            gen = generationCounter.incrementAndGet()
             active = true
+            demandChanged = acceptsFrames
+            acceptsFrames = false
             activeModel = model
             targetFps = clampedFps
             bitrateOverride = bitrate
@@ -738,7 +749,17 @@ class AndroidZeehoStreamer(private val appContext: Context) {
             )
         }
         runCatching { prevConn?.close() }
+        synchronized(frameLock) {
+            if (gen > activeFrameOwnerGen) {
+                activeFrameOwnerGen = gen
+                activeFrameSessionGen = 0L
+                hasFrame = false
+                latestFrameGen = 0L
+            }
+            frameLock.notifyAll()
+        }
         wakeAll()
+        if (demandChanged) notifyVideoDemand(false)
         publishStats()
 
         Thread({ runSessionLoop(gen) }, "NinebotDash-Zeeho-$gen").apply {
@@ -796,7 +817,8 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         val h = bitmap.height
         if (w <= 0 || h <= 0) return
         synchronized(frameLock) {
-            if (!active) return
+            val sessionGen = activeFrameSessionGen
+            if (sessionGen == 0L) return
             val sb = stagingBitmap?.takeIf { it.width == w && it.height == h }
                 ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
                     stagingBitmap = it
@@ -804,6 +826,7 @@ class AndroidZeehoStreamer(private val appContext: Context) {
                 }
             stagingCanvas?.drawBitmap(bitmap, 0f, 0f, null)
             hasFrame = true
+            latestFrameGen = sessionGen
             frameLock.notifyAll()
         }
     }
@@ -815,12 +838,16 @@ class AndroidZeehoStreamer(private val appContext: Context) {
     }
 
     fun stop() {
-        generationCounter.incrementAndGet()
+        val stopGen: Long
         val conn: AndroidZeehoPxcConnection?
         val wasActive: Boolean
+        val demandChanged: Boolean
         synchronized(stateLock) {
+            stopGen = generationCounter.incrementAndGet()
             wasActive = active
             active = false
+            demandChanged = acceptsFrames
+            acceptsFrames = false
             conn = activeConnection
             activeConnection = null
             currentStats = currentStats.copy(
@@ -835,11 +862,17 @@ class AndroidZeehoStreamer(private val appContext: Context) {
             )
         }
         synchronized(frameLock) {
-            hasFrame = false
+            if (stopGen > activeFrameOwnerGen) {
+                activeFrameOwnerGen = stopGen
+                activeFrameSessionGen = 0L
+                hasFrame = false
+                latestFrameGen = 0L
+            }
             frameLock.notifyAll()
         }
         runCatching { conn?.close() }
         wakeAll()
+        if (demandChanged) notifyVideoDemand(false)
         if (wasActive) publishStats()
     }
 
@@ -1029,6 +1062,18 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         var lastKeyframeSec = Double.NEGATIVE_INFINITY
         var nextFrameDeadlineNs = sessionStartNs
         var sentFirstFrame = false
+        var hasPendingPullRequest = false
+        var pendingPullWaitMs = 0L
+        val sessionGen = synchronized(frameLock) {
+            // Never clear or clobber a newer start()'s frame ingress if this worker is already superseded.
+            if (activeFrameOwnerGen != gen) return@synchronized 0L
+            frameSessionSeq += 1L
+            activeFrameSessionGen = 0L
+            hasFrame = false
+            latestFrameGen = 0L
+            frameSessionSeq
+        }
+        if (sessionGen == 0L || !isCurrent(gen)) return
 
         synchronized(stateLock) {
             if (isCurrent(gen)) {
@@ -1038,32 +1083,67 @@ class AndroidZeehoStreamer(private val appContext: Context) {
                     localIP = localIp,
                     portConflictDetected = false,
                     portConflictMessage = null,
-                    statusText = "极核已连接 ($size) · 等待首帧…"
+                    statusText = "极核已连接 ($size) · 等待仪表拉帧…"
                 )
             }
         }
         publishStats()
 
+        var sessionEncodeBitmap: Bitmap? = null
+        var sessionEncodeCanvas: Canvas? = null
         try {
             while (isCurrent(gen)) {
                 conn.checkHealth()
-                if (!waitForAnyFrame(gen)) continue
-                if (!isCurrent(gen)) break
 
-                val remNs = nextFrameDeadlineNs - SystemClock.elapsedRealtimeNanos()
-                if (remNs > 500_000L) {
-                    val sleepNs = if (remNs > 3_000_000L) min(remNs - 1_000_000L, 25_000_000L) else remNs
-                    val sleepMs = sleepNs / 1_000_000L
-                    val extraNs = (sleepNs % 1_000_000L).toInt()
-                    Thread.sleep(sleepMs, extraNs)
-                    continue
+                if (sentFirstFrame && !hasPendingPullRequest) {
+                    val remNs = nextFrameDeadlineNs - SystemClock.elapsedRealtimeNanos()
+                    if (remNs > 500_000L) {
+                        val sleepNs = if (remNs > 3_000_000L) min(remNs - 1_000_000L, 25_000_000L) else remNs
+                        val sleepMs = sleepNs / 1_000_000L
+                        val extraNs = (sleepNs % 1_000_000L).toInt()
+                        Thread.sleep(sleepMs, extraNs)
+                        continue
+                    }
                 }
 
-                // Wait for the instrument's 0x0072 frame pull request.
-                val pullWaitMs = conn.waitForH264Request(timeoutMs = 5000)
-                if (!isCurrent(gen)) break
+                // Wait for the instrument's 0x0072 frame pull request BEFORE activating upstream rendering,
+                // so a dashboard that handshook without entering the projection screen incurs 0 render cost.
+                // Preserve a received pull request across waitAndSnapshotLatestBitmap timeouts so a slow
+                // wake-up never discards the dashboard's pending 0x0072 request.
+                if (!hasPendingPullRequest) {
+                    pendingPullWaitMs = conn.waitForH264Request(timeoutMs = 5000)
+                    if (!isCurrent(gen)) break
+                    hasPendingPullRequest = true
+                    synchronized(frameLock) {
+                        if (activeFrameOwnerGen == gen && isCurrent(gen)) {
+                            activeFrameSessionGen = sessionGen
+                        }
+                    }
+                    val demandActivated = synchronized(stateLock) {
+                        if (isCurrent(gen) && !acceptsFrames) {
+                            acceptsFrames = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (demandActivated) notifyVideoDemand(true)
+                }
+                val pullWaitMs = pendingPullWaitMs
 
-                val frameBitmap = snapshotLatestBitmap() ?: continue
+                val frameBitmap = waitAndSnapshotLatestBitmap(gen, sessionGen, conn) { w, h ->
+                    val existing = sessionEncodeBitmap
+                    if (existing != null && existing.width == w && existing.height == h) {
+                        existing to sessionEncodeCanvas!!
+                    } else {
+                        val created = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        val canvas = Canvas(created)
+                        sessionEncodeBitmap = created
+                        sessionEncodeCanvas = canvas
+                        created to canvas
+                    }
+                } ?: continue
+                if (!isCurrent(gen)) break
                 val nowNs = SystemClock.elapsedRealtimeNanos()
                 val nowSec = uptimeSec()
                 val (curFps, curOverride, needsRebuild) = synchronized(stateLock) {
@@ -1144,6 +1224,7 @@ class AndroidZeehoStreamer(private val appContext: Context) {
                 windowFrames += 1L
                 windowBytes += frameBytes
                 windowRttSumMs += (pullWaitMs + writeMs).toDouble()
+                hasPendingPullRequest = false
                 val elapsed = nowSec - statsWindowStartSec
                 val shouldPublish = elapsed >= 1.0 || windowFrames == 1L
                 var summaryLine: String? = null
@@ -1191,28 +1272,57 @@ class AndroidZeehoStreamer(private val appContext: Context) {
             }
         } finally {
             runCatching { encoder?.release() }
-        }
-    }
-
-    private fun waitForAnyFrame(gen: Long): Boolean {
-        synchronized(frameLock) {
-            if (hasFrame && stagingBitmap != null) return true
-            runCatching { frameLock.wait(200L) }
-            return isCurrent(gen) && hasFrame && stagingBitmap != null
-        }
-    }
-
-    private fun snapshotLatestBitmap(): Bitmap? {
-        synchronized(frameLock) {
-            val sb = stagingBitmap ?: return null
-            val eb = encodeBitmap?.takeIf { it.width == sb.width && it.height == sb.height }
-                ?: Bitmap.createBitmap(sb.width, sb.height, Bitmap.Config.ARGB_8888).also {
-                    encodeBitmap = it
-                    encodeCanvas = Canvas(it)
+            // Atomically close frame ingress and clear buffered frame under frameLock BEFORE
+            // clearing acceptsFrames so no late submitFrame can leak across TCP reconnects.
+            synchronized(frameLock) {
+                if (activeFrameSessionGen == sessionGen) {
+                    activeFrameSessionGen = 0L
                 }
-            encodeCanvas?.drawBitmap(sb, 0f, 0f, null)
-            return eb
+                if (latestFrameGen == sessionGen) {
+                    hasFrame = false
+                    latestFrameGen = 0L
+                }
+                frameLock.notifyAll()
+            }
+            val demandCleared = synchronized(stateLock) {
+                if (generationCounter.get() == gen && acceptsFrames) {
+                    acceptsFrames = false
+                    true
+                } else {
+                    false
+                }
+            }
+            if (demandCleared) notifyVideoDemand(false)
         }
+    }
+
+    private fun waitAndSnapshotLatestBitmap(
+        gen: Long,
+        sessionGen: Long,
+        conn: AndroidZeehoPxcConnection,
+        acquireSessionBuffer: (width: Int, height: Int) -> Pair<Bitmap, Canvas>
+    ): Bitmap? {
+        val deadlineMs = SystemClock.elapsedRealtime() + 2_000L
+        while (isCurrent(gen) && SystemClock.elapsedRealtime() < deadlineMs) {
+            synchronized(frameLock) {
+                val sb = stagingBitmap
+                if (hasFrame && latestFrameGen == sessionGen && sb != null) {
+                    val (eb, canvas) = acquireSessionBuffer(sb.width, sb.height)
+                    canvas.drawBitmap(sb, 0f, 0f, null)
+                    return eb
+                }
+                val waitMs = min(200L, max(1L, deadlineMs - SystemClock.elapsedRealtime()))
+                runCatching { frameLock.wait(waitMs) }
+                val sbAfter = stagingBitmap
+                if (isCurrent(gen) && hasFrame && latestFrameGen == sessionGen && sbAfter != null) {
+                    val (eb, canvas) = acquireSessionBuffer(sbAfter.width, sbAfter.height)
+                    canvas.drawBitmap(sbAfter, 0f, 0f, null)
+                    return eb
+                }
+            }
+            runCatching { conn.checkHealth() }.onFailure { return null }
+        }
+        return null
     }
 
     private fun updateStatus(
@@ -1223,8 +1333,13 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         portConflict: Boolean,
         portConflictMsg: String?
     ) {
+        var demandCleared = false
         val changed = synchronized(stateLock) {
             if (!isCurrent(gen)) return@synchronized false
+            if (!isConnected && acceptsFrames) {
+                acceptsFrames = false
+                demandCleared = true
+            }
             currentStats = currentStats.copy(
                 isConnected = isConnected,
                 statusText = statusText,
@@ -1237,7 +1352,12 @@ class AndroidZeehoStreamer(private val appContext: Context) {
             )
             true
         }
+        if (demandCleared) notifyVideoDemand(false)
         if (changed) publishStats()
+    }
+
+    private fun notifyVideoDemand(accepts: Boolean) {
+        mainHandler.post { onVideoDemandChanged?.invoke(accepts) }
     }
 
     private fun publishStats() {

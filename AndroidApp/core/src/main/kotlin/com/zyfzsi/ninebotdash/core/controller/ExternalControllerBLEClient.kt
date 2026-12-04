@@ -46,6 +46,9 @@ class ExternalControllerBLEClient(
     private var activeConfig: ExternalControllerConfig = ExternalControllerConfig.DEFAULT
 
     private var userWantsConnection = false
+    private var backgroundStandbyMode = false
+    private var deferredReconnectAfterStandby = false
+    private var hasSentInitialReadOnlyFrames = false
     private var isReconnectingDisconnect = false
     private var reconnectAttempt = 0
     private var connectedAtUptimeSec = 0.0
@@ -237,8 +240,67 @@ class ExternalControllerBLEClient(
         transport.connect(normalized.preferredDeviceID, normalized.deviceNameHint, driver.bleProfile(normalized), attempt)
     }
 
+    /**
+     * Suspends high-frequency watchdog/poll timers and background reconnect backoff while the app
+     * is backgrounded without active projection or HTTP preview clients (Scheme A power saving).
+     */
+    fun setBackgroundStandbyMode(enabled: Boolean) {
+        worker.execute {
+            if (backgroundStandbyMode == enabled) return@execute
+            backgroundStandbyMode = enabled
+            if (enabled) {
+                val hadPendingReconnect = (reconnectFuture != null)
+                cancelTimers()
+                if (userWantsConnection && !state.isConnected && hadPendingReconnect) {
+                    deferredReconnectAfterStandby = true
+                }
+                if (userWantsConnection) {
+                    emitLog("未推流退入后台，外接控制器蓝牙已进入低功耗待机（暂停轮询与后台重连）")
+                }
+            } else {
+                if (!userWantsConnection) {
+                    deferredReconnectAfterStandby = false
+                    return@execute
+                }
+                val now = clockSec()
+                if (state.isConnected) {
+                    connectedAtUptimeSec = now
+                    if (lastRealtimeUptimeSec != null) {
+                        lastRealtimeUptimeSec = now
+                    }
+                    emitLog("回到前台或开始推流，外接控制器蓝牙已恢复实时遥测")
+                    if (!hasSentInitialReadOnlyFrames || lastRealtimeUptimeSec == null) {
+                        hasSentInitialReadOnlyFrames = true
+                        val initFrames = driver.initialReadOnlyFrames(activeConfig)
+                        if (initFrames.isNotEmpty()) {
+                            sendFramesOnWorker(initFrames, now)
+                        }
+                    }
+                    startWatchdogOnWorker()
+                } else if (deferredReconnectAfterStandby || reconnectFuture == null) {
+                    deferredReconnectAfterStandby = false
+                    if (state is ExternalControllerConnectionState.Connecting) return@execute
+                    reconnectAttempt = 0
+                    isReconnectingDisconnect = false
+                    connectionAttemptToken += 1L
+                    val attempt = connectionAttemptToken
+                    setState(ExternalControllerConnectionState.Connecting)
+                    emitLog("回到前台或开始推流，外接控制器蓝牙恢复重连…")
+                    transport.connect(
+                        activeConfig.preferredDeviceID,
+                        activeConfig.deviceNameHint,
+                        driver.bleProfile(activeConfig),
+                        attempt
+                    )
+                }
+            }
+        }
+    }
+
     private fun disconnectOnWorker(logMessage: String) {
         userWantsConnection = false
+        deferredReconnectAfterStandby = false
+        hasSentInitialReadOnlyFrames = false
         isReconnectingDisconnect = false
         sessionToken += 1L
         connectionAttemptToken += 1L
@@ -314,11 +376,15 @@ class ExternalControllerBLEClient(
         emitLog("外接控制器已建链（${activeConfig.kind.displayName} · $displayLabel），等待实时只读数据流…")
         onConnectedDeviceUpdated?.invoke(displayLabel, deviceID)
 
-        val initFrames = driver.initialReadOnlyFrames(activeConfig)
-        if (initFrames.isNotEmpty()) {
-            sendFramesOnWorker(initFrames, now)
+        hasSentInitialReadOnlyFrames = false
+        if (!backgroundStandbyMode) {
+            hasSentInitialReadOnlyFrames = true
+            val initFrames = driver.initialReadOnlyFrames(activeConfig)
+            if (initFrames.isNotEmpty()) {
+                sendFramesOnWorker(initFrames, now)
+            }
+            startWatchdogOnWorker()
         }
-        startWatchdogOnWorker()
     }
 
     private fun handleDisconnectedOnWorker(reason: String?) {
@@ -329,6 +395,7 @@ class ExternalControllerBLEClient(
         sessionToken += 1L
         cancelTimers()
         driver.reset()
+        hasSentInitialReadOnlyFrames = false
         lastRealtimeUptimeSec = null
         lastWriteUptimeSec = null
         lastTripSpeedUptimeSec = 0.0
@@ -352,7 +419,7 @@ class ExternalControllerBLEClient(
     }
 
     private fun handleNotificationOnWorker(chunk: ByteArray) {
-        if (!userWantsConnection || !state.isConnected) return
+        if (!userWantsConnection || !state.isConnected || backgroundStandbyMode) return
         val nowUptime = clockSec()
         val nowMs = System.currentTimeMillis()
         var snapshot: ExternalControllerTelemetry? = null
@@ -438,7 +505,7 @@ class ExternalControllerBLEClient(
     }
 
     private fun sendFramesOnWorker(frames: List<ControllerOutboundFrame>, now: Double) {
-        if (frames.isEmpty()) return
+        if (frames.isEmpty() || backgroundStandbyMode) return
         val expectedSession = sessionToken
         var cumulativeDelayMs = 0L
 
@@ -453,7 +520,7 @@ class ExternalControllerBLEClient(
                 val token = nextBurstToken
                 val future = worker.schedule({
                     pendingBurstFutures.remove(token)
-                    if (!userWantsConnection || !state.isConnected || sessionToken != expectedSession) {
+                    if (!userWantsConnection || !state.isConnected || backgroundStandbyMode || sessionToken != expectedSession) {
                         return@schedule
                     }
                     lastWriteUptimeSec = clockSec()
@@ -550,6 +617,11 @@ class ExternalControllerBLEClient(
     private fun scheduleReconnectOnWorker(reason: String) {
         reconnectFuture?.cancel(false)
         if (!userWantsConnection) return
+        if (backgroundStandbyMode) {
+            deferredReconnectAfterStandby = true
+            setState(ExternalControllerConnectionState.Reconnecting(reconnectAttempt, "后台低功耗待机暂停重连"))
+            return
+        }
         reconnectAttempt += 1
         val expFactor = 1.6.pow(min(reconnectAttempt - 1, 6).toDouble())
         val delaySec = min(timing.reconnectMaxDelaySec, timing.reconnectBaseDelaySec * expFactor)

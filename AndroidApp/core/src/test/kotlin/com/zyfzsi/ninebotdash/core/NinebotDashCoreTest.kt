@@ -4088,4 +4088,308 @@ class NinebotDashCoreTest {
         assertEquals("LB-RESOLVED-01", pinTransport.lastConnectedDeviceID)
         pinClient.shutdown()
     }
+
+    @Test
+    fun testBackgroundPowerPolicyAndBleStandbyMode() {
+        // 1. BackgroundPowerPolicy render loop, BLE standby, and sensor pause rules
+        assertTrue(
+            BackgroundPowerPolicy.shouldRunRenderLoop(
+                appForeground = true,
+                isStreaming = false,
+                streamerAcceptsVideoFrames = false,
+                hasHttpStreamClients = false
+            )
+        )
+        assertFalse(
+            BackgroundPowerPolicy.shouldRunRenderLoop(
+                appForeground = false,
+                isStreaming = false,
+                streamerAcceptsVideoFrames = false,
+                hasHttpStreamClients = false
+            )
+        )
+        assertFalse(
+            BackgroundPowerPolicy.shouldRunRenderLoop(
+                appForeground = false,
+                isStreaming = true,
+                streamerAcceptsVideoFrames = false,
+                hasHttpStreamClients = false
+            )
+        )
+        assertTrue(
+            BackgroundPowerPolicy.shouldRunRenderLoop(
+                appForeground = false,
+                isStreaming = true,
+                streamerAcceptsVideoFrames = true,
+                hasHttpStreamClients = false
+            )
+        )
+        assertTrue(
+            BackgroundPowerPolicy.shouldRunRenderLoop(
+                appForeground = false,
+                isStreaming = false,
+                streamerAcceptsVideoFrames = false,
+                hasHttpStreamClients = true
+            )
+        )
+
+        assertTrue(
+            BackgroundPowerPolicy.shouldUseBleBackgroundStandby(
+                appForeground = false,
+                isStreaming = false,
+                hasHttpStreamClients = false,
+                powerSavingEnabled = true
+            )
+        )
+        assertFalse(
+            BackgroundPowerPolicy.shouldUseBleBackgroundStandby(
+                appForeground = false,
+                isStreaming = false,
+                hasHttpStreamClients = false,
+                powerSavingEnabled = false
+            )
+        )
+        assertFalse(
+            BackgroundPowerPolicy.shouldUseBleBackgroundStandby(
+                appForeground = true,
+                isStreaming = false,
+                hasHttpStreamClients = false,
+                powerSavingEnabled = true
+            )
+        )
+        assertFalse(
+            BackgroundPowerPolicy.shouldUseBleBackgroundStandby(
+                appForeground = false,
+                isStreaming = true,
+                hasHttpStreamClients = false,
+                powerSavingEnabled = true
+            )
+        )
+        assertFalse(
+            BackgroundPowerPolicy.shouldUseBleBackgroundStandby(
+                appForeground = false,
+                isStreaming = false,
+                hasHttpStreamClients = true,
+                powerSavingEnabled = true
+            )
+        )
+        assertTrue(BackgroundPowerPolicy.shouldPauseSensorsInBackground(appForeground = false, isStreaming = false))
+        assertFalse(BackgroundPowerPolicy.shouldPauseSensorsInBackground(appForeground = false, isStreaming = true))
+        assertFalse(BackgroundPowerPolicy.shouldPauseSensorsInBackground(appForeground = true, isStreaming = false))
+        assertFalse(
+            BackgroundPowerPolicy.shouldPauseSensorsInBackground(
+                appForeground = false,
+                isStreaming = false,
+                hasHttpStreamClients = true,
+                powerSavingEnabled = true
+            )
+        )
+        assertFalse(
+            BackgroundPowerPolicy.shouldPauseSensorsInBackground(
+                appForeground = false,
+                isStreaming = false,
+                hasHttpStreamClients = false,
+                powerSavingEnabled = false
+            )
+        )
+
+        // 2. NinebotBLETelemetryClient Scheme-A background standby mode
+        assertEquals(2.0, NinebotBLETelemetryClient.TimingConfig.STANDARD.backgroundStandbyPollIntervalSec, 0.001)
+
+        val transport = MockBLETransport()
+        val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16)
+        vehicle.setRegisterUInt16LE(0x01, 0x26, 280)    // 28.0 km/h
+        vehicle.setRegisterInt16LE(0x01, 0xBD, 90)      // 900 W
+        vehicle.setRegisterUInt16LE(0x01, 0xB2, 0xD803) // locked (bit1 = 1 -> poweredOff)
+        vehicle.setRegisterUInt16LE(0x09, 0x03, 1)      // mainPower = ON fallback
+        vehicle.attach(transport)
+
+        val timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0,
+            requestTimeoutSec = 0.08,
+            pollIntervalSec = 0.01,
+            backgroundStandbyPollIntervalSec = 0.22,
+            registerCooldownSec = 5.0,
+            maxRegisterCooldownSec = 30.0,
+            maxConsecutiveTimeouts = 4,
+            maxConsecutiveMACErrors = 2,
+            reconnectBaseDelaySec = 0.1,
+            reconnectMaxDelaySec = 0.2
+        )
+        val client = NinebotBLETelemetryClient(transport = transport, timing = timing)
+        client.connect(
+            NinebotBLECredentials(sn = VEC_SN, bleKeyHex = VEC_BLE_KEY_HEX_16),
+            NinebotVehicleProfile.DEFAULT_TWO_WHEELER
+        )
+        val waitConn = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < waitConn && !(client.state.isConnected && (client.telemetry.speedKmh ?: 0.0) > 20.0)) {
+            Thread.sleep(10)
+        }
+        assertTrue(client.state.isConnected)
+
+        client.setBackgroundStandbyMode(true)
+        client.syncBarrier()
+        Thread.sleep(50)
+        val standbyBaselineCount = vehicle.auditedRequests.size
+
+        // Vehicle powers on (bit1 = 0) during standby -> must still be observed for auto-cast!
+        vehicle.setRegisterUInt16LE(0x01, 0xB2, 0xD801)
+        Thread.sleep(350)
+        client.syncBarrier()
+        val standbyReads = vehicle.auditedRequests.drop(standbyBaselineCount).filter { !it.isHandshake && it.command == 0x01 }
+        assertTrue("Standby must keep polling power/lock register", standbyReads.isNotEmpty())
+        assertTrue("Standby must throttle cadence instead of 25Hz polling", standbyReads.size <= 4)
+        assertTrue(
+            "Standby must only poll power/battery registers",
+            standbyReads.all {
+                (it.board == 0x01 && it.register == 0xB2) ||
+                    (it.board == 0x09 && it.register == 0x03) ||
+                    (it.board == 0x01 && it.register == 0xB5)
+            }
+        )
+        assertFalse(
+            "Standby must never poll high-frequency speed or power registers",
+            standbyReads.any { (it.board == 0x01 && it.register == 0x26) || (it.board == 0x01 && it.register == 0xBD) }
+        )
+        assertEquals(true, client.telemetry.effectiveVehiclePoweredOn)
+
+        val resumeBaseline = vehicle.auditedRequests.size
+        client.setBackgroundStandbyMode(false)
+        val waitResume = System.currentTimeMillis() + 1000L
+        var sawSpeedAfterResume = false
+        while (System.currentTimeMillis() < waitResume) {
+            val resumed = vehicle.auditedRequests.drop(resumeBaseline)
+            if (resumed.any { !it.isHandshake && it.command == 0x01 && it.board == 0x01 && it.register == 0x26 }) {
+                sawSpeedAfterResume = true
+                break
+            }
+            Thread.sleep(10)
+        }
+        assertTrue("Exiting standby must immediately resume speed polling", sawSpeedAfterResume)
+        client.shutdown()
+
+        // 3. Model without 0x01:0xB2 immediately alternates to VCU 0x09:0x03 in standby
+        val noB2Transport = MockBLETransport()
+        val noB2Vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16)
+        noB2Vehicle.setRegisterUInt16LE(0x01, 0x26, 120)
+        noB2Vehicle.dropRegister(0x01, 0xB2)
+        noB2Vehicle.setRegisterUInt16LE(0x09, 0x03, 1)
+        noB2Vehicle.attach(noB2Transport)
+        val noB2Timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0,
+            requestTimeoutSec = 0.04,
+            pollIntervalSec = 0.01,
+            backgroundStandbyPollIntervalSec = 0.08,
+            registerCooldownSec = 5.0,
+            maxRegisterCooldownSec = 30.0,
+            maxConsecutiveTimeouts = 4,
+            maxConsecutiveMACErrors = 2,
+            reconnectBaseDelaySec = 0.1,
+            reconnectMaxDelaySec = 0.2
+        )
+        val noB2Client = NinebotBLETelemetryClient(transport = noB2Transport, timing = noB2Timing)
+        noB2Client.connect(
+            NinebotBLECredentials(sn = VEC_SN, bleKeyHex = VEC_BLE_KEY_HEX_16),
+            NinebotVehicleProfile.DEFAULT_TWO_WHEELER
+        )
+        val waitNoB2 = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < waitNoB2 && !noB2Client.state.isConnected) {
+            Thread.sleep(10)
+        }
+        assertTrue(noB2Client.state.isConnected)
+        noB2Client.setBackgroundStandbyMode(true)
+        val waitMainPower = System.currentTimeMillis() + 1000L
+        while (System.currentTimeMillis() < waitMainPower && noB2Client.telemetry.mainPowerRaw == null) {
+            Thread.sleep(20)
+        }
+        noB2Client.syncBarrier()
+        assertEquals(1, noB2Client.telemetry.mainPowerRaw)
+        assertEquals(true, noB2Client.telemetry.effectiveVehiclePoweredOn)
+        noB2Client.shutdown()
+
+        // 4. ExternalControllerBLEClient standby pauses writes and defers reconnect
+        val ctrlTransport = MockControllerBLETransport()
+        val ctrlClient = ExternalControllerBLEClient(
+            transport = ctrlTransport,
+            timing = ExternalControllerBLEClient.TimingConfig(
+                staleFrameTimeoutSec = 5.0,
+                watchdogTickSec = 0.04,
+                reconnectBaseDelaySec = 0.04,
+                reconnectMaxDelaySec = 0.08,
+                writeModeFlipTimeoutSec = 2.0
+            )
+        )
+        ctrlClient.connect(
+            ExternalControllerConfig(
+                enabled = true,
+                kind = ExternalControllerKind.LINGBO,
+                deviceNameHint = "LingBo_Standby",
+                preferredDeviceID = "LB-STANDBY-01",
+                lingboBondPassword = "012345"
+            )
+        )
+        ctrlClient.syncBarrier()
+        Thread.sleep(120)
+        ctrlClient.syncBarrier()
+        assertTrue(ctrlTransport.writtenFrames.isNotEmpty())
+
+        ctrlClient.setBackgroundStandbyMode(true)
+        ctrlClient.syncBarrier()
+        val writesAtStandby = ctrlTransport.writtenFrames.size
+        Thread.sleep(200)
+        ctrlClient.syncBarrier()
+        assertEquals("Controller must not emit BLE writes in standby", writesAtStandby, ctrlTransport.writtenFrames.size)
+
+        val connectsBeforeDrop = ctrlTransport.connectCount
+        ctrlTransport.simulateUnexpectedDisconnect("后台断链")
+        Thread.sleep(180)
+        ctrlClient.syncBarrier()
+        assertEquals("Controller must defer reconnect during standby", connectsBeforeDrop, ctrlTransport.connectCount)
+
+        ctrlClient.setBackgroundStandbyMode(false)
+        val waitCtrlReconn = System.currentTimeMillis() + 1000L
+        while (System.currentTimeMillis() < waitCtrlReconn && ctrlTransport.connectCount <= connectsBeforeDrop) {
+            Thread.sleep(20)
+        }
+        assertTrue("Exiting standby must trigger deferred reconnect", ctrlTransport.connectCount > connectsBeforeDrop)
+        ctrlClient.shutdown()
+
+        // 5. ExternalControllerBLEClient connecting while ALREADY in standby must defer initialReadOnlyFrames until wake
+        val standbyCtrlTransport = MockControllerBLETransport()
+        val standbyCtrlClient = ExternalControllerBLEClient(
+            transport = standbyCtrlTransport,
+            timing = ExternalControllerBLEClient.TimingConfig(
+                staleFrameTimeoutSec = 5.0,
+                watchdogTickSec = 0.04,
+                reconnectBaseDelaySec = 0.04,
+                reconnectMaxDelaySec = 0.08,
+                writeModeFlipTimeoutSec = 2.0
+            )
+        )
+        standbyCtrlClient.setBackgroundStandbyMode(true)
+        standbyCtrlClient.connect(
+            ExternalControllerConfig(
+                enabled = true,
+                kind = ExternalControllerKind.LINGBO,
+                deviceNameHint = "LingBo_BgConnect",
+                preferredDeviceID = "LB-BG-01",
+                lingboBondPassword = "012345"
+            )
+        )
+        standbyCtrlClient.syncBarrier()
+        Thread.sleep(120)
+        standbyCtrlClient.syncBarrier()
+        assertTrue(standbyCtrlClient.state.isConnected)
+        assertEquals("Connected-in-standby controller must not emit initial frames yet", 0, standbyCtrlTransport.writtenFrames.size)
+
+        standbyCtrlClient.setBackgroundStandbyMode(false)
+        standbyCtrlClient.syncBarrier()
+        Thread.sleep(50)
+        standbyCtrlClient.syncBarrier()
+        assertTrue(
+            "Exiting standby after background connect must immediately send initialReadOnlyFrames (readParamSlotPacket)",
+            standbyCtrlTransport.writtenFrames.any { it.contentEquals(LingBoBLEConstants.READ_PARAM_SLOT_PACKET) }
+        )
+        standbyCtrlClient.shutdown()
+    }
 }

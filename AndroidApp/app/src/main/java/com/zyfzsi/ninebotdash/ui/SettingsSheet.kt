@@ -4,6 +4,11 @@
 
 package com.zyfzsi.ninebotdash.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,13 +35,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
@@ -72,6 +80,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
@@ -95,6 +104,7 @@ fun SettingsSheet(
     onDashboardModelChange: (NinebotDashboardModel) -> Unit,
     onTargetFpsChange: (Int) -> Unit,
     onKeepAliveChange: (Boolean) -> Unit,
+    onPowerSavingChange: (Boolean) -> Unit,
     onAntiPreemptChange: (Boolean) -> Unit,
     onAutoCastOnP2pChange: (Boolean) -> Unit,
     onImuFusionChange: (Boolean) -> Unit,
@@ -108,6 +118,9 @@ fun SettingsSheet(
     onNitroSensitivityChange: (NitroSensitivity) -> Unit,
     onNitroCooldownChange: (Boolean) -> Unit,
     onNitroColorChange: (NitroColorPreset) -> Unit,
+    onToggleHttpPreview: (Boolean) -> Unit,
+    onCopyHttpPreviewUrl: () -> Unit,
+    onOpenHttpPreviewLocal: () -> Unit,
     onHttpPortChange: (Int) -> Unit,
     onRestartHttp: () -> Unit,
     onRequestBackgroundLocation: () -> Unit,
@@ -280,6 +293,16 @@ fun SettingsSheet(
                     checked = state.keepAliveEnabled,
                     onCheckedChange = onKeepAliveChange
                 )
+                RowDivider()
+                SwitchRow(
+                    title = "省电模式",
+                    subtitle = "无心跳回应时自动暂停渲染与 H.264 编码，未推流退后台蓝牙自动降频待机（推荐开启）",
+                    icon = Icons.Default.BatterySaver,
+                    iconTint = DashColors.Green,
+                    accent = DashColors.Green,
+                    checked = state.powerSavingEnabled,
+                    onCheckedChange = onPowerSavingChange
+                )
                 if (!isZeeho && state.hasEverConnectedBle) {
                     RowDivider()
                     SwitchRow(
@@ -448,28 +471,87 @@ fun SettingsSheet(
             // ── Web preview ─────────────────────────────────────────────────
             SectionHeader("网页预览服务")
             GroupCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                SwitchRow(
+                    title = "网页预览",
+                    subtitle = if (state.isPreviewServerRunning) {
+                        "同一局域网浏览器可查看画面与导出日志"
+                    } else {
+                        "默认关闭，调试时开启局域网浏览器预览与日志下载"
+                    },
+                    icon = Icons.Default.Language,
+                    iconTint = DashColors.Cyan,
+                    checked = state.isPreviewServerRunning,
+                    onCheckedChange = onToggleHttpPreview
+                )
+                AnimatedVisibility(
+                    visible = state.isPreviewServerRunning,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
                 ) {
-                    OutlinedTextField(
-                        value = portDraft,
-                        onValueChange = { portDraft = it.filter { ch -> ch.isDigit() }.take(5) },
-                        label = { Text("服务端口") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        shape = DashShapes.Small,
-                        colors = dashTextFieldColors(),
-                        modifier = Modifier.weight(1f)
-                    )
-                    PillButton(
-                        text = "应用并重启",
-                        onClick = {
-                            portDraft.toIntOrNull()?.let { onHttpPortChange(it) }
-                            onRestartHttp()
+                    Column {
+                        RowDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                state.httpPreviewUrl,
+                                color = DashColors.Cyan,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(DashShapes.Small)
+                                    .background(DashColors.BgObsidian)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                            IconButton(onClick = onCopyHttpPreviewUrl) {
+                                Icon(
+                                    Icons.Default.ContentCopy,
+                                    contentDescription = "复制地址",
+                                    tint = DashColors.TextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            IconButton(onClick = onOpenHttpPreviewLocal) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = "本机打开",
+                                    tint = DashColors.TextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
-                    )
+                        RowDivider()
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = portDraft,
+                                onValueChange = { portDraft = it.filter { ch -> ch.isDigit() }.take(5) },
+                                label = { Text("服务端口") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                shape = DashShapes.Small,
+                                colors = dashTextFieldColors(),
+                                modifier = Modifier.weight(1f)
+                            )
+                            PillButton(
+                                text = "应用并重启",
+                                onClick = {
+                                    portDraft.toIntOrNull()?.let { onHttpPortChange(it) }
+                                    onRestartHttp()
+                                }
+                            )
+                        }
+                    }
                 }
             }
 

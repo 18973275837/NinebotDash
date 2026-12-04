@@ -61,6 +61,7 @@ class NinebotBLETelemetryClient(
         val authTimeoutSec: Double = 2.5,
         val requestTimeoutSec: Double = 0.45,
         val pollIntervalSec: Double = 0.040,
+        val backgroundStandbyPollIntervalSec: Double = 2.0,
         val registerCooldownSec: Double = 15.0,
         val maxRegisterCooldownSec: Double = 300.0,
         val maxConsecutiveTimeouts: Int = 4,
@@ -99,7 +100,8 @@ class NinebotBLETelemetryClient(
         val counter: Long,
         val attempt: Int,
         val maxAttempts: Int,
-        val sentAt: Double
+        val sentAt: Double,
+        val sessionEpoch: Long
     )
 
     private sealed class InFlightTask {
@@ -110,7 +112,8 @@ class NinebotBLETelemetryClient(
     private data class PendingProjectionCommand(
         val command: NinebotTFTProjectionCommand,
         val attempt: Int,
-        val maxAttempts: Int
+        val maxAttempts: Int,
+        val sessionEpoch: Long
     )
 
     private data class PendingTFTNaviTheme(
@@ -142,6 +145,7 @@ class NinebotBLETelemetryClient(
     private var tftProjectionEnabled = false
     private var tftProjectionDefaultMode = NinebotTFTProjectionMode.SIMPLE_NAVI
     private var activeProjectionMode: NinebotTFTProjectionMode? = null
+    private var tftProjectionSessionEpoch: Long = 0L
     private var activeSessionKeepaliveReplies = 0
     private var dashboardExitedProjection = false
     private val pendingProjectionCommands = ArrayDeque<PendingProjectionCommand>()
@@ -164,6 +168,8 @@ class NinebotBLETelemetryClient(
     private var lowFreqIndex = 0
     private var pollsSinceLastLowFreq = 0
     private var externalControllerYieldMode = false
+    private var backgroundStandbyMode = false
+    private var standbyPollStep = 0
     private var nitroPollingEnabled = false
     private var lastNosPollUptime = 0.0
     private var consecutiveZeroNosReads = 0
@@ -195,10 +201,40 @@ class NinebotBLETelemetryClient(
                 emitLog("外接控制器已接管车速与功率，九号蓝牙自动降频保活（保留自动开屏、锁车状态与原车电量/续航）")
             } else {
                 emitLog("外接控制器已离线或关闭车速接管，九号蓝牙恢复高频遥测轮询")
-                if (userWantsConnection && session?.isAuthenticated == true && inFlight == null) {
+                if (!backgroundStandbyMode && userWantsConnection && session?.isAuthenticated == true && inFlight == null) {
                     nextPollFuture?.cancel(false)
                     nextPollFuture = null
                     sendNextPollIfIdle()
+                }
+            }
+        }
+    }
+
+    /**
+     * Low-power background standby mode (Scheme A): when the app is backgrounded without active
+     * streaming or HTTP preview clients, keep the BLE link alive for vehicle power-on auto-cast
+     * detection while throttling polling from 25 Hz to 0.5 Hz (~2.0s) on power/lock registers only.
+     */
+    fun setBackgroundStandbyMode(enabled: Boolean) {
+        executor.execute {
+            if (backgroundStandbyMode == enabled) return@execute
+            backgroundStandbyMode = enabled
+            val isAuthed = userWantsConnection && isCurrentGenerationConnected() && session?.isAuthenticated == true
+            if (enabled) {
+                if (isAuthed) {
+                    emitLog("未推流退入后台，九号蓝牙已切换低功耗待机（2.0s 仅监测车辆开关机，保留上电自动投屏）")
+                    if (inFlight == null && pendingProjectionCommands.isEmpty() && pendingTFTNaviTheme == null) {
+                        scheduleNextPoll()
+                    }
+                }
+            } else {
+                if (isAuthed) {
+                    emitLog("回到前台或开始推流，九号蓝牙已恢复正常遥测轮询")
+                    if (inFlight == null) {
+                        nextPollFuture?.cancel(false)
+                        nextPollFuture = null
+                        sendNextPollIfIdle()
+                    }
                 }
             }
         }
@@ -483,6 +519,7 @@ class NinebotBLETelemetryClient(
                 return@execute
             }
             val targetMode = mode ?: tftProjectionDefaultMode
+            tftProjectionSessionEpoch += 1L
             tftRetryFuture?.cancel(false); tftRetryFuture = null
             enqueueProjectionCommand(
                 command = NinebotTFTProjectionCommand.Start(targetMode),
@@ -495,6 +532,8 @@ class NinebotBLETelemetryClient(
 
     fun requestTFTProjectionStop() {
         executor.execute {
+            tftProjectionSessionEpoch += 1L
+            activeProjectionMode = null
             tftRetryFuture?.cancel(false); tftRetryFuture = null
             pendingProjectionCommands.removeAll { it.command is NinebotTFTProjectionCommand.Start }
             if (!tftProjectionEnabled) return@execute
@@ -508,6 +547,36 @@ class NinebotBLETelemetryClient(
                 attempt = 1,
                 maxAttempts = 1
             )
+        }
+    }
+
+    /**
+     * Cancels any queued `0x23:0x71` start command even while [tftProjectionState] is still `Idle`
+     * (e.g. queued behind an in-flight telemetry read), and only transmits a wire `[0x00]` stop
+     * command if a start is already in-flight or active.
+     */
+    fun cancelPendingOrStopTFTProjection() {
+        executor.execute {
+            tftProjectionSessionEpoch += 1L
+            tftRetryFuture?.cancel(false); tftRetryFuture = null
+            pendingProjectionCommands.removeAll { it.command is NinebotTFTProjectionCommand.Start }
+            val isStartInFlight = (inFlight as? InFlightTask.ProjectionCommand)?.cmd?.command is NinebotTFTProjectionCommand.Start
+            val needsWireStop = tftProjectionState.isActiveOrStarting || isStartInFlight || activeProjectionMode != null
+            activeProjectionMode = null
+            if (!tftProjectionEnabled || !userWantsConnection || session?.isAuthenticated != true) {
+                setTFTProjectionState(NinebotTFTProjectionState.Idle)
+                return@execute
+            }
+            if (needsWireStop) {
+                enqueueProjectionCommand(
+                    command = NinebotTFTProjectionCommand.Stop,
+                    front = false,
+                    attempt = 1,
+                    maxAttempts = 1
+                )
+            } else {
+                setTFTProjectionState(NinebotTFTProjectionState.Idle)
+            }
         }
     }
 
@@ -934,10 +1003,12 @@ class NinebotBLETelemetryClient(
             delayOverrideSec.coerceAtLeast(0.001)
         } else {
             val hasPendingTFT = pendingProjectionCommands.isNotEmpty() || pendingTFTNaviTheme != null
-            if (externalControllerYieldMode && !hasPendingTFT) {
-                maxOf(timing.pollIntervalSec, 1.2)
-            } else {
-                timing.pollIntervalSec
+            when {
+                backgroundStandbyMode && !hasPendingTFT ->
+                    maxOf(timing.pollIntervalSec, timing.backgroundStandbyPollIntervalSec)
+                externalControllerYieldMode && !hasPendingTFT ->
+                    maxOf(timing.pollIntervalSec, 1.2)
+                else -> timing.pollIntervalSec
             }
         }
         val delayMs = (intervalSec * 1000.0).toLong().coerceAtLeast(1L)
@@ -1036,7 +1107,7 @@ class NinebotBLETelemetryClient(
                 pendingProjectionCommands.removeAll { it.command is NinebotTFTProjectionCommand.ExitAck }
             }
         }
-        val item = PendingProjectionCommand(command, attempt, maxAttempts)
+        val item = PendingProjectionCommand(command, attempt, maxAttempts, tftProjectionSessionEpoch)
         if (front) pendingProjectionCommands.addFirst(item) else pendingProjectionCommands.addLast(item)
         sendNextPollIfIdle()
     }
@@ -1062,7 +1133,8 @@ class NinebotBLETelemetryClient(
                         counter = enc.counter,
                         attempt = pending.attempt,
                         maxAttempts = pending.maxAttempts,
-                        sentAt = now
+                        sentAt = now,
+                        sessionEpoch = pending.sessionEpoch
                     )
                 )
                 when (val cmd = pending.command) {
@@ -1202,20 +1274,24 @@ class NinebotBLETelemetryClient(
                     val rttMs = ((uptimeSec() - proj.sentAt) * 1000.0).coerceAtLeast(0.0)
                     when (val cmd = proj.command) {
                         is NinebotTFTProjectionCommand.Start -> {
-                            tftRetryFuture?.cancel(false); tftRetryFuture = null
-                            dashboardExitedProjection = false
-                            activeProjectionMode = cmd.mode
-                            activeSessionKeepaliveReplies = 0
-                            synchronized(stateLock) {
-                                _tftProjectionStats = _tftProjectionStats.copy(
-                                    lastEventSummary = String.format(Locale.US, "0x23 毫秒级开屏应答 (%.0fms · data=%s)", rttMs, hexStr)
-                                )
-                            }
-                            setTFTProjectionState(NinebotTFTProjectionState.Active(cmd.mode, 0))
-                            emitLog(String.format(Locale.US, "✅ TFT 开屏成功（%s，%.0f ms 收到 0x23 加密应答 data=%s）", cmd.mode.shortName, rttMs, hexStr))
-                            synchronized(stateLock) { _desiredTFTNaviTheme }?.let { appearance ->
-                                pendingTFTNaviTheme = PendingTFTNaviTheme(appearance, isPostOpenRefresh = true)
-                                emitLog("0x71 开屏成功，已排队补发 TFT 仪表字体颜色（${appearance.displayName}）")
+                            if (proj.sessionEpoch != tftProjectionSessionEpoch) {
+                                emitLog("忽略已取消会话的延迟 TFT 0x71 开屏应答（即将发送退屏）")
+                            } else {
+                                tftRetryFuture?.cancel(false); tftRetryFuture = null
+                                dashboardExitedProjection = false
+                                activeProjectionMode = cmd.mode
+                                activeSessionKeepaliveReplies = 0
+                                synchronized(stateLock) {
+                                    _tftProjectionStats = _tftProjectionStats.copy(
+                                        lastEventSummary = String.format(Locale.US, "0x23 毫秒级开屏应答 (%.0fms · data=%s)", rttMs, hexStr)
+                                    )
+                                }
+                                setTFTProjectionState(NinebotTFTProjectionState.Active(cmd.mode, 0))
+                                emitLog(String.format(Locale.US, "✅ TFT 开屏成功（%s，%.0f ms 收到 0x23 加密应答 data=%s）", cmd.mode.shortName, rttMs, hexStr))
+                                synchronized(stateLock) { _desiredTFTNaviTheme }?.let { appearance ->
+                                    pendingTFTNaviTheme = PendingTFTNaviTheme(appearance, isPostOpenRefresh = true)
+                                    emitLog("0x71 开屏成功，已排队补发 TFT 仪表字体颜色（${appearance.displayName}）")
+                                }
                             }
                         }
                         NinebotTFTProjectionCommand.Stop -> {
@@ -1235,7 +1311,9 @@ class NinebotBLETelemetryClient(
                     scheduleNextPoll()
                 } else if (tftProjectionEnabled && !dashboardExitedProjection) {
                     val curState = synchronized(stateLock) { _tftProjectionState }
-                    if (curState is NinebotTFTProjectionState.Starting || curState is NinebotTFTProjectionState.NoAckFallback) {
+                    if ((curState is NinebotTFTProjectionState.Starting || curState is NinebotTFTProjectionState.NoAckFallback) &&
+                        activeProjectionMode != null
+                    ) {
                         tftRetryFuture?.cancel(false); tftRetryFuture = null
                         // Cancel retries (`attempt > 1`) WITHOUT deleting a newer user-requested `attempt == 1` start.
                         pendingProjectionCommands.removeAll { it.command is NinebotTFTProjectionCommand.Start && it.attempt > 1 }
@@ -1301,6 +1379,7 @@ class NinebotBLETelemetryClient(
                         clearedInFlight = true
                     }
                     dashboardExitedProjection = true
+                    tftProjectionSessionEpoch += 1L
                     activeProjectionMode = null
                     activeSessionKeepaliveReplies = 0
                     setTFTProjectionState(NinebotTFTProjectionState.DashboardExited)
@@ -1333,7 +1412,9 @@ class NinebotBLETelemetryClient(
 
         when (val cmd = proj.command) {
             is NinebotTFTProjectionCommand.Start -> {
-                if (proj.attempt < proj.maxAttempts && tftProjectionEnabled && !dashboardExitedProjection) {
+                if (proj.sessionEpoch != tftProjectionSessionEpoch) {
+                    // This start was already cancelled/stopped while in-flight; never schedule a retry or overwrite state.
+                } else if (proj.attempt < proj.maxAttempts && tftProjectionEnabled && !dashboardExitedProjection) {
                     emitLog(
                         String.format(
                             Locale.US,
@@ -1343,9 +1424,15 @@ class NinebotBLETelemetryClient(
                     )
                     tftRetryFuture?.cancel(false)
                     val nextAttempt = proj.attempt + 1
+                    val expectedEpoch = proj.sessionEpoch
                     val delayMs = (timing.tftRetryDelaySec.coerceAtLeast(0.05) * 1000.0).toLong().coerceAtLeast(10L)
                     tftRetryFuture = executor.schedule({
-                        if (userWantsConnection && session?.isAuthenticated == true && tftProjectionEnabled && !dashboardExitedProjection) {
+                        if (tftProjectionSessionEpoch == expectedEpoch &&
+                            userWantsConnection &&
+                            session?.isAuthenticated == true &&
+                            tftProjectionEnabled &&
+                            !dashboardExitedProjection
+                        ) {
                             enqueueProjectionCommand(
                                 command = NinebotTFTProjectionCommand.Start(cmd.mode),
                                 front = false,
@@ -1380,6 +1467,7 @@ class NinebotBLETelemetryClient(
     }
 
     private fun resetTFTProjectionSession() {
+        tftProjectionSessionEpoch += 1L
         tftRetryFuture?.cancel(false); tftRetryFuture = null
         pendingProjectionCommands.clear()
         pendingTFTNaviTheme = null
@@ -1407,6 +1495,48 @@ class NinebotBLETelemetryClient(
             val until = perFieldCooldownUntil[field]
             if (until != null && now < until) return false
             return true
+        }
+
+        if (backgroundStandbyMode) {
+            // Scheme A low-power background standby: poll power/lock status registers so auto-cast
+            // on vehicle power-on still triggers within ~2s with minimal radio wakeups.
+            // If DIS (0x01:0xB2) has not yet succeeded on this scooter, alternate DIS & VCU mainPower
+            // so models without 0x01:0xB2 hit VCU immediately instead of waiting for cooldown.
+            val step = standbyPollStep
+            standbyPollStep += 1
+            val standbyOrder = if (everSucceededFields.contains(NinebotTelemetryField.DIS_STATUS)) {
+                if (step % 6 == 5) {
+                    listOf(
+                        NinebotTelemetryField.BATTERY,
+                        NinebotTelemetryField.DIS_STATUS,
+                        NinebotTelemetryField.MAIN_POWER
+                    )
+                } else {
+                    listOf(
+                        NinebotTelemetryField.DIS_STATUS,
+                        NinebotTelemetryField.MAIN_POWER,
+                        NinebotTelemetryField.BATTERY
+                    )
+                }
+            } else {
+                if (step % 2 == 0) {
+                    listOf(
+                        NinebotTelemetryField.DIS_STATUS,
+                        NinebotTelemetryField.MAIN_POWER,
+                        NinebotTelemetryField.BATTERY
+                    )
+                } else {
+                    listOf(
+                        NinebotTelemetryField.MAIN_POWER,
+                        NinebotTelemetryField.DIS_STATUS,
+                        NinebotTelemetryField.BATTERY
+                    )
+                }
+            }
+            for (candidate in standbyOrder) {
+                if (isReady(candidate)) return candidate
+            }
+            return null
         }
 
         if (externalControllerYieldMode) {
@@ -1564,6 +1694,12 @@ class NinebotBLETelemetryClient(
 
         if (consecutiveTimeouts >= timing.maxConsecutiveTimeouts) {
             forceReconnect("连续超时，请关闭官方「九号出行」后台")
+        } else if (backgroundStandbyMode &&
+            current.field == NinebotTelemetryField.DIS_STATUS &&
+            !everSucceededFields.contains(NinebotTelemetryField.DIS_STATUS)
+        ) {
+            // Model may not expose DIS 0x01:0xB2: immediately try VCU 0x09:0x03 instead of sleeping a full standby cycle.
+            scheduleNextPoll(delayOverrideSec = min(0.05, timing.pollIntervalSec))
         } else {
             scheduleNextPoll()
         }

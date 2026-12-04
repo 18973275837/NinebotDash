@@ -49,6 +49,7 @@ public final class NinebotBLETelemetryClient {
         public var authTimeoutSec: TimeInterval
         public var requestTimeoutSec: TimeInterval
         public var pollIntervalSec: TimeInterval
+        public var backgroundStandbyPollIntervalSec: TimeInterval
         public var registerCooldownSec: TimeInterval
         public var maxRegisterCooldownSec: TimeInterval
         public var maxConsecutiveTimeouts: Int
@@ -63,6 +64,7 @@ public final class NinebotBLETelemetryClient {
             authTimeoutSec: 2.5,
             requestTimeoutSec: 0.45,
             pollIntervalSec: 0.040,
+            backgroundStandbyPollIntervalSec: 2.0,
             registerCooldownSec: 15.0,
             maxRegisterCooldownSec: 300.0,
             maxConsecutiveTimeouts: 4,
@@ -78,6 +80,7 @@ public final class NinebotBLETelemetryClient {
             authTimeoutSec: TimeInterval = 2.5,
             requestTimeoutSec: TimeInterval = 0.45,
             pollIntervalSec: TimeInterval = 0.040,
+            backgroundStandbyPollIntervalSec: TimeInterval = 2.0,
             registerCooldownSec: TimeInterval = 15.0,
             maxRegisterCooldownSec: TimeInterval = 300.0,
             maxConsecutiveTimeouts: Int = 4,
@@ -91,6 +94,7 @@ public final class NinebotBLETelemetryClient {
             self.authTimeoutSec = authTimeoutSec
             self.requestTimeoutSec = requestTimeoutSec
             self.pollIntervalSec = pollIntervalSec
+            self.backgroundStandbyPollIntervalSec = max(pollIntervalSec, backgroundStandbyPollIntervalSec)
             self.registerCooldownSec = registerCooldownSec
             self.maxRegisterCooldownSec = max(registerCooldownSec, maxRegisterCooldownSec)
             self.maxConsecutiveTimeouts = maxConsecutiveTimeouts
@@ -120,6 +124,7 @@ public final class NinebotBLETelemetryClient {
         let attempt: Int
         let maxAttempts: Int
         let sentAt: TimeInterval
+        let sessionEpoch: UInt64
     }
 
     private enum InFlightTask {
@@ -138,6 +143,7 @@ public final class NinebotBLETelemetryClient {
         let command: NinebotTFTProjectionCommand
         let attempt: Int
         let maxAttempts: Int
+        let sessionEpoch: UInt64
     }
 
     private struct PendingTFTNaviTheme {
@@ -171,6 +177,7 @@ public final class NinebotBLETelemetryClient {
     private var tftProjectionEnabled = false
     private var tftProjectionDefaultMode: NinebotTFTProjectionMode = .simpleNavi
     private var activeProjectionMode: NinebotTFTProjectionMode?
+    private var tftProjectionSessionEpoch: UInt64 = 0
     private var activeSessionKeepaliveReplies = 0
     private var dashboardExitedProjection = false
     private var pendingProjectionCommands: [PendingProjectionCommand] = []
@@ -197,6 +204,8 @@ public final class NinebotBLETelemetryClient {
     private var lowFreqIndex = 0
     private var pollsSinceLastLowFreq = 0
     private var externalControllerYieldMode = false
+    private var backgroundStandbyMode = false
+    private var standbyPollStep = 0
     private var nitroPollingEnabled = false
     private var lastNosPollUptime: TimeInterval = 0
     private var consecutiveZeroNosReads: Int = 0
@@ -233,10 +242,38 @@ public final class NinebotBLETelemetryClient {
                 self.emitLog("外接控制器已接管车速与功率，九号蓝牙自动降频保活（保留自动开屏、锁车状态与原车电量/续航）")
             } else {
                 self.emitLog("外接控制器已离线或关闭车速接管，九号蓝牙恢复高频遥测轮询")
-                if self.userWantsConnection && self.session?.isAuthenticated == true && self.inFlight == nil {
+                if !self.backgroundStandbyMode && self.userWantsConnection && self.session?.isAuthenticated == true && self.inFlight == nil {
                     self.nextPollWorkItem?.cancel()
                     self.nextPollWorkItem = nil
                     self.sendNextPollIfIdleOnQueue()
+                }
+            }
+        }
+    }
+
+    /// Low-power background standby mode (Scheme A): when the app is backgrounded without active
+    /// streaming or HTTP preview clients, keep the BLE link alive for vehicle power-on auto-cast
+    /// detection while throttling polling from 25 Hz to 0.5 Hz (~2.0s) on power/lock registers only.
+    public func setBackgroundStandbyMode(_ enabled: Bool) {
+        queue.async { [weak self] in
+            guard let self, self.backgroundStandbyMode != enabled else { return }
+            self.backgroundStandbyMode = enabled
+            let isAuthed = self.userWantsConnection && self.isCurrentGenerationConnectedOnQueue() && self.session?.isAuthenticated == true
+            if enabled {
+                if isAuthed {
+                    self.emitLog("未推流退入后台，九号蓝牙已切换低功耗待机（2.0s 仅监测车辆开关机，保留上电自动投屏）")
+                    if self.inFlight == nil && self.pendingProjectionCommands.isEmpty && self.pendingTFTNaviTheme == nil {
+                        self.scheduleNextPollOnQueue()
+                    }
+                }
+            } else {
+                if isAuthed {
+                    self.emitLog("回到前台或开始推流，九号蓝牙已恢复正常遥测轮询")
+                    if self.inFlight == nil {
+                        self.nextPollWorkItem?.cancel()
+                        self.nextPollWorkItem = nil
+                        self.sendNextPollIfIdleOnQueue()
+                    }
                 }
             }
         }
@@ -572,6 +609,7 @@ public final class NinebotBLETelemetryClient {
                 return
             }
             let targetMode = mode ?? self.tftProjectionDefaultMode
+            self.tftProjectionSessionEpoch &+= 1
             self.tftRetryWorkItem?.cancel()
             self.tftRetryWorkItem = nil
             self.enqueueProjectionCommandOnQueue(
@@ -587,6 +625,8 @@ public final class NinebotBLETelemetryClient {
     public func requestTFTProjectionStop() {
         queue.async { [weak self] in
             guard let self else { return }
+            self.tftProjectionSessionEpoch &+= 1
+            self.activeProjectionMode = nil
             self.tftRetryWorkItem?.cancel()
             self.tftRetryWorkItem = nil
             self.pendingProjectionCommands.removeAll { pending in
@@ -599,6 +639,37 @@ public final class NinebotBLETelemetryClient {
                 return
             }
             self.enqueueProjectionCommandOnQueue(.stop, front: false, attempt: 1, maxAttempts: 1)
+        }
+    }
+
+    /// Cancels any queued `0x23:0x71` start command even while `tftProjectionState` is still `.idle`
+    /// (e.g. queued behind an in-flight telemetry read), and only transmits a wire `[0x00]` stop
+    /// command if a start is already in-flight or active.
+    public func cancelPendingOrStopTFTProjection() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.tftProjectionSessionEpoch &+= 1
+            self.tftRetryWorkItem?.cancel()
+            self.tftRetryWorkItem = nil
+            self.pendingProjectionCommands.removeAll { pending in
+                if case .start = pending.command { return true }
+                return false
+            }
+            let isStartInFlight: Bool = {
+                if case .projectionCommand(let req) = self.inFlight, case .start = req.command { return true }
+                return false
+            }()
+            let needsWireStop = self.tftProjectionState.isActiveOrStarting || isStartInFlight || self.activeProjectionMode != nil
+            self.activeProjectionMode = nil
+            guard self.tftProjectionEnabled, self.userWantsConnection, self.session?.isAuthenticated == true else {
+                self.setTFTProjectionState(.idle)
+                return
+            }
+            if needsWireStop {
+                self.enqueueProjectionCommandOnQueue(.stop, front: false, attempt: 1, maxAttempts: 1)
+            } else {
+                self.setTFTProjectionState(.idle)
+            }
         }
     }
 
@@ -1033,9 +1104,13 @@ public final class NinebotBLETelemetryClient {
             interval = max(0.001, delayOverride)
         } else {
             let hasPendingTFT = !pendingProjectionCommands.isEmpty || pendingTFTNaviTheme != nil
-            interval = (externalControllerYieldMode && !hasPendingTFT)
-                ? max(timing.pollIntervalSec, 1.2)
-                : timing.pollIntervalSec
+            if backgroundStandbyMode && !hasPendingTFT {
+                interval = max(timing.pollIntervalSec, timing.backgroundStandbyPollIntervalSec)
+            } else if externalControllerYieldMode && !hasPendingTFT {
+                interval = max(timing.pollIntervalSec, 1.2)
+            } else {
+                interval = timing.pollIntervalSec
+            }
         }
         let item = DispatchWorkItem { [weak self] in
             self?.sendNextPollIfIdleOnQueue()
@@ -1148,7 +1223,12 @@ public final class NinebotBLETelemetryClient {
         case .exitAck:
             pendingProjectionCommands.removeAll { $0.command == .exitAck }
         }
-        let item = PendingProjectionCommand(command: command, attempt: attempt, maxAttempts: maxAttempts)
+        let item = PendingProjectionCommand(
+            command: command,
+            attempt: attempt,
+            maxAttempts: maxAttempts,
+            sessionEpoch: tftProjectionSessionEpoch
+        )
         if front {
             pendingProjectionCommands.insert(item, at: 0)
         } else {
@@ -1180,7 +1260,8 @@ public final class NinebotBLETelemetryClient {
                     counter: ctr,
                     attempt: pending.attempt,
                     maxAttempts: pending.maxAttempts,
-                    sentAt: now
+                    sentAt: now,
+                    sessionEpoch: pending.sessionEpoch
                 ))
                 switch pending.command {
                 case .start(let mode):
@@ -1299,6 +1380,10 @@ public final class NinebotBLETelemetryClient {
                 let rttMs = max(0, (ProcessInfo.processInfo.systemUptime - proj.sentAt) * 1000.0)
                 switch proj.command {
                 case .start(let mode):
+                    guard proj.sessionEpoch == tftProjectionSessionEpoch else {
+                        emitLog("忽略已取消会话的延迟 TFT 0x71 开屏应答（即将发送退屏）")
+                        break
+                    }
                     tftRetryWorkItem?.cancel()
                     tftRetryWorkItem = nil
                     dashboardExitedProjection = false
@@ -1338,7 +1423,7 @@ public final class NinebotBLETelemetryClient {
                     default: return false
                     }
                 }()
-                if awaitingStartAck {
+                if awaitingStartAck && activeProjectionMode != nil {
                     tftRetryWorkItem?.cancel()
                     tftRetryWorkItem = nil
                     pendingProjectionCommands.removeAll { item in
@@ -1398,6 +1483,7 @@ public final class NinebotBLETelemetryClient {
                     clearedInFlight = true
                 }
                 dashboardExitedProjection = true
+                tftProjectionSessionEpoch &+= 1
                 activeProjectionMode = nil
                 activeSessionKeepaliveReplies = 0
                 setTFTProjectionState(.dashboardExited)
@@ -1423,6 +1509,10 @@ public final class NinebotBLETelemetryClient {
         // Never increment `consecutiveTimeouts` so an unresponsive/locked TFT board can never drop BLE telemetry.
         switch proj.command {
         case .start(let mode):
+            guard proj.sessionEpoch == tftProjectionSessionEpoch else {
+                // This start was already cancelled/stopped while in-flight; never schedule a retry or overwrite state.
+                break
+            }
             if proj.attempt < proj.maxAttempts && tftProjectionEnabled && !dashboardExitedProjection {
                 emitLog(String(
                     format: "⚠️ TFT 0x23:0x71 开屏应答超时（第 %d/%d 次），%.1fs 后重试（期间正常轮询车速/电量）",
@@ -1430,8 +1520,10 @@ public final class NinebotBLETelemetryClient {
                 ))
                 tftRetryWorkItem?.cancel()
                 let nextAttempt = proj.attempt + 1
+                let expectedEpoch = proj.sessionEpoch
                 let retry = DispatchWorkItem { [weak self] in
                     guard let self,
+                          self.tftProjectionSessionEpoch == expectedEpoch,
                           self.userWantsConnection,
                           self.session?.isAuthenticated == true,
                           self.tftProjectionEnabled,
@@ -1468,6 +1560,7 @@ public final class NinebotBLETelemetryClient {
     }
 
     private func resetTFTProjectionSessionOnQueue() {
+        tftProjectionSessionEpoch &+= 1
         tftRetryWorkItem?.cancel()
         tftRetryWorkItem = nil
         pendingProjectionCommands.removeAll()
@@ -1497,6 +1590,29 @@ public final class NinebotBLETelemetryClient {
             guard spec.enabled else { return false }
             if let until = perFieldCooldownUntil[field], now < until { return false }
             return true
+        }
+
+        if backgroundStandbyMode {
+            // Scheme A low-power background standby: poll power/lock status registers so auto-cast
+            // on vehicle power-on still triggers within ~2s with minimal radio wakeups.
+            // If DIS (0x01:0xB2) has not yet been confirmed on this scooter, alternate DIS & VCU
+            // mainPower so models without 0x01:0xB2 hit VCU immediately instead of waiting for cooldown.
+            let step = standbyPollStep
+            standbyPollStep &+= 1
+            let standbyOrder: [NinebotTelemetryField]
+            if everSucceededFields.contains(.disStatus) {
+                standbyOrder = (step % 6 == 5)
+                    ? [.battery, .disStatus, .mainPower]
+                    : [.disStatus, .mainPower, .battery]
+            } else {
+                standbyOrder = (step % 2 == 0)
+                    ? [.disStatus, .mainPower, .battery]
+                    : [.mainPower, .disStatus, .battery]
+            }
+            for candidate in standbyOrder where isReady(candidate) {
+                return candidate
+            }
+            return nil
         }
 
         if externalControllerYieldMode {
@@ -1670,6 +1786,9 @@ public final class NinebotBLETelemetryClient {
 
         if consecutiveTimeouts >= timing.maxConsecutiveTimeouts {
             forceReconnectOnQueue(reason: "连续超时，请关闭官方「九号出行」后台")
+        } else if backgroundStandbyMode && current.field == .disStatus && !everSucceededFields.contains(.disStatus) {
+            // Model may not expose DIS 0x01:0xB2: immediately try VCU 0x09:0x03 instead of sleeping a full standby cycle.
+            scheduleNextPollOnQueue(delayOverride: min(0.05, timing.pollIntervalSec))
         } else {
             scheduleNextPollOnQueue()
         }

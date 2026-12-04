@@ -90,6 +90,8 @@ private final class RenderPipeline {
     private var lastBLEDiagLogUptime: Double = 0
     private var lastNinebotYieldMode: Bool = false
     private var loggedXiaohaBgHold: Bool = false
+    private var lastSnapshot: TelemetrySnapshot?
+    private var wasStreamerReady: Bool = false
 
     private var pendingPreviewImage: CGImage?
     private var isDeliveringPreview: Bool = false
@@ -221,6 +223,9 @@ private final class RenderPipeline {
         queue.async { [weak self] in
             guard let self, self.isTimerPaused != paused else { return }
             self.isTimerPaused = paused
+            if !paused {
+                self.frameGate.reset()
+            }
             self.rebuildTimerOnQueue()
         }
     }
@@ -259,7 +264,17 @@ private final class RenderPipeline {
             return (theme, dashboardModel, demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, streaming, antiPreemptKeepalive, appForeground, targetIP, batteryLevel, isCharging, batterySettings, xiaohaReading, amapKey, darkMapBackdropEnabled, navSimpleModeEnabled)
         }
         let hasHTTPStream = previewServer.hasActiveStreamClients
-        if !curForeground && !curStreaming && !hasHTTPStream {
+        let streamerReady = curStreaming && streamer.acceptsVideoFrames
+        if streamerReady && !wasStreamerReady {
+            frameGate.reset()
+        }
+        wasStreamerReady = streamerReady
+        if !BackgroundPowerPolicy.shouldRunRenderLoop(
+            appForeground: curForeground,
+            isStreaming: curStreaming,
+            streamerAcceptsVideoFrames: streamerReady,
+            hasHTTPStreamClients: hasHTTPStream
+        ) {
             return
         }
         let stats = streamer.stats
@@ -603,10 +618,11 @@ private final class RenderPipeline {
             }
         }
 
-        let httpJPEGInterval: Double = hasHTTPStream ? 0.065 : 1.0
-        let needHTTPJPEG = (now - lastHTTPPreviewEncodeUptime) >= httpJPEGInterval
-        let needHTTPStatus = (now - lastHTTPStatusUpdateUptime) >= 0.25
-        let shouldSendNinebot = curStreaming && frameGate.shouldSend(
+        lastSnapshot = snap
+
+        let needHTTPJPEG = hasHTTPStream && (now - lastHTTPPreviewEncodeUptime) >= 0.065
+        let needHTTPStatus = hasHTTPStream && (now - lastHTTPStatusUpdateUptime) >= 0.25
+        let shouldSendNinebot = streamerReady && frameGate.shouldSend(
             snapshot: snap,
             theme: curTheme,
             uptime: now,
@@ -639,39 +655,16 @@ private final class RenderPipeline {
         }
 
         if needHTTPJPEG || needHTTPStatus {
-            let payload = PreviewStatusPayload(
-                theme: curTheme.rawValue,
-                demoMode: curDemo,
-                demoNavEnabled: curDemoNav,
-                demoTirePressureEnabled: curDemoTire,
-                demoNitroState: curDemoNitroState,
-                nitroColor: curNitroCfg.colorPreset.rawValue,
-                nitroActive: snap.nitro.isActive,
-                speedKmh: snap.speedKmh,
-                maxSpeedKmh: snap.maxSpeedKmh,
-                tripDistanceKm: snap.tripDistanceKm,
-                leanAngleDeg: snap.leanAngleDeg,
-                vehiclePowerWatts: snap.vehiclePowerWatts,
-                vehicleBatteryPercent: snap.vehicleBatteryPercent,
-                vehicleBatteryVoltage: snap.vehicleBatteryVoltage,
-                batterySource: snap.batterySourceKind.rawValue,
-                batteryEstimated: snap.batteryIsEstimated,
-                vehicleRangeKm: snap.vehicleRangeKm,
-                frontTireBar: snap.tirePressure.frontPressureBar,
-                rearTireBar: snap.tirePressure.rearPressureBar,
-                frontTireTempC: snap.tirePressure.frontTemperatureC,
-                rearTireTempC: snap.tirePressure.rearTemperatureC,
-                bleConnected: snap.bleConnected,
-                telemetrySource: snap.telemetrySource.rawValue,
-                ninebotRunning: stats.isRunning,
-                ninebotConnected: stats.isConnected,
-                ninebotStatus: stats.isRunning ? stats.statusText : "未推流（HTTP 预览中）",
-                ninebotTargetIP: curTarget,
-                currentFps: stats.currentFps,
-                currentKbps: stats.currentKbps,
-                framesSent: stats.framesSent,
-                localIP: cachedLocalIP,
-                httpPort: previewServer.port
+            let payload = makePreviewStatusPayloadOnQueue(
+                snap: snap,
+                stats: stats,
+                curTheme: curTheme,
+                curDemo: curDemo,
+                curDemoNav: curDemoNav,
+                curDemoTire: curDemoTire,
+                curDemoNitroState: curDemoNitroState,
+                curNitroColor: curNitroCfg.colorPreset.rawValue,
+                curTarget: curTarget
             )
 
             if needHTTPJPEG, let cg = cgImage, let jpg = renderer.encodeJPEG(from: cg, quality: 0.78) {
@@ -683,6 +676,258 @@ private final class RenderPipeline {
                 previewServer.updateStatus(payload)
             }
         }
+    }
+
+    /// Renders a fresh JPEG on demand for `GET /frame.jpg` when 0 MJPEG `/stream` clients are active,
+    /// avoiding periodic background rendering/encoding when nobody is watching the HTTP preview.
+    func renderOnDemandJPEG() -> Data? {
+        queue.sync {
+            let now = ProcessInfo.processInfo.systemUptime
+            let (curTheme, curModel) = lock.withLock { (theme, dashboardModel) }
+            let stats = streamer.stats
+            let snap = onDemandSnapshotOnQueue(now: now, stats: stats)
+            guard let pb = renderer.renderPixelBuffer(
+                snapshot: snap,
+                theme: curTheme,
+                screenProfile: curModel.screenProfile
+            ),
+                  let cg = renderer.makeCGImage(from: pb),
+                  let jpg = renderer.encodeJPEG(from: cg, quality: 0.78) else {
+                return nil
+            }
+            lastHTTPPreviewEncodeUptime = now
+            return jpg
+        }
+    }
+
+    /// Builds a fresh status payload on demand for `GET /api/status` when 0 MJPEG `/stream` clients are active.
+    func buildOnDemandStatus() -> PreviewStatusPayload {
+        queue.sync {
+            let now = ProcessInfo.processInfo.systemUptime
+            var curDemoNitroState = "auto"
+            var curNitroColor = NitroColorPreset.purple.rawValue
+            let (curTheme, curDemo, curDemoNav, curDemoTire, curTarget) = lock.withLock {
+                curDemoNitroState = demoNitroState
+                curNitroColor = nitroConfig.colorPreset.rawValue
+                return (theme, demoMode, demoNavigationEnabled, demoTirePressureEnabled, targetIP)
+            }
+            let stats = streamer.stats
+            let snap = onDemandSnapshotOnQueue(now: now, stats: stats)
+            if now - lastLocalIPRefreshUptime >= 5.0 {
+                lastLocalIPRefreshUptime = now
+                cachedLocalIP = LocalNetworkAddress.preferredIPv4()
+            }
+            lastHTTPStatusUpdateUptime = now
+            return makePreviewStatusPayloadOnQueue(
+                snap: snap,
+                stats: stats,
+                curTheme: curTheme,
+                curDemo: curDemo,
+                curDemoNav: curDemoNav,
+                curDemoTire: curDemoTire,
+                curDemoNitroState: curDemoNitroState,
+                curNitroColor: curNitroColor,
+                curTarget: curTarget
+            )
+        }
+    }
+
+    private func onDemandSnapshotOnQueue(
+        now: Double,
+        stats: NinebotStreamStats
+    ) -> TelemetrySnapshot {
+        let (curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curBat, curChg, curBatCfg, curXiaoha, curSimpleNav, curForeground, curStreaming, curWeatherAlert, curAmapKey) = lock.withLock {
+            (demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, batteryLevel, isCharging, batterySettings, xiaohaReading, navSimpleModeEnabled, appForeground, streaming, weatherAlertEnabled, amapKey)
+        }
+        var snap: TelemetrySnapshot
+        let resolvedBat: ResolvedBatteryState
+        if curDemo {
+            snap = simulator.advance(
+                dt: 0.016,
+                dashboardConnected: stats.isConnected,
+                batteryLevel: curBat >= 0 ? curBat : 0.85,
+                navSimpleMode: curSimpleNav,
+                includeNavigation: curDemoNav,
+                includeTirePressure: curDemoTire
+            )
+            snap.maxScaleKmh = curMaxScale
+            snap.isCharging = curChg
+            resolvedBat = batteryResolver.resolve(
+                isDemoMode: true,
+                demoPercent: snap.vehicleBatteryPercent,
+                demoVoltage: snap.vehicleBatteryVoltage,
+                bleConnected: false,
+                bleBatteryPercent: nil,
+                bleVoltageVolts: nil,
+                blePowerWatts: nil,
+                xiaohaReading: nil,
+                config: curBatCfg,
+                uptime: now
+            )
+        } else {
+            let baseSnap = sensorProvider.currentSnapshot(
+                dashboardConnected: stats.isConnected,
+                maxScaleKmh: curMaxScale,
+                batteryLevel: curBat,
+                isCharging: curChg
+            )
+            let bleConnected = bleClient.state.isConnected
+            let ble = bleClient.telemetry
+            let ctrlConnected = externalControllerClient.state.isConnected
+            let ctrl = externalControllerClient.telemetry
+            let bmsStateSnapshot = smartBMSClient.state
+            let bmsConnected = bmsStateSnapshot.isConnected
+            let bmsTel = smartBMSClient.telemetry
+            let bmsPowerFallback: Double? = (curBmsCfg.enabled && curBmsCfg.usePowerFallbackWhenNoVehicleOrController && bmsConnected)
+                ? bmsTel.dischargePowerWatts
+                : nil
+            var tempHistory = bleSpeedHistory
+            var tempHistoryAt = lastBLEHistoryAt
+            let arb = TelemetrySourceArbiter.merge(
+                baseGpsSnapshot: baseSnap,
+                nowUptime: now,
+                preferNinebotBLE: curPreferBLE,
+                ninebotConnected: bleConnected,
+                ninebotTelemetry: ble,
+                ninebotSpeedHz: bleClient.speedPollHz,
+                ninebotRangeMode: curRangeMode,
+                controllerEnabled: curCtrlCfg.enabled,
+                useControllerSpeed: curCtrlCfg.useControllerSpeed,
+                controllerConnected: ctrlConnected,
+                controllerTelemetry: ctrl,
+                controllerSpeedHz: externalControllerClient.speedPollHz,
+                controllerImuDeltaKmh: 0,
+                bmsPowerFallbackWatts: bmsPowerFallback,
+                bmsPeakPowerWatts: bmsPowerFallback != nil ? bmsTel.peakPowerWatts : 0,
+                bmsPeakRegenWatts: bmsPowerFallback != nil ? bmsTel.peakRegenWatts : 0,
+                speedHistory: &tempHistory,
+                lastHistoryUptime: &tempHistoryAt
+            )
+            snap = arb.snapshot
+            let bmsDevName: String? = {
+                if case .connected(let name) = bmsStateSnapshot { return name }
+                return curBmsCfg.deviceNameHint.isEmpty ? nil : curBmsCfg.deviceNameHint
+            }()
+            let allowXiaohaBgHold = !curForeground && (curStreaming || bleTransport.isXiaohaBackgroundScanRestricted)
+            resolvedBat = batteryResolver.resolve(
+                isDemoMode: false,
+                demoPercent: nil,
+                demoVoltage: nil,
+                bleConnected: arb.effectiveBleConnectedForBattery,
+                bleBatteryPercent: arb.effectiveBleBatteryPercent,
+                bleVoltageVolts: arb.effectiveBleVoltageVolts,
+                blePowerWatts: arb.effectiveBlePowerWatts,
+                xiaohaReading: curXiaoha,
+                config: curBatCfg,
+                uptime: now,
+                allowStaleXiaohaHold: allowXiaohaBgHold,
+                bmsEnabled: curBmsCfg.enabled,
+                bmsConnected: bmsConnected,
+                bmsTelemetry: bmsTel,
+                bmsDeviceName: bmsDevName
+            )
+        }
+        snap.vehicleBatteryPercent = resolvedBat.percent
+        snap.vehicleBatteryVoltage = resolvedBat.voltageVolts
+        snap.batterySourceKind = resolvedBat.sourceKind
+        snap.batteryNominalVoltage = resolvedBat.nominalVoltage
+        snap.batteryIsEstimated = resolvedBat.isEstimated
+        if !curDemo {
+            if navEngine.currentStatus != .idle {
+                let liveCoord = sensorProvider.latestCoordinate
+                let wgsPt = liveCoord.map { NavigationGeoPoint(latitude: $0.latitude, longitude: $0.longitude) }
+                let navOut = navEngine.update(
+                    wgs84Point: wgsPt,
+                    gpsAccuracyMeters: liveCoord?.accuracyMeters ?? snap.gpsAccuracyMeters,
+                    headingDegrees: liveCoord?.courseDegrees ?? snap.headingDegrees,
+                    speedKmh: snap.speedKmh,
+                    uptime: now,
+                    tileAlignment: nil,
+                    fixUptime: liveCoord?.fixUptime,
+                    simpleMode: curSimpleNav
+                )
+                if navOut.hudState.status == .arrived {
+                    let arrivedDestination = navOut.hudState.destinationName
+                    let travelMode = navOut.hudState.travelMode
+                    navEngine.stopNavigation()
+                    tileProcessor.clearCache()
+                    renderer.setDynamicMapBackdrop(nil)
+                    snap.navigation = NavigationHUDState(travelMode: travelMode)
+                    lastReportedNavStatus = .idle
+                    lastReportedNavUptime = now
+                    frameGate.reset()
+                    onNavigationArrived?(arrivedDestination)
+                } else {
+                    snap.navigation = navOut.hudState
+                    if navOut.shouldRequestReroute, let gcj = navOut.currentGcj02 {
+                        onRequestReroute?(gcj)
+                    }
+                }
+            }
+            if !curAmapKey.isEmpty && curWeatherAlert {
+                snap.weather = weatherService.current
+            }
+        } else if curWeatherAlert {
+            if demoWeatherSinceSec <= 0 {
+                demoWeatherSinceSec = snap.timestamp.timeIntervalSinceReferenceDate
+            }
+            snap.weather = WeatherReading(
+                conditionText: "多云",
+                temperatureC: 18,
+                rainAlert: WeatherReading.alertRainLater,
+                alertText: "今天白天有小雨 · 记得带雨具",
+                alertSinceSec: demoWeatherSinceSec
+            )
+        }
+        lastSnapshot = snap
+        return snap
+    }
+
+    private func makePreviewStatusPayloadOnQueue(
+        snap: TelemetrySnapshot,
+        stats: NinebotStreamStats,
+        curTheme: DashboardTheme,
+        curDemo: Bool,
+        curDemoNav: Bool,
+        curDemoTire: Bool,
+        curDemoNitroState: String,
+        curNitroColor: String,
+        curTarget: String
+    ) -> PreviewStatusPayload {
+        PreviewStatusPayload(
+            theme: curTheme.rawValue,
+            demoMode: curDemo,
+            demoNavEnabled: curDemoNav,
+            demoTirePressureEnabled: curDemoTire,
+            demoNitroState: curDemoNitroState,
+            nitroColor: curNitroColor,
+            nitroActive: snap.nitro.isActive,
+            speedKmh: snap.speedKmh,
+            maxSpeedKmh: snap.maxSpeedKmh,
+            tripDistanceKm: snap.tripDistanceKm,
+            leanAngleDeg: snap.leanAngleDeg,
+            vehiclePowerWatts: snap.vehiclePowerWatts,
+            vehicleBatteryPercent: snap.vehicleBatteryPercent,
+            vehicleBatteryVoltage: snap.vehicleBatteryVoltage,
+            batterySource: snap.batterySourceKind.rawValue,
+            batteryEstimated: snap.batteryIsEstimated,
+            vehicleRangeKm: snap.vehicleRangeKm,
+            frontTireBar: snap.tirePressure.frontPressureBar,
+            rearTireBar: snap.tirePressure.rearPressureBar,
+            frontTireTempC: snap.tirePressure.frontTemperatureC,
+            rearTireTempC: snap.tirePressure.rearTemperatureC,
+            bleConnected: snap.bleConnected,
+            telemetrySource: snap.telemetrySource.rawValue,
+            ninebotRunning: stats.isRunning,
+            ninebotConnected: stats.isConnected,
+            ninebotStatus: stats.isRunning ? stats.statusText : "未推流（HTTP 预览中）",
+            ninebotTargetIP: curTarget,
+            currentFps: stats.currentFps,
+            currentKbps: stats.currentKbps,
+            framesSent: stats.framesSent,
+            localIP: cachedLocalIP,
+            httpPort: previewServer.port
+        )
     }
 
     /// Latest-frame-wins MainActor preview delivery so slow UI frames never build up a stale backlog.
@@ -795,7 +1040,7 @@ final class DashboardController: ObservableObject {
                 let cleanedIP = targetIP.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !cleanedIP.isEmpty || dashboardModel.brand == .zeeho {
                     pipeline.resetFrameGate()
-                    streamer.start(targetIP: cleanedIP, model: dashboardModel, fps: targetFps)
+                    activeStreamStartGen = streamer.start(targetIP: cleanedIP, model: dashboardModel, fps: targetFps)
                 }
             }
         }
@@ -914,6 +1159,21 @@ final class DashboardController: ObservableObject {
         didSet { UserDefaults.standard.set(keepAliveEnabled, forKey: "nd_keep_alive") }
     }
 
+    @Published var powerSavingEnabled: Bool = true {
+        didSet {
+            guard oldValue != powerSavingEnabled else { return }
+            UserDefaults.standard.set(powerSavingEnabled, forKey: "nd_power_saving")
+            streamer.setPowerSavingEnabled(powerSavingEnabled)
+            syncBackgroundPowerState()
+            appendLog(
+                powerSavingEnabled
+                    ? "省电模式已开启（无心跳自动停渲染编码 · 未推流退后台蓝牙低功耗待机）"
+                    : "省电模式已关闭（兼容模式：5 寸无心跳仍继续推流，退后台保持原速蓝牙）",
+                category: "SYS"
+            )
+        }
+    }
+
     @Published var antiPreemptKeepalive: Bool = false {
         didSet {
             UserDefaults.standard.set(antiPreemptKeepalive, forKey: "nd_anti_preempt")
@@ -932,13 +1192,20 @@ final class DashboardController: ObservableObject {
 
     /// Persisted unlock flag: hides & disables BLE auto-cast and 0x23:0x71 auto-open-screen settings
     /// until the user has completed at least one real BLE connection.
-    @Published var hasEverConnectedBLE: Bool = false
+    @Published var hasEverConnectedBLE: Bool = false {
+        didSet {
+            if oldValue != hasEverConnectedBLE {
+                syncWiFiPollTimer()
+            }
+        }
+    }
 
     /// Switchable feature #1 (iOS): Auto-connect BLE & auto-start casting when dashboard Wi-Fi is detected (default OFF).
     @Published var autoConnectAndCastOnDashboardWiFi: Bool = false {
         didSet {
             guard oldValue != autoConnectAndCastOnDashboardWiFi else { return }
             UserDefaults.standard.set(autoConnectAndCastOnDashboardWiFi, forKey: "nd_auto_cast_on_dash_wifi")
+            syncWiFiPollTimer()
             appendLog("检测到仪表 Wi-Fi 自动连蓝牙并投屏：\(autoConnectAndCastOnDashboardWiFi ? "已开启" : "已关闭")", category: "NINEBOT")
             if autoConnectAndCastOnDashboardWiFi && hasEverConnectedBLE {
                 userManuallyStoppedForWiFiKey = nil
@@ -1002,6 +1269,7 @@ final class DashboardController: ObservableObject {
     }
 
     @Published var isStreamingToNinebot: Bool = false
+    @Published var httpPreviewEnabled: Bool = false
     @Published var isPreviewServerRunning: Bool = false
     @Published var activeHttpPort: UInt16 = 9888
     @Published var localIP: String = LocalNetworkAddress.preferredIPv4()
@@ -1123,16 +1391,24 @@ final class DashboardController: ObservableObject {
     private var userManuallyStoppedForWiFiKey: String?
     private var stoppedByDashboardExitForWiFiKey: String?
     private var autoTriggeredForWiFiKey: String?
-    private var pendingAutoCastWiFiKey: String?
+    private var pendingAutoCastWiFiKey: String? {
+        didSet {
+            if oldValue != pendingAutoCastWiFiKey {
+                syncBackgroundPowerState()
+            }
+        }
+    }
     private var lastBlockedAutoTriggerLogKey: String?
     private var lastObservedDisStatusRaw: UInt16?
     private var lastObservedVehiclePoweredOn: Bool?
+    private var lastObservedVehicleSN: String?
     private var confirmedPowerOffSinceDashboardExit: Bool = false
     private let idle5013ProbeQueue = DispatchQueue(label: "NinebotDash.idle5013.probe", qos: .utility)
     private var lastIdle5013ProbeUptime: TimeInterval = 0
     private var lastIdle5013Reachable: Bool?
     private var idle5013Counter: UInt32 = 9000
     private var wasStreamHeartbeatConnected: Bool = false
+    private var activeStreamStartGen: UInt64 = 0
     private var disableDemoOnceBLEConnects: Bool = false
     private var disableDemoOnceControllerConnects: Bool = false
     private var isInBackgroundState: Bool = false
@@ -1214,6 +1490,13 @@ final class DashboardController: ObservableObject {
         if d.object(forKey: "nd_keep_alive") != nil {
             keepAliveEnabled = d.bool(forKey: "nd_keep_alive")
         }
+        if d.object(forKey: "nd_power_saving") != nil {
+            powerSavingEnabled = d.bool(forKey: "nd_power_saving")
+        }
+        if d.object(forKey: "nd_http_preview_enabled") != nil {
+            httpPreviewEnabled = d.bool(forKey: "nd_http_preview_enabled")
+        }
+        streamer.setPowerSavingEnabled(powerSavingEnabled)
         if d.object(forKey: "nd_anti_preempt") != nil {
             antiPreemptKeepalive = d.bool(forKey: "nd_anti_preempt")
         }
@@ -1311,15 +1594,14 @@ final class DashboardController: ObservableObject {
         syncTFTNaviThemeToBLEClient(forceSend: false)
         bleClient.setNitroPollingEnabled(nitroEnabled && nitroMode != .algorithmOnly)
         applyXiaohaScannerConfig()
-        bleTransport.setAppBackgroundState(inBackground: inBackground, pauseXiaoha: inBackground)
         startDashboardWiFiMonitor()
         logEnvironmentSnapshot(reason: "应用启动")
         sensorProvider.start()
-        startPreviewServer()
-        pipeline.startTimer(fps: targetFps)
-        if inBackground {
-            pipeline.setPaused(true)
+        if httpPreviewEnabled {
+            startPreviewServer()
         }
+        pipeline.startTimer(fps: targetFps)
+        syncBackgroundPowerState()
     }
 
     var httpPreviewURLString: String {
@@ -1446,19 +1728,16 @@ final class DashboardController: ObservableObject {
         logEnvironmentSnapshot(reason: "启动仪表投屏")
         pipeline.resetFrameGate()
         pipeline.update(streaming: true, targetIP: cleanedIP)
-        pipeline.setPaused(false)
         isStreamingToNinebot = true
         sensorProvider.setBackgroundLocationEnabled(true)
-        bleTransport.setAppBackgroundState(
-            inBackground: UIApplication.shared.applicationState == .background,
-            pauseXiaoha: false
-        )
         UIApplication.shared.isIdleTimerDisabled = true
         if keepAliveEnabled {
             keepAlive.start()
             appendLog("后台静音保活：\(keepAlive.isRunning ? "已开启" : "开启失败")", category: "SYS")
         }
-        streamer.start(targetIP: cleanedIP, model: dashboardModel, fps: targetFps)
+        streamer.setPowerSavingEnabled(powerSavingEnabled)
+        activeStreamStartGen = streamer.start(targetIP: cleanedIP, model: dashboardModel, fps: targetFps)
+        syncBackgroundPowerState()
 
         // Permanent feature #2: When valid BLE credentials exist, auto-connect BLE alongside starting cast
         // (and fire whitelisted 0x23:0x71 start for Ninebot models when experimental switch is ON).
@@ -1492,15 +1771,12 @@ final class DashboardController: ObservableObject {
         streamer.stop()
         keepAlive.stop()
         sensorProvider.setBackgroundLocationEnabled(false)
-        let inBg = UIApplication.shared.applicationState == .background
-        bleTransport.setAppBackgroundState(inBackground: inBg, pauseXiaoha: inBg)
-        if inBg {
-            pipeline.setPaused(true)
-        }
+        syncBackgroundPowerState()
         UIApplication.shared.isIdleTimerDisabled = false
-        // Decision #1: Send graceful 0x23:0x71 [0x00] exit if active, while keeping BLE telemetry connected.
-        if sendBLEStop && dashboardModel.brand == .ninebot && hasEverConnectedBLE && bleProjectionTriggerEnabled && bleState.isConnected && tftProjectionState.isActiveOrStarting {
-            bleClient.requestTFTProjectionStop()
+        // Decision #1: Cancel any queued 0x23:0x71 start and send graceful [0x00] exit if started,
+        // while keeping BLE telemetry connected.
+        if sendBLEStop && dashboardModel.brand == .ninebot && hasEverConnectedBLE && bleProjectionTriggerEnabled {
+            bleClient.cancelPendingOrStopTFTProjection()
         }
         appendLog("已停止\(dashboardModel.shortActionTitle)推流（蓝牙遥测保持当前连接状态）", category: "NINEBOT")
     }
@@ -1509,17 +1785,28 @@ final class DashboardController: ObservableObject {
         streamer.retryExclusivePortRebind()
     }
 
-    func togglePreviewServer() {
-        if isPreviewServerRunning {
+    func setPreviewServerEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: "nd_http_preview_enabled")
+        httpPreviewEnabled = enabled
+        if enabled {
+            startPreviewServer()
+        } else {
             previewServer.stop()
             isPreviewServerRunning = false
+            syncBackgroundPowerState()
             appendLog("已关闭 HTTP 预览服务", category: "HTTP")
-        } else {
-            startPreviewServer()
         }
     }
 
+    func togglePreviewServer() {
+        setPreviewServerEnabled(!isPreviewServerRunning)
+    }
+
     func startPreviewServer() {
+        if !httpPreviewEnabled {
+            httpPreviewEnabled = true
+            UserDefaults.standard.set(true, forKey: "nd_http_preview_enabled")
+        }
         refreshLocalIP()
         let p = UInt16(max(1024, min(65535, httpPort)))
         previewServer.start(port: p)
@@ -2216,11 +2503,18 @@ final class DashboardController: ObservableObject {
     }
 
     private func observeBatteryChanges() {
-        Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+        let nc = NotificationCenter.default
+        let levelObs = nc.addObserver(forName: UIDevice.batteryLevelDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
                 self?.syncBatteryToPipeline()
             }
         }
+        let stateObs = nc.addObserver(forName: UIDevice.batteryStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.syncBatteryToPipeline()
+            }
+        }
+        lifecycleObservers.append(contentsOf: [levelObs, stateObs])
     }
 
     private func observeAppLifecycle() {
@@ -2240,16 +2534,69 @@ final class DashboardController: ObservableObject {
                 self?.handleEnterBackground()
             }
         }
-        lifecycleObservers = [fg, active, bg]
+        lifecycleObservers.append(contentsOf: [fg, active, bg])
+    }
+
+    private func syncBackgroundPowerState() {
+        let appForeground = !isInBackgroundState
+        let hasHTTPClients = previewServer.hasActiveStreamClients
+        let streamerReady = isStreamingToNinebot && streamer.acceptsVideoFrames
+        let needRender = BackgroundPowerPolicy.shouldRunRenderLoop(
+            appForeground: appForeground,
+            isStreaming: isStreamingToNinebot,
+            streamerAcceptsVideoFrames: streamerReady,
+            hasHTTPStreamClients: hasHTTPClients
+        )
+        pipeline.setPaused(!needRender)
+
+        let bleStandby = BackgroundPowerPolicy.shouldUseBLEBackgroundStandby(
+            appForeground: appForeground,
+            isStreaming: isStreamingToNinebot,
+            hasHTTPStreamClients: hasHTTPClients,
+            powerSavingEnabled: powerSavingEnabled
+        )
+        bleClient.setBackgroundStandbyMode(bleStandby)
+        externalControllerClient.setBackgroundStandbyMode(bleStandby)
+        smartBMSClient.setBackgroundStandbyMode(bleStandby)
+        // Pause Xiaoha when backgrounded without HTTP viewers and without active streaming (or during cold-wait under Power Saving Mode).
+        let pauseXiaoha = isInBackgroundState && !hasHTTPClients && (!isStreamingToNinebot || (powerSavingEnabled && !streamerReady))
+        // Allow brief background BLE scan when verifying a newly-joined ambiguous 192.168.1.x dashboard Wi-Fi.
+        let allowBgConnectScan = !bleStandby || (pendingAutoCastWiFiKey != nil)
+        bleTransport.setAppBackgroundState(
+            inBackground: isInBackgroundState,
+            pauseXiaoha: pauseXiaoha,
+            allowBackgroundConnectScan: allowBgConnectScan
+        )
+        syncWiFiPollTimer()
+    }
+
+    private func syncWiFiPollTimer() {
+        let shouldPoll = (!isInBackgroundState || !powerSavingEnabled) && hasEverConnectedBLE && autoConnectAndCastOnDashboardWiFi
+        if shouldPoll {
+            guard wifiPollTimer == nil else { return }
+            wifiPollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    guard (!self.isInBackgroundState || !self.powerSavingEnabled) && self.hasEverConnectedBLE && self.autoConnectAndCastOnDashboardWiFi else {
+                        self.syncWiFiPollTimer()
+                        return
+                    }
+                    self.lastPeriodicWiFiCheckUptime = ProcessInfo.processInfo.systemUptime
+                    self.evaluateDashboardWiFiAutoTrigger(reason: "Wi-Fi 状态巡检")
+                }
+            }
+        } else {
+            wifiPollTimer?.invalidate()
+            wifiPollTimer = nil
+        }
     }
 
     private func handleEnterForeground() {
         let wasBackground = isInBackgroundState
         isInBackgroundState = false
         pipeline.update(appForeground: true)
-        pipeline.setPaused(false)
         sensorProvider.resumeFromBackgroundIfNeeded()
-        bleTransport.setAppBackgroundState(inBackground: false, pauseXiaoha: false)
+        syncBackgroundPowerState()
         if wasBackground && isStreamingToNinebot {
             appendLog("应用回到前台（投屏运行中）", category: "SYS")
             if keepAliveEnabled && !keepAlive.isRunning {
@@ -2269,15 +2616,7 @@ final class DashboardController: ObservableObject {
             }
         }
         wifiMonitor.start(queue: wifiMonitorQueue)
-        wifiPollTimer?.invalidate()
-        wifiPollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                guard self.hasEverConnectedBLE && self.autoConnectAndCastOnDashboardWiFi else { return }
-                self.lastPeriodicWiFiCheckUptime = ProcessInfo.processInfo.systemUptime
-                self.evaluateDashboardWiFiAutoTrigger(reason: "Wi-Fi 状态巡检")
-            }
-        }
+        syncWiFiPollTimer()
         evaluateDashboardWiFiAutoTrigger(reason: "应用启动")
     }
 
@@ -2374,15 +2713,14 @@ final class DashboardController: ObservableObject {
         let changed = !isInBackgroundState
         isInBackgroundState = true
         pipeline.update(appForeground: false)
-        bleTransport.setAppBackgroundState(inBackground: true, pauseXiaoha: !isStreamingToNinebot)
         if isStreamingToNinebot {
             if changed {
-                appendLog("应用切入后台/锁屏（投屏保持运行，后台保活=\(keepAlive.isRunning ? "开" : "关")）", category: "SYS")
+                appendLog("应用切入后台/锁屏（投屏保持运行，后台保活=\(keepAlive.isRunning ? "开" : "关")，省电模式=\(powerSavingEnabled ? "开" : "关")）", category: "SYS")
             }
         } else {
             sensorProvider.pauseForBackground()
-            pipeline.setPaused(true)
         }
+        syncBackgroundPowerState()
     }
 
     private func currentExportMetadata() -> [(String, String)] {
@@ -2451,7 +2789,7 @@ final class DashboardController: ObservableObject {
             ("BLE 0x23:0x71 开屏", "开关=\(bleProjectionTriggerEnabled ? "开(\(bleProjectionMode.shortName))" : "关") | 状态=\(tftProjectionState.statusText) | 探活应答=\(bleClient.tftProjectionStats.keepaliveRepliesSent) 次 | 退屏ACK=\(bleClient.tftProjectionStats.exitAcksSent) 次 | 仪表WiFi自动联动=\(autoConnectAndCastOnDashboardWiFi ? "开" : "关")"),
             ("5寸TFT字体颜色", "模式=\(bleTFTNaviThemeMode.shortName) | 当前目标=\(effectiveTFTNaviThemeAppearance?.displayName ?? "不控制") | 已提交=\(bleClient.tftNaviThemeStats.sentCount) 次 | 最近=\(bleClient.tftNaviThemeStats.lastEventSummary ?? "无")"),
             ("电量来源与电压", "\(resolvedBattery.summaryText) | 电压寄存器=\(bleTelemetry.activeVoltageSourceDesc ?? String(format: "0x%02X:0x%02X", vehicleProfile.voltageReg.board, vehicleProfile.voltageReg.register)) | 小哈=\(batterySettings.xiaohaEnabled ? "开" : "关") | 容量=\(Int(batterySettings.batteryCapacityAh))Ah"),
-            ("主题与模式", "\(selectedTheme.displayName) (\(selectedTheme.rawValue)) · 模拟骑行=\(isDemoMode) · BLE优先=\(preferBLETelemetry) · IMU融合=\(imuFusionEnabled) · 帧率=\(targetFps) FPS"),
+            ("主题与模式", "\(selectedTheme.displayName) (\(selectedTheme.rawValue)) · 模拟骑行=\(isDemoMode) · BLE优先=\(preferBLETelemetry) · IMU融合=\(imuFusionEnabled) · 省电模式=\(powerSavingEnabled ? "开" : "关") · 帧率=\(targetFps) FPS"),
             ("HTTP 预览", isPreviewServerRunning ? "http://\(localIP):\(activeHttpPort)" : "已关闭")
         ]
     }
@@ -2649,10 +2987,20 @@ final class DashboardController: ObservableObject {
                     }
                 } else if !newState.isConnected {
                     self.lastObservedDisStatusRaw = nil
-                    self.lastObservedVehiclePoweredOn = nil
                     if !self.isBLEActive {
+                        // Only clear power-off memory on explicit disconnect / terminal failure;
+                        // preserve across transient drops so subsequent OFF->ON auto-cast still triggers.
+                        self.lastObservedVehiclePoweredOn = nil
+                        self.lastObservedVehicleSN = nil
                         self.disableDemoOnceBLEConnects = false
                     }
+                }
+                if case .connected(let connectedSN, _) = newState {
+                    if let prevSN = self.lastObservedVehicleSN, prevSN != connectedSN {
+                        self.lastObservedDisStatusRaw = nil
+                        self.lastObservedVehiclePoweredOn = nil
+                    }
+                    self.lastObservedVehicleSN = connectedSN
                 }
             }
         }
@@ -2730,8 +3078,14 @@ final class DashboardController: ObservableObject {
             }
         }
         bleClient.onTFTProjectionStateChanged = { [weak self] state in
-            Task { @MainActor in
-                self?.tftProjectionState = state
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let wasActive: Bool
+                if case .active = self.tftProjectionState { wasActive = true } else { wasActive = false }
+                self.tftProjectionState = state
+                if !wasActive, case .active = state, self.isStreamingToNinebot {
+                    self.streamer.notifyExternalWakeTrigger()
+                }
             }
         }
         bleClient.onTFTDashboardExited = { [weak self] in
@@ -2923,6 +3277,29 @@ final class DashboardController: ObservableObject {
                 }
             }
         }
+        let pipelineRef = pipeline
+        streamer.onVideoDemandChanged = { [weak self] _ in
+            Task { @MainActor in
+                self?.syncBackgroundPowerState()
+            }
+        }
+        streamer.onFatalStartFailure = { [weak self] failedGen, _ in
+            Task { @MainActor [weak self] in
+                guard let self, failedGen == self.activeStreamStartGen, self.isStreamingToNinebot else { return }
+                self.stopNinebotStreaming(sendBLEStop: true, recordManualStop: false)
+            }
+        }
+        previewServer.onStreamClientCountChanged = { [weak self] _ in
+            Task { @MainActor in
+                self?.syncBackgroundPowerState()
+            }
+        }
+        previewServer.onRequestSnapshot = { [weak pipelineRef] in
+            pipelineRef?.renderOnDemandJPEG()
+        }
+        previewServer.onRequestStatus = { [weak pipelineRef] in
+            pipelineRef?.buildOnDemandStatus()
+        }
         previewServer.onLog = { [weak self] msg in
             Task { @MainActor in
                 self?.appendLog(msg, category: "HTTP")
@@ -2950,7 +3327,7 @@ final class DashboardController: ObservableObject {
         }
         previewServer.onReady = { [weak self] actualPort in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.httpPreviewEnabled else { return }
                 self.activeHttpPort = actualPort
                 self.isPreviewServerRunning = true
                 self.refreshLocalIP()

@@ -49,6 +49,9 @@ public final class ExternalControllerBLEClient {
     private var activeConfig: ExternalControllerConfig = .default
 
     private var userWantsConnection = false
+    private var backgroundStandbyMode = false
+    private var deferredReconnectAfterStandby = false
+    private var hasSentInitialReadOnlyFrames = false
     private var isReconnectingDisconnect = false
     private var reconnectAttempt = 0
     private var connectedAtUptime: TimeInterval = 0
@@ -203,6 +206,63 @@ public final class ExternalControllerBLEClient {
         }
     }
 
+    /// Suspends high-frequency watchdog/poll timers and background reconnect backoff while the app
+    /// is backgrounded without active projection or HTTP preview clients (Scheme A power saving).
+    public func setBackgroundStandbyMode(_ enabled: Bool) {
+        queue.async { [weak self] in
+            guard let self, self.backgroundStandbyMode != enabled else { return }
+            self.backgroundStandbyMode = enabled
+            if enabled {
+                let hadPendingReconnect = (self.reconnectWorkItem != nil)
+                self.cancelTimers()
+                if self.userWantsConnection && !self.state.isConnected && hadPendingReconnect {
+                    self.deferredReconnectAfterStandby = true
+                }
+                if self.userWantsConnection {
+                    self.emitLog("未推流退入后台，外接控制器蓝牙已进入低功耗待机（暂停轮询与后台重连）")
+                }
+            } else {
+                guard self.userWantsConnection else {
+                    self.deferredReconnectAfterStandby = false
+                    return
+                }
+                let now = self.uptimeProvider()
+                if self.state.isConnected {
+                    self.connectedAtUptime = now
+                    if self.lastRealtimeUptime != nil {
+                        self.lastRealtimeUptime = now
+                    }
+                    self.emitLog("回到前台或开始推流，外接控制器蓝牙已恢复实时遥测")
+                    if !self.hasSentInitialReadOnlyFrames || self.lastRealtimeUptime == nil {
+                        self.hasSentInitialReadOnlyFrames = true
+                        let initFrames = self.driver.initialReadOnlyFrames(config: self.activeConfig)
+                        if !initFrames.isEmpty {
+                            self.sendFramesOnQueue(initFrames, now: now)
+                        }
+                    }
+                    self.startWatchdogTimerOnQueue()
+                } else if self.deferredReconnectAfterStandby || self.reconnectWorkItem == nil {
+                    self.deferredReconnectAfterStandby = false
+                    if case .connecting = self.state {
+                        return
+                    }
+                    self.reconnectAttempt = 0
+                    self.isReconnectingDisconnect = false
+                    self.connectionAttemptToken &+= 1
+                    let attempt = self.connectionAttemptToken
+                    self.setState(.connecting)
+                    self.emitLog("回到前台或开始推流，外接控制器蓝牙恢复重连…")
+                    self.transport.connect(
+                        deviceID: self.activeConfig.preferredDeviceID,
+                        nameHint: self.activeConfig.deviceNameHint,
+                        profile: self.driver.bleProfile(for: self.activeConfig),
+                        attemptToken: attempt
+                    )
+                }
+            }
+        }
+    }
+
     public func syncBarrier() {
         queue.sync {}
     }
@@ -274,6 +334,8 @@ public final class ExternalControllerBLEClient {
 
     private func disconnectOnQueue(logMessage: String) {
         userWantsConnection = false
+        deferredReconnectAfterStandby = false
+        hasSentInitialReadOnlyFrames = false
         isReconnectingDisconnect = false
         sessionToken &+= 1
         connectionAttemptToken &+= 1
@@ -354,11 +416,15 @@ public final class ExternalControllerBLEClient {
         emitLog("外接控制器已建链（\(activeConfig.kind.displayName) · \(displayLabel)），等待实时只读数据流…")
         onConnectedDeviceUpdated?(displayLabel, deviceID)
 
-        let initFrames = driver.initialReadOnlyFrames(config: activeConfig)
-        if !initFrames.isEmpty {
-            sendFramesOnQueue(initFrames, now: now)
+        hasSentInitialReadOnlyFrames = false
+        if !backgroundStandbyMode {
+            hasSentInitialReadOnlyFrames = true
+            let initFrames = driver.initialReadOnlyFrames(config: activeConfig)
+            if !initFrames.isEmpty {
+                sendFramesOnQueue(initFrames, now: now)
+            }
+            startWatchdogTimerOnQueue()
         }
-        startWatchdogTimerOnQueue()
     }
 
     private func handleDisconnectedOnQueue(reason: String?) {
@@ -369,6 +435,7 @@ public final class ExternalControllerBLEClient {
         sessionToken &+= 1
         cancelTimers()
         driver.reset()
+        hasSentInitialReadOnlyFrames = false
         lastRealtimeUptime = nil
         lastWriteUptime = nil
         lastTripSpeedUptime = 0
@@ -392,7 +459,7 @@ public final class ExternalControllerBLEClient {
     }
 
     private func handleNotificationOnQueue(_ chunk: Data) {
-        guard userWantsConnection, state.isConnected else { return }
+        guard userWantsConnection, state.isConnected, !backgroundStandbyMode else { return }
         let nowUptime = uptimeProvider()
         let nowDate = Date()
         var decodedResult = ControllerDecodeResult()
@@ -489,7 +556,7 @@ public final class ExternalControllerBLEClient {
     // MARK: - Outbound Write Scheduler, Watchdog & Reconnect
 
     private func sendFramesOnQueue(_ frames: [ControllerOutboundFrame], now: TimeInterval) {
-        guard !frames.isEmpty else { return }
+        guard !frames.isEmpty, !backgroundStandbyMode else { return }
         let expectedSession = sessionToken
         var cumulativeDelayMs = 0
 
@@ -508,6 +575,7 @@ public final class ExternalControllerBLEClient {
                     self.pendingBurstWorkItems.removeValue(forKey: token)
                     guard self.userWantsConnection,
                           self.state.isConnected,
+                          !self.backgroundStandbyMode,
                           self.sessionToken == expectedSession else { return }
                     self.lastWriteUptime = self.uptimeProvider()
                     self.transport.write(payload, preferWithResponse: self.preferWriteWithResponse)
@@ -610,6 +678,11 @@ public final class ExternalControllerBLEClient {
     private func scheduleReconnectOnQueue(reason: String) {
         reconnectWorkItem?.cancel()
         guard userWantsConnection else { return }
+        if backgroundStandbyMode {
+            deferredReconnectAfterStandby = true
+            setState(.reconnecting(attempt: reconnectAttempt, reason: "后台低功耗待机暂停重连"))
+            return
+        }
         reconnectAttempt += 1
         let expFactor = pow(1.6, Double(min(reconnectAttempt - 1, 6)))
         let delay = min(timing.reconnectMaxDelaySec, timing.reconnectBaseDelaySec * expFactor)
