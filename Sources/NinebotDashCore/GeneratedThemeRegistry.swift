@@ -26,6 +26,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
     case lightDots = "lightdots"
     case pocketArcade = "pocketarcade"
     case coinOp = "coinop"
+    case studio4580012345 = "studio4580012345"
 
     public var id: String { rawValue }
 
@@ -58,6 +59,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .lightDots: return .community
         case .pocketArcade: return .community
         case .coinOp: return .community
+        case .studio4580012345: return .community
         }
     }
 
@@ -86,6 +88,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .lightDots: return false
         case .pocketArcade: return false
         case .coinOp: return false
+        case .studio4580012345: return false
         }
     }
 
@@ -110,6 +113,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .lightDots: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true)
         case .pocketArcade: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false)
         case .coinOp: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false)
+        case .studio4580012345: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false)
         }
     }
 
@@ -134,6 +138,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .lightDots: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .pocketArcade: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .coinOp: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
+        case .studio4580012345: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         }
     }
 
@@ -158,6 +163,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .lightDots: return [.minimal, .pixel]
         case .pocketArcade: return [.pixel]
         case .coinOp: return [.pixel]
+        case .studio4580012345: return [.minimal]
         }
     }
 
@@ -198,6 +204,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .lightDots: return "光点"
         case .pocketArcade: return "掌上街机"
         case .coinOp: return "投币乐园"
+        case .studio4580012345: return "Ferrari Giallo"
         }
     }
 
@@ -221,6 +228,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .lightDots: return "金色光点环"
         case .pocketArcade: return "口袋骑手"
         case .coinOp: return "紫晶游乐厅"
+        case .studio4580012345: return "Ferrari Giallo"
         }
     }
 
@@ -244,6 +252,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .lightDots: return "光点阵列 · 0.32 秒恒定脉冲 · 整瓦功率"
         case .pocketArcade: return "街机时速 · 本次极速 · 24 小时时钟"
         case .coinOp: return "投币街机 · 像素道具 · 棋盘计分"
+        case .studio4580012345: return "Adaptive instrument cluster"
         }
     }
 
@@ -268,6 +277,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .lightDots: return "黑底点阵画布上，始终居中的金色光点环以固定 0.32 秒节拍向外扩散全屏冲击波，静止待命显示 READY，起步后切换为居中放大车速；正下方中轴对齐整瓦功率/纵向 G 共用读数，开启导航时左侧挂载地图且车速保持居中，无导航时左侧留空。"
         case .pocketArcade: return "橙色街机显示实时时速，底栏两侧常驻本次极速与当前时间。骑手上方显示整瓦功率或纵向 G，开启导航后骑手切换为路线并避开原车浮窗。"
         case .coinOp: return "亮紫棋盘中央的红橙街机显示时速与实时功率（仅手机测速时显示纵向 G 值），左右计分区常驻本次极速和当前时间，底部记录单程里程。导航出现时占用上方空位。"
+        case .studio4580012345: return "Live drive power sweeps a gold dial in 20 W marks. The virtual gear below the speed advances every 200 W."
         }
     }
 
@@ -292,6 +302,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .lightDots: return "@shaun071212-cell"
         case .pocketArcade: return "cixiangtao"
         case .coinOp: return "cixiangtao"
+        case .studio4580012345: return "@chang797"
         }
     }
 
@@ -316,6 +327,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .lightDots: return "https://github.com/shaun071212-cell"
         case .pocketArcade: return "https://github.com/cixiangtao"
         case .coinOp: return "https://github.com/cixiangtao"
+        case .studio4580012345: return "https://github.com/chang797"
         }
     }
 }
@@ -347,5 +359,6 @@ public func dispatchRegisteredTheme(
     case .lightDots: drawLightDotsTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .pocketArcade: drawPocketArcadeTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .coinOp: drawCoinOpTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
+    case .studio4580012345: drawStudio4580012345Theme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     }
 }

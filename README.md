@@ -165,6 +165,7 @@ NinebotDash 已在 iOS / Android 双端内置独立的 **「仪表主题画廊�
 | **4. 投币乐园**<br>`coinop` | <img src="assets/community/coinop/preview.jpg" alt="投币乐园" width="220" /> | 紫色棋盘上的红橙像素街机显示车速，机台底沿显示实时功率或纵向 G 值。左右计分区保留本次极速和时间，导航在侧面展开。 | [cixiangtao](https://github.com/cixiangtao) |
 | **5. 风切线**<br>`windline` | <img src="assets/community/windline/preview.jpg" alt="风切线" width="220" /> | 骑手和弯线赛道围绕中央大字时速，双向负载条显示电机功率或纵向 G 值。下方并排显示本次极速、当前时间和单程里程，导航开启时替换骑手。 | [cixiangtao](https://github.com/cixiangtao) |
 | **6. 星轨邮局**<br>`orbitalpost` | <img src="assets/community/orbitalpost/preview.jpg" alt="星轨邮局" width="220" /> | 星兔邮差与月牙刻度环绕中央时速，深蓝夜空贯穿盘面。左下显示时钟，右侧列出本次极速与单程，导航开启时替换星兔。 | [cixiangtao](https://github.com/cixiangtao) |
+| **7. Ferrari Giallo**<br>`studio4580012345` | <img src="assets/community/studio4580012345/preview.jpg" alt="Ferrari Giallo 金色功率表和虚拟挡位" width="220" /> | 金色表盘每格 20 W，每 200 W 进一虚拟挡。车速窗下方显示当前功率挡位，开启导航时表盘为地图让位。 | [@chang797](https://github.com/chang797) |
 
 欢迎开发者与设计爱好者通过 GitHub PR 为 NinebotDash 创作自定义仪表盘！审核合并后将随下一个正式版双端同步发布：
 

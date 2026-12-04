@@ -37,7 +37,8 @@ enum class DashboardTheme(
     MOON("moon", "月球", "矢量月面 · 随负荷变色光环 · 双向功率弧", "月面光环", "纯矢量月球居中承载大车速，月面外的光环在静止时偏冷蓝、输出功率时转暖橙红、动能回收时转绿，左侧弧线同步显示驱动与回收；下方整瓦功率/纵向 G 共用读数，底部无框排布时间、电压、里程、电量与续航，导航时地图自动让位。", ThemeTier.COMMUNITY, "@shaun071212-cell", "https://github.com/shaun071212-cell", false),
     LIGHT_DOTS("lightdots", "光点", "光点阵列 · 0.32 秒恒定脉冲 · 整瓦功率", "金色光点环", "黑底点阵画布上，始终居中的金色光点环以固定 0.32 秒节拍向外扩散全屏冲击波，静止待命显示 READY，起步后切换为居中放大车速；正下方中轴对齐整瓦功率/纵向 G 共用读数，开启导航时左侧挂载地图且车速保持居中，无导航时左侧留空。", ThemeTier.COMMUNITY, "@shaun071212-cell", "https://github.com/shaun071212-cell", false),
     POCKET_ARCADE("pocketarcade", "掌上街机", "街机时速 · 本次极速 · 24 小时时钟", "口袋骑手", "橙色街机显示实时时速，底栏两侧常驻本次极速与当前时间。骑手上方显示整瓦功率或纵向 G，开启导航后骑手切换为路线并避开原车浮窗。", ThemeTier.COMMUNITY, "cixiangtao", "https://github.com/cixiangtao", false),
-    COIN_OP("coinop", "投币乐园", "投币街机 · 像素道具 · 棋盘计分", "紫晶游乐厅", "亮紫棋盘中央的红橙街机显示时速与实时功率（仅手机测速时显示纵向 G 值），左右计分区常驻本次极速和当前时间，底部记录单程里程。导航出现时占用上方空位。", ThemeTier.COMMUNITY, "cixiangtao", "https://github.com/cixiangtao", false);
+    COIN_OP("coinop", "投币乐园", "投币街机 · 像素道具 · 棋盘计分", "紫晶游乐厅", "亮紫棋盘中央的红橙街机显示时速与实时功率（仅手机测速时显示纵向 G 值），左右计分区常驻本次极速和当前时间，底部记录单程里程。导航出现时占用上方空位。", ThemeTier.COMMUNITY, "cixiangtao", "https://github.com/cixiangtao", false),
+    STUDIO_4580012345("studio4580012345", "Ferrari Giallo", "Adaptive instrument cluster", "Ferrari Giallo", "Live drive power sweeps a gold dial in 20 W marks. The virtual gear below the speed advances every 200 W.", ThemeTier.COMMUNITY, "@chang797", "https://github.com/chang797", false);
 
     val isCommunity: Boolean
         get() = tier == ThemeTier.COMMUNITY
@@ -62,6 +63,7 @@ enum class DashboardTheme(
             LIGHT_DOTS -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true)
             POCKET_ARCADE -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
             COIN_OP -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
+            STUDIO_4580012345 -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
         }
 
     val compatibility: ThemeCompatibility
@@ -84,6 +86,7 @@ enum class DashboardTheme(
             LIGHT_DOTS -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             POCKET_ARCADE -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             COIN_OP -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
+            STUDIO_4580012345 -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
         }
 
     val styleTags: List<ThemeStyleTag>
@@ -106,6 +109,7 @@ enum class DashboardTheme(
             LIGHT_DOTS -> listOf(ThemeStyleTag.MINIMAL, ThemeStyleTag.PIXEL)
             POCKET_ARCADE -> listOf(ThemeStyleTag.PIXEL)
             COIN_OP -> listOf(ThemeStyleTag.PIXEL)
+            STUDIO_4580012345 -> listOf(ThemeStyleTag.MINIMAL)
         }
 
     val primaryStyleLabel: String
