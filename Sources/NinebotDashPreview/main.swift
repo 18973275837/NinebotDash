@@ -1807,13 +1807,19 @@ if let statesDir = parseArg("--dump-states") {
                 let sampleGcj = route.steps.dropFirst().first?.polyline.first ?? route.origin
                 let nextGcj = route.steps.dropFirst().first?.polyline.dropFirst().first ?? route.destination
                 let bearing = GeoCoordMath.initialBearingDeg(from: sampleGcj, to: nextGcj)
-                let cell = GeoCoordMath.quantizedTileCell(for: sampleGcj, zoom: DarkMapTileProcessor.tileZoom, gridStepPx: DarkMapTileProcessor.gridStepPx)
-                let png = try await client.fetchStaticMapPNG(key: liveKey, centerGcj02: cell.center, zoom: cell.zoom, sizePx: DarkMapTileProcessor.tileSizePx)
-                guard let darkImg = DarkMapTileProcessor.decodeAndDarkStyle(pngData: png) else {
+                let isFullMap = theme.capabilities.usesFullScreenMap
+                let reqGrid = isFullMap ? DarkMapTileProcessor.fullScreenGridStepPx : DarkMapTileProcessor.gridStepPx
+                let reqSize = isFullMap ? DarkMapTileProcessor.fullScreenTileSizePx : DarkMapTileProcessor.tileSizePx
+                let cell = GeoCoordMath.quantizedTileCell(for: sampleGcj, zoom: DarkMapTileProcessor.tileZoom, gridStepPx: reqGrid)
+                let png = try await client.fetchStaticMapPNG(key: liveKey, centerGcj02: cell.center, zoom: cell.zoom, sizePx: reqSize)
+                let styledImg = (isFullMap && theme.isLightAppearance)
+                    ? DarkMapTileProcessor.decodeOriginalDaylight(pngData: png)
+                    : DarkMapTileProcessor.decodeAndDarkStyle(pngData: png)
+                guard let darkImg = styledImg else {
                     box.set(hud: nil, img: nil, failureReason: "staticmap_decode_failed")
                     return
                 }
-                let align = NavigationTileAlignment(zoom: cell.zoom, centerWorldPx: cell.centerWorldPx, token: 1)
+                let align = NavigationTileAlignment(zoom: cell.zoom, centerWorldPx: cell.centerWorldPx, token: 1, tileSizePx: reqSize)
                 let probeShift = GeoCoordMath.wgs84ToGcj02(sampleGcj)
                 let approxWgs = NavigationGeoPoint(
                     latitude: sampleGcj.latitude - (probeShift.latitude - sampleGcj.latitude),

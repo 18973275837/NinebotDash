@@ -85,6 +85,7 @@
 		6464F76D48FA55BC30F2CC85 /* NavViewportWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5589D438A9FA799EBBA5F0A6 /* NavViewportWidget.swift */; };
 		37942B38428EAB21DE91B0FC /* NitroWarpOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BFC6236BEF7F8904C7D8FC4 /* NitroWarpOverlay.swift */; };
 		0ED04A02FF65854213D05D7C /* PowerFXTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2206549FED07D1628B56307 /* PowerFXTheme.swift */; };
+		5D8D45E013F973DAEE2D0E22 /* PureMapTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CCA47174FCF0A7910F10C40 /* PureMapTheme.swift */; };
 		1FA45B3537697E169E4C7B70 /* ReactiveLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A45AE8D2A777B96256E6AC /* ReactiveLayout.swift */; };
 		2F3D0FE0BAA6D0765083F140 /* ReactiveThemeCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00C69735A77DDB33A0566A3 /* ReactiveThemeCore.swift */; };
 		18ECB64347DC299689FD5247 /* ReactiveWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83C9B7B6F870A847F8C2CE2D /* ReactiveWidgets.swift */; };
@@ -205,6 +206,7 @@
 		5589D438A9FA799EBBA5F0A6 /* NavViewportWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NavViewportWidget.swift"; path = "Sources/NinebotDashCore/Themes/NavViewportWidget.swift"; sourceTree = "<group>"; };
 		0BFC6236BEF7F8904C7D8FC4 /* NitroWarpOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NitroWarpOverlay.swift"; path = "Sources/NinebotDashCore/Themes/NitroWarpOverlay.swift"; sourceTree = "<group>"; };
 		A2206549FED07D1628B56307 /* PowerFXTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PowerFXTheme.swift"; path = "Sources/NinebotDashCore/Themes/PowerFXTheme.swift"; sourceTree = "<group>"; };
+		6CCA47174FCF0A7910F10C40 /* PureMapTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PureMapTheme.swift"; path = "Sources/NinebotDashCore/Themes/PureMapTheme.swift"; sourceTree = "<group>"; };
 		C0A45AE8D2A777B96256E6AC /* ReactiveLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReactiveLayout.swift"; path = "Sources/NinebotDashCore/Themes/ReactiveLayout.swift"; sourceTree = "<group>"; };
 		C00C69735A77DDB33A0566A3 /* ReactiveThemeCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReactiveThemeCore.swift"; path = "Sources/NinebotDashCore/Themes/ReactiveThemeCore.swift"; sourceTree = "<group>"; };
 		83C9B7B6F870A847F8C2CE2D /* ReactiveWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReactiveWidgets.swift"; path = "Sources/NinebotDashCore/Themes/ReactiveWidgets.swift"; sourceTree = "<group>"; };
@@ -346,6 +348,7 @@
 				5589D438A9FA799EBBA5F0A6 /* NavViewportWidget.swift */,
 				0BFC6236BEF7F8904C7D8FC4 /* NitroWarpOverlay.swift */,
 				A2206549FED07D1628B56307 /* PowerFXTheme.swift */,
+				6CCA47174FCF0A7910F10C40 /* PureMapTheme.swift */,
 				C0A45AE8D2A777B96256E6AC /* ReactiveLayout.swift */,
 				C00C69735A77DDB33A0566A3 /* ReactiveThemeCore.swift */,
 				83C9B7B6F870A847F8C2CE2D /* ReactiveWidgets.swift */,
@@ -560,6 +563,7 @@
 				6464F76D48FA55BC30F2CC85 /* NavViewportWidget.swift in Sources */,
 				37942B38428EAB21DE91B0FC /* NitroWarpOverlay.swift in Sources */,
 				0ED04A02FF65854213D05D7C /* PowerFXTheme.swift in Sources */,
+				5D8D45E013F973DAEE2D0E22 /* PureMapTheme.swift in Sources */,
 				1FA45B3537697E169E4C7B70 /* ReactiveLayout.swift in Sources */,
 				2F3D0FE0BAA6D0765083F140 /* ReactiveThemeCore.swift in Sources */,
 				18ECB64347DC299689FD5247 /* ReactiveWidgets.swift in Sources */,

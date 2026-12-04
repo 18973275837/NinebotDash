@@ -2890,19 +2890,31 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             val navSessionActive = navStatusNow == NavigationStatus.PLANNING ||
                 navStatusNow == NavigationStatus.NAVIGATING ||
                 navStatusNow == NavigationStatus.REROUTING
-            if (state.selectedTheme.capabilities.usesMapBackdrop && navSessionActive && !state.navSimpleModeEnabled && state.navDarkMapBackdropEnabled && tileQueryGcj != null && curKey.isNotEmpty()) {
+            val fullScreenMap = state.selectedTheme.capabilities.usesFullScreenMap
+            val effectiveSimpleNav = state.navSimpleModeEnabled && !fullScreenMap
+            val wantsMapTiles = state.selectedTheme.capabilities.usesMapBackdrop &&
+                (fullScreenMap || (navSessionActive && !effectiveSimpleNav && state.navDarkMapBackdropEnabled))
+            if (wantsMapTiles && tileQueryGcj != null && curKey.isNotEmpty()) {
+                val tileStyle = if (fullScreenMap && state.selectedTheme.isLightAppearance) {
+                    AndroidDarkMapTileManager.StyleMode.ORIGINAL_DAYLIGHT
+                } else {
+                    AndroidDarkMapTileManager.StyleMode.DARK_COCKPIT
+                }
                 val tile = darkMapTiles.resolveTile(
                     gcjPoint = tileQueryGcj,
                     apiKey = curKey,
-                    enabled = state.navDarkMapBackdropEnabled,
-                    uptimeSec = now
+                    enabled = true,
+                    uptimeSec = now,
+                    styleMode = tileStyle,
+                    fullScreenCoverage = fullScreenMap
                 )
                 renderer.setDynamicMapBackdrop(tile?.bitmap)
                 if (tile != null) {
                     tileAlign = NavigationTileAlignment(
                         zoom = tile.cell.zoom,
                         centerWorldPx = tile.cell.centerWorldPx,
-                        token = tile.token
+                        token = tile.token,
+                        tileSizePx = tile.tileSizePx
                     )
                 }
             } else {
@@ -2917,13 +2929,27 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 uptime = now,
                 tileAlignment = tileAlign,
                 fixUptime = liveCoord?.fixUptimeSec,
-                simpleMode = state.navSimpleModeEnabled
+                simpleMode = effectiveSimpleNav
             )
             if (navOut.hudState.status == NavigationStatus.ARRIVED) {
                 val arrivedDestination = navOut.hudState.destinationName
                 val travelMode = navOut.hudState.travelMode
-                stopNavigationOnArrival(arrivedDestination, expectedSessionId = navSessionBeforeUpdate)
-                snap = snap.copy(navigation = NavigationHUDState(travelMode = travelMode))
+                stopNavigationOnArrival(
+                    arrivedDestination,
+                    expectedSessionId = navSessionBeforeUpdate,
+                    keepMapBackdrop = fullScreenMap
+                )
+                val idleHud = navEngine.update(
+                    wgs84Point = wgsPt,
+                    gpsAccuracyMeters = liveCoord?.accuracyMeters ?: snap.gpsAccuracyMeters,
+                    headingDegrees = liveCoord?.bearingDegrees ?: snap.headingDegrees,
+                    speedKmh = snap.speedKmh,
+                    uptime = now,
+                    tileAlignment = if (fullScreenMap) tileAlign else null,
+                    fixUptime = liveCoord?.fixUptimeSec,
+                    simpleMode = effectiveSimpleNav
+                ).hudState
+                snap = snap.copy(navigation = if (fullScreenMap) idleHud else NavigationHUDState(travelMode = travelMode))
                 lastReportedNavStatus = NavigationStatus.IDLE
                 lastReportedNavUptime = now
                 frameGate.reset()
@@ -4701,7 +4727,11 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         appendLog("已结束高德骑行导航", "NAV")
     }
 
-    private fun stopNavigationOnArrival(destinationName: String, expectedSessionId: Long) {
+    private fun stopNavigationOnArrival(
+        destinationName: String,
+        expectedSessionId: Long,
+        keepMapBackdrop: Boolean = false
+    ) {
         val label = if (destinationName.isEmpty()) "目的地" else "「$destinationName」"
         appendLog("已到达终点$label，已自动停止导航", "NAV")
         if (!navSessionId.compareAndSet(expectedSessionId, expectedSessionId + 1L)) {
@@ -4712,8 +4742,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         activeRouteFuture = null
         activeDestinationPoi = null
         navEngine.stopNavigation()
-        darkMapTiles.clearCache()
-        renderer.setDynamicMapBackdrop(null)
+        if (!keepMapBackdrop) {
+            darkMapTiles.clearCache()
+            renderer.setDynamicMapBackdrop(null)
+        }
         isReroutingInFlight = false
         _uiState.update {
             it.copy(

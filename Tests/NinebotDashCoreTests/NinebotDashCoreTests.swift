@@ -1084,12 +1084,17 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(DashboardTheme.warpTunnel.isContinuousDynamic)
         XCTAssertTrue(DashboardTheme.firefly.isContinuousDynamic)
         XCTAssertTrue(DashboardTheme.auroraChord.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.pureMap.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.pureMap.isLightAppearance)
+        XCTAssertTrue(DashboardTheme.pureMap.capabilities.usesFullScreenMap)
+        XCTAssertFalse(DashboardTheme.navHud.capabilities.usesFullScreenMap)
         XCTAssertFalse(DashboardTheme.hyperdrive.isContinuousDynamic)
         XCTAssertFalse(DashboardTheme.apexDial.isContinuousDynamic)
         XCTAssertEqual(DashboardTheme.fromSaved("firefly"), .firefly)
         XCTAssertEqual(DashboardTheme.fromSaved("aurorachord"), .auroraChord)
+        XCTAssertEqual(DashboardTheme.fromSaved("puremap"), .pureMap)
         XCTAssertNil(DashboardTheme.fromSaved(""))
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 13)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 14)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -1800,6 +1805,63 @@ final class NinebotDashCoreTests: XCTestCase {
             prevBytes = cur
         }
         XCTAssertLessThan(maxFrameMeanAbsDiff, 0.8, "AuroraChord background silk transition must remain ultra-silky (<0.8 gray/frame) with zero wrap or power twitch (maxMAD=\(maxFrameMeanAbsDiff))")
+    }
+
+    func testPureMapThemeDaylightBackdropLeftSpeedAndFreeRideTileProjection() throws {
+        XCTAssertEqual(
+            NinebotTFTNaviThemeMode.followTheme.resolvedAppearance(forLightTheme: DashboardTheme.pureMap.isLightAppearance),
+            .dayBlack
+        )
+
+        let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        let t0 = Date(timeIntervalSinceReferenceDate: 60_000.0)
+        let parked0 = TelemetrySnapshot(speedKmh: 0.0, longitudinalG: 0.0, vehiclePowerWatts: 0.0, timestamp: t0, isSimulated: false)
+        XCTAssertTrue(gate.shouldSend(snapshot: parked0, theme: .pureMap, uptime: 600.0))
+        XCTAssertFalse(gate.shouldSend(snapshot: parked0, theme: .pureMap, uptime: 600.04))
+        XCTAssertTrue(gate.shouldSend(snapshot: parked0, theme: .pureMap, uptime: 600.09))
+
+        let renderer = DashboardRenderer()
+        let pb0 = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: parked0, theme: .pureMap))
+        let cg0 = try XCTUnwrap(renderer.makeCGImage(from: pb0))
+        let jpg0 = try XCTUnwrap(renderer.encodeJPEG(from: cg0, quality: 0.88))
+
+        var parked1 = parked0
+        parked1.timestamp = t0.addingTimeInterval(0.45)
+        let pb1 = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: parked1, theme: .pureMap))
+        let cg1 = try XCTUnwrap(renderer.makeCGImage(from: pb1))
+        let jpg1 = try XCTUnwrap(renderer.encodeJPEG(from: cg1, quality: 0.88))
+        XCTAssertNotEqual(jpg0, jpg1, "PureMap must continuously animate its GPS location beacon even when parked at 0 km/h")
+
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let bmpCtx = try XCTUnwrap(CGContext(
+            data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 64,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        bmpCtx.setFillColor(red: 246.0 / 255.0, green: 244.0 / 255.0, blue: 237.0 / 255.0, alpha: 1.0)
+        bmpCtx.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        let srcImg = try XCTUnwrap(bmpCtx.makeImage())
+        let pngData = try XCTUnwrap(renderer.encodeJPEG(from: srcImg, quality: 1.0))
+        let decodedDay = try XCTUnwrap(DarkMapTileProcessor.decodeOriginalDaylight(pngData: pngData))
+        XCTAssertEqual(decodedDay.width, 16)
+        XCTAssertEqual(decodedDay.height, 16)
+
+        let engine = CyclingNavigationEngine()
+        let wgs = NavigationGeoPoint(latitude: 39.9896, longitude: 116.4810)
+        let gcj = GeoCoordMath.wgs84ToGcj02(wgs)
+        let cell = GeoCoordMath.quantizedTileCell(for: gcj, zoom: 16, gridStepPx: DarkMapTileProcessor.fullScreenGridStepPx)
+        let align1024 = NavigationTileAlignment(zoom: cell.zoom, centerWorldPx: cell.centerWorldPx, token: 7, tileSizePx: 1024)
+        let freeRideOut = engine.update(
+            wgs84Point: wgs,
+            gpsAccuracyMeters: 4.0,
+            headingDegrees: 65.0,
+            speedKmh: 28.0,
+            uptime: 20.0,
+            tileAlignment: align1024,
+            simpleMode: false
+        )
+        XCTAssertEqual(freeRideOut.hudState.status, .idle)
+        XCTAssertTrue(freeRideOut.hudState.hasMapBackdrop, "PureMap free-ride cruise must project live 1024x1024 street tiles even when status == .idle")
+        XCTAssertEqual(freeRideOut.hudState.mapBackdropTilePx, 1024.0, accuracy: 0.01)
     }
 
     func testAllSixThemesRenderNoBatteryXiaohaAndVoltageEstimatedStates() throws {
@@ -4243,7 +4305,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(stageMirrored.workRect.maxY, 540.0 - 34.0, accuracy: 0.01, "Bottom dock inset must lift lower slots automatically")
 
         // 3. Auto-Registry & Full Matrix Pixel Audit: All Registered Themes x Declared Screen Topologies x (Cruise + GPS-Only + Nav+TPMS)
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 13)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 14)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -4262,7 +4324,7 @@ final class NinebotDashCoreTests: XCTestCase {
             XCTAssertTrue(theme.capabilities.supportsNavigation, "\(theme.rawValue) must support pluggable navigation")
             XCTAssertTrue(theme.capabilities.usesMapBackdrop, "\(theme.rawValue) must advertise map backdrop support")
             if theme.tier == .official {
-                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel || theme == .firefly || theme == .auroraChord)
+                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel || theme == .firefly || theme == .auroraChord || theme == .pureMap)
             }
             XCTAssertLessThanOrEqual(theme.styleTags.count, 3, "\(theme.rawValue) may declare at most 3 style tags")
             XCTAssertEqual(Set(theme.styleTags).count, theme.styleTags.count, "\(theme.rawValue) styleTags must be unique")
@@ -4588,6 +4650,16 @@ final class NinebotDashCoreTests: XCTestCase {
                 dispatchRegisteredTheme(theme: .lightDots, canvas: canvas, powerFX: PowerFXState(), reactiveFX: ReactiveThemeState(), snapshot: noNavSnap)
                 XCTAssertEqual(canvas.lastSpeedX, 424.0, accuracy: 0.5)
                 XCTAssertGreaterThanOrEqual(canvas.lastSpeedSize, 128.0)
+            }
+            if theme == .pureMap {
+                XCTAssertLessThan(canvas.lastSpeedX, 60.0)
+                XCTAssertGreaterThanOrEqual(canvas.lastSpeedSize, 90.0)
+                var noNavSnap = snap
+                noNavSnap.navigation = nil
+                canvas.reset()
+                dispatchRegisteredTheme(theme: .pureMap, canvas: canvas, powerFX: PowerFXState(), reactiveFX: ReactiveThemeState(), snapshot: noNavSnap)
+                XCTAssertLessThan(canvas.lastSpeedX, 60.0)
+                XCTAssertGreaterThanOrEqual(canvas.lastSpeedSize, 90.0)
             }
         }
     }

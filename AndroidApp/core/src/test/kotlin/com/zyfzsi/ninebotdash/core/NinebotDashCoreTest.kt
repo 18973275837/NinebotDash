@@ -256,8 +256,13 @@ class NinebotDashCoreTest {
         assertTrue(DashboardTheme.WARP_TUNNEL.isContinuousDynamic)
         assertTrue(DashboardTheme.FIREFLY.isContinuousDynamic)
         assertTrue(DashboardTheme.AURORA_CHORD.isContinuousDynamic)
+        assertTrue(DashboardTheme.PURE_MAP.isContinuousDynamic)
+        assertTrue(DashboardTheme.PURE_MAP.isLightAppearance)
+        assertTrue(DashboardTheme.PURE_MAP.capabilities.usesFullScreenMap)
+        assertFalse(DashboardTheme.NAV_HUD.capabilities.usesFullScreenMap)
         assertFalse(DashboardTheme.HYPERDRIVE.isContinuousDynamic)
         assertEquals(DashboardTheme.FIREFLY, DashboardTheme.fromRaw("firefly"))
+        assertEquals(DashboardTheme.PURE_MAP, DashboardTheme.fromRaw("puremap"))
 
         snap = snap.copy(speedKmh = 18.5)
         assertTrue(gate.shouldSend(snap, DashboardTheme.HYPERDRIVE, 102.74))

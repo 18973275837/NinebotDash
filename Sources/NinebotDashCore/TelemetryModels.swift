@@ -179,17 +179,21 @@ public struct ThemeCapabilities: Equatable, Sendable {
     public let usesMapBackdrop: Bool
     /// Keeps a smooth ~12 FPS ambient cadence when parked instead of throttling to 2 FPS.
     public let isContinuousDynamic: Bool
+    /// Uses full-screen 1024x1024 street map tiles across both free-ride cruise and turn-by-turn navigation.
+    public let usesFullScreenMap: Bool
 
     public init(
         isReactiveLayout: Bool = false,
         supportsNavigation: Bool = false,
         usesMapBackdrop: Bool = false,
-        isContinuousDynamic: Bool = false
+        isContinuousDynamic: Bool = false,
+        usesFullScreenMap: Bool = false
     ) {
         self.isReactiveLayout = isReactiveLayout
         self.supportsNavigation = supportsNavigation
         self.usesMapBackdrop = usesMapBackdrop
         self.isContinuousDynamic = isContinuousDynamic
+        self.usesFullScreenMap = usesFullScreenMap
     }
 }
 
