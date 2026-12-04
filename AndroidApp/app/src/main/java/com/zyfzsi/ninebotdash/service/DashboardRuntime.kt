@@ -246,7 +246,7 @@ data class DashboardUiState(
     val discoveredBmsDevices: List<BLEDiscoveredDevice> get() = bmsScanSnapshot.devices
     val effectiveTFTNaviThemeAppearance: NinebotTFTNaviThemeAppearance?
         get() = if (hasEverConnectedBle &&
-            dashboardModel == NinebotDashboardModel.FIVE_INCH &&
+            dashboardModel.supportsTFTNaviTheme &&
             (vehicleProfile.tftBoard and 0xFF) == 0x23
         ) {
             bleTFTNaviThemeMode.resolvedAppearance(selectedTheme.isLightAppearance)
@@ -1341,7 +1341,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val effective = _uiState.value.hasEverConnectedBle && enabled
         bleClient.configureTFTProjection(effective, mode)
         val offStatus = if (resolvedEffectiveTFTNaviTheme() != null) {
-            "已关闭（仍保留 5 寸字体颜色同步）"
+            "已关闭（仍保留仪表字体颜色同步）"
         } else {
             "已关闭（恢复 100% 严格只读）"
         }
@@ -1395,13 +1395,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         _uiState.update { it.copy(bleTFTNaviThemeMode = mode) }
         syncTFTNaviThemeToBleClient(forceSend = true)
         val resolvedText = resolvedEffectiveTFTNaviTheme()?.displayName ?: "不控制"
-        appendLog("5 寸 TFT 投屏字体颜色模式切换为：${mode.displayName}（当前目标：$resolvedText）", "BLE")
+        appendLog("TFT 投屏字体颜色模式切换为：${mode.displayName}（当前目标：$resolvedText）", "BLE")
     }
 
     fun triggerTFTNaviThemeSyncNow() {
         val s = _uiState.value
-        if (s.dashboardModel != NinebotDashboardModel.FIVE_INCH) {
-            appendLog("当前仪表尺寸为 ${s.dashboardModel.displayName}，仪表字体颜色同步仅支持九号 5 寸屏", "BLE")
+        if (!s.dashboardModel.supportsTFTNaviTheme) {
+            appendLog("当前仪表尺寸为 ${s.dashboardModel.displayName}，仪表字体颜色同步仅支持九号 5 寸 / 7 寸屏", "BLE")
             return
         }
         if ((s.vehicleProfile.tftBoard and 0xFF) != 0x23) {
@@ -1420,13 +1420,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         bleClient.configureTFTNaviTheme(appearance, forceSend = true)
     }
 
-    private fun resolvedEffectiveTFTNaviTheme(state: DashboardUiState = _uiState.value): NinebotTFTNaviThemeAppearance? {
-        if (!state.hasEverConnectedBle ||
-            state.dashboardModel != NinebotDashboardModel.FIVE_INCH ||
-            (state.vehicleProfile.tftBoard and 0xFF) != 0x23
-        ) return null
-        return state.bleTFTNaviThemeMode.resolvedAppearance(state.selectedTheme.isLightAppearance)
-    }
+    private fun resolvedEffectiveTFTNaviTheme(state: DashboardUiState = _uiState.value): NinebotTFTNaviThemeAppearance? =
+        state.effectiveTFTNaviThemeAppearance
 
     private fun syncTFTNaviThemeToBleClient(forceSend: Boolean) {
         bleClient.configureTFTNaviTheme(resolvedEffectiveTFTNaviTheme(), forceSend = forceSend)
@@ -2164,7 +2159,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 }
             }
             if (resetNaviTheme) {
-                appendLog("检测到更换车辆凭证，已断开旧连接并自动关闭 5 寸仪表字体颜色同步，连上新车后请按需重新开启", "BLE")
+                appendLog("检测到更换车辆凭证，已断开旧连接并自动关闭仪表字体颜色同步，连上新车后请按需重新开启", "BLE")
             } else if (switchedVehicle) {
                 appendLog("检测到更换车辆凭证，已断开旧车辆蓝牙连接", "BLE")
             }
@@ -2214,7 +2209,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
         if (persistResult is NinebotBLEPairingPersistenceResult.Saved) {
             if (resetNaviTheme) {
-                appendLog("检测到一键配对更换车辆，已自动关闭 5 寸仪表字体颜色同步，连上新车后请按需重新开启", "BLE")
+                appendLog("检测到一键配对更换车辆，已自动关闭仪表字体颜色同步，连上新车后请按需重新开启", "BLE")
             }
             val priorityHint = if (_uiState.value.bleCredentials?.isConfigured == true) "（备用，离线凭证优先）" else ""
             appendLog("已保存本机一键配对密钥到 Android Keystore$priorityHint：SN=${credentials.normalizedSN}", "BLE")
@@ -4056,7 +4051,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             "外接控制器" to ctrlMeta,
             "蓝牙 BMS / 计量模块" to bmsMeta,
             "BLE 0x23:0x71 开屏" to "开关=${if (s.bleProjectionTriggerEnabled) "开(${s.bleProjectionMode.shortName})" else "关"} | 状态=${s.tftProjectionState.statusText} | 探活应答=${bleClient.tftProjectionStats.keepaliveRepliesSent} 次 | 退屏ACK=${bleClient.tftProjectionStats.exitAcksSent} 次 | P2P自动联动=${if (s.autoConnectAndCastOnP2p) "开" else "关"}",
-            "5寸TFT字体颜色" to "模式=${s.bleTFTNaviThemeMode.shortName} | 当前目标=${resolvedEffectiveTFTNaviTheme(s)?.displayName ?: "不控制"} | 已提交=${bleClient.tftNaviThemeStats.sentCount} 次 | 最近=${bleClient.tftNaviThemeStats.lastEventSummary ?: "无"}",
+            "TFT字体颜色" to "模式=${s.bleTFTNaviThemeMode.shortName} | 当前目标=${resolvedEffectiveTFTNaviTheme(s)?.displayName ?: "不控制"} | 已提交=${bleClient.tftNaviThemeStats.sentCount} 次 | 最近=${bleClient.tftNaviThemeStats.lastEventSummary ?: "无"}",
             "电量来源与电压" to "${s.resolvedBattery.summaryText} | 电压寄存器=${s.bleTelemetry.activeVoltageSourceDesc ?: String.format(Locale.US, "0x%02X:0x%02X", s.vehicleProfile.voltageReg.board, s.vehicleProfile.voltageReg.register)} | 小哈=${if (s.batterySettings.xiaohaEnabled) "开" else "关"} | 容量=${s.batterySettings.batteryCapacityAh.toInt()}Ah",
             "定位权限" to "精确定位=${if (s.hasFineLocationPermission) "已授予" else "未授予"} | 后台始终允许=${if (s.hasBackgroundLocationPermission) "已授予" else "未授予"}",
             "主题与模式" to "${s.selectedTheme.displayName} (${s.selectedTheme.rawValue}) · 模拟骑行=${s.isDemoMode} · BLE优先=${s.preferBleTelemetry} · IMU融合=${s.imuFusionEnabled} · 省电模式=${if (s.powerSavingEnabled) "开" else "关"} · 帧率=${s.targetFps} FPS",

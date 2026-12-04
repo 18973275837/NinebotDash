@@ -161,7 +161,7 @@ public struct NinebotTFTProjectionStats: Equatable, Sendable {
     public init() {}
 }
 
-/// Compile-time closed whitelist of Ninebot 5-inch TFT projection overlay font appearances
+/// Compile-time closed whitelist of Ninebot 5-inch / 7-inch TFT projection overlay font appearances
 /// (`dst = 0x23, cmd = 0x06 writeNR, idx = 0xF7`, official `setDashNaviTheme`).
 /// Payload is 16-bit LE mask (`0x0001`) + 16-bit LE value (`0x0001` night/white text, `0x0000` day/black text).
 /// Affects only the TFT projection/navigation overlay layer and never alters vehicle control or normal instrument appearance.
@@ -200,7 +200,7 @@ public enum NinebotTFTNaviThemeAppearance: String, CaseIterable, Codable, Sendab
     }
 }
 
-/// User-facing preference for Ninebot 5-inch TFT overlay font color control (`default = .off` -> 100% read-only BLE).
+/// User-facing preference for Ninebot 5-inch / 7-inch TFT overlay font color control (`default = .off` -> 100% read-only BLE).
 public enum NinebotTFTNaviThemeMode: String, CaseIterable, Codable, Sendable, Identifiable {
     case off = "off"
     case followTheme = "follow_theme"
@@ -290,7 +290,7 @@ public protocol NinebotReadOnlySessionProtocol: AnyObject {
     func makeReadRegisterFrame(board: UInt8, register: UInt8, readLength: UInt8) throws -> (wire: Data, counter: UInt32)
     /// Strictly whitelisted TFT screen projection command (`dst = 0x23, cmd = 0x71` only).
     func makeTFTProjectionFrame(tftBoard: UInt8, command: NinebotTFTProjectionCommand) throws -> (wire: Data, counter: UInt32)
-    /// Strictly whitelisted 5-inch TFT overlay font color command (`dst = 0x23, cmd = 0x06 writeNR, idx = 0xF7` only).
+    /// Strictly whitelisted 5-inch / 7-inch TFT overlay font color command (`dst = 0x23, cmd = 0x06 writeNR, idx = 0xF7` only).
     func makeTFTNaviThemeFrame(tftBoard: UInt8, appearance: NinebotTFTNaviThemeAppearance) throws -> (wire: Data, counter: UInt32)
     func parseEncryptedResponse(_ frame: Data) throws -> NinebotRegisterResponse
 }

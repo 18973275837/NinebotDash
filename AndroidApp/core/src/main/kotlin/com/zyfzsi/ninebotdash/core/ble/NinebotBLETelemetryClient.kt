@@ -581,7 +581,7 @@ class NinebotBLETelemetryClient(
     }
 
     /**
-     * Configures the opt-in whitelisted 5-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`, default null / OFF).
+     * Configures the opt-in whitelisted 5-inch / 7-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`, default null / OFF).
      * Updates desired state synchronously under `stateLock` so disabling (`null`) immediately blocks any concurrent
      * in-flight auth completion from emitting stale frames. Same-value non-forced updates return early without bumping
      * `_naviThemeEpoch` so an already-queued theme transition is never swallowed.
@@ -1040,7 +1040,7 @@ class NinebotBLETelemetryClient(
             return
         }
 
-        // Priority 2: Whitelisted 5-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`).
+        // Priority 2: Whitelisted 5-inch / 7-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`).
         pendingTFTNaviTheme?.let { pending ->
             pendingTFTNaviTheme = null
             sendTFTNaviTheme(pending.appearance, s)
@@ -1213,7 +1213,7 @@ class NinebotBLETelemetryClient(
         }
         val tftBoard = activeProfile.tftBoard and 0xFF
         if (tftBoard != 0x23) {
-            emitLog(String.format(Locale.US, "安全拦截：5 寸仪表字体颜色仅允许目标板址 0x23，已跳过自定义板址 0x%02X", tftBoard))
+            emitLog(String.format(Locale.US, "安全拦截：TFT 仪表字体颜色仅允许目标板址 0x23，已跳过自定义板址 0x%02X", tftBoard))
             scheduleNextPoll()
             return
         }

@@ -182,7 +182,7 @@ public final class NinebotBLETelemetryClient {
     private var dashboardExitedProjection = false
     private var pendingProjectionCommands: [PendingProjectionCommand] = []
 
-    // Opt-in whitelisted 5-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`, default OFF -> 100% read-only)
+    // Opt-in whitelisted 5-inch / 7-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`, default OFF -> 100% read-only)
     // `_desiredTFTNaviTheme`, `_naviThemeEpoch`, `_connectionGeneration`, and `_isConnectionRequested` are synchronized
     // under `stateLock` so synchronous revocation (`configureTFTNaviTheme(nil)` / `disconnect()`) immediately blocks
     // any concurrent in-flight auth completion from emitting stale writes.
@@ -673,7 +673,7 @@ public final class NinebotBLETelemetryClient {
         }
     }
 
-    /// Configures the opt-in whitelisted 5-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`, default `nil` / OFF).
+    /// Configures the opt-in whitelisted 5-inch / 7-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`, default `nil` / OFF).
     /// Updates desired state synchronously under `stateLock` so disabling (`nil`) immediately blocks any concurrent
     /// in-flight auth completion from emitting stale frames. Same-value non-forced updates return early without bumping
     /// `_naviThemeEpoch` so an already-queued theme transition is never swallowed.
@@ -1144,7 +1144,7 @@ public final class NinebotBLETelemetryClient {
             return
         }
 
-        // Priority 2: Whitelisted 5-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`).
+        // Priority 2: Whitelisted 5-inch / 7-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`).
         if let pending = pendingTFTNaviTheme {
             pendingTFTNaviTheme = nil
             sendTFTNaviThemeOnQueue(pending.appearance, session: session)
@@ -1330,7 +1330,7 @@ public final class NinebotBLETelemetryClient {
         }
         let tftBoard = activeProfile.tftBoard
         guard tftBoard == 0x23 else {
-            emitLog(String(format: "安全拦截：5 寸仪表字体颜色仅允许目标板址 0x23，已跳过自定义板址 0x%02X", tftBoard))
+            emitLog(String(format: "安全拦截：TFT 仪表字体颜色仅允许目标板址 0x23，已跳过自定义板址 0x%02X", tftBoard))
             scheduleNextPollOnQueue()
             return
         }

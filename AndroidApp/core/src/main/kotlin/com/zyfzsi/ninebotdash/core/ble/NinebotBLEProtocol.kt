@@ -106,7 +106,7 @@ data class NinebotTFTProjectionStats(
 )
 
 /**
- * Compile-time closed whitelist of Ninebot 5-inch TFT projection overlay font appearances
+ * Compile-time closed whitelist of Ninebot 5-inch / 7-inch TFT projection overlay font appearances
  * (`dst = 0x23, cmd = 0x06 writeNR, idx = 0xF7`, official `setDashNaviTheme`).
  * Payload is 16-bit LE mask (`0x0001`) + 16-bit LE value (`0x0001` night/white text, `0x0000` day/black text).
  */
@@ -133,7 +133,7 @@ enum class NinebotTFTNaviThemeAppearance(
     }
 }
 
-/** User-facing preference for Ninebot 5-inch TFT overlay font color control (default OFF -> 100% read-only BLE). */
+/** User-facing preference for Ninebot 5-inch / 7-inch TFT overlay font color control (default OFF -> 100% read-only BLE). */
 enum class NinebotTFTNaviThemeMode(
     val rawValue: String,
     val displayName: String,

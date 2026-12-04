@@ -285,7 +285,7 @@ class NinebotV2SessionCipher {
     }
 
     /**
-     * Strictly whitelisted 5-inch TFT projection overlay font appearance command (`cmd = 0x06 writeNR, idx = 0xF7`).
+     * Strictly whitelisted 5-inch / 7-inch TFT projection overlay font appearance command (`cmd = 0x06 writeNR, idx = 0xF7`).
      * Closed enum restricts payload to `[01 00 01 00]` (night/white) or `[01 00 00 00]` (day/black).
      * Enforces a strict single-board whitelist (`tftBoard == 0x23` ONLY) and requires an active encrypted session (`serial >= 2`)
      * before consuming a rolling counter or constructing any ciphertext.

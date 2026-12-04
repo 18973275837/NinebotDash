@@ -119,7 +119,7 @@ struct BLESettingsView: View {
             oneClickPairingSection
             if controller.hasEverConnectedBLE {
                 tftProjectionSection
-                if controller.dashboardModel == .fiveInch {
+                if controller.dashboardModel.supportsTFTNaviTheme {
                     tftNaviThemeSection
                 }
             }
@@ -499,9 +499,9 @@ struct BLESettingsView: View {
                 }
             }
         } header: {
-            Text("实验功能：5 寸仪表投屏字体颜色")
+            Text("实验功能：仪表投屏字体颜色")
         } footer: {
-            Text("仅调整九号 5 寸仪表投屏时顶部状态栏与悬浮卡片的文字颜色，解决黑底黑字或白底白字看不清的问题；退出投屏后不影响日常仪表显示，也不涉及任何车辆控制。")
+            Text("仅调整九号 5 寸 / 7 寸仪表投屏时顶部状态栏与悬浮卡片的文字颜色，解决黑底黑字或白底白字看不清的问题；退出投屏后不影响日常仪表显示，也不涉及任何车辆控制。")
         }
     }
 

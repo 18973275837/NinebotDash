@@ -1178,6 +1178,14 @@ if CommandLine.arguments.contains("--self-test") {
                 var rejectedUnauthNavi = false
                 do { _ = try unauthNaviCipher.encryptTFTNaviThemeCommand(tftBoard: 0x23, appearance: .nightWhite) } catch { rejectedUnauthNavi = true }
                 check(rejectedUnauthNavi, "0x06/0xF7 must reject unauthenticated serial=0 cipher")
+                check(
+                    NinebotDashboardModel.fiveInch.supportsTFTNaviTheme &&
+                    NinebotDashboardModel.sevenInch.supportsTFTNaviTheme &&
+                    !NinebotDashboardModel.fourThreeInch.supportsTFTNaviTheme &&
+                    !NinebotDashboardModel.zeehoSixTwoInch.supportsTFTNaviTheme &&
+                    !NinebotDashboardModel.zeehoAE3FiveInch.supportsTFTNaviTheme,
+                    "0x06/0xF7 supportsTFTNaviTheme enabled for 5-inch and 7-inch only"
+                )
 
                 let d49 = LocalNetworkAddress.detectDashboardWiFi(wifiIP: "192.168.49.120", configuredTargetIP: "192.168.1.1")
                 let d1 = LocalNetworkAddress.detectDashboardWiFi(wifiIP: "192.168.1.50", configuredTargetIP: "192.168.1.1")

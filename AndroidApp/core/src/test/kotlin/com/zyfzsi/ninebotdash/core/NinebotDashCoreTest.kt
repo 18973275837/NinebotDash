@@ -1323,7 +1323,12 @@ class NinebotDashCoreTest {
         }
         assertEquals(0L, unauthCipher.txCounter)
 
-        // 2. Mode resolution against theme isLightAppearance metadata
+        // 2. Mode resolution against theme isLightAppearance metadata & hardware model capability (5-inch + 7-inch)
+        assertTrue(NinebotDashboardModel.FIVE_INCH.supportsTFTNaviTheme)
+        assertTrue(NinebotDashboardModel.SEVEN_INCH.supportsTFTNaviTheme)
+        assertFalse(NinebotDashboardModel.FOUR_THREE_INCH.supportsTFTNaviTheme)
+        assertFalse(NinebotDashboardModel.ZEEHO_SIX_TWO_INCH.supportsTFTNaviTheme)
+        assertFalse(NinebotDashboardModel.ZEEHO_AE3_FIVE_INCH.supportsTFTNaviTheme)
         assertNull(NinebotTFTNaviThemeMode.OFF.resolvedAppearance(false))
         assertNull(NinebotTFTNaviThemeMode.OFF.resolvedAppearance(true))
         assertEquals(

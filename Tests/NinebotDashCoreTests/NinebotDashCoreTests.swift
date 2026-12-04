@@ -2140,7 +2140,12 @@ final class NinebotDashCoreTests: XCTestCase {
         }
         XCTAssertEqual(unauthCipher.txCounter, 0)
 
-        // 2. Mode resolution against theme isLightAppearance metadata
+        // 2. Mode resolution against theme isLightAppearance metadata & hardware model capability (5-inch + 7-inch)
+        XCTAssertTrue(NinebotDashboardModel.fiveInch.supportsTFTNaviTheme)
+        XCTAssertTrue(NinebotDashboardModel.sevenInch.supportsTFTNaviTheme)
+        XCTAssertFalse(NinebotDashboardModel.fourThreeInch.supportsTFTNaviTheme)
+        XCTAssertFalse(NinebotDashboardModel.zeehoSixTwoInch.supportsTFTNaviTheme)
+        XCTAssertFalse(NinebotDashboardModel.zeehoAE3FiveInch.supportsTFTNaviTheme)
         XCTAssertNil(NinebotTFTNaviThemeMode.off.resolvedAppearance(forLightTheme: false))
         XCTAssertNil(NinebotTFTNaviThemeMode.off.resolvedAppearance(forLightTheme: true))
         XCTAssertEqual(NinebotTFTNaviThemeMode.followTheme.resolvedAppearance(forLightTheme: DashboardTheme.cyberSport.isLightAppearance), .nightWhite)
