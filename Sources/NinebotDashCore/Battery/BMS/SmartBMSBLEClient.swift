@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 import Foundation
 
@@ -47,6 +48,7 @@ public final class SmartBMSBLEClient {
     private var connectedAtUptime: TimeInterval = 0
     private var lastValidFrameUptime: TimeInterval?
     private var lastPollUptime: TimeInterval?
+    private var channelGeneration: UInt64 = 0
     private var preferWriteWithResponse = false
     private var hasFlippedWriteModeInSession = false
     private var watchdogTimer: DispatchSourceTimer?
@@ -244,6 +246,7 @@ public final class SmartBMSBLEClient {
         cancelTimers()
         driver.reset()
         driver.onConnected(deviceName: deviceName, activeServiceUUID: activeServiceUUID)
+        channelGeneration &+= 1
         isReconnectingDisconnect = false
         reconnectAttempt = 0
         let now = uptimeProvider()
@@ -293,7 +296,7 @@ public final class SmartBMSBLEClient {
     }
 
     private func handleNotificationOnQueue(_ chunk: Data) {
-        guard userWantsConnection else { return }
+        guard userWantsConnection, state.isConnected else { return }
         let nowUptime = uptimeProvider()
         let nowDate = Date()
         var decodeResult = BMSDecodeResult()
@@ -340,13 +343,15 @@ public final class SmartBMSBLEClient {
         guard !frames.isEmpty else { return }
         lastPollUptime = now
         let mode = preferWriteWithResponse
+        let generation = channelGeneration
         for (idx, frame) in frames.enumerated() {
             if idx == 0 {
                 transport.write(frame, preferWithResponse: mode)
             } else {
                 let delayMs = idx * 140
                 queue.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
-                    guard let self, self.userWantsConnection, self.state.isConnected else { return }
+                    guard let self, self.userWantsConnection, self.state.isConnected,
+                          self.channelGeneration == generation else { return }
                     self.transport.write(frame, preferWithResponse: self.preferWriteWithResponse)
                 }
             }
@@ -387,7 +392,22 @@ public final class SmartBMSBLEClient {
             return
         }
 
-        // 2. Driver periodic read-only poll
+        // Try unused read channels only until the first valid frame on this connection.
+        let staleTimeout = max(timing.staleFrameMinTimeoutSec, activeConfig.pollIntervalSec * 4.0)
+        let ref = lastValidFrameUptime ?? connectedAtUptime
+        if ref > 0 && (now - ref) >= staleTimeout {
+            if lastValidFrameUptime == nil, transport.tryNextReadChannel() {
+                setState(.connecting)
+                emitLog("当前 BMS 通道未收到有效回包，正在尝试下一蓝牙通道")
+                return
+            }
+            let reason = lastValidFrameUptime == nil ? "未收到 BMS 数据回包" : "BMS 数据超时中断"
+            emitLog("蓝牙 BMS 超过 \(String(format: "%.0f", staleTimeout))s 无有效帧，主动断开重连（\(reason)）")
+            forceReconnectOnQueue(reason: reason)
+            return
+        }
+
+        // Driver periodic read-only poll
         let pollFrames = driver.nextPollFrames(
             uptime: now,
             connectedAtUptime: connectedAtUptime,
@@ -397,15 +417,6 @@ public final class SmartBMSBLEClient {
         )
         if !pollFrames.isEmpty {
             sendFramesOnQueue(pollFrames, now: now)
-        }
-
-        // 3. Silent disconnect watchdog
-        let staleTimeout = max(timing.staleFrameMinTimeoutSec, activeConfig.pollIntervalSec * 4.0)
-        let ref = lastValidFrameUptime ?? connectedAtUptime
-        if ref > 0 && (now - ref) >= staleTimeout {
-            let reason = lastValidFrameUptime == nil ? "未收到 BMS 数据回包" : "BMS 数据超时中断"
-            emitLog("蓝牙 BMS 超过 \(String(format: "%.0f", staleTimeout))s 无有效帧，主动断开重连（\(reason)）")
-            forceReconnectOnQueue(reason: reason)
         }
     }
 

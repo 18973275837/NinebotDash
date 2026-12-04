@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 #if canImport(XCTest)
 import XCTest
@@ -297,6 +298,24 @@ final class SmartBMSTests: XCTestCase {
         XCTAssertEqual(tel.remainingCapacityAh ?? 0, 45.0, accuracy: 0.1)
     }
 
+    private static func makeLegacyANTFrame() -> Data {
+        var lf = [UInt8](repeating: 0, count: 140)
+        lf[0] = 0xAA; lf[1] = 0x55; lf[2] = 0xAA; lf[3] = 0xFF
+        Self.putUInt16BE(&lf, at: 4, 542) // 54.2V
+        for i in 0..<4 { Self.putUInt16BE(&lf, at: 6 + i * 2, UInt16(3380 + i * 10)) }
+        Self.putInt32BE(&lf, at: 70, 80) // +80 raw -> / -10.0 = -8.0A discharging
+        lf[74] = 41 // 41% SOC
+        Self.putUInt32BE(&lf, at: 75, 50_000_000)
+        Self.putUInt32BE(&lf, at: 79, 20_500_000)
+        Self.putInt16BE(&lf, at: 91, 25)
+        Self.putInt16BE(&lf, at: 101, -4)
+        lf[103] = 0x01; lf[104] = 0x01
+        lf[123] = 4
+        let lcrc = BMSChecksum.sum16(lf[4..<138])
+        Self.putUInt16BE(&lf, at: 138, lcrc)
+        return Data(lf)
+    }
+
     func testANTModernAndLegacyDecoding() {
         // 1. Modern ANT 7E A1
         let modernDriver = ANTBMSDriver()
@@ -349,27 +368,128 @@ final class SmartBMSTests: XCTestCase {
         // 2. Legacy ANT 140B AA 55 AA FF
         let legacyDriver = ANTBMSDriver()
         var legacyTel = BMSTelemetry()
-        var lf = [UInt8](repeating: 0, count: 140)
-        lf[0] = 0xAA; lf[1] = 0x55; lf[2] = 0xAA; lf[3] = 0xFF
-        Self.putUInt16BE(&lf, at: 4, 542) // 54.2V
-        for i in 0..<4 { Self.putUInt16BE(&lf, at: 6 + i * 2, UInt16(3380 + i * 10)) }
-        Self.putInt32BE(&lf, at: 70, 80) // +80 raw -> / -10.0 = -8.0A discharging
-        lf[74] = 41 // 41% SOC
-        Self.putUInt32BE(&lf, at: 75, 50_000_000)
-        Self.putUInt32BE(&lf, at: 79, 20_500_000)
-        Self.putInt16BE(&lf, at: 91, 25)
-        lf[103] = 0x01; lf[104] = 0x01
-        lf[123] = 4
-        let lcrc = BMSChecksum.sum16(lf[4..<138])
-        Self.putUInt16BE(&lf, at: 138, lcrc)
+        let lf = Self.makeLegacyANTFrame()
 
-        let rl = legacyDriver.ingestNotification(Data(lf), into: &legacyTel, now: Date(), uptime: 12.0)
+        let rl = legacyDriver.ingestNotification(lf, into: &legacyTel, now: Date(), uptime: 12.0)
         XCTAssertEqual(rl.validFrames, 1)
         XCTAssertEqual(legacyTel.socPercent, 41)
         XCTAssertEqual(legacyTel.packVoltageVolts ?? 0, 54.2, accuracy: 0.05)
         XCTAssertEqual(legacyTel.currentAmps ?? 0, -8.0, accuracy: 0.05)
         XCTAssertEqual(legacyTel.dischargePowerWatts ?? 0, 54.2 * 8.0, accuracy: 1.0)
         XCTAssertEqual(legacyTel.deltaCellMillivolts, 30)
+        XCTAssertEqual(legacyTel.temperaturesC.last, -4)
+    }
+
+    func testANTEndpointsUseTheAdvertisedRolesAndKeepTheLegacyChannelFirst() {
+        typealias Characteristic = BMSBLECharacteristic
+        typealias Endpoints = BMSBLEEndpoints
+        for profile in [ANTBMSDriver.bleProfileStatic, AutoDetectBMSDriver.bleProfileStatic] {
+            for (first, second) in [("FFE2", "FFE3"), ("FFE4", "FFE5")] {
+                let writer = Characteristic(uuid: first, canWrite: true, canNotify: false)
+                let reader = Characteristic(uuid: second, canWrite: false, canNotify: true)
+                XCTAssertEqual(profile.endpoints(forService: "FFE0", characteristics: [reader, writer]),
+                               [Endpoints(write: 1, notify: 0)])
+                let reverse = [Characteristic(uuid: first, canWrite: false, canNotify: true),
+                               Characteristic(uuid: second, canWrite: true, canNotify: false)]
+                XCTAssertEqual(profile.endpoints(forService: "FFE0", characteristics: reverse),
+                               [Endpoints(write: 1, notify: 0)])
+                let duplex = Characteristic(uuid: BMSChecksum.normalizeUUID(second).lowercased(),
+                                            canWrite: true, canNotify: true)
+                XCTAssertEqual(profile.endpoints(forService: BMSChecksum.normalizeUUID(first), characteristics: [duplex]),
+                               [Endpoints(write: 0, notify: 0)])
+                XCTAssertTrue(profile.endpoints(forService: first, characteristics: [reader]).isEmpty)
+                XCTAssertTrue(profile.endpoints(forService: "180F", characteristics: [reader, writer]).isEmpty)
+                let legacy = [Characteristic(uuid: "FFE1", canWrite: true, canNotify: false),
+                              Characteristic(uuid: "FFE1", canWrite: false, canNotify: true)]
+                XCTAssertEqual(profile.endpoints(forService: "FFE0", characteristics: legacy + [reader, writer]),
+                               [Endpoints(write: 0, notify: 1), Endpoints(write: 3, notify: 2)])
+            }
+            let incomplete = [Characteristic(uuid: "FFE2", canWrite: true, canNotify: false),
+                              Characteristic(uuid: "FFE5", canWrite: false, canNotify: true)]
+            XCTAssertTrue(profile.endpoints(forService: "FFE0", characteristics: incomplete).isEmpty)
+        }
+        XCTAssertEqual(ANTBMSDriver.bleProfileStatic.allCandidateServiceUUIDs, ["FFE0", "FFE2", "FFE4"])
+        let anonymous = BLEDiscoveredDevice(id: "fixture", name: "", rssi: -58, advertisesNUS: false,
+                                            advertisedServiceUUIDs: ["FFE4"])
+        XCTAssertNil(BMSDriverRegistry.inferKind(for: anonymous))
+        XCTAssertFalse(JikongBMSDriver.bleProfileStatic.allCandidateServiceUUIDs.contains("FFE4"))
+    }
+
+    func testANTFragmentStartingWithHeaderBytesPreservesThePendingStatusFrame() {
+        var frame = Self.makeLegacyANTFrame()
+        frame.replaceSubrange(20..<24, with: [0xaa, 0x55, 0xaa, 0xff])
+        let sum = frame[4..<138].reduce(UInt16(0)) { $0 &+ UInt16($1) }
+        frame[138] = UInt8(sum >> 8)
+        frame[139] = UInt8(truncatingIfNeeded: sum)
+        let driver = ANTBMSDriver()
+        var telemetry = BMSTelemetry()
+        XCTAssertEqual(driver.ingestNotification(frame.prefix(20), into: &telemetry, now: Date(), uptime: 1).validFrames, 0)
+        XCTAssertEqual(driver.ingestNotification(frame.dropFirst(20), into: &telemetry, now: Date(), uptime: 2).validFrames, 1)
+        XCTAssertEqual(telemetry.socPercent, 41)
+    }
+
+    func testDedicatedANTServicesRequireAnActualStatusFrameInAutoMode() {
+        for service in ["FFE2", "FFE4"] {
+            let driver = AutoDetectBMSDriver()
+            driver.onConnected(deviceName: "", activeServiceUUID: service)
+            XCTAssertEqual(driver.initialHandshakeFrames(), [ANTBMSDriver.modernStatusCommand])
+            let poll = driver.nextPollFrames(uptime: 103, connectedAtUptime: 100, lastValidFrameUptime: nil,
+                                             lastPollUptime: 100, pollIntervalSec: 1)
+            XCTAssertEqual(poll, [ANTBMSDriver.legacyStatusCommand])
+            var telemetry = BMSTelemetry()
+            var bad = Self.makeLegacyANTFrame()
+            bad[50] ^= 1
+            let ignored = driver.ingestNotification(ANTBMSDriver.modernStatusCommand + bad, into: &telemetry, now: Date(), uptime: 104)
+            XCTAssertEqual(ignored.validFrames, 0)
+            XCTAssertNil(telemetry.socPercent)
+
+            let frame = Self.makeLegacyANTFrame()
+            for byte in frame { _ = driver.ingestNotification(Data([byte]), into: &telemetry, now: Date(), uptime: 105) }
+            XCTAssertEqual(telemetry.detectedKind, .ant)
+            XCTAssertEqual(telemetry.cellVoltagesVolts, [3.38, 3.39, 3.4, 3.41])
+            XCTAssertEqual(telemetry.temperaturesC.last, -4)
+        }
+    }
+
+    func testSilentANTChannelAdvancesOnceAndAWorkingChannelReconnectsOnDataLoss() {
+        let transport = MockBMSBLETransport()
+        let lock = NSLock()
+        var now = 100.0
+        let client = SmartBMSBLEClient(transport: transport,
+            timing: .init(watchdogTickSec: 0.05, staleFrameMinTimeoutSec: 5, writeModeFlipTimeoutSec: 30,
+                          reconnectBaseDelaySec: 5, reconnectMaxDelaySec: 5),
+            uptimeProvider: { lock.withLock { now } })
+        let advanced = expectation(description: "silent channel advanced")
+        let reconnect = expectation(description: "lost confirmed data triggers normal reconnect")
+        transport.onTryNextReadChannel = { [weak transport] in
+            guard let transport else { return false }
+            transport.onConnected?("ANT-BLE", transport.simulatedDeviceID, "FFE4")
+            advanced.fulfill()
+            return true
+        }
+        client.onStateChanged = { state in
+            if case .reconnecting = state { reconnect.fulfill() }
+        }
+        client.connect(config: BMSConfig(enabled: true, kind: .ant, deviceNameHint: "ANT-BLE", pollIntervalSec: 1))
+        client.syncBarrier()
+        client.syncBarrier()
+        transport.simulateNotification(ANTBMSDriver.modernStatusCommand)
+        client.syncBarrier()
+        XCTAssertEqual(client.frameStats.valid, 0)
+        lock.withLock { now = 110 }
+        wait(for: [advanced], timeout: 2)
+        client.syncBarrier()
+        transport.simulateNotification(Self.makeLegacyANTFrame())
+        client.syncBarrier()
+        XCTAssertEqual(transport.connectCount, 1)
+        XCTAssertEqual(client.telemetry.socPercent, 41)
+        XCTAssertEqual(client.frameStats.valid, 1)
+        lock.withLock { now = 120 }
+        wait(for: [reconnect], timeout: 2)
+        client.syncBarrier()
+        XCTAssertNil(client.telemetry.socPercent)
+        client.disconnect()
+        client.syncBarrier()
     }
 
     func testDalyD2_81_AndClassicA5Decoding() {

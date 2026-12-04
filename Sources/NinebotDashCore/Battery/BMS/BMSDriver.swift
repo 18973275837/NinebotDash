@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 import Foundation
 
@@ -153,7 +154,8 @@ public final class AutoDetectBMSDriver: BMSDriver {
         nameHintPrefixes: ["JK-", "JK_", "JKBMS", "JBD-", "ANT-BLE", "ANT_BLE", "DL-", "TP_", "YY-", "YY_", "YYBMS", "YANYANG", "彦阳", "NIU_", "BLUEBABE", "BLUE", "LB", "蓝宝", "EM2APP", "EM02"],
         manufacturerIDs: [0x0B65, 0x4B4A, 0x0102, 0x0104, 0x0107, 0x0302, 0x0303, 0x0402],
         skipMtuRequest: true,
-        allowAnyNotifyCharacteristicFallback: true
+        allowAnyNotifyCharacteristicFallback: true,
+        additionalChannels: ANTBMSDriver.additionalChannels
     )
 
     private static let bleProfilePreferFFE2Write = BMSBLEProfile(
@@ -229,7 +231,9 @@ public final class AutoDetectBMSDriver: BMSDriver {
             || upperName.hasPrefix("NIU_") || upperName.contains("HELTEC")
 
         let baseOrderedKinds: [BMSKind]
-        if BMSChecksum.uuidMatches(normSvc, expected: "FF00") {
+        if ["FFE2", "FFE4"].contains(where: { BMSChecksum.uuidMatches(normSvc, expected: $0) }) {
+            baseOrderedKinds = [.ant]
+        } else if BMSChecksum.uuidMatches(normSvc, expected: "FF00") {
             if looksYanyang {
                 baseOrderedKinds = [.yanyang, .jbd, .tianpower]
             } else if upperName.hasPrefix("TP_") {
@@ -324,7 +328,7 @@ public final class AutoDetectBMSDriver: BMSDriver {
 
         // Advance candidate every 2.0s while probing if no valid frame has decoded yet.
         let probeReference = lastProbeSwitchUptime > 0 ? lastProbeSwitchUptime : connectedAtUptime
-        if (uptime - probeReference) >= 2.0 {
+        if candidates.count > 1, (uptime - probeReference) >= 2.0 {
             if candidates[probeIndex].kind == .luxing {
                 candidates[probeIndex].reset()
             }
