@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 #if os(iOS)
 import CoreGraphics
@@ -2058,27 +2059,53 @@ final class DashboardController: ObservableObject {
         }
     }
 
-    func savePairedBLECredentials(_ credentials: NinebotBLECredentials) {
+    private func savePairedBLECredentials(_ credentials: NinebotBLECredentials) throws {
         let previousSN = pairedBLECredentials?.sn
-        let switchedVehicle = (previousSN != nil && !previousSN!.isEmpty && previousSN != credentials.sn)
-        do {
-            try credentialStore.savePairedCredentials(credentials)
-            pairedBLECredentials = credentials
-            if switchedVehicle && bleTFTNaviThemeMode.isEnabled {
-                bleTFTNaviThemeMode = .off
-                UserDefaults.standard.set(NinebotTFTNaviThemeMode.off.rawValue, forKey: "nd_ble_tft_navi_theme_mode")
-                bleClient.configureTFTNaviTheme(nil)
-                appendLog("检测到一键配对更换车辆，已自动关闭 5 寸仪表字体颜色同步，连上新车后请按需重新开启", category: "BLE")
-            }
-            if case .keyInvalid = bleState {
-                bleState = .disconnected
-            }
-            let priorityHint = (bleCredentials?.isConfigured == true) ? "（备用，离线凭证优先）" : ""
-            appendLog("已保存本机一键配对密钥到钥匙串\(priorityHint)：SN=\(credentials.sn)", category: "BLE")
-            evaluateDashboardWiFiAutoTrigger(reason: "已保存本机配对密钥")
-        } catch {
-            appendLog("保存本机配对密钥到钥匙串失败：\(error.localizedDescription)", category: "BLE")
+        try credentialStore.savePairedCredentials(credentials)
+        pairedBLECredentials = credentials
+        if let previousSN, !previousSN.isEmpty, previousSN != credentials.sn, bleTFTNaviThemeMode.isEnabled {
+            bleTFTNaviThemeMode = .off
+            UserDefaults.standard.set(NinebotTFTNaviThemeMode.off.rawValue, forKey: "nd_ble_tft_navi_theme_mode")
+            bleClient.configureTFTNaviTheme(nil)
+            appendLog("检测到一键配对更换车辆，已自动关闭 5 寸仪表字体颜色同步，连上新车后请按需重新开启", category: "BLE")
         }
+        if case .keyInvalid = bleState {
+            bleState = .disconnected
+        }
+        let priorityHint = (bleCredentials?.isConfigured == true) ? "（备用，离线凭证优先）" : ""
+        appendLog("已保存本机一键配对密钥到钥匙串\(priorityHint)：SN=\(credentials.sn)", category: "BLE")
+        evaluateDashboardWiFiAutoTrigger(reason: "已保存本机配对密钥")
+    }
+
+    private func handleBLEPairingState(_ state: NinebotBLEPairingState) async {
+        guard state == blePairingClient.state else { return }
+        if !state.isActive {
+            bleTransportSwitch.setActiveMode(.telemetry)
+        }
+        guard case .succeeded(let credentials) = state else {
+            blePairingState = state
+            return
+        }
+
+        do {
+            try savePairedBLECredentials(credentials)
+        } catch {
+            blePairingState = .failed(message: "车辆已确认配对，但 iPhone 未能将蓝牙凭证存入钥匙串。请解锁 iPhone 后重新配对。")
+            appendLog("保存本机配对密钥到钥匙串失败：\(error.localizedDescription)", category: "BLE")
+            return
+        }
+        blePairingState = state
+        if !hasEverConnectedBLE {
+            hasEverConnectedBLE = true
+            UserDefaults.standard.set(true, forKey: "nd_has_ever_connected_ble")
+        }
+        bleProjectionTriggerEnabled = true
+        UserDefaults.standard.set(true, forKey: "nd_ble_tft_trigger")
+        bleClient.configureTFTProjection(enabled: true, mode: bleProjectionMode)
+        appendLog("一键蓝牙配对成功（SN=\(credentials.sn)），已保存为本机配对密钥并自动开启「投屏时自动开启仪表画面」，即将自动建立蓝牙连接", category: "BLE")
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        guard blePairingClient.state == state, pairedBLECredentials == credentials, !isBLEActive else { return }
+        connectBLE(disableDemoImmediately: false)
     }
 
     func clearBLECredentials() {
@@ -2857,41 +2884,14 @@ final class DashboardController: ObservableObject {
         blePairingClient.connectedDeviceIDProvider = { [weak self] in
             self?.bleTransport.connectedPeripheralID
         }
-        blePairingClient.onStateChanged = { [weak self] newState in
+        blePairingClient.onStateChanged = { [weak self] state in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                let liveState = self.blePairingClient.state
-                self.blePairingState = liveState
-                if !liveState.isActive {
-                    self.bleTransportSwitch.setActiveMode(.telemetry)
-                }
+                await self?.handleBLEPairingState(state)
             }
         }
         blePairingClient.onReadyForButtonPress = {
             Task { @MainActor in
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-            }
-        }
-        blePairingClient.onPairingSucceeded = { [weak self] creds in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if !self.blePairingClient.state.isActive {
-                    self.bleTransportSwitch.setActiveMode(.telemetry)
-                }
-                self.savePairedBLECredentials(creds)
-                if !self.hasEverConnectedBLE {
-                    self.hasEverConnectedBLE = true
-                    UserDefaults.standard.set(true, forKey: "nd_has_ever_connected_ble")
-                }
-                self.bleProjectionTriggerEnabled = true
-                UserDefaults.standard.set(true, forKey: "nd_ble_tft_trigger")
-                self.bleClient.configureTFTProjection(enabled: true, mode: self.bleProjectionMode)
-                self.appendLog("一键蓝牙配对成功（SN=\(creds.sn)），已保存为本机配对密钥并自动开启「投屏时自动开启仪表画面」，即将自动建立蓝牙连接", category: "BLE")
-                try? await Task.sleep(nanoseconds: 350_000_000)
-                guard !self.blePairingClient.state.isActive,
-                      self.pairedBLECredentials == creds,
-                      !self.isBLEActive else { return }
-                self.connectBLE(disableDemoImmediately: false)
             }
         }
         blePairingClient.onLog = { [weak self] msg in
