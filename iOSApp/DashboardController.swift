@@ -2553,7 +2553,16 @@ final class DashboardController: ObservableObject {
 
     private func loadStoredBLEConfig() {
         do {
-            bleCredentials = try credentialStore.loadCredentials()
+            var loadedManual = try credentialStore.loadCredentials()
+            if !hasEverConnectedBLE,
+               var manual = loadedManual,
+               manual.protocolKind == .v2Auth,
+               NinebotBLECredentials.preferredManualOfflineProtocol(sn: manual.sn, bleKeyHex: manual.bleKeyHex) == .shortFrameAuth {
+                manual.protocolKind = .shortFrameAuth
+                loadedManual = manual
+                try? credentialStore.saveCredentials(manual)
+            }
+            bleCredentials = loadedManual
             pairedBLECredentials = try credentialStore.loadPairedCredentials()
             if let savedProfile = try credentialStore.loadProfile() {
                 vehicleProfile = savedProfile
@@ -2974,6 +2983,15 @@ final class DashboardController: ObservableObject {
         bleClient.onActiveCredentialSourceChanged = { [weak self] source in
             Task { @MainActor [weak self] in
                 self?.activeBLECredentialSource = source
+            }
+        }
+        bleClient.onCredentialProtocolResolved = { [weak self] source, resolvedKind in
+            Task { @MainActor [weak self] in
+                guard let self, source == .manualOffline else { return }
+                guard var creds = self.bleCredentials, creds.protocolKind != resolvedKind else { return }
+                creds.protocolKind = resolvedKind
+                self.bleCredentials = creds
+                try? self.credentialStore.saveCredentials(creds)
             }
         }
         bleClient.onStateChanged = { [weak self] newState in

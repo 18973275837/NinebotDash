@@ -36,6 +36,7 @@ import com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingPersistence
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingPersistenceResult
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingState
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingTarget
+import com.zyfzsi.ninebotdash.core.ble.NinebotBLEProtocolKind
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLETelemetryClient
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLETransportSwitch
 import com.zyfzsi.ninebotdash.core.ble.NinebotTFTNaviThemeAppearance
@@ -3260,7 +3261,16 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     private fun loadStoredBleConfig() {
         runCatching {
-            val creds = credentialStore.loadCredentials()
+            var creds = credentialStore.loadCredentials()
+            if (!_uiState.value.hasEverConnectedBle &&
+                creds != null &&
+                creds.protocolKind == NinebotBLEProtocolKind.V2_AUTH &&
+                NinebotBLECredentials.preferredManualOfflineProtocol(creds.sn, creds.bleKeyHex) == NinebotBLEProtocolKind.SHORT_FRAME_AUTH
+            ) {
+                val upgraded = creds.copy(protocolKind = NinebotBLEProtocolKind.SHORT_FRAME_AUTH)
+                creds = upgraded
+                runCatching { credentialStore.saveCredentials(upgraded) }
+            }
             val pairedCreds = credentialStore.loadPairedCredentials()
             val profile = credentialStore.loadProfile() ?: NinebotVehicleProfile.DEFAULT_TWO_WHEELER
             bleClient.updateProfile(profile)
@@ -3461,6 +3471,20 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
         bleClient.onActiveCredentialSourceChanged = { source ->
             _uiState.update { it.copy(activeBleCredentialSource = source) }
+        }
+        bleClient.onCredentialProtocolResolved = { source, resolvedKind ->
+            if (source == NinebotBLECredentialSource.MANUAL_OFFLINE) {
+                synchronized(bleCredentialLock) {
+                    val current = _uiState.value.bleCredentials
+                    if (current != null && current.protocolKind != resolvedKind) {
+                        val updated = current.copy(protocolKind = resolvedKind)
+                        runCatching { credentialStore.saveCredentials(updated) }
+                            .onSuccess {
+                                _uiState.update { it.copy(bleCredentials = updated) }
+                            }
+                    }
+                }
+            }
         }
         bleClient.onStateChanged = onBleState@{ st ->
             if (st.isConnected && !bleClient.isConnectionRequested) {

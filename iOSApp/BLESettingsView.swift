@@ -524,7 +524,7 @@ struct BLESettingsView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("离线蓝牙凭证（粘贴您自行准备的 32 位或 64 位十六进制离线凭证）")
+                Text("离线蓝牙凭证（粘贴离线凭证文本或 32 / 64 位十六进制密钥）")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 TextEditor(text: $credentialInput)
@@ -759,28 +759,46 @@ struct BLESettingsView: View {
 
     private func saveCredentialsDraft() {
         do {
-            let parsed = try NinebotBLECredentialParser.parseKeyInput(credentialInput)
-            let validSN = try NinebotBLECredentialParser.validateSN(snInput)
+            let parsed = try NinebotBLECredentialParser.parseManualCredentialInput(credentialInput)
+            let trimmedSN = snInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            let candidateSN: String = {
+                if let extracted = parsed.extractedSN,
+                   !extracted.isEmpty,
+                   (trimmedSN.isEmpty || trimmedSN.uppercased() == controller.bleCredentials?.sn) {
+                    return extracted
+                }
+                return trimmedSN
+            }()
+            let validSN = try NinebotBLECredentialParser.validateSN(candidateSN)
+            if parsed.wasStructuredPayload && validSN.count < 8 {
+                throw NinebotBLEConfigError.invalidSN
+            }
             let inheritedPeripheralID: String? = (controller.bleCredentials?.sn == validSN)
                 ? controller.bleCredentials?.preferredPeripheralID
                 : nil
             let inheritedDeviceName: String? = (controller.bleCredentials?.sn == validSN)
                 ? controller.bleCredentials?.preferredDeviceName
                 : nil
+            let inheritedAdvertisedSNLen: Int? = (controller.bleCredentials?.sn == validSN)
+                ? controller.bleCredentials?.advertisedSNLength
+                : nil
             let matchedSelectedName: String? = selectedDeviceName.flatMap { name in
                 name.uppercased() == validSN ? name : nil
             }
-            let creds = NinebotBLECredentials(
+            let creds = NinebotBLECredentials.manualOffline(
                 sn: validSN,
                 bleKeyHex: parsed.bleKeyHex,
-                protocolKind: .v2Auth,
                 preferredPeripheralID: selectedPeripheralID ?? inheritedPeripheralID,
-                preferredDeviceName: matchedSelectedName ?? inheritedDeviceName
+                preferredDeviceName: matchedSelectedName ?? inheritedDeviceName,
+                advertisedSNLength: inheritedAdvertisedSNLen,
+                issuedAtEpochSec: parsed.issuedAtEpochSec,
+                validityDurationRaw: parsed.validityDurationRaw,
+                refreshWindowMinutes: parsed.refreshWindowMinutes
             )
             controller.saveBLECredentials(creds)
             snInput = creds.sn
             credentialInput = ""
-            parseFeedback = "已加密保存离线蓝牙凭证（SN：\(creds.sn)）"
+            parseFeedback = "已加密保存离线蓝牙凭证（SN：\(creds.sn)，\(creds.authorizationStatusSummary())）"
             parseIsError = false
         } catch {
             parseFeedback = error.localizedDescription

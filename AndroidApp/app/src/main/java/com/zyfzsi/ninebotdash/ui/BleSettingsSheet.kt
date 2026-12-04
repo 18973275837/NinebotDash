@@ -621,7 +621,7 @@ fun BleSettingsSheet(
                 OutlinedTextField(
                     value = credInput,
                     onValueChange = { credInput = it },
-                    label = { Text("离线蓝牙凭证（粘贴 32 位或 64 位十六进制离线凭证）") },
+                    label = { Text("离线蓝牙凭证（粘贴离线凭证文本或 32 / 64 位十六进制）") },
                     minLines = 3,
                     maxLines = 5,
                     modifier = Modifier.fillMaxWidth()
@@ -635,8 +635,20 @@ fun BleSettingsSheet(
                     Button(
                         onClick = {
                             try {
-                                val parsed = NinebotBLECredentialParser.parseKeyInput(credInput)
-                                val validSn = NinebotBLECredentialParser.validateSN(snInput)
+                                val parsed = NinebotBLECredentialParser.parseManualCredentialInput(credInput)
+                                val trimmedSn = snInput.trim()
+                                val extractedSn = parsed.extractedSN
+                                val candidateSn = if (!extractedSn.isNullOrEmpty() &&
+                                    (trimmedSn.isEmpty() || trimmedSn.uppercase(Locale.US) == state.bleCredentials?.normalizedSN)
+                                ) {
+                                    extractedSn
+                                } else {
+                                    trimmedSn
+                                }
+                                val validSn = NinebotBLECredentialParser.validateSN(candidateSn)
+                                if (parsed.wasStructuredPayload && validSn.length < 8) {
+                                    throw com.zyfzsi.ninebotdash.core.ble.NinebotBLEConfigException.InvalidSN()
+                                }
                                 val inheritedMac = if (state.bleCredentials?.normalizedSN == validSn) {
                                     state.bleCredentials.preferredDeviceAddress
                                 } else {
@@ -647,20 +659,28 @@ fun BleSettingsSheet(
                                 } else {
                                     null
                                 }
+                                val inheritedAdvSnLen = if (state.bleCredentials?.normalizedSN == validSn) {
+                                    state.bleCredentials.advertisedSNLength
+                                } else {
+                                    null
+                                }
                                 val matchedSelectedName = selectedDeviceName?.takeIf {
                                     it.uppercase(Locale.US) == validSn
                                 }
-                                val creds = NinebotBLECredentials(
+                                val creds = NinebotBLECredentials.manualOffline(
                                     sn = validSn,
                                     bleKeyHex = parsed.bleKeyHex,
-                                    protocolKind = NinebotBLEProtocolKind.V2_AUTH,
                                     preferredDeviceAddress = selectedMac ?: inheritedMac,
-                                    preferredDeviceName = matchedSelectedName ?: inheritedDeviceName
+                                    preferredDeviceName = matchedSelectedName ?: inheritedDeviceName,
+                                    advertisedSNLength = inheritedAdvSnLen,
+                                    issuedAtEpochSec = parsed.issuedAtEpochSec,
+                                    validityDurationRaw = parsed.validityDurationRaw,
+                                    refreshWindowMinutes = parsed.refreshWindowMinutes
                                 )
                                 onSaveCredentials(creds)
                                 snInput = creds.normalizedSN
                                 credInput = ""
-                                feedback = "已加密保存离线蓝牙凭证（SN：${creds.normalizedSN}）"
+                                feedback = "已加密保存离线蓝牙凭证（SN：${creds.normalizedSN}，${creds.authorizationStatusSummary()}）"
                                 feedbackError = false
                             } catch (e: Exception) {
                                 feedback = e.message ?: "输入格式无效"
