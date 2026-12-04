@@ -2521,8 +2521,8 @@ final class DashboardController: ObservableObject {
         bleClient.setBackgroundStandbyMode(bleStandby)
         externalControllerClient.setBackgroundStandbyMode(bleStandby)
         smartBMSClient.setBackgroundStandbyMode(bleStandby)
-        // Pause Xiaoha when backgrounded without streaming, OR during cold-wait for dashboard under Power Saving Mode.
-        let pauseXiaoha = isInBackgroundState && (!isStreamingToNinebot || (powerSavingEnabled && !streamerReady))
+        // Pause Xiaoha when backgrounded without HTTP viewers and without active streaming (or during cold-wait under Power Saving Mode).
+        let pauseXiaoha = isInBackgroundState && !hasHTTPClients && (!isStreamingToNinebot || (powerSavingEnabled && !streamerReady))
         // Allow brief background BLE scan when verifying a newly-joined ambiguous 192.168.1.x dashboard Wi-Fi.
         let allowBgConnectScan = !bleStandby || (pendingAutoCastWiFiKey != nil)
         bleTransport.setAppBackgroundState(

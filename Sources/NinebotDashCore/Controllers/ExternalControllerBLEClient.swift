@@ -51,6 +51,7 @@ public final class ExternalControllerBLEClient {
     private var userWantsConnection = false
     private var backgroundStandbyMode = false
     private var deferredReconnectAfterStandby = false
+    private var hasSentInitialReadOnlyFrames = false
     private var isReconnectingDisconnect = false
     private var reconnectAttempt = 0
     private var connectedAtUptime: TimeInterval = 0
@@ -232,6 +233,13 @@ public final class ExternalControllerBLEClient {
                         self.lastRealtimeUptime = now
                     }
                     self.emitLog("回到前台或开始推流，外接控制器蓝牙已恢复实时遥测")
+                    if !self.hasSentInitialReadOnlyFrames || self.lastRealtimeUptime == nil {
+                        self.hasSentInitialReadOnlyFrames = true
+                        let initFrames = self.driver.initialReadOnlyFrames(config: self.activeConfig)
+                        if !initFrames.isEmpty {
+                            self.sendFramesOnQueue(initFrames, now: now)
+                        }
+                    }
                     self.startWatchdogTimerOnQueue()
                 } else if self.deferredReconnectAfterStandby || self.reconnectWorkItem == nil {
                     self.deferredReconnectAfterStandby = false
@@ -326,6 +334,8 @@ public final class ExternalControllerBLEClient {
 
     private func disconnectOnQueue(logMessage: String) {
         userWantsConnection = false
+        deferredReconnectAfterStandby = false
+        hasSentInitialReadOnlyFrames = false
         isReconnectingDisconnect = false
         sessionToken &+= 1
         connectionAttemptToken &+= 1
@@ -406,7 +416,9 @@ public final class ExternalControllerBLEClient {
         emitLog("外接控制器已建链（\(activeConfig.kind.displayName) · \(displayLabel)），等待实时只读数据流…")
         onConnectedDeviceUpdated?(displayLabel, deviceID)
 
+        hasSentInitialReadOnlyFrames = false
         if !backgroundStandbyMode {
+            hasSentInitialReadOnlyFrames = true
             let initFrames = driver.initialReadOnlyFrames(config: activeConfig)
             if !initFrames.isEmpty {
                 sendFramesOnQueue(initFrames, now: now)
@@ -423,6 +435,7 @@ public final class ExternalControllerBLEClient {
         sessionToken &+= 1
         cancelTimers()
         driver.reset()
+        hasSentInitialReadOnlyFrames = false
         lastRealtimeUptime = nil
         lastWriteUptime = nil
         lastTripSpeedUptime = 0
@@ -543,7 +556,7 @@ public final class ExternalControllerBLEClient {
     // MARK: - Outbound Write Scheduler, Watchdog & Reconnect
 
     private func sendFramesOnQueue(_ frames: [ControllerOutboundFrame], now: TimeInterval) {
-        guard !frames.isEmpty else { return }
+        guard !frames.isEmpty, !backgroundStandbyMode else { return }
         let expectedSession = sessionToken
         var cumulativeDelayMs = 0
 
@@ -562,6 +575,7 @@ public final class ExternalControllerBLEClient {
                     self.pendingBurstWorkItems.removeValue(forKey: token)
                     guard self.userWantsConnection,
                           self.state.isConnected,
+                          !self.backgroundStandbyMode,
                           self.sessionToken == expectedSession else { return }
                     self.lastWriteUptime = self.uptimeProvider()
                     self.transport.write(payload, preferWithResponse: self.preferWriteWithResponse)

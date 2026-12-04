@@ -571,11 +571,14 @@ public enum BackgroundPowerPolicy {
     }
 
     /// Returns true when GPS + 50 Hz IMU sensors should pause in background.
-    /// Always pauses when backgrounded without active dashboard streaming.
+    /// Pauses only when Power Saving Mode is enabled, app is backgrounded, not streaming to a
+    /// dashboard, and no LAN HTTP `/stream` viewer is actively consuming live telemetry.
     public static func shouldPauseSensorsInBackground(
         appForeground: Bool,
-        isStreaming: Bool
+        isStreaming: Bool,
+        hasHTTPStreamClients: Bool = false,
+        powerSavingEnabled: Bool = true
     ) -> Bool {
-        !appForeground && !isStreaming
+        powerSavingEnabled && !appForeground && !isStreaming && !hasHTTPStreamClients
     }
 }

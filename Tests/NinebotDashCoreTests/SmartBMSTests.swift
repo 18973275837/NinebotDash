@@ -1993,6 +1993,38 @@ final class SmartBMSTests: XCTestCase {
         XCTAssertGreaterThan(transport.connectCount, connectsBeforeDrop, "Exiting BMS standby must resume deferred reconnect")
         client.disconnect()
         client.syncBarrier()
+
+        // Connecting while already in standby must defer initial 0x97 handshake until wake
+        let bgTransport = MockBMSBLETransport()
+        bgTransport.simulatedDeviceName = "JK-BMS-BgConnect"
+        bgTransport.simulatedServiceUUID = "FFE0"
+        let bgClient = SmartBMSBLEClient(
+            transport: bgTransport,
+            timing: SmartBMSBLEClient.TimingConfig(
+                watchdogTickSec: 0.04,
+                staleFrameMinTimeoutSec: 20.0,
+                writeModeFlipTimeoutSec: 5.0,
+                reconnectBaseDelaySec: 0.04,
+                reconnectMaxDelaySec: 0.08
+            ),
+            uptimeProvider: { clockLock.withLock { nowSec } }
+        )
+        bgClient.setBackgroundStandbyMode(true)
+        bgClient.connect(config: BMSConfig(enabled: true, kind: .jikong, deviceNameHint: "JK-BMS-BgConnect", pollIntervalSec: 0.5))
+        bgClient.syncBarrier()
+        Thread.sleep(forTimeInterval: 0.1)
+        bgClient.syncBarrier()
+        XCTAssertTrue(bgClient.state.isConnected)
+        XCTAssertEqual(bgTransport.writtenFrames.count, 0, "Connected-in-standby BMS must not write handshake while suspended")
+
+        bgClient.setBackgroundStandbyMode(false)
+        bgClient.syncBarrier()
+        XCTAssertTrue(
+            bgTransport.writtenFrames.contains(JikongBMSDriver.deviceInfoCommand),
+            "Exiting standby after background connect must immediately emit JK 0x97 initialHandshakeFrames"
+        )
+        bgClient.disconnect()
+        bgClient.syncBarrier()
     }
 }
 #endif

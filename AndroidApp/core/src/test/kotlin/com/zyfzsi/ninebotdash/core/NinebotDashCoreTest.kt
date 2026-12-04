@@ -4006,6 +4006,22 @@ class NinebotDashCoreTest {
         assertTrue(BackgroundPowerPolicy.shouldPauseSensorsInBackground(appForeground = false, isStreaming = false))
         assertFalse(BackgroundPowerPolicy.shouldPauseSensorsInBackground(appForeground = false, isStreaming = true))
         assertFalse(BackgroundPowerPolicy.shouldPauseSensorsInBackground(appForeground = true, isStreaming = false))
+        assertFalse(
+            BackgroundPowerPolicy.shouldPauseSensorsInBackground(
+                appForeground = false,
+                isStreaming = false,
+                hasHttpStreamClients = true,
+                powerSavingEnabled = true
+            )
+        )
+        assertFalse(
+            BackgroundPowerPolicy.shouldPauseSensorsInBackground(
+                appForeground = false,
+                isStreaming = false,
+                hasHttpStreamClients = false,
+                powerSavingEnabled = false
+            )
+        )
 
         // 2. NinebotBLETelemetryClient Scheme-A background standby mode
         assertEquals(2.0, NinebotBLETelemetryClient.TimingConfig.STANDARD.backgroundStandbyPollIntervalSec, 0.001)
@@ -4167,5 +4183,43 @@ class NinebotDashCoreTest {
         }
         assertTrue("Exiting standby must trigger deferred reconnect", ctrlTransport.connectCount > connectsBeforeDrop)
         ctrlClient.shutdown()
+
+        // 5. ExternalControllerBLEClient connecting while ALREADY in standby must defer initialReadOnlyFrames until wake
+        val standbyCtrlTransport = MockControllerBLETransport()
+        val standbyCtrlClient = ExternalControllerBLEClient(
+            transport = standbyCtrlTransport,
+            timing = ExternalControllerBLEClient.TimingConfig(
+                staleFrameTimeoutSec = 5.0,
+                watchdogTickSec = 0.04,
+                reconnectBaseDelaySec = 0.04,
+                reconnectMaxDelaySec = 0.08,
+                writeModeFlipTimeoutSec = 2.0
+            )
+        )
+        standbyCtrlClient.setBackgroundStandbyMode(true)
+        standbyCtrlClient.connect(
+            ExternalControllerConfig(
+                enabled = true,
+                kind = ExternalControllerKind.LINGBO,
+                deviceNameHint = "LingBo_BgConnect",
+                preferredDeviceID = "LB-BG-01",
+                lingboBondPassword = "012345"
+            )
+        )
+        standbyCtrlClient.syncBarrier()
+        Thread.sleep(120)
+        standbyCtrlClient.syncBarrier()
+        assertTrue(standbyCtrlClient.state.isConnected)
+        assertEquals("Connected-in-standby controller must not emit initial frames yet", 0, standbyCtrlTransport.writtenFrames.size)
+
+        standbyCtrlClient.setBackgroundStandbyMode(false)
+        standbyCtrlClient.syncBarrier()
+        Thread.sleep(50)
+        standbyCtrlClient.syncBarrier()
+        assertTrue(
+            "Exiting standby after background connect must immediately send initialReadOnlyFrames (readParamSlotPacket)",
+            standbyCtrlTransport.writtenFrames.any { it.contentEquals(LingBoBLEConstants.READ_PARAM_SLOT_PACKET) }
+        )
+        standbyCtrlClient.shutdown()
     }
 }

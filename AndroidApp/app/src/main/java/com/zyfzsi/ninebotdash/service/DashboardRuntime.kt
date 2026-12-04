@@ -753,7 +753,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             )
             setRenderPaused(!needRender)
 
-            if (BackgroundPowerPolicy.shouldPauseSensorsInBackground(appForeground = isFg, isStreaming = isStreaming)) {
+            if (BackgroundPowerPolicy.shouldPauseSensorsInBackground(
+                    appForeground = isFg,
+                    isStreaming = isStreaming,
+                    hasHttpStreamClients = hasHttpClients,
+                    powerSavingEnabled = state.powerSavingEnabled
+                )
+            ) {
                 sensorProvider.pauseForBackground()
             } else {
                 sensorProvider.resumeFromBackgroundIfNeeded()
@@ -768,7 +774,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             bleClient.setBackgroundStandbyMode(bleStandby)
             externalControllerClient.setBackgroundStandbyMode(bleStandby)
             smartBMSClient.setBackgroundStandbyMode(bleStandby)
-            val pauseXiaoha = !isFg && (!isStreaming || (state.powerSavingEnabled && !streamerReady))
+            val pauseXiaoha = !isFg && !hasHttpClients && (!isStreaming || (state.powerSavingEnabled && !streamerReady))
             bleTransport.setAppBackgroundState(
                 inBackground = !isFg,
                 pauseXiaoha = pauseXiaoha,

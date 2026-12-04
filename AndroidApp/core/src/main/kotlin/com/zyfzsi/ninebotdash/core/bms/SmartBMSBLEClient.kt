@@ -47,6 +47,7 @@ class SmartBMSBLEClient(
     private var userWantsConnection = false
     private var backgroundStandbyMode = false
     private var deferredReconnectAfterStandby = false
+    private var hasSentInitialHandshake = false
     private var isReconnectingDisconnect = false
     private var reconnectAttempt = 0
     private var connectedAtUptimeSec = 0.0
@@ -164,6 +165,8 @@ class SmartBMSBLEClient(
     fun disconnect() {
         worker.execute {
             userWantsConnection = false
+            deferredReconnectAfterStandby = false
+            hasSentInitialHandshake = false
             isReconnectingDisconnect = false
             cancelTimers()
             driver.reset()
@@ -231,15 +234,23 @@ class SmartBMSBLEClient(
                     lastPollUptimeSec = null
                     emitLog("回到前台或开始推流，蓝牙 BMS 已恢复电量采集")
                     startWatchdogOnWorker()
-                    val pollFrames = driver.nextPollFrames(
-                        uptimeSec = now,
-                        connectedAtUptimeSec = connectedAtUptimeSec,
-                        lastValidFrameUptimeSec = lastValidFrameUptimeSec,
-                        lastPollUptimeSec = null,
-                        pollIntervalSec = activeConfig.pollIntervalSec
-                    )
-                    if (pollFrames.isNotEmpty()) {
-                        sendFramesOnWorker(pollFrames, now)
+                    if (!hasSentInitialHandshake || lastValidFrameUptimeSec == null) {
+                        hasSentInitialHandshake = true
+                        val handshake = driver.initialHandshakeFrames()
+                        if (handshake.isNotEmpty()) {
+                            sendFramesOnWorker(handshake, now)
+                        }
+                    } else {
+                        val pollFrames = driver.nextPollFrames(
+                            uptimeSec = now,
+                            connectedAtUptimeSec = connectedAtUptimeSec,
+                            lastValidFrameUptimeSec = lastValidFrameUptimeSec,
+                            lastPollUptimeSec = null,
+                            pollIntervalSec = activeConfig.pollIntervalSec
+                        )
+                        if (pollFrames.isNotEmpty()) {
+                            sendFramesOnWorker(pollFrames, now)
+                        }
                     }
                 } else if (deferredReconnectAfterStandby || reconnectFuture == null) {
                     deferredReconnectAfterStandby = false
@@ -295,7 +306,9 @@ class SmartBMSBLEClient(
         emitLog("蓝牙 BMS 已建链（$displayLabel · 服务=${activeServiceUUID ?: "默认"}），开始只读采集电量…")
         onConnectedDeviceUpdated?.invoke(displayLabel, deviceID)
 
+        hasSentInitialHandshake = false
         if (!backgroundStandbyMode) {
+            hasSentInitialHandshake = true
             val handshake = driver.initialHandshakeFrames()
             sendFramesOnWorker(handshake, now)
             startWatchdogOnWorker()
@@ -309,6 +322,7 @@ class SmartBMSBLEClient(
         }
         cancelTimers()
         driver.reset()
+        hasSentInitialHandshake = false
         lastValidFrameUptimeSec = null
         lastPollUptimeSec = null
 

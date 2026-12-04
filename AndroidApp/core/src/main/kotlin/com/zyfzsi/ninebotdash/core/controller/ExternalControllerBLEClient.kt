@@ -48,6 +48,7 @@ class ExternalControllerBLEClient(
     private var userWantsConnection = false
     private var backgroundStandbyMode = false
     private var deferredReconnectAfterStandby = false
+    private var hasSentInitialReadOnlyFrames = false
     private var isReconnectingDisconnect = false
     private var reconnectAttempt = 0
     private var connectedAtUptimeSec = 0.0
@@ -268,6 +269,13 @@ class ExternalControllerBLEClient(
                         lastRealtimeUptimeSec = now
                     }
                     emitLog("回到前台或开始推流，外接控制器蓝牙已恢复实时遥测")
+                    if (!hasSentInitialReadOnlyFrames || lastRealtimeUptimeSec == null) {
+                        hasSentInitialReadOnlyFrames = true
+                        val initFrames = driver.initialReadOnlyFrames(activeConfig)
+                        if (initFrames.isNotEmpty()) {
+                            sendFramesOnWorker(initFrames, now)
+                        }
+                    }
                     startWatchdogOnWorker()
                 } else if (deferredReconnectAfterStandby || reconnectFuture == null) {
                     deferredReconnectAfterStandby = false
@@ -291,6 +299,8 @@ class ExternalControllerBLEClient(
 
     private fun disconnectOnWorker(logMessage: String) {
         userWantsConnection = false
+        deferredReconnectAfterStandby = false
+        hasSentInitialReadOnlyFrames = false
         isReconnectingDisconnect = false
         sessionToken += 1L
         connectionAttemptToken += 1L
@@ -366,7 +376,9 @@ class ExternalControllerBLEClient(
         emitLog("外接控制器已建链（${activeConfig.kind.displayName} · $displayLabel），等待实时只读数据流…")
         onConnectedDeviceUpdated?.invoke(displayLabel, deviceID)
 
+        hasSentInitialReadOnlyFrames = false
         if (!backgroundStandbyMode) {
+            hasSentInitialReadOnlyFrames = true
             val initFrames = driver.initialReadOnlyFrames(activeConfig)
             if (initFrames.isNotEmpty()) {
                 sendFramesOnWorker(initFrames, now)
@@ -383,6 +395,7 @@ class ExternalControllerBLEClient(
         sessionToken += 1L
         cancelTimers()
         driver.reset()
+        hasSentInitialReadOnlyFrames = false
         lastRealtimeUptimeSec = null
         lastWriteUptimeSec = null
         lastTripSpeedUptimeSec = 0.0
@@ -492,7 +505,7 @@ class ExternalControllerBLEClient(
     }
 
     private fun sendFramesOnWorker(frames: List<ControllerOutboundFrame>, now: Double) {
-        if (frames.isEmpty()) return
+        if (frames.isEmpty() || backgroundStandbyMode) return
         val expectedSession = sessionToken
         var cumulativeDelayMs = 0L
 
@@ -507,7 +520,7 @@ class ExternalControllerBLEClient(
                 val token = nextBurstToken
                 val future = worker.schedule({
                     pendingBurstFutures.remove(token)
-                    if (!userWantsConnection || !state.isConnected || sessionToken != expectedSession) {
+                    if (!userWantsConnection || !state.isConnected || backgroundStandbyMode || sessionToken != expectedSession) {
                         return@schedule
                     }
                     lastWriteUptimeSec = clockSec()

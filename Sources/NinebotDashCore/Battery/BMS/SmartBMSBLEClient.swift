@@ -44,6 +44,7 @@ public final class SmartBMSBLEClient {
     private var userWantsConnection = false
     private var backgroundStandbyMode = false
     private var deferredReconnectAfterStandby = false
+    private var hasSentInitialHandshake = false
     private var isReconnectingDisconnect = false
     private var reconnectAttempt = 0
     private var connectedAtUptime: TimeInterval = 0
@@ -187,6 +188,8 @@ public final class SmartBMSBLEClient {
         queue.async { [weak self] in
             guard let self else { return }
             self.userWantsConnection = false
+            self.deferredReconnectAfterStandby = false
+            self.hasSentInitialHandshake = false
             self.isReconnectingDisconnect = false
             self.cancelTimers()
             self.driver.reset()
@@ -249,15 +252,23 @@ public final class SmartBMSBLEClient {
                     self.lastPollUptime = nil
                     self.emitLog("回到前台或开始推流，蓝牙 BMS 已恢复电量采集")
                     self.startWatchdogTimerOnQueue()
-                    let pollFrames = self.driver.nextPollFrames(
-                        uptime: now,
-                        connectedAtUptime: self.connectedAtUptime,
-                        lastValidFrameUptime: self.lastValidFrameUptime,
-                        lastPollUptime: nil,
-                        pollIntervalSec: self.activeConfig.pollIntervalSec
-                    )
-                    if !pollFrames.isEmpty {
-                        self.sendFramesOnQueue(pollFrames, now: now)
+                    if !self.hasSentInitialHandshake || self.lastValidFrameUptime == nil {
+                        self.hasSentInitialHandshake = true
+                        let handshake = self.driver.initialHandshakeFrames()
+                        if !handshake.isEmpty {
+                            self.sendFramesOnQueue(handshake, now: now)
+                        }
+                    } else {
+                        let pollFrames = self.driver.nextPollFrames(
+                            uptime: now,
+                            connectedAtUptime: self.connectedAtUptime,
+                            lastValidFrameUptime: self.lastValidFrameUptime,
+                            lastPollUptime: nil,
+                            pollIntervalSec: self.activeConfig.pollIntervalSec
+                        )
+                        if !pollFrames.isEmpty {
+                            self.sendFramesOnQueue(pollFrames, now: now)
+                        }
                     }
                 } else if self.deferredReconnectAfterStandby || self.reconnectWorkItem == nil {
                     self.deferredReconnectAfterStandby = false
@@ -321,7 +332,9 @@ public final class SmartBMSBLEClient {
         emitLog("蓝牙 BMS 已建链（\(displayLabel) · 服务=\(activeServiceUUID ?? "默认")），开始只读采集电量…")
         onConnectedDeviceUpdated?(displayLabel, deviceID)
 
+        hasSentInitialHandshake = false
         if !backgroundStandbyMode {
+            hasSentInitialHandshake = true
             let handshake = driver.initialHandshakeFrames()
             sendFramesOnQueue(handshake, now: now)
             startWatchdogTimerOnQueue()
@@ -335,6 +348,7 @@ public final class SmartBMSBLEClient {
         }
         cancelTimers()
         driver.reset()
+        hasSentInitialHandshake = false
         lastValidFrameUptime = nil
         lastPollUptime = nil
 

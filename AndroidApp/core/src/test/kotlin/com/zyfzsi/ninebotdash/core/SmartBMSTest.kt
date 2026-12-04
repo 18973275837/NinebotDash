@@ -1669,5 +1669,31 @@ class SmartBMSTest {
         }
         assertTrue("Exiting BMS standby must resume deferred reconnect", transport.connectCount > connectsBeforeDrop)
         client.shutdown()
+
+        // Connecting while already in standby must defer initial 0x97 handshake until wake
+        val bgTransport = MockBMSBLETransport().apply {
+            simulatedDeviceName = "JK-BMS-BgConnect"
+            simulatedServiceUUID = "FFE0"
+        }
+        val bgClient = SmartBMSBLEClient(
+            transport = bgTransport,
+            timing = SmartBMSBLEClient.TimingConfig(0.04, 20.0, 5.0, 0.04, 0.08),
+            clockSec = { synchronized(clockLock) { nowSec } }
+        )
+        bgClient.setBackgroundStandbyMode(true)
+        bgClient.connect(BMSConfig(enabled = true, kind = BMSKind.JIKONG, deviceNameHint = "JK-BMS-BgConnect", pollIntervalSec = 0.5))
+        bgClient.syncBarrier()
+        Thread.sleep(100)
+        bgClient.syncBarrier()
+        assertTrue(bgClient.state.isConnected)
+        assertEquals("Connected-in-standby BMS must not write handshake while suspended", 0, bgTransport.writtenFrames.size)
+
+        bgClient.setBackgroundStandbyMode(false)
+        bgClient.syncBarrier()
+        assertTrue(
+            "Exiting standby after background connect must immediately emit JK 0x97 initialHandshakeFrames",
+            bgTransport.writtenFrames.any { it.contentEquals(JikongBMSDriver.DEVICE_INFO_COMMAND) }
+        )
+        bgClient.shutdown()
     }
 }

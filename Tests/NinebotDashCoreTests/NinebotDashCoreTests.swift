@@ -5768,6 +5768,12 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(BackgroundPowerPolicy.shouldPauseSensorsInBackground(appForeground: false, isStreaming: false))
         XCTAssertFalse(BackgroundPowerPolicy.shouldPauseSensorsInBackground(appForeground: false, isStreaming: true))
         XCTAssertFalse(BackgroundPowerPolicy.shouldPauseSensorsInBackground(appForeground: true, isStreaming: false))
+        XCTAssertFalse(BackgroundPowerPolicy.shouldPauseSensorsInBackground(
+            appForeground: false, isStreaming: false, hasHTTPStreamClients: true, powerSavingEnabled: true
+        ))
+        XCTAssertFalse(BackgroundPowerPolicy.shouldPauseSensorsInBackground(
+            appForeground: false, isStreaming: false, hasHTTPStreamClients: false, powerSavingEnabled: false
+        ))
 
         // 3. NinebotStreamer.shouldAcceptVideoFrame full codec matrix
         // Stopped / awaitingLink / unsupportedDashboard always block
@@ -6132,6 +6138,43 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertGreaterThan(ctrlTransport.connectCount, connectsBeforeDrop, "Exiting standby must trigger deferred reconnect")
         ctrlClient.disconnect()
         ctrlClient.syncBarrier()
+
+        // 8. ExternalControllerBLEClient connecting while ALREADY in standby must defer initialReadOnlyFrames until wake
+        let standbyCtrlTransport = MockControllerBLETransport()
+        let standbyCtrlClient = ExternalControllerBLEClient(
+            transport: standbyCtrlTransport,
+            timing: ExternalControllerBLEClient.TimingConfig(
+                staleFrameTimeoutSec: 5.0,
+                watchdogTickSec: 0.04,
+                reconnectBaseDelaySec: 0.04,
+                reconnectMaxDelaySec: 0.08,
+                writeModeFlipTimeoutSec: 2.0
+            )
+        )
+        standbyCtrlClient.setBackgroundStandbyMode(true)
+        standbyCtrlClient.connect(config: ExternalControllerConfig(
+            enabled: true,
+            kind: .lingbo,
+            deviceNameHint: "LingBo_BgConnect",
+            preferredDeviceID: "LB-BG-01",
+            lingboBondPassword: "012345"
+        ))
+        standbyCtrlClient.syncBarrier()
+        Thread.sleep(forTimeInterval: 0.12)
+        standbyCtrlClient.syncBarrier()
+        XCTAssertTrue(standbyCtrlClient.state.isConnected)
+        XCTAssertEqual(standbyCtrlTransport.writtenFrames.count, 0, "Connected-in-standby controller must not emit initial frames yet")
+
+        standbyCtrlClient.setBackgroundStandbyMode(false)
+        standbyCtrlClient.syncBarrier()
+        Thread.sleep(forTimeInterval: 0.05)
+        standbyCtrlClient.syncBarrier()
+        XCTAssertTrue(
+            standbyCtrlTransport.writtenFrames.contains(LingBoBLEConstants.readParamSlotPacket),
+            "Exiting standby after background connect must immediately send initialReadOnlyFrames (readParamSlotPacket)"
+        )
+        standbyCtrlClient.disconnect()
+        standbyCtrlClient.syncBarrier()
     }
 }
 #endif
