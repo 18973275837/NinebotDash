@@ -4292,6 +4292,8 @@ final class NinebotDashCoreTests: XCTestCase {
             var texts: [String] = []
             var clipStack: [Bool] = [false]
             var unclippedTexts: [String] = []
+            var lastSpeedX: Double = -1.0
+            var lastSpeedSize: Double = 0.0
 
             func reset() {
                 solidCards = 0
@@ -4301,6 +4303,8 @@ final class NinebotDashCoreTests: XCTestCase {
                 texts.removeAll()
                 clipStack = [false]
                 unclippedTexts.removeAll()
+                lastSpeedX = -1.0
+                lastSpeedSize = 0.0
             }
             func save() {
                 clipStack.append(clipStack.last ?? false)
@@ -4348,6 +4352,10 @@ final class NinebotDashCoreTests: XCTestCase {
                 if text == "2.4" || text == "2.6" {
                     tpmsSizes.append(size)
                 }
+                if text == "52" {
+                    lastSpeedX = x
+                    lastSpeedSize = size
+                }
             }
             func drawGradientText(text: String, x: Double, y: Double, size: Double, colors: [DashColor], glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Bool) {
                 texts.append(text)
@@ -4382,6 +4390,17 @@ final class NinebotDashCoreTests: XCTestCase {
             for sz in canvas.tpmsSizes {
                 XCTAssertGreaterThanOrEqual(sz, 16.0, "\(theme.rawValue) TPMS font size (\(sz)pt) must be enlarged (>= 16pt) per Spec v3.3")
                 XCTAssertLessThanOrEqual(sz, 19.0, "\(theme.rawValue) TPMS font size (\(sz)pt) must stay subordinate (<= 19pt) per Spec v3.3")
+            }
+            if theme == .lightDots {
+                // LightDots stays dead-center (x=424 on 848x480) with enlarged speed even when navigation is active
+                XCTAssertEqual(canvas.lastSpeedX, 424.0, accuracy: 0.5)
+                XCTAssertGreaterThanOrEqual(canvas.lastSpeedSize, 128.0)
+                var noNavSnap = snap
+                noNavSnap.navigation = nil
+                canvas.reset()
+                dispatchRegisteredTheme(theme: .lightDots, canvas: canvas, powerFX: PowerFXState(), reactiveFX: ReactiveThemeState(), snapshot: noNavSnap)
+                XCTAssertEqual(canvas.lastSpeedX, 424.0, accuracy: 0.5)
+                XCTAssertGreaterThanOrEqual(canvas.lastSpeedSize, 128.0)
             }
         }
     }
