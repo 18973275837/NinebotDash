@@ -219,7 +219,8 @@ class FarDriverControllerDriver : ExternalControllerDriver {
 
     override fun matchesDiscoveredDevice(device: BLEDiscoveredDevice): Boolean {
         if (device.advertisesNUS || device.looksLikeNinebotSN) return false
-        val upperName = device.name.trim().uppercase()
+        val rawName = if (device.nameSource == BLEDiscoveredDevice.NameSource.PLACEHOLDER) "" else device.name
+        val upperName = rawName.trim().uppercase()
         if (upperName.isNotEmpty()) {
             if (FarDriverBLEConstants.EXCLUDED_NAME_KEYWORDS.any { upperName.contains(it) }) {
                 return false

@@ -330,7 +330,7 @@ public final class SmartBMSBLEClient {
             : deviceName
         setState(.connected(deviceName: displayLabel))
         emitLog("蓝牙 BMS 已建链（\(displayLabel) · 服务=\(activeServiceUUID ?? "默认")），开始只读采集电量…")
-        onConnectedDeviceUpdated?(displayLabel, deviceID)
+        onConnectedDeviceUpdated?(deviceName.trimmingCharacters(in: .whitespacesAndNewlines), deviceID)
 
         hasSentInitialHandshake = false
         if !backgroundStandbyMode {

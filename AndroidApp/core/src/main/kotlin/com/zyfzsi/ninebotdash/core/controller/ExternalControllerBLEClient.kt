@@ -270,6 +270,8 @@ class ExternalControllerBLEClient(
                     }
                     emitLog("回到前台或开始推流，外接控制器蓝牙已恢复实时遥测")
                     if (!hasSentInitialReadOnlyFrames || lastRealtimeUptimeSec == null) {
+                        driver.reset()
+                        hasFlippedWriteModeInSession = false
                         hasSentInitialReadOnlyFrames = true
                         val initFrames = driver.initialReadOnlyFrames(activeConfig)
                         if (initFrames.isNotEmpty()) {
@@ -374,7 +376,7 @@ class ExternalControllerBLEClient(
         }
         setState(ExternalControllerConnectionState.Connected(displayLabel))
         emitLog("外接控制器已建链（${activeConfig.kind.displayName} · $displayLabel），等待实时只读数据流…")
-        onConnectedDeviceUpdated?.invoke(displayLabel, deviceID)
+        onConnectedDeviceUpdated?.invoke(deviceName.trim(), deviceID)
 
         hasSentInitialReadOnlyFrames = false
         if (!backgroundStandbyMode) {
@@ -553,7 +555,7 @@ class ExternalControllerBLEClient(
             lastRealtimeUptimeSec == null &&
             !hasFlippedWriteModeInSession &&
             connectedAtUptimeSec > 0.0 &&
-            (now - connectedAtUptimeSec) >= timing.writeModeFlipTimeoutSec
+            (now - connectedAtUptimeSec) >= max(timing.writeModeFlipTimeoutSec, driver.minimumWriteModeProbeSec)
         ) {
             hasFlippedWriteModeInSession = true
             preferWriteWithResponse = !preferWriteWithResponse

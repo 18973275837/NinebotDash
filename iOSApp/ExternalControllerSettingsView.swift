@@ -60,7 +60,7 @@ struct ExternalControllerSettingsView: View {
                                                start: controller.startExternalControllerScan,
                                                stop: controller.stopExternalControllerScan) { device in
                     controller.selectExternalControllerDevice(device)
-                    deviceNameDraft = device.name
+                    deviceNameDraft = device.nameSource == .placeholder ? "" : device.name
                     feedbackText = "已选择控制器：\(device.name)"
                     feedbackIsError = false
                     showScannerSheet = false

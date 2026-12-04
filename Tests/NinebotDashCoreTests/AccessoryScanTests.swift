@@ -1,4 +1,5 @@
 // Copyright (c) 2026 chang797 <https://github.com/chang797>
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Contribution to NinebotDash under the additional terms in NOTICE.
 
@@ -161,5 +162,52 @@ final class AccessoryScanTests: XCTestCase {
         XCTAssertNil(telemetry.freshSpeedKmh(at: 12, now: now))
         XCTAssertEqual(snapshot(at: 12).telemetrySource, .gpsIMU)
         XCTAssertEqual(snapshot(at: 12).speedKmh, 9)
+    }
+
+    func testProvisionalFFE0MatchIsPrunedWhenScanResponseRevealsExcludedDevice() {
+        var scan = AccessoryScanResults { ExternalControllerRegistry.matchedKind(for: $0) != nil }
+        scan.record(device("led", "外接控制器", rssi: -64, source: .placeholder, services: ["FFE0"]))
+        scan.record(device("apt", "外接控制器 (系统已连)", rssi: 0, source: .placeholder, services: ["FFE0"]))
+        XCTAssertEqual(scan.matchingDevices.map(\.id), ["led", "apt"])
+
+        // Scan response reveals LED strip -> must be removed from matching controller list while keeping raw devices order.
+        scan.record(device("led", "LEDDMX-01", rssi: -63, source: .advertised))
+        scan.record(device("apt", "APT-F750", rssi: -58, source: .advertised))
+        XCTAssertEqual(scan.devices.map(\.id), ["led", "apt"])
+        XCTAssertEqual(scan.matchingDevices.map(\.id), ["apt"])
+        XCTAssertEqual(ExternalControllerRegistry.scannerBadgeText(for: scan.matchingDevices[0]), "APT 控制器")
+    }
+
+    func testConnectedCallbackReportsRawDeviceNameAndStandbyWakeResetsAPTAutoProbe() {
+        let transport = MockControllerBLETransport()
+        transport.simulatedDeviceName = ""
+        transport.simulatedDeviceID = "UUID-NAMELESS-APT"
+        var fakeNow: TimeInterval = 10.0
+        let client = ExternalControllerBLEClient(
+            transport: transport,
+            timing: .init(staleFrameTimeoutSec: 5.0, watchdogTickSec: 10.0, writeModeFlipTimeoutSec: 3.6),
+            uptimeProvider: { fakeNow }
+        )
+        var reportedName: String?
+        client.onConnectedDeviceUpdated = { name, _ in reportedName = name }
+
+        let cfg = ExternalControllerConfig(enabled: true, kind: .aptAuto, preferredDeviceID: "UUID-NAMELESS-APT")
+        client.connect(config: cfg)
+        client.syncBarrier()
+        client.syncBarrier()
+
+        XCTAssertEqual(reportedName, "")
+        XCTAssertEqual(transport.writtenFrames.last, APTBLEConstants.a8InitPacket)
+
+        // Enter standby, advance past A8 window without locking realtime data, then wake: must restart from A8 init.
+        client.setBackgroundStandbyMode(true)
+        client.syncBarrier()
+        transport.clearRecordedWrites()
+        fakeNow = 50.0
+        client.setBackgroundStandbyMode(false)
+        client.syncBarrier()
+        XCTAssertEqual(transport.writtenFrames.first, APTBLEConstants.a8InitPacket)
+        client.disconnect()
+        client.syncBarrier()
     }
 }

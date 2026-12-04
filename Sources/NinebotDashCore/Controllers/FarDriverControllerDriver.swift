@@ -210,7 +210,8 @@ public final class FarDriverControllerDriver: ExternalControllerDriver {
         if device.advertisesNUS || device.looksLikeNinebotSN {
             return false
         }
-        let upperName = device.name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let rawName = device.nameSource == .placeholder ? "" : device.name
+        let upperName = rawName.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         if !upperName.isEmpty {
             if FarDriverBLEConstants.excludedNameKeywords.contains(where: { upperName.contains($0) }) {
                 return false

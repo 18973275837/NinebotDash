@@ -235,6 +235,8 @@ public final class ExternalControllerBLEClient {
                     }
                     self.emitLog("回到前台或开始推流，外接控制器蓝牙已恢复实时遥测")
                     if !self.hasSentInitialReadOnlyFrames || self.lastRealtimeUptime == nil {
+                        self.driver.reset()
+                        self.hasFlippedWriteModeInSession = false
                         self.hasSentInitialReadOnlyFrames = true
                         let initFrames = self.driver.initialReadOnlyFrames(config: self.activeConfig)
                         if !initFrames.isEmpty {
@@ -415,7 +417,7 @@ public final class ExternalControllerBLEClient {
             : deviceName
         setState(.connected(deviceName: displayLabel))
         emitLog("外接控制器已建链（\(activeConfig.kind.displayName) · \(displayLabel)），等待实时只读数据流…")
-        onConnectedDeviceUpdated?(displayLabel, deviceID)
+        onConnectedDeviceUpdated?(deviceName.trimmingCharacters(in: .whitespacesAndNewlines), deviceID)
 
         hasSentInitialReadOnlyFrames = false
         if !backgroundStandbyMode {

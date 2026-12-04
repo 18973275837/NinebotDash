@@ -6,6 +6,7 @@ package com.zyfzsi.ninebotdash.core.ble
 
 import com.zyfzsi.ninebotdash.core.battery.XiaohaAdvertisementParser
 import com.zyfzsi.ninebotdash.core.battery.XiaohaBatteryReading
+import kotlin.math.abs
 import kotlin.math.max
 
 object NinebotNUSConstants {
@@ -31,8 +32,14 @@ data class BLEDiscoveredDevice(
     val advertisedServiceUUIDs: List<String> = emptyList(),
     val manufacturerIds: List<Int> = emptyList(),
     val ninebotAdvertisement: NinebotBLEAdvertisement? = null,
-    val isConnectable: Boolean = true
+    val isConnectable: Boolean = true,
+    val nameSource: NameSource = NameSource.ADVERTISED
 ) {
+    enum class NameSource(val priority: Int) {
+        PLACEHOLDER(0),
+        CACHED(1),
+        ADVERTISED(2)
+    }
     val looksLikeNinebotSN: Boolean
         get() {
             val trimmed = name.trim()
@@ -65,6 +72,92 @@ data class BLEDiscoveredDevice(
             rssi = rssi,
             advertisedServiceUUIDs = advertisedServiceUUIDs
         )
+}
+
+data class AccessoryScanSnapshot(
+    val devices: List<BLEDiscoveredDevice> = emptyList(),
+    val matchingDevices: List<BLEDiscoveredDevice> = emptyList()
+)
+
+/**
+ * Keeps manual BLE scan discoveries in stable first-seen order while merging split
+ * advertisement + scan-response packets and filtering out minor RSSI fluctuations.
+ */
+class AccessoryScanResults(
+    private val matches: (BLEDiscoveredDevice) -> Boolean = { false }
+) {
+    private val _devices = ArrayList<BLEDiscoveredDevice>()
+    private val indices = HashMap<String, Int>()
+    private val matchingIndices = ArrayList<Int>()
+
+    val devices: List<BLEDiscoveredDevice>
+        get() = _devices.toList()
+
+    val matchingDevices: List<BLEDiscoveredDevice>
+        get() = matchingIndices.map { _devices[it] }
+
+    fun snapshot(): AccessoryScanSnapshot = AccessoryScanSnapshot(
+        devices = _devices.toList(),
+        matchingDevices = matchingIndices.map { _devices[it] }
+    )
+
+    fun record(device: BLEDiscoveredDevice): Boolean {
+        val index = indices[device.id]
+        if (index == null) {
+            val newIndex = _devices.size
+            indices[device.id] = newIndex
+            _devices.add(device)
+            if (matches(device)) {
+                matchingIndices.add(newIndex)
+            }
+            return true
+        }
+
+        val previous = _devices[index]
+        val replaceName = device.name.isNotEmpty() &&
+            (previous.name.isEmpty() ||
+                device.nameSource == BLEDiscoveredDevice.NameSource.ADVERTISED ||
+                device.nameSource.priority > previous.nameSource.priority)
+        val rssi = when {
+            previous.rssi == 127 -> device.rssi
+            device.rssi != 127 && device.rssi != 0 && (previous.rssi == 0 || abs(device.rssi - previous.rssi) >= 5) -> device.rssi
+            else -> previous.rssi
+        }
+        val mergedServiceUuids = previous.advertisedServiceUUIDs + device.advertisedServiceUUIDs.filter {
+            !previous.advertisedServiceUUIDs.contains(it)
+        }
+        val mergedManufacturerIds = previous.manufacturerIds + device.manufacturerIds.filter {
+            !previous.manufacturerIds.contains(it)
+        }
+        val combined = BLEDiscoveredDevice(
+            id = previous.id,
+            name = if (replaceName) device.name else previous.name,
+            rssi = rssi,
+            advertisesNUS = previous.advertisesNUS || device.advertisesNUS,
+            advertisedServiceUUIDs = mergedServiceUuids,
+            manufacturerIds = mergedManufacturerIds,
+            ninebotAdvertisement = device.ninebotAdvertisement ?: previous.ninebotAdvertisement,
+            isConnectable = device.isConnectable,
+            nameSource = if (replaceName) device.nameSource else previous.nameSource
+        )
+        if (combined == previous) return false
+        _devices[index] = combined
+
+        val identificationChanged = previous.name != combined.name ||
+            previous.advertisedServiceUUIDs != combined.advertisedServiceUUIDs ||
+            previous.manufacturerIds != combined.manufacturerIds ||
+            previous.isNinebotCandidate != combined.isNinebotCandidate
+        if (identificationChanged) {
+            if (matches(combined)) {
+                if (!matchingIndices.contains(index)) {
+                    matchingIndices.add(index)
+                }
+            } else {
+                matchingIndices.removeAll { it == index }
+            }
+        }
+        return true
+    }
 }
 
 interface BLETransport {

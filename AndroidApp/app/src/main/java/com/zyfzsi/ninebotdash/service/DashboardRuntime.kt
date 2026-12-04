@@ -21,6 +21,8 @@ import com.zyfzsi.ninebotdash.core.battery.BatteryTelemetryResolver
 import com.zyfzsi.ninebotdash.core.battery.BatteryVoltagePlatform
 import com.zyfzsi.ninebotdash.core.battery.ResolvedBatteryState
 import com.zyfzsi.ninebotdash.core.battery.XiaohaBatteryReading
+import com.zyfzsi.ninebotdash.core.ble.AccessoryScanResults
+import com.zyfzsi.ninebotdash.core.ble.AccessoryScanSnapshot
 import com.zyfzsi.ninebotdash.core.ble.BLEAdapterState
 import com.zyfzsi.ninebotdash.core.ble.BLEDiscoveredDevice
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLEConnectionState
@@ -199,11 +201,11 @@ data class DashboardUiState(
     val externalControllerConfig: ExternalControllerConfig = ExternalControllerConfig.DEFAULT,
     val controllerState: ExternalControllerConnectionState = ExternalControllerConnectionState.Disconnected,
     val controllerTelemetry: ExternalControllerTelemetry = ExternalControllerTelemetry(),
-    val discoveredControllerDevices: List<BLEDiscoveredDevice> = emptyList(),
+    val controllerScanSnapshot: AccessoryScanSnapshot = AccessoryScanSnapshot(),
     val bmsConfig: BMSConfig = BMSConfig.DEFAULT,
     val bmsState: BMSConnectionState = BMSConnectionState.Disconnected,
     val bmsTelemetry: BMSTelemetry = BMSTelemetry(),
-    val discoveredBmsDevices: List<BLEDiscoveredDevice> = emptyList(),
+    val bmsScanSnapshot: AccessoryScanSnapshot = AccessoryScanSnapshot(),
     val batterySettings: BatterySettingsConfig = BatterySettingsConfig.DEFAULT,
     val resolvedBattery: ResolvedBatteryState = ResolvedBatteryState(),
     val latestXiaohaReading: XiaohaBatteryReading? = null,
@@ -240,6 +242,8 @@ data class DashboardUiState(
     val isBlePairingActive: Boolean get() = blePairingState.isActive
     val isControllerActive: Boolean get() = controllerState.isActive
     val isBmsActive: Boolean get() = bmsState.isActive
+    val discoveredControllerDevices: List<BLEDiscoveredDevice> get() = controllerScanSnapshot.devices
+    val discoveredBmsDevices: List<BLEDiscoveredDevice> get() = bmsScanSnapshot.devices
     val effectiveTFTNaviThemeAppearance: NinebotTFTNaviThemeAppearance?
         get() = if (hasEverConnectedBle &&
             dashboardModel == NinebotDashboardModel.FIVE_INCH &&
@@ -339,6 +343,59 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         transport = bleTransport.bmsChannel,
         clockSec = { uptimeSec() }
     )
+
+    private class AccessoryScanBatcher(
+        private val scheduler: java.util.concurrent.ScheduledExecutorService,
+        private val onPublish: (AccessoryScanSnapshot) -> Unit
+    ) {
+        private val lock = Any()
+        private var results: AccessoryScanResults? = null
+        private var pendingUpdate: ScheduledFuture<*>? = null
+
+        fun start(matching: (BLEDiscoveredDevice) -> Boolean) {
+            val initial = synchronized(lock) {
+                if (results != null) return
+                val fresh = AccessoryScanResults(matching)
+                results = fresh
+                fresh.snapshot()
+            }
+            onPublish(initial)
+        }
+
+        fun stop() {
+            synchronized(lock) {
+                pendingUpdate?.cancel(false)
+                pendingUpdate = null
+                results = null
+            }
+        }
+
+        fun receive(device: BLEDiscoveredDevice) {
+            synchronized(lock) {
+                val active = results ?: return
+                if (!active.record(device) || pendingUpdate != null) return
+                pendingUpdate = scheduler.schedule({
+                    val snap = synchronized(lock) {
+                        pendingUpdate = null
+                        results?.snapshot()
+                    } ?: return@schedule
+                    onPublish(snap)
+                }, 350L, TimeUnit.MILLISECONDS)
+            }
+        }
+    }
+
+    private val controllerDeviceScan by lazy {
+        AccessoryScanBatcher(renderExecutor) { snap ->
+            _uiState.update { it.copy(controllerScanSnapshot = snap) }
+        }
+    }
+
+    private val bmsDeviceScan by lazy {
+        AccessoryScanBatcher(renderExecutor) { snap ->
+            _uiState.update { it.copy(bmsScanSnapshot = snap) }
+        }
+    }
 
     private val _uiState = MutableStateFlow(loadInitialUiState())
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
@@ -1890,6 +1947,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     }
 
     fun selectBmsDevice(device: BLEDiscoveredDevice) {
+        if (device.isNinebotCandidate) {
+            appendLog("已忽略九号车辆主蓝牙设备（不可作为独立 BMS）：${device.name}", "BMS")
+            return
+        }
         val cur = _uiState.value.bmsConfig
         val inferred = BMSDriverRegistry.inferKind(device)
         val nextKind = if (cur.kind != BMSKind.AUTO && inferred != null && inferred.second >= 85) {
@@ -1897,10 +1958,11 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         } else {
             cur.kind
         }
+        val resolvedHint = if (device.nameSource == BLEDiscoveredDevice.NameSource.PLACEHOLDER) "" else device.name
         val next = cur.copy(
             enabled = true,
             kind = nextKind,
-            deviceNameHint = device.name,
+            deviceNameHint = resolvedHint,
             preferredDeviceID = device.id
         ).normalized()
         updateBmsConfig(next)
@@ -1937,12 +1999,14 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     }
 
     fun startBmsScan() {
-        _uiState.update { it.copy(discoveredBmsDevices = emptyList()) }
+        val savedId = _uiState.value.bmsConfig.preferredDeviceID
+        bmsDeviceScan.start { it.id == savedId || BMSDriverRegistry.inferKind(it) != null }
         bleTransport.bmsChannel.startScan()
         appendLog("开始扫描附近蓝牙 BMS / 计量模块…", "BMS")
     }
 
     fun stopBmsScan() {
+        bmsDeviceScan.stop()
         bleTransport.bmsChannel.stopScan()
     }
 
@@ -1960,26 +2024,19 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     }
 
     fun selectExternalControllerDevice(device: BLEDiscoveredDevice) {
-        if (device.looksLikeNinebotSN || device.advertisesNUS) {
+        if (device.isNinebotCandidate) {
             appendLog("已忽略九号车辆主蓝牙设备（不可作为外接控制器）：${device.name}", "CTRL")
             return
         }
-        val matched = ExternalControllerRegistry.matchedKind(device)
         val cur = _uiState.value.externalControllerConfig
-        val resolvedKind = if (matched != null) {
-            val keepChosenAPTVariant = cur.kind.isAPTVariant &&
-                matched.isAPTVariant &&
-                !APTControllerDriver.hasExplicitVariantHint(device.name)
-            if (keepChosenAPTVariant) cur.kind else matched
-        } else {
-            cur.kind
-        }
-        val deviceChanged = !cur.deviceNameHint.equals(device.name, ignoreCase = true) ||
+        val resolvedKind = ExternalControllerRegistry.selectionKind(device, cur.kind)
+        val resolvedHint = if (device.nameSource == BLEDiscoveredDevice.NameSource.PLACEHOLDER) "" else device.name
+        val deviceChanged = !cur.deviceNameHint.equals(resolvedHint, ignoreCase = true) ||
             cur.preferredDeviceID != device.id
         val next = cur.copy(
             enabled = true,
             kind = resolvedKind,
-            deviceNameHint = device.name,
+            deviceNameHint = resolvedHint,
             preferredDeviceID = device.id,
             lingboBondPassword = if (deviceChanged) "" else cur.lingboBondPassword,
             lastAutoSyncedSummary = if (deviceChanged) null else cur.lastAutoSyncedSummary,
@@ -2035,12 +2092,14 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     }
 
     fun startExternalControllerScan() {
-        _uiState.update { it.copy(discoveredControllerDevices = emptyList()) }
+        val savedId = _uiState.value.externalControllerConfig.preferredDeviceID
+        controllerDeviceScan.start { it.id == savedId || ExternalControllerRegistry.matchedKind(it) != null }
         bleTransport.controllerChannel.startScan()
         appendLog("开始扫描附近外接控制器…", "CTRL")
     }
 
     fun stopExternalControllerScan() {
+        controllerDeviceScan.stop()
         bleTransport.controllerChannel.stopScan()
     }
 
@@ -3653,16 +3712,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
         externalControllerClient.onLog = { msg -> appendLog(msg, "CTRL") }
         bleTransport.controllerChannel.onDiscoveredDevice = { dev ->
-            _uiState.update { cur ->
-                val list = cur.discoveredControllerDevices.toMutableList()
-                val idx = list.indexOfFirst { it.id == dev.id }
-                if (idx >= 0) list[idx] = dev else list.add(dev)
-                list.sortWith(
-                    compareByDescending<BLEDiscoveredDevice> { ExternalControllerRegistry.matchedKind(it) != null }
-                        .thenByDescending { it.rssi }
-                )
-                cur.copy(discoveredControllerDevices = list)
-            }
+            controllerDeviceScan.receive(dev)
         }
         smartBMSClient.onStateChanged = { st ->
             _uiState.update { it.copy(bmsState = st) }
@@ -3687,16 +3737,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
         smartBMSClient.onLog = { msg -> appendLog(msg, "BMS") }
         bleTransport.bmsChannel.onDiscoveredDevice = { dev ->
-            _uiState.update { cur ->
-                val list = cur.discoveredBmsDevices.toMutableList()
-                val idx = list.indexOfFirst { it.id == dev.id }
-                if (idx >= 0) list[idx] = dev else list.add(dev)
-                list.sortWith(
-                    compareByDescending<BLEDiscoveredDevice> { BMSDriverRegistry.inferKind(it)?.second ?: 0 }
-                        .thenByDescending { it.rssi }
-                )
-                cur.copy(discoveredBmsDevices = list)
-            }
+            bmsDeviceScan.receive(dev)
         }
 
         previewServer.onReady = { actualPort ->

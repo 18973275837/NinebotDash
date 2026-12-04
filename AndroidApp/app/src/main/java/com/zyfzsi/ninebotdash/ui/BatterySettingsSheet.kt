@@ -567,9 +567,8 @@ fun BatterySettingsSheet(
     }
 
     if (showBmsPicker) {
-        val allDevices = state.discoveredBmsDevices
-        val matchedDevices = allDevices.filter { BMSDriverRegistry.inferKind(it) != null }
-        val visibleDevices = if (showAllBmsDevices || matchedDevices.isEmpty()) allDevices else matchedDevices
+        val allDevices = state.bmsScanSnapshot.devices
+        val visibleDevices = if (showAllBmsDevices) allDevices else state.bmsScanSnapshot.matchingDevices
         AlertDialog(
             onDismissRequest = {
                 onStopBmsScan()
@@ -586,7 +585,14 @@ fun BatterySettingsSheet(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(10.dp))
-                            Text("正在搜索附近蓝牙 BMS / 计量模块…", fontSize = 12.5.sp)
+                            Text(
+                                if (allDevices.isEmpty()) {
+                                    "正在搜索附近蓝牙 BMS / 计量模块…"
+                                } else {
+                                    "尚未识别到 BMS，可打开上方「显示全部 BLE 设备」查看。"
+                                },
+                                fontSize = 12.5.sp
+                            )
                         }
                     } else {
                         Column(
@@ -628,7 +634,11 @@ fun BatterySettingsSheet(
                                             Text(dev.id, fontSize = 10.5.sp, color = DashColors.TextSecondary, fontFamily = FontFamily.Monospace)
                                         }
                                         Text(
-                                            if (dev.rssi == 0) "已连" else "${dev.rssi}dBm",
+                                            when (dev.rssi) {
+                                                0 -> "已连"
+                                                127 -> "—"
+                                                else -> "${dev.rssi}dBm"
+                                            },
                                             fontSize = 11.sp,
                                             color = DashColors.Cyan
                                         )

@@ -1185,7 +1185,9 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         if controllerUserScanning && !device.isNinebotCandidate {
             controllerAdapter?.onDiscoveredDevice?(device)
         }
-        if bmsUserScanning { bmsAdapter?.onDiscoveredDevice?(device) }
+        if bmsUserScanning && !device.isNinebotCandidate {
+            bmsAdapter?.onDiscoveredDevice?(device)
+        }
 
         // Parse Xiaoha lithium battery broadcast (`HBB...SOCxxx`) whenever discovered
         if let xh = XiaohaAdvertisementParser.parse(
@@ -1612,16 +1614,55 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         return false
     }
 
+    private func retrieveConnectedPeripheralsWithMatchedServices(
+        candidateUUIDStrings: [String]
+    ) -> [(peripheral: CBPeripheral, matchedServiceUUIDs: [String])] {
+        var order: [UUID] = []
+        var peripheralsByID: [UUID: CBPeripheral] = [:]
+        var servicesByID: [UUID: [String]] = [:]
+
+        func appendService(_ raw: String, for id: UUID) {
+            let norm = raw.uppercased()
+            guard !norm.isEmpty else { return }
+            var list = servicesByID[id] ?? []
+            if !list.contains(where: { $0.caseInsensitiveCompare(norm) == .orderedSame }) {
+                list.append(norm)
+                servicesByID[id] = list
+            }
+        }
+
+        for uuidStr in candidateUUIDStrings {
+            let cbuuid = CBUUID(string: uuidStr)
+            for peripheral in central.retrieveConnectedPeripherals(withServices: [cbuuid]) {
+                let id = peripheral.identifier
+                if peripheralsByID[id] == nil {
+                    peripheralsByID[id] = peripheral
+                    order.append(id)
+                }
+                appendService(cbuuid.uuidString, for: id)
+            }
+        }
+
+        return order.compactMap { id in
+            guard let peripheral = peripheralsByID[id] else { return nil }
+            if let discovered = peripheral.services {
+                for svc in discovered {
+                    appendService(svc.uuid.uuidString, for: id)
+                }
+            }
+            return (peripheral, servicesByID[id] ?? [])
+        }
+    }
+
     private func emitConnectedControllerPeripheralsOnQueue() {
         guard central.state == .poweredOn else { return }
-        let cbuuids = ExternalControllerRegistry.allCandidateServiceUUIDs.map { CBUUID(string: $0) }
-        guard !cbuuids.isEmpty else { return }
+        let candidateUUIDs = ExternalControllerRegistry.allCandidateServiceUUIDs
+        guard !candidateUUIDs.isEmpty else { return }
         let nusConnected = central.retrieveConnectedPeripherals(withServices: [Self.nusServiceUUID])
         for p in nusConnected {
             knownNUSPeripheralIDs.insert(p.identifier)
         }
-        let connected = central.retrieveConnectedPeripherals(withServices: cbuuids)
-        for peripheral in connected {
+        for (peripheral, matchedServiceUUIDs) in retrieveConnectedPeripheralsWithMatchedServices(candidateUUIDStrings: candidateUUIDs) {
             guard peripheral.identifier != activePeripheral?.identifier,
                   peripheral.identifier != bmsPeripheral?.identifier,
                   !knownNUSPeripheralIDs.contains(peripheral.identifier) else { continue }
@@ -1632,10 +1673,10 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
                 name: rawName.isEmpty ? "外接控制器 (系统已连)" : rawName,
                 rssi: 0,
                 advertisesNUS: false,
-                advertisedServiceUUIDs: peripheral.services?.map { $0.uuid.uuidString } ?? [],
+                advertisedServiceUUIDs: matchedServiceUUIDs,
                 nameSource: rawName.isEmpty ? .placeholder : .cached
             )
-            if device.looksLikeNinebotSN { continue }
+            if device.isNinebotCandidate { continue }
             controllerAdapter?.onDiscoveredDevice?(device)
         }
     }
@@ -1673,6 +1714,9 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
                 return
             }
             controllerAdapter?.onLog?("正在按名称「\(nameHint)」扫描附近外接控制器（\(profile.usesRandomAddressPerBoot ? "支持随机地址自动识别" : "标准扫描")）…")
+            syncUnderlyingScanOnQueue()
+        } else if controllerPendingDeviceID != nil {
+            controllerAdapter?.onLog?("正在扫描已绑定的外接控制器…")
             syncUnderlyingScanOnQueue()
         }
     }
@@ -2039,12 +2083,16 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
 
     private func emitConnectedBMSPeripheralsOnQueue() {
         guard central.state == .poweredOn else { return }
-        let cbuuids = BMSDriverRegistry.allCandidateServiceUUIDs.map { CBUUID(string: $0) }
-        guard !cbuuids.isEmpty else { return }
-        let connected = central.retrieveConnectedPeripherals(withServices: cbuuids)
-        for peripheral in connected {
+        let candidateUUIDs = BMSDriverRegistry.allCandidateServiceUUIDs
+        guard !candidateUUIDs.isEmpty else { return }
+        let nusConnected = central.retrieveConnectedPeripherals(withServices: [Self.nusServiceUUID])
+        for p in nusConnected {
+            knownNUSPeripheralIDs.insert(p.identifier)
+        }
+        for (peripheral, matchedServiceUUIDs) in retrieveConnectedPeripheralsWithMatchedServices(candidateUUIDStrings: candidateUUIDs) {
             guard peripheral.identifier != activePeripheral?.identifier,
-                  peripheral.identifier != controllerPeripheral?.identifier else { continue }
+                  peripheral.identifier != controllerPeripheral?.identifier,
+                  !knownNUSPeripheralIDs.contains(peripheral.identifier) else { continue }
             discoveredPeripherals[peripheral.identifier] = peripheral
             let rawName = (peripheral.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let device = BLEDiscoveredDevice(
@@ -2052,9 +2100,10 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
                 name: rawName.isEmpty ? "BMS / 计量模块 (系统已连)" : rawName,
                 rssi: 0,
                 advertisesNUS: false,
-                advertisedServiceUUIDs: peripheral.services?.map { $0.uuid.uuidString } ?? [],
+                advertisedServiceUUIDs: matchedServiceUUIDs,
                 nameSource: rawName.isEmpty ? .placeholder : .cached
             )
+            if device.isNinebotCandidate { continue }
             bmsAdapter?.onDiscoveredDevice?(device)
         }
     }

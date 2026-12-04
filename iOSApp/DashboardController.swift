@@ -2330,9 +2330,10 @@ final class DashboardController: ObservableObject {
         }
         var next = externalControllerConfig
         next.kind = ExternalControllerRegistry.selectionKind(for: device, current: next.kind)
-        let changedDevice = next.deviceNameHint.caseInsensitiveCompare(device.name) != .orderedSame
+        let resolvedNameHint = device.nameSource == .placeholder ? "" : device.name
+        let changedDevice = next.deviceNameHint.caseInsensitiveCompare(resolvedNameHint) != .orderedSame
             || next.preferredDeviceID != device.id
-        next.deviceNameHint = device.name
+        next.deviceNameHint = resolvedNameHint
         next.preferredDeviceID = device.id
         if changedDevice {
             next.lingboBondPassword = ""
@@ -2421,9 +2422,13 @@ final class DashboardController: ObservableObject {
     }
 
     func selectBMSDevice(_ device: BLEDiscoveredDevice) {
+        guard !device.isNinebotCandidate else {
+            appendLog("已忽略九号车辆主蓝牙设备（不可作为独立 BMS）：\(device.name)", category: "BMS")
+            return
+        }
         var next = bmsConfig
         next.enabled = true
-        next.deviceNameHint = device.name
+        next.deviceNameHint = device.nameSource == .placeholder ? "" : device.name
         next.preferredDeviceID = device.id
         if next.kind != .auto, let inferred = BMSDriverRegistry.inferKind(for: device), inferred.score >= 85 {
             next.kind = inferred.kind

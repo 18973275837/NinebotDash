@@ -624,8 +624,8 @@ class APTControllerDriver(
             if (!looksLikeAPTBrand(deviceName)) return null
             val upper = deviceName.trim().uppercase(Locale.US)
             val tokens = alphanumericTokens(upper)
-            if (tokens.contains("AUSI")) return ExternalControllerKind.APT_AUSI
-            if (tokens.contains("A8") || tokens.contains("NEW") || upper.contains("新版")) {
+            if (tokens.contains("AUSI") || tokens.contains("APTAUSI")) return ExternalControllerKind.APT_AUSI
+            if (tokens.contains("A8") || tokens.contains("APTA8") || tokens.contains("NEW") || upper.contains("新版")) {
                 return ExternalControllerKind.APT_A8
             }
             return null
@@ -640,14 +640,24 @@ class APTControllerDriver(
             val speedKmh = (wheelRpm * config.wheelCircumferenceMeters * 60.0 / 1000.0) * config.speedCalibrationFactor
             return motorRpm to max(0.0, speedKmh)
         }
+
+        private const val AUTO_A8_WINDOW_SEC = 3.0
+        private const val BINARY_TIER_WINDOW_SEC = 1.8
     }
 
     override val bleProfile: ControllerBLEProfile = BLE_PROFILE
     override val preferredTickIntervalSec: Double
         get() = if (kind == ExternalControllerKind.APT_A8) 0.25 else 0.02
     override val supportsWriteModeAutoFlip: Boolean = true
+    override val minimumWriteModeProbeSec: Double
+        get() = if (kind == ExternalControllerKind.APT_AUTO) {
+            AUTO_A8_WINDOW_SEC + binaryTiers.size * BINARY_TIER_WINDOW_SEC + 0.5
+        } else {
+            0.0
+        }
     override val extraHandshakeGraceSec: Double
         get() = when (kind) {
+            ExternalControllerKind.APT_AUTO -> 2.0 * minimumWriteModeProbeSec
             ExternalControllerKind.APT_A8 -> 1.5
             ExternalControllerKind.APT_LEGACY -> 3.5
             ExternalControllerKind.APT_AUSI -> 4.5
@@ -656,17 +666,19 @@ class APTControllerDriver(
 
     private val legacyAccumulator = APTLegacyFrameAccumulator()
     private val a8Accumulator = APTA8FrameAccumulator()
-    private val binaryTiers: List<BinaryPollTier> = when (kind) {
-        ExternalControllerKind.APT_AUSI -> listOf(
-            BinaryPollTier(APTBLEConstants.CMD_REALTIME_AUSI, 0.10, "APT AUSI(FD4856)"),
-            BinaryPollTier(APTBLEConstants.CMD_REALTIME_V5, 0.10, "APT 旧版(FD4855)"),
-            BinaryPollTier(APTBLEConstants.CMD_REALTIME_V6, 0.12, "APT 旧版(FD4860)")
-        )
-        else -> listOf(
-            BinaryPollTier(APTBLEConstants.CMD_REALTIME_V5, 0.10, "APT 旧版(FD4855)"),
-            BinaryPollTier(APTBLEConstants.CMD_REALTIME_V6, 0.12, "APT 旧版(FD4860)")
-        )
+    private val binaryTiers: List<BinaryPollTier> = run {
+        val legacyV5 = BinaryPollTier(APTBLEConstants.CMD_REALTIME_V5, 0.10, "APT 旧版(FD4855)")
+        val legacyV6 = BinaryPollTier(APTBLEConstants.CMD_REALTIME_V6, 0.12, "APT 旧版(FD4860)")
+        val ausi = BinaryPollTier(APTBLEConstants.CMD_REALTIME_AUSI, 0.10, "APT AUSI(FD4856)")
+        when (kind) {
+            ExternalControllerKind.APT_AUTO -> listOf(legacyV5, legacyV6, ausi)
+            ExternalControllerKind.APT_AUSI -> listOf(ausi, legacyV5, legacyV6)
+            else -> listOf(legacyV5, legacyV6)
+        }
     }
+    private var autoTryingA8 = true
+    private val usesA8: Boolean
+        get() = kind == ExternalControllerKind.APT_A8 || (kind == ExternalControllerKind.APT_AUTO && autoTryingA8)
 
     private var activeTierIndex = 0
     private var tierStartedUptimeSec = 0.0
@@ -679,6 +691,7 @@ class APTControllerDriver(
     private var lastDetectedLabel: String? = null
 
     override fun reset() {
+        autoTryingA8 = true
         legacyAccumulator.reset()
         a8Accumulator.reset()
         activeTierIndex = 0
@@ -693,6 +706,7 @@ class APTControllerDriver(
     }
 
     override fun onWriteModeFlipped(uptimeSec: Double) {
+        if (kind == ExternalControllerKind.APT_AUTO) reset()
         tierStartedUptimeSec = uptimeSec
         a8InitRetried = false
     }
@@ -702,6 +716,7 @@ class APTControllerDriver(
         if (!looksLikeAPTBrand(device.name)) return false
         val explicit = explicitVariant(device.name)
         return when (kind) {
+            ExternalControllerKind.APT_AUTO -> true
             ExternalControllerKind.APT_AUSI -> explicit == ExternalControllerKind.APT_AUSI
             ExternalControllerKind.APT_A8 -> explicit == ExternalControllerKind.APT_A8
             ExternalControllerKind.APT_LEGACY -> explicit == null
@@ -732,7 +747,7 @@ class APTControllerDriver(
     }
 
     override fun initialReadOnlyFrames(config: ExternalControllerConfig): List<ControllerOutboundFrame> {
-        if (kind == ExternalControllerKind.APT_A8) {
+        if (usesA8) {
             return listOf(ControllerOutboundFrame(APTBLEConstants.A8_INIT_PACKET, delayAfterMs = 120))
         }
         return listOf(ControllerOutboundFrame(binaryTiers[activeTierIndex].command, delayAfterMs = 0))
@@ -744,7 +759,7 @@ class APTControllerDriver(
         lastValidFrameUptimeSec: Double?,
         lastKeepaliveUptimeSec: Double?
     ): ByteArray? {
-        if (kind == ExternalControllerKind.APT_A8) return null
+        if (usesA8) return null
         val tier = binaryTiers[activeTierIndex]
         if (lastKeepaliveUptimeSec != null && (uptimeSec - lastKeepaliveUptimeSec) < (tier.intervalSec - 0.015)) {
             return null
@@ -760,11 +775,29 @@ class APTControllerDriver(
         currentTelemetry: ExternalControllerTelemetry,
         config: ExternalControllerConfig
     ): ControllerTickPlan {
-        if (kind == ExternalControllerKind.APT_A8) {
+        if (tierStartedUptimeSec == 0.0) {
+            tierStartedUptimeSec = if (connectedAtUptimeSec > 0.0) connectedAtUptimeSec else uptimeSec
+        }
+        val elapsed = uptimeSec - tierStartedUptimeSec
+
+        if (usesA8) {
+            if (kind == ExternalControllerKind.APT_AUTO &&
+                !tierLocked &&
+                lastValidFrameUptimeSec == null &&
+                elapsed >= AUTO_A8_WINDOW_SEC
+            ) {
+                autoTryingA8 = false
+                tierStartedUptimeSec = uptimeSec
+                return ControllerTickPlan(
+                    frames = initialReadOnlyFrames(config),
+                    diagnosticMessage = "APT A8 未收到车速，开始尝试二进制实时协议"
+                )
+            }
             if (lastValidFrameUptimeSec == null &&
                 !a8InitRetried &&
                 connectedAtUptimeSec > 0.0 &&
-                (uptimeSec - connectedAtUptimeSec) >= 2.0
+                !tierLocked &&
+                elapsed >= 2.0
             ) {
                 a8InitRetried = true
                 return ControllerTickPlan(
@@ -775,14 +808,14 @@ class APTControllerDriver(
             return ControllerTickPlan.NONE
         }
 
-        if (tierStartedUptimeSec == 0.0) {
-            tierStartedUptimeSec = if (connectedAtUptimeSec > 0.0) connectedAtUptimeSec else uptimeSec
-        }
-
         if (!tierLocked && lastValidFrameUptimeSec == null && binaryTiers.size > 1) {
-            if ((uptimeSec - tierStartedUptimeSec) >= 1.8) {
+            if (elapsed >= BINARY_TIER_WINDOW_SEC) {
                 activeTierIndex = (activeTierIndex + 1) % binaryTiers.size
                 tierStartedUptimeSec = uptimeSec
+                if (kind == ExternalControllerKind.APT_AUTO) {
+                    legacyAccumulator.reset()
+                    warmupFramesRemaining = APTBLEConstants.LEGACY_WARMUP_FRAME_COUNT
+                }
                 val nextTier = binaryTiers[activeTierIndex]
                 return ControllerTickPlan(
                     frames = listOf(ControllerOutboundFrame(nextTier.command, delayAfterMs = 0)),
@@ -804,10 +837,16 @@ class APTControllerDriver(
         config: ExternalControllerConfig,
         nowMs: Long,
         uptimeSec: Double
-    ): ControllerDecodeResult = if (kind == ExternalControllerKind.APT_A8) {
-        ingestA8(chunk, current, config, nowMs, uptimeSec)
-    } else {
-        ingestLegacyBinary(chunk, current, config, nowMs, uptimeSec)
+    ): ControllerDecodeResult {
+        if (usesA8 || (kind == ExternalControllerKind.APT_AUTO && !tierLocked)) {
+            val result = ingestA8(chunk, current, config, nowMs, uptimeSec)
+            if (result.speedUpdated) {
+                autoTryingA8 = true
+                tierLocked = true
+            }
+            if (usesA8) return result
+        }
+        return ingestLegacyBinary(chunk, current, config, nowMs, uptimeSec)
     }
 
     private fun ingestA8(

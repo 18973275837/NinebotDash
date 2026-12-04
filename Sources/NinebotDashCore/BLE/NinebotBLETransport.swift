@@ -120,7 +120,7 @@ public struct AccessoryScanResults {
         }
         let previous = devices[index]
         let replaceName = !device.name.isEmpty &&
-            (previous.name.isEmpty || device.nameSource.rawValue > previous.nameSource.rawValue)
+            (previous.name.isEmpty || device.nameSource == .advertised || device.nameSource.rawValue > previous.nameSource.rawValue)
         // 0 is a system-connected lookup and 127 is an unavailable RSSI.
         // Preserve a real signal reading across either, and ignore small radio fluctuations.
         let rssi: Int
@@ -153,8 +153,14 @@ public struct AccessoryScanResults {
             || previous.advertisedServiceUUIDs != combined.advertisedServiceUUIDs
             || previous.manufacturerIDs != combined.manufacturerIDs
             || previous.isNinebotCandidate != combined.isNinebotCandidate
-        if identificationChanged, !matchingIndices.contains(index), matches(combined) {
-            matchingIndices.append(index)
+        if identificationChanged {
+            if matches(combined) {
+                if !matchingIndices.contains(index) {
+                    matchingIndices.append(index)
+                }
+            } else {
+                matchingIndices.removeAll { $0 == index }
+            }
         }
         return true
     }

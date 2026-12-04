@@ -51,6 +51,7 @@ interface ExternalControllerDriver {
     val preferredTickIntervalSec: Double get() = 0.5
     val extraHandshakeGraceSec: Double get() = 0.0
     val supportsWriteModeAutoFlip: Boolean get() = false
+    val minimumWriteModeProbeSec: Double get() = 0.0
 
     fun reset()
     fun matchesDiscoveredDevice(device: BLEDiscoveredDevice): Boolean
@@ -108,9 +109,10 @@ object ExternalControllerRegistry {
         when (kind) {
             ExternalControllerKind.FARDRIVER -> FarDriverControllerDriver()
             ExternalControllerKind.LINGBO -> LingBoControllerDriver()
-            ExternalControllerKind.APT_LEGACY -> APTControllerDriver(ExternalControllerKind.APT_LEGACY)
-            ExternalControllerKind.APT_A8 -> APTControllerDriver(ExternalControllerKind.APT_A8)
-            ExternalControllerKind.APT_AUSI -> APTControllerDriver(ExternalControllerKind.APT_AUSI)
+            ExternalControllerKind.APT_AUTO,
+            ExternalControllerKind.APT_LEGACY,
+            ExternalControllerKind.APT_A8,
+            ExternalControllerKind.APT_AUSI -> APTControllerDriver(kind)
         }
 
     fun profile(kind: ExternalControllerKind): ControllerBLEProfile =
@@ -143,16 +145,23 @@ object ExternalControllerRegistry {
         return kind.displayName
     }
 
-    val allCandidateServiceUUIDs: List<String>
-        get() {
-            val excludedNUS = NinebotNUSConstants.SERVICE_UUID.uppercase()
-            val out = LinkedHashSet<String>()
-            for (kind in ExternalControllerKind.entries) {
-                profile(kind).allCandidateServiceUUIDs.forEach { raw ->
-                    val norm = raw.uppercase()
-                    if (norm != excludedNUS) out.add(norm)
-                }
-            }
-            return out.toList()
+    fun selectionKind(device: BLEDiscoveredDevice, current: ExternalControllerKind): ExternalControllerKind {
+        val matched = matchedKind(device) ?: return current
+        if (matched.isAPTVariant && !APTControllerDriver.hasExplicitVariantHint(device.name)) {
+            return if (current.isAPTVariant) current else ExternalControllerKind.APT_AUTO
         }
+        return matched
+    }
+
+    val allCandidateServiceUUIDs: List<String> by lazy {
+        val excludedNUS = NinebotNUSConstants.SERVICE_UUID.uppercase()
+        val out = LinkedHashSet<String>()
+        for (kind in ExternalControllerKind.entries) {
+            profile(kind).allCandidateServiceUUIDs.forEach { raw ->
+                val norm = raw.uppercase()
+                if (norm != excludedNUS) out.add(norm)
+            }
+        }
+        out.toList()
+    }
 }

@@ -4,6 +4,7 @@
 
 package com.zyfzsi.ninebotdash.ui
 
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -42,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,7 +64,9 @@ import com.zyfzsi.ninebotdash.core.controller.ExternalControllerKind
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerRegistry
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerWheelPreset
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
+import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.service.DashboardUiState
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -97,7 +101,16 @@ fun ExternalControllerSettingsSheet(
     var pinFeedbackText by remember { mutableStateOf<String?>(null) }
     var pinFeedbackError by remember { mutableStateOf(false) }
     var showScannerDialog by remember { mutableStateOf(false) }
+    var showAllScannerDevices by remember { mutableStateOf(false) }
     var showGuide by remember { mutableStateOf(false) }
+    var freshnessTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(state.controllerState.isConnected) {
+        while (state.controllerState.isConnected) {
+            freshnessTickMs = System.currentTimeMillis()
+            delay(1_000L)
+        }
+    }
 
     LaunchedEffect(cfg) {
         deviceNameDraft = cfg.deviceNameHint
@@ -191,6 +204,14 @@ fun ExternalControllerSettingsSheet(
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(cfg.kind.subtitle, color = DashColors.TextSecondary, fontSize = 11.5.sp)
+                    if (cfg.kind.isAPTVariant) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "F300、F750 等销售型号可能只显示 APT。协议不明时请选择「APT 自动识别」，也可手动指定已知协议。",
+                            color = DashColors.TextSecondary,
+                            fontSize = 11.5.sp
+                        )
+                    }
 
                     if (cfg.kind == ExternalControllerKind.LINGBO) {
                         Spacer(Modifier.height(10.dp))
@@ -289,18 +310,40 @@ fun ExternalControllerSettingsSheet(
                         }
                     }
 
+                    val speedSourceName = when (state.activeTelemetrySource) {
+                        TelemetrySource.EXTERNAL_CONTROLLER -> "外接控制器"
+                        TelemetrySource.VEHICLE_BLE -> "九号车辆蓝牙"
+                        TelemetrySource.GPS_IMU -> "手机 GPS / IMU"
+                        TelemetrySource.DEMO -> "模拟骑行"
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text("仪表当前车速来源", color = DashColors.TextSecondary, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
+                        Text(speedSourceName, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    }
+
                     if (state.controllerState.isConnected) {
                         val t = state.controllerTelemetry
-                        val spd = t.speedKmh?.let { String.format(Locale.US, "%.1f km/h", it) } ?: "--"
+                        val nowUptimeSec = SystemClock.elapsedRealtimeNanos() / 1_000_000_000.0
+                        val freshSpeed = t.freshSpeedKmh(uptimeSec = nowUptimeSec, nowWallMs = freshnessTickMs)
+                        val spd = freshSpeed?.let { String.format(Locale.US, "%.1f km/h", it) } ?: "等待车速"
                         val pwr = TelemetrySnapshot.formatPower(t.powerWatts)
                         val volt = t.packVoltageVolts?.let { String.format(Locale.US, "%.1fV", it) } ?: "--"
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "实时车速 $spd | 功率 $pwr | 电压 $volt",
+                            "控制器 $spd | 功率 $pwr | 电压 $volt",
                             color = DashColors.Cyan,
                             fontSize = 12.sp,
                             fontFamily = FontFamily.Monospace
                         )
+                        if (cfg.kind == ExternalControllerKind.APT_AUTO && freshSpeed != null && t.detectedProtocolLabel != null) {
+                            Text(
+                                "实时协议 ${t.detectedProtocolLabel}",
+                                color = DashColors.Cyan,
+                                fontSize = 11.5.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
                     }
 
                     Spacer(Modifier.height(8.dp))
@@ -693,6 +736,8 @@ fun ExternalControllerSettingsSheet(
     }
 
     if (showScannerDialog) {
+        val allDevices = state.controllerScanSnapshot.devices
+        val visibleDevices = if (showAllScannerDevices) allDevices else state.controllerScanSnapshot.matchingDevices
         AlertDialog(
             onDismissRequest = {
                 onStopScan()
@@ -706,16 +751,24 @@ fun ExternalControllerSettingsSheet(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (state.discoveredControllerDevices.isEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text("显示未识别的设备", fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        Switch(checked = showAllScannerDevices, onCheckedChange = { showAllScannerDevices = it })
+                    }
+                    if (visibleDevices.isEmpty()) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = DashColors.Cyan)
                             Text(
-                                "正在扫描附近控制器…（请确保车辆已通电，并关闭官方控制器 App）",
+                                if (allDevices.isEmpty()) {
+                                    "正在扫描附近控制器…（请确保车辆已通电，并关闭官方控制器 App）"
+                                } else {
+                                    "尚未识别到控制器，可打开上方「显示未识别的设备」查看。"
+                                },
                                 fontSize = 12.5.sp
                             )
                         }
                     } else {
-                        state.discoveredControllerDevices.forEach { dev ->
+                        visibleDevices.forEach { dev ->
                             val badgeText = ExternalControllerRegistry.scannerBadgeText(dev)
                             Surface(
                                 modifier = Modifier
@@ -723,7 +776,7 @@ fun ExternalControllerSettingsSheet(
                                     .clickable {
                                         onStopScan()
                                         onSelectDevice(dev)
-                                        deviceNameDraft = dev.name
+                                        deviceNameDraft = if (dev.nameSource == BLEDiscoveredDevice.NameSource.PLACEHOLDER) "" else dev.name
                                         feedbackText = "已选择控制器：${dev.name}"
                                         feedbackError = false
                                         showScannerDialog = false
@@ -744,6 +797,7 @@ fun ExternalControllerSettingsSheet(
                                     }
                                     val signalText = when {
                                         dev.rssi == 0 -> "系统已连"
+                                        dev.rssi == 127 -> "—"
                                         dev.rssi >= -65 -> "信号强"
                                         dev.rssi >= -80 -> "信号中"
                                         else -> "信号弱"

@@ -212,6 +212,10 @@ struct BatterySettingsView: View {
                             Text("目标设备：\(bmsCfg.deviceNameHint)")
                                 .font(.caption2.monospaced())
                                 .foregroundStyle(.secondary)
+                        } else if let id = bmsCfg.preferredDeviceID, !id.isEmpty {
+                            Text("目标设备：\(id.prefix(8))…")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
                         }
                     }
                     Spacer()

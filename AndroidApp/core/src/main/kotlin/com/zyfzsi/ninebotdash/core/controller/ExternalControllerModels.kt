@@ -8,6 +8,7 @@ import com.zyfzsi.ninebotdash.core.ble.BLEAdapterState
 import com.zyfzsi.ninebotdash.core.ble.BLEDiscoveredDevice
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.round
 
 /**
@@ -40,6 +41,15 @@ enum class ExternalControllerKind(
         supportsAutoReadParams = false,
         usesPolePairsForSpeed = false,
         isAPTVariant = false
+    ),
+    APT_AUTO(
+        rawValue = "apt_auto",
+        displayName = "APT 自动识别",
+        shortBadge = "APT自动",
+        subtitle = "连接后依次尝试 A8、旧版和 AUSI 实时协议，收到车速后持续使用当前协议",
+        supportsAutoReadParams = false,
+        usesPolePairsForSpeed = false,
+        isAPTVariant = true
     ),
     APT_LEGACY(
         rawValue = "apt_legacy",
@@ -302,6 +312,20 @@ data class ExternalControllerTelemetry(
     val detectedProtocolLabel: String? = null,
     val autoParams: ExternalControllerAutoParams = ExternalControllerAutoParams()
 ) {
+    companion object {
+        const val SPEED_FRESHNESS_SEC: Double = 6.0
+    }
+
+    fun speedAgeSec(uptimeSec: Double, nowWallMs: Long = System.currentTimeMillis()): Double? {
+        lastSpeedUpdatedUptimeSec?.let { return max(0.0, uptimeSec - it) }
+        return lastSpeedUpdatedMs?.let { max(0.0, (nowWallMs - it) / 1000.0) }
+    }
+
+    fun freshSpeedKmh(uptimeSec: Double, nowWallMs: Long = System.currentTimeMillis()): Double? {
+        val age = speedAgeSec(uptimeSec = uptimeSec, nowWallMs = nowWallMs) ?: return null
+        return if (age < SPEED_FRESHNESS_SEC) speedKmh else null
+    }
+
     fun clearLiveReadings(): ExternalControllerTelemetry = copy(
         speedKmh = null,
         motorRpm = null,

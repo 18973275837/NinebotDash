@@ -100,12 +100,15 @@ object TelemetrySourceArbiter {
         }
 
         val ctrlSpeedAge: Double? = if (activeControllerConnected) {
-            controllerTelemetry.lastSpeedUpdatedUptimeSec?.let { max(0.0, nowUptimeSec - it) }
-                ?: controllerTelemetry.lastSpeedUpdatedMs?.let { max(0.0, (nowWallMs - it) / 1000.0) }
+            controllerTelemetry.speedAgeSec(nowUptimeSec, nowWallMs)
         } else {
             null
         }
-        val ctrlSpeedFresh = ctrlSpeedAge != null && ctrlSpeedAge < 6.0
+        val freshCtrlSpeed: Double? = if (activeControllerConnected && useControllerSpeed) {
+            controllerTelemetry.freshSpeedKmh(nowUptimeSec, nowWallMs)
+        } else {
+            null
+        }
 
         val nbSpeedAge: Double? = if (ninebotConnected) {
             ninebotTelemetry.lastSpeedUpdatedUptimeSec?.let { max(0.0, nowUptimeSec - it) }
@@ -122,8 +125,8 @@ object TelemetrySourceArbiter {
         val switchReason: String
         var ctrlOwnsSpeed = false
 
-        if (activeControllerConnected && useControllerSpeed && ctrlSpeedFresh && controllerTelemetry.speedKmh != null) {
-            val ctrlSpeed = controllerTelemetry.speedKmh
+        if (freshCtrlSpeed != null) {
+            val ctrlSpeed = freshCtrlSpeed
             val appliedImuDelta = computeSafeControllerLeadDelta(
                 rawSpeedKmh = ctrlSpeed,
                 powerWatts = controllerTelemetry.powerWatts,
@@ -169,7 +172,7 @@ object TelemetrySourceArbiter {
             switchReason = "已切换为九号蓝牙实时车速"
         } else if (activeControllerConnected && !useControllerSpeed) {
             switchReason = "外接控制器已关闭车速接管，使用手机测速（保留控制器实时功率与电压）"
-        } else if (activeControllerConnected && ctrlSpeedAge != null && ctrlSpeedAge >= 6.0) {
+        } else if (activeControllerConnected && ctrlSpeedAge != null && ctrlSpeedAge >= ExternalControllerTelemetry.SPEED_FRESHNESS_SEC) {
             switchReason = String.format(Locale.US, "控制器车速超过 %.1fs 未更新，临时回退手机测速", ctrlSpeedAge)
         } else if (ninebotConnected && !preferNinebotBLE) {
             switchReason = "已切换为 GPS+IMU（设置中关闭了蓝牙优先）"
