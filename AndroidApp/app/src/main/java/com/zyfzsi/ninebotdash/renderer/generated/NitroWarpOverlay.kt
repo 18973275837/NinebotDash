@@ -393,7 +393,7 @@ fun drawNitroWarpOverlay(canvas: DashCanvas, fx: NitroOverlayFXState, s: Telemet
             val dx = dCos(baseAngle) * aspectStretchX
             val dy = dSin(baseAngle) * 0.96
             val r0 = clearR * dExp(u * 1.42)
-            val len = (20.0 + 136.0 * u * u) * scalePx * (0.76 + 0.42 * intensity) * (0.45 + 0.55 * sMix)
+            val len = (34.0 + 198.0 * u * u) * scalePx * (0.76 + 0.42 * intensity) * (0.45 + 0.55 * sMix)
 
             val x1 = vpX + dx * r0
             val y1 = vpY + dy * r0
@@ -411,30 +411,30 @@ fun drawNitroWarpOverlay(canvas: DashCanvas, fx: NitroOverlayFXState, s: Telemet
                     val prismPri = nitroPrismColor(hueTurn = hue, sat = 0.92, bri = 0.88 + 0.12 * darkSceneMix)
                     if (tier == 0) {
                         val prismCore = nitroPrismColor(hueTurn = hue, sat = 0.78 - 0.58 * darkSceneMix, bri = 1.0)
-                        val glowW = dMax(2.6, (2.8 + 2.6 * u) * lineScale)
-                        val innerW = dMax(1.6, (1.5 + 1.2 * u) * lineScale)
+                        val glowW = dMax(4.0, (4.2 + 4.0 * u) * lineScale)
+                        val innerW = dMax(2.3, (2.3 + 2.0 * u) * lineScale)
                         canvas.drawLine( x1 = x1, y1 = y1, x2 = x2, y2 = y2, color = withAlpha(prismPri, dMin(0.76, baseAlpha * 0.66)), width = glowW, cap = DashLineCap.ROUND )
                         canvas.drawLine( x1 = x1, y1 = y1, x2 = x2, y2 = y2, color = withAlpha(prismCore, dMin(0.98, baseAlpha * 0.94)), width = innerW, cap = DashLineCap.ROUND )
                     } else if (tier == 1) {
-                        val w = dMax(1.6, (1.6 + 1.7 * u) * lineScale)
+                        val w = dMax(2.4, (2.5 + 2.5 * u) * lineScale)
                         canvas.drawLine( x1 = x1, y1 = y1, x2 = x2, y2 = y2, color = withAlpha(prismPri, dMin(0.94, baseAlpha * 0.90)), width = w, cap = DashLineCap.ROUND )
                     } else {
                         val prismSec = nitroPrismColor(hueTurn = hue + 0.09, sat = 0.88, bri = 0.86 + 0.14 * darkSceneMix)
-                        val w = dMax(1.5, (1.5 + 1.4 * u) * lineScale)
+                        val w = dMax(2.1, (2.2 + 2.1 * u) * lineScale)
                         canvas.drawLine( x1 = x1, y1 = y1, x2 = x2, y2 = y2, color = withAlpha(prismSec, dMin(0.90, baseAlpha * 0.84)), width = w, cap = DashLineCap.ROUND )
                     }
                 } else {
                     if (tier == 0) {
-                        val glowW = dMax(2.6, (2.8 + 2.6 * u) * lineScale)
-                        val innerW = dMax(1.6, (1.5 + 1.2 * u) * lineScale)
+                        val glowW = dMax(4.0, (4.2 + 4.0 * u) * lineScale)
+                        val innerW = dMax(2.3, (2.3 + 2.0 * u) * lineScale)
                         canvas.drawLine( x1 = x1, y1 = y1, x2 = x2, y2 = y2, color = withAlpha(basePri, dMin(0.76, baseAlpha * 0.66)), width = glowW, cap = DashLineCap.ROUND )
                         canvas.drawLine( x1 = x1, y1 = y1, x2 = x2, y2 = y2, color = withAlpha(baseCore, dMin(0.98, baseAlpha * 0.94)), width = innerW, cap = DashLineCap.ROUND )
                     } else if (tier == 1) {
-                        val w = dMax(1.6, (1.6 + 1.7 * u) * lineScale)
+                        val w = dMax(2.4, (2.5 + 2.5 * u) * lineScale)
                         canvas.drawLine( x1 = x1, y1 = y1, x2 = x2, y2 = y2, color = withAlpha(basePri, dMin(0.94, baseAlpha * 0.90)), width = w, cap = DashLineCap.ROUND )
                     } else {
                         val col = if ((i % 2 == 0)) baseSec else baseDeep
-                        val w = dMax(1.5, (1.5 + 1.4 * u) * lineScale)
+                        val w = dMax(2.1, (2.2 + 2.1 * u) * lineScale)
                         canvas.drawLine( x1 = x1, y1 = y1, x2 = x2, y2 = y2, color = withAlpha(col, dMin(0.90, baseAlpha * 0.84)), width = w, cap = DashLineCap.ROUND )
                     }
                 }

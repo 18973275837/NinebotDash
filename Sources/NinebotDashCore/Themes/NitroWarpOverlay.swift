@@ -717,7 +717,7 @@ public func drawNitroWarpOverlay(
             let dx = dCos(baseAngle) * aspectStretchX
             let dy = dSin(baseAngle) * 0.96
             let r0 = clearR * dExp(u * 1.42)
-            let len = (20.0 + 136.0 * u * u) * scalePx * (0.76 + 0.42 * intensity) * (0.45 + 0.55 * sMix)
+            let len = (34.0 + 198.0 * u * u) * scalePx * (0.76 + 0.42 * intensity) * (0.45 + 0.55 * sMix)
 
             let x1 = vpX + dx * r0
             let y1 = vpY + dy * r0
@@ -735,8 +735,8 @@ public func drawNitroWarpOverlay(
                     let prismPri = nitroPrismColor(hueTurn: hue, sat: 0.92, bri: 0.88 + 0.12 * darkSceneMix)
                     if tier == 0 {
                         let prismCore = nitroPrismColor(hueTurn: hue, sat: 0.78 - 0.58 * darkSceneMix, bri: 1.0)
-                        let glowW = dMax(2.6, (2.8 + 2.6 * u) * lineScale)
-                        let innerW = dMax(1.6, (1.5 + 1.2 * u) * lineScale)
+                        let glowW = dMax(4.0, (4.2 + 4.0 * u) * lineScale)
+                        let innerW = dMax(2.3, (2.3 + 2.0 * u) * lineScale)
                         canvas.drawLine(
                             x1: x1, y1: y1, x2: x2, y2: y2,
                             color: withAlpha(prismPri, dMin(0.76, baseAlpha * 0.66)),
@@ -750,7 +750,7 @@ public func drawNitroWarpOverlay(
                             cap: DashLineCap.round
                         )
                     } else if tier == 1 {
-                        let w = dMax(1.6, (1.6 + 1.7 * u) * lineScale)
+                        let w = dMax(2.4, (2.5 + 2.5 * u) * lineScale)
                         canvas.drawLine(
                             x1: x1, y1: y1, x2: x2, y2: y2,
                             color: withAlpha(prismPri, dMin(0.94, baseAlpha * 0.90)),
@@ -759,7 +759,7 @@ public func drawNitroWarpOverlay(
                         )
                     } else {
                         let prismSec = nitroPrismColor(hueTurn: hue + 0.09, sat: 0.88, bri: 0.86 + 0.14 * darkSceneMix)
-                        let w = dMax(1.5, (1.5 + 1.4 * u) * lineScale)
+                        let w = dMax(2.1, (2.2 + 2.1 * u) * lineScale)
                         canvas.drawLine(
                             x1: x1, y1: y1, x2: x2, y2: y2,
                             color: withAlpha(prismSec, dMin(0.90, baseAlpha * 0.84)),
@@ -769,8 +769,8 @@ public func drawNitroWarpOverlay(
                     }
                 } else {
                     if tier == 0 {
-                        let glowW = dMax(2.6, (2.8 + 2.6 * u) * lineScale)
-                        let innerW = dMax(1.6, (1.5 + 1.2 * u) * lineScale)
+                        let glowW = dMax(4.0, (4.2 + 4.0 * u) * lineScale)
+                        let innerW = dMax(2.3, (2.3 + 2.0 * u) * lineScale)
                         canvas.drawLine(
                             x1: x1, y1: y1, x2: x2, y2: y2,
                             color: withAlpha(basePri, dMin(0.76, baseAlpha * 0.66)),
@@ -784,7 +784,7 @@ public func drawNitroWarpOverlay(
                             cap: DashLineCap.round
                         )
                     } else if tier == 1 {
-                        let w = dMax(1.6, (1.6 + 1.7 * u) * lineScale)
+                        let w = dMax(2.4, (2.5 + 2.5 * u) * lineScale)
                         canvas.drawLine(
                             x1: x1, y1: y1, x2: x2, y2: y2,
                             color: withAlpha(basePri, dMin(0.94, baseAlpha * 0.90)),
@@ -793,7 +793,7 @@ public func drawNitroWarpOverlay(
                         )
                     } else {
                         let col = (i % 2 == 0) ? baseSec : baseDeep
-                        let w = dMax(1.5, (1.5 + 1.4 * u) * lineScale)
+                        let w = dMax(2.1, (2.2 + 2.1 * u) * lineScale)
                         canvas.drawLine(
                             x1: x1, y1: y1, x2: x2, y2: y2,
                             color: withAlpha(col, dMin(0.90, baseAlpha * 0.84)),
