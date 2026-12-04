@@ -54,7 +54,7 @@ object LingBoBLEConstants {
 
     val EXCLUDED_NAME_KEYWORDS = listOf(
         "NINEBOT", "SEGWAY", "YUANQU", "FARDRIVER", "CONTROLDM",
-        "AUSI", "APT", "ANPEI", "SUNIU", "速牛",
+        "AUSI", "APT", "ANPEI", "SUNIU", "速牛", "HW_", "HOBBYWING", "好盈",
         "ANT@", "ANT-", "ANT_", "JK-", "JK_", "JBD", "DALY", "HBB", "LEDDMX"
     )
 

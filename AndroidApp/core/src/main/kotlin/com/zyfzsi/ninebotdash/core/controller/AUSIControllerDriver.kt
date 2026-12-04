@@ -70,7 +70,7 @@ object AUSIBLEConstants {
 
     val EXCLUDED_NAME_KEYWORDS = listOf(
         "NINEBOT", "SEGWAY", "YUANQU", "FARDRIVER", "CONTROLDM",
-        "LINGBO", "LBMC", "SUNIU", "速牛", "APT", "ANPEI", "安沛",
+        "LINGBO", "LBMC", "SUNIU", "速牛", "HW_", "HOBBYWING", "好盈", "APT", "ANPEI", "安沛",
         "ANT@", "ANT-", "ANT_", "ANTBLE", "JK-", "JK_", "JBD", "DALY",
         "HBB", "LEDDMX", "LEDLIKE", "AIMA", "YADEA", "AIRPOD", "AIRTAG", "APPLE"
     )

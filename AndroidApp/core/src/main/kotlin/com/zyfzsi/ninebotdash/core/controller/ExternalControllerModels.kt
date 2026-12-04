@@ -51,6 +51,15 @@ enum class ExternalControllerKind(
         usesPolePairsForSpeed = false,
         isAPTVariant = false
     ),
+    SPD(
+        rawValue = "spd",
+        displayName = "SPD 控制器",
+        shortBadge = "SPD蓝牙",
+        subtitle = "支持 SPD（好盈方案）实时车速、功率、电压、温度、档位与型号读取",
+        supportsAutoReadParams = false,
+        usesPolePairsForSpeed = false,
+        isAPTVariant = false
+    ),
     AUSI(
         rawValue = "ausi",
         displayName = "AUSI 控制器",

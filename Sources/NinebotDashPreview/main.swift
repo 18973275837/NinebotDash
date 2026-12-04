@@ -537,7 +537,18 @@ private func runExternalControllerSelfTest(_ check: (Bool, String) -> Void) {
     let aptBin = MockAPTFrameBuilder.buildA8BinaryRealtimeFrame(prefixBytes: [0x24, 0x01, 0x1B], voltageVolts: 72.0, busCurrentAmps: 15.0, rpm: 600, mosTempC: 35, motorTempC: 45, phasePeakAmps: 50.0)
     let aptA8Res = aptA8Driver.ingestNotification(aptBin, into: &aptA8Tel, config: aptA8Cfg, now: Date(), uptime: 15.0)
     check(aptA8Res.speedUpdated && abs((aptA8Tel.speedKmh ?? 0) - 54.0) < 0.05, "APT A8 binary 24-01-1B realtime decode")
-    print("[PASS] 23/23 External controller FarDriver + LingBo + Suniu + AUSI + APT drivers, auto-params writeback & dual-BLE arbiter")
+
+    let spdDriver = SPDControllerDriver()
+    let spdCfg = ExternalControllerConfig(enabled: true, kind: .spd, wheelCircumferenceMeters: 1.50)
+    check(SPDBLEConstants.cmdRealtimeCore == Data([0x0A, 0x55, 0x01, 0x01, 0x02, 0x01, 0x06, 0x38, 0x6E]), "SPD 0A55 CRC16/MODBUS framing")
+    var spdTel = ExternalControllerTelemetry()
+    _ = spdDriver.ingestNotification(MockSPDFrameBuilder.buildStatusGearReply(statusBits: 0x0011, gear: 3), into: &spdTel, config: spdCfg, now: Date(), uptime: 16.0)
+    let spdRes = spdDriver.ingestNotification(
+        MockSPDFrameBuilder.buildCoreRealtimeReply(rpm: 2800, speedKmh: 62, voltageVolts: 75.0, busCurrentAmps: 24.0, phaseCurrentAmps: 70.0, mosTempC: 39),
+        into: &spdTel, config: spdCfg, now: Date(), uptime: 16.1
+    )
+    check(spdRes.speedUpdated && abs((spdTel.speedKmh ?? 0) - 62.0) < 0.05 && abs((spdTel.powerWatts ?? 0) - 1800.0) < 0.5 && spdTel.gear == 3 && spdTel.brakeActive == true, "SPD F1F0 0x01/0x0C LE decode")
+    print("[PASS] 25/25 External controller FarDriver + LingBo + Suniu + SPD + AUSI + APT drivers, auto-params writeback & dual-BLE arbiter")
 }
 
 if CommandLine.arguments.contains("--self-test") {

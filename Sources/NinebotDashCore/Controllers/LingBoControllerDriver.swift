@@ -45,7 +45,7 @@ public enum LingBoBLEConstants {
 
     public static let excludedNameKeywords: [String] = [
         "NINEBOT", "SEGWAY", "YUANQU", "FARDRIVER", "CONTROLDM",
-        "SUNIU", "速牛", "AUSI", "APT", "ANPEI", "ANT@", "ANT-", "ANT_", "JK-", "JK_", "JBD", "DALY", "HBB", "LEDDMX"
+        "SUNIU", "速牛", "HW_", "HOBBYWING", "好盈", "AUSI", "APT", "ANPEI", "ANT@", "ANT-", "ANT_", "JK-", "JK_", "JBD", "DALY", "HBB", "LEDDMX"
     ]
 
     /// Builds `AT+BOND=<6 digits>\r\n` payload ONLY when `password` is an exact 6-digit ASCII string.

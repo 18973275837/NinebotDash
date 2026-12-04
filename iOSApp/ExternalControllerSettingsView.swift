@@ -189,7 +189,7 @@ struct ExternalControllerSettingsView: View {
             Text("基础开关")
         } footer: {
             if !cfg.enabled {
-                Text("适用于加装或改装第三方控制器（如远驱、凌博、速牛、AUSI、APT 等）的车辆；关闭后不会扫描或占用蓝牙资源。")
+                Text("适用于加装或改装第三方控制器（如远驱、凌博、速牛、SPD、AUSI、APT 等）的车辆；关闭后不会扫描或占用蓝牙资源。")
             }
         }
     }

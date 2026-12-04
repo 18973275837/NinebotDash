@@ -110,6 +110,7 @@ object ExternalControllerRegistry {
             ExternalControllerKind.FARDRIVER -> FarDriverControllerDriver()
             ExternalControllerKind.LINGBO -> LingBoControllerDriver()
             ExternalControllerKind.SUNIU -> SuniuControllerDriver()
+            ExternalControllerKind.SPD -> SPDControllerDriver()
             ExternalControllerKind.AUSI -> AUSIControllerDriver()
             ExternalControllerKind.APT_AUTO,
             ExternalControllerKind.APT_LEGACY,
@@ -128,6 +129,7 @@ object ExternalControllerRegistry {
             ExternalControllerKind.FARDRIVER,
             ExternalControllerKind.LINGBO,
             ExternalControllerKind.SUNIU,
+            ExternalControllerKind.SPD,
             ExternalControllerKind.APT_AUSI,
             ExternalControllerKind.AUSI,
             ExternalControllerKind.APT_A8,

@@ -57,12 +57,18 @@ final class AccessoryScanTests: XCTestCase {
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("b4", "AI7260")), .ausi)
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("sn1", "SUNIU-72100")), .suniu)
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("sn2", "速牛_F120")), .suniu)
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("sp1", "HW_72150A")), .spd)
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("sp2", "SPD-72100")), .spd)
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("sp3", "未命名", source: .placeholder, services: ["F1F0"])), .spd)
+        XCTAssertNil(ExternalControllerRegistry.matchedKind(for: device("sp4", "HIGH_SPEED_BLE")))
+        XCTAssertNil(ExternalControllerRegistry.matchedKind(for: device("sp5", "HUAWEI-Watch")))
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: device("b5", "AIMA-EBike")))
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: device("b6", "AirPods Pro")))
         XCTAssertNil(APTControllerDriver.explicitVariant(forDeviceName: "APT-F400"))
         XCTAssertEqual(ExternalControllerRegistry.scannerBadgeText(for: device("c", "APT-F400")), "APT 控制器")
         XCTAssertEqual(ExternalControllerRegistry.scannerBadgeText(for: device("c2", "AUSI-W500")), "AUSI 控制器")
         XCTAssertEqual(ExternalControllerRegistry.scannerBadgeText(for: device("c3", "SUNIU-72100")), "速牛控制器")
+        XCTAssertEqual(ExternalControllerRegistry.scannerBadgeText(for: device("c4", "HW_SPD72")), "SPD 控制器")
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: device("d", "USB Adapter A8")))
         let retail = device("e", "APT-F750")
         XCTAssertEqual(ExternalControllerRegistry.selectionKind(for: retail, current: .fardriver), .aptAuto)
@@ -70,6 +76,7 @@ final class AccessoryScanTests: XCTestCase {
         XCTAssertEqual(ExternalControllerRegistry.selectionKind(for: device("f", "APTA8-F300"), current: .aptAuto), .aptA8)
         XCTAssertEqual(ExternalControllerRegistry.selectionKind(for: device("g", "AUSI_V1000"), current: .fardriver), .ausi)
         XCTAssertEqual(ExternalControllerRegistry.selectionKind(for: device("h", "SUNIU-84"), current: .fardriver), .suniu)
+        XCTAssertEqual(ExternalControllerRegistry.selectionKind(for: device("i", "HW_84200"), current: .fardriver), .spd)
     }
 
     func testAutomaticAPTWaitsForLiveDataAndAcceptsLateSplitA8() throws {
@@ -401,5 +408,101 @@ final class AccessoryScanTests: XCTestCase {
         XCTAssertEqual(tel.gear, 3)
         XCTAssertEqual(tel.brakeActive, true)
         XCTAssertNotEqual(tel.faultFlags ?? 0, 0)
+    }
+
+    func testSPDProtocolCRC16InterleavedPollingAndChunkedDecode() throws {
+        // 1. Exact CRC16/MODBUS LE reference vectors from Hobbywing/SPD mini-program (`utils/bluetooth.js` & `pages/index/index.js`)
+        XCTAssertTrue(SPDChecksum.isValidReplyFrame([0x0A, 0x55, 0x10, 0x05, 0x01, 0x01, 0xD4, 0xB5]))
+        XCTAssertTrue(SPDChecksum.isValidReplyFrame([0x0A, 0x55, 0x10, 0x0C, 0x01, 0x00, 0xC5, 0x77]))
+        XCTAssertEqual(SPDBLEConstants.cmdRealtimeCore, Data([0x0A, 0x55, 0x01, 0x01, 0x02, 0x01, 0x06, 0x38, 0x6E]))
+        XCTAssertEqual(SPDBLEConstants.cmdRealtimeFaultTemp, Data([0x0A, 0x55, 0x01, 0x01, 0x02, 0x07, 0x03, 0xFB, 0xCD]))
+        XCTAssertEqual(SPDBLEConstants.cmdRealtimeStatusGear, Data([0x0A, 0x55, 0x01, 0x01, 0x02, 0x0C, 0x03, 0xFC, 0xFD]))
+        XCTAssertEqual(SPDBLEConstants.cmdInfoModel, Data([0x0A, 0x55, 0x01, 0x06, 0x0C, 0x01, 0x25, 0x19]))
+        XCTAssertEqual(SPDBLEConstants.cmdInfoSoftVersion, Data([0x0A, 0x55, 0x01, 0x06, 0x08, 0x04, 0xE7, 0xDA]))
+        XCTAssertFalse(SPDBLEConstants.fallbackServiceUUIDs.contains(NinebotNUSConstants.serviceUUID))
+
+        let cfg = ExternalControllerConfig(enabled: true, kind: .spd, wheelCircumferenceMeters: 1.50, speedCalibrationFactor: 1.0)
+        let driver = SPDControllerDriver()
+        var tel = ExternalControllerTelemetry()
+
+        // 2. Startup info + realtime burst, followed by 4-slot interleaved 100ms rotation
+        XCTAssertEqual(driver.initialReadOnlyFrames(config: cfg).map(\.data), [
+            SPDBLEConstants.cmdInfoModel,
+            SPDBLEConstants.cmdInfoSoftVersion,
+            SPDBLEConstants.cmdRealtimeCore
+        ])
+        XCTAssertTrue(
+            driver.nextReadOnlyFrames(
+                uptime: 10.15, connectedAtUptime: 10.0, lastValidFrameUptime: nil,
+                lastWriteUptime: 10.0, currentTelemetry: tel, config: cfg
+            ).frames.isEmpty
+        )
+        let r0 = driver.nextReadOnlyFrames(uptime: 10.30, connectedAtUptime: 10.0, lastValidFrameUptime: nil, lastWriteUptime: 10.10, currentTelemetry: tel, config: cfg).frames.first?.data
+        let r1 = driver.nextReadOnlyFrames(uptime: 10.42, connectedAtUptime: 10.0, lastValidFrameUptime: nil, lastWriteUptime: 10.30, currentTelemetry: tel, config: cfg).frames.first?.data
+        let r2 = driver.nextReadOnlyFrames(uptime: 10.54, connectedAtUptime: 10.0, lastValidFrameUptime: nil, lastWriteUptime: 10.42, currentTelemetry: tel, config: cfg).frames.first?.data
+        let r3 = driver.nextReadOnlyFrames(uptime: 10.66, connectedAtUptime: 10.0, lastValidFrameUptime: nil, lastWriteUptime: 10.54, currentTelemetry: tel, config: cfg).frames.first?.data
+        XCTAssertEqual([r0, r1, r2, r3], [
+            SPDBLEConstants.cmdRealtimeCore,
+            SPDBLEConstants.cmdRealtimeStatusGear,
+            SPDBLEConstants.cmdRealtimeCore,
+            SPDBLEConstants.cmdRealtimeFaultTemp
+        ])
+
+        // 3. Error ACK ignoring + chunked stream with embedded `0x0A 0x55` payload bytes (21770 = 0x550A -> LE 0A 55!)
+        let errAck = Data([0x0A, 0x55, 0x10, 0x05, 0x01, 0x01, 0xD4, 0xB5])
+        let modelReply = MockSPDFrameBuilder.buildInfoReply(featureId: 0x01, asciiText: "SPD7215000A1")
+        let fwReply = MockSPDFrameBuilder.buildInfoReply(featureId: 0x04, asciiText: "V1.08 ")
+        let faultTempReply = MockSPDFrameBuilder.buildFaultTempReply(motorTempC: 63, faultBits32: (1 << 25)) // high-word fault bit
+        let statusGearReply = MockSPDFrameBuilder.buildStatusGearReply(statusBits: (1 << 4) | 0x01, gear: 3, throttlePercent: 45)
+        let coreReply = MockSPDFrameBuilder.buildCoreRealtimeReply(
+            rpm: 0x550A,            // 21770 -> LE bytes [0x0A, 0x55] right inside payload!
+            speedKmh: 58,           // native mid-drive speed from register 0x02
+            voltageVolts: 76.4,
+            busCurrentAmps: -15.2,  // two's complement regen current
+            phaseCurrentAmps: 88.5,
+            mosTempC: 44
+        )
+
+        var wire = Data([0x0A, 0x55, 0x99]) // spurious header garbage
+        wire.append(errAck)
+        wire.append(modelReply)
+        wire.append(fwReply)
+        wire.append(faultTempReply)
+        wire.append(statusGearReply)
+        wire.append(coreReply)
+
+        let now = Date()
+        var idx = 0
+        var sawAuto = false
+        var sawSpeed = false
+        while idx < wire.count {
+            let end = min(wire.count, idx + 7)
+            let res = driver.ingestNotification(wire.subdata(in: idx..<end), into: &tel, config: cfg, now: now, uptime: 11.0)
+            sawAuto = sawAuto || res.autoParamsUpdated
+            sawSpeed = sawSpeed || res.speedUpdated
+            idx = end
+        }
+
+        XCTAssertTrue(sawAuto)
+        XCTAssertTrue(sawSpeed)
+        XCTAssertEqual(tel.autoParams.controllerModel, "SPD-7215000-A1")
+        XCTAssertEqual(tel.autoParams.firmwareVersion, "V1.08")
+        XCTAssertEqual(try XCTUnwrap(tel.speedKmh), 58.0, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(tel.packVoltageVolts), 76.4, accuracy: 0.05)
+        XCTAssertEqual(try XCTUnwrap(tel.lineCurrentAmps), -15.2, accuracy: 0.05)
+        XCTAssertEqual(try XCTUnwrap(tel.powerWatts), 76.4 * -15.2, accuracy: 1.0)
+        XCTAssertEqual(try XCTUnwrap(tel.phaseACurrentAmps), 88.5, accuracy: 0.05)
+        XCTAssertEqual(tel.controllerTempC, 44)
+        XCTAssertEqual(tel.motorTempC, 63)
+        XCTAssertEqual(tel.gear, 3)
+        XCTAssertEqual(tel.brakeActive, true)
+        XCTAssertNotEqual(tel.faultFlags ?? 0, 0)
+
+        // Manual gear/wheel override switches `recomputeDerivedMetrics` onto RPM-derived speed
+        var manualCfg = cfg
+        manualCfg.manualOverrideGearRatio = true
+        manualCfg.gearRatio = 21.77 // 21770 / 21.77 = 1000 wheel RPM -> 1000 * 1.50 * 0.06 = 90.0 km/h
+        driver.recomputeDerivedMetrics(into: &tel, config: manualCfg)
+        XCTAssertEqual(try XCTUnwrap(tel.speedKmh), 90.0, accuracy: 0.05)
     }
 }

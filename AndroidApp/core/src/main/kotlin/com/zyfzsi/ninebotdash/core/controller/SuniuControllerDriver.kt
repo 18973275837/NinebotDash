@@ -64,7 +64,7 @@ object SuniuBLEConstants {
 
     val EXCLUDED_NAME_KEYWORDS = listOf(
         "NINEBOT", "SEGWAY", "YUANQU", "FARDRIVER", "CONTROLDM",
-        "LINGBO", "LBMC", "AUSI", "APT", "ANPEI", "安沛",
+        "LINGBO", "LBMC", "AUSI", "APT", "ANPEI", "安沛", "HW_", "HOBBYWING", "好盈",
         "ANT@", "ANT-", "ANT_", "ANTBLE", "JK-", "JK_", "JBD", "DALY", "HBB", "LEDDMX"
     )
 }

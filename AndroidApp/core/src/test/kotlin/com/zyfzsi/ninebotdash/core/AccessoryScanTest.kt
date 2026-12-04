@@ -23,7 +23,11 @@ import com.zyfzsi.ninebotdash.core.controller.ExternalControllerTelemetry
 import com.zyfzsi.ninebotdash.core.controller.MockAPTFrameBuilder
 import com.zyfzsi.ninebotdash.core.controller.MockAUSIFrameBuilder
 import com.zyfzsi.ninebotdash.core.controller.MockControllerBLETransport
+import com.zyfzsi.ninebotdash.core.controller.MockSPDFrameBuilder
 import com.zyfzsi.ninebotdash.core.controller.MockSuniuFrameBuilder
+import com.zyfzsi.ninebotdash.core.controller.SPDBLEConstants
+import com.zyfzsi.ninebotdash.core.controller.SPDChecksum
+import com.zyfzsi.ninebotdash.core.controller.SPDControllerDriver
 import com.zyfzsi.ninebotdash.core.controller.SuniuBLEConstants
 import com.zyfzsi.ninebotdash.core.controller.SuniuControllerDriver
 import com.zyfzsi.ninebotdash.core.controller.TelemetrySourceArbiter
@@ -112,12 +116,23 @@ class AccessoryScanTest {
         assertEquals(ExternalControllerKind.AUSI, ExternalControllerRegistry.matchedKind(device("b4", "AI7260")))
         assertEquals(ExternalControllerKind.SUNIU, ExternalControllerRegistry.matchedKind(device("sn1", "SUNIU-72100")))
         assertEquals(ExternalControllerKind.SUNIU, ExternalControllerRegistry.matchedKind(device("sn2", "速牛_F120")))
+        assertEquals(ExternalControllerKind.SPD, ExternalControllerRegistry.matchedKind(device("sp1", "HW_72150A")))
+        assertEquals(ExternalControllerKind.SPD, ExternalControllerRegistry.matchedKind(device("sp2", "SPD-72100")))
+        assertEquals(
+            ExternalControllerKind.SPD,
+            ExternalControllerRegistry.matchedKind(
+                device("sp3", "未命名", source = BLEDiscoveredDevice.NameSource.PLACEHOLDER, services = listOf("F1F0"))
+            )
+        )
+        assertNull(ExternalControllerRegistry.matchedKind(device("sp4", "HIGH_SPEED_BLE")))
+        assertNull(ExternalControllerRegistry.matchedKind(device("sp5", "HUAWEI-Watch")))
         assertNull(ExternalControllerRegistry.matchedKind(device("b5", "AIMA-EBike")))
         assertNull(ExternalControllerRegistry.matchedKind(device("b6", "AirPods Pro")))
         assertNull(APTControllerDriver.explicitVariant("APT-F400"))
         assertEquals("APT 控制器", ExternalControllerRegistry.scannerBadgeText(device("c", "APT-F400")))
         assertEquals("AUSI 控制器", ExternalControllerRegistry.scannerBadgeText(device("c2", "AUSI-W500")))
         assertEquals("速牛控制器", ExternalControllerRegistry.scannerBadgeText(device("c3", "SUNIU-72100")))
+        assertEquals("SPD 控制器", ExternalControllerRegistry.scannerBadgeText(device("c4", "HW_SPD72")))
         assertNull(ExternalControllerRegistry.matchedKind(device("d", "USB Adapter A8")))
 
         val retail = device("e", "APT-F750")
@@ -136,6 +151,10 @@ class AccessoryScanTest {
         assertEquals(
             ExternalControllerKind.SUNIU,
             ExternalControllerRegistry.selectionKind(device("h", "SUNIU-84"), ExternalControllerKind.FARDRIVER)
+        )
+        assertEquals(
+            ExternalControllerKind.SPD,
+            ExternalControllerRegistry.selectionKind(device("i", "HW_84200"), ExternalControllerKind.FARDRIVER)
         )
     }
 
@@ -482,5 +501,95 @@ class AccessoryScanTest {
         assertEquals(3, tel.gear)
         assertEquals(true, tel.brakeActive)
         assertTrue((tel.faultFlags ?: 0) != 0)
+    }
+
+    @Test
+    fun spdProtocolCrc16InterleavedPollingAndChunkedDecode() {
+        assertTrue(
+            SPDChecksum.isValidReplyFrame(
+                byteArrayOf(0x0A, 0x55, 0x10, 0x05, 0x01, 0x01, 0xD4.toByte(), 0xB5.toByte())
+            )
+        )
+        assertTrue(
+            SPDChecksum.isValidReplyFrame(
+                byteArrayOf(0x0A, 0x55, 0x10, 0x0C, 0x01, 0x00, 0xC5.toByte(), 0x77)
+            )
+        )
+        assertArrayEquals(byteArrayOf(0x0A, 0x55, 0x01, 0x01, 0x02, 0x01, 0x06, 0x38, 0x6E), SPDBLEConstants.CMD_REALTIME_CORE)
+        assertArrayEquals(byteArrayOf(0x0A, 0x55, 0x01, 0x01, 0x02, 0x07, 0x03, 0xFB.toByte(), 0xCD.toByte()), SPDBLEConstants.CMD_REALTIME_FAULT_TEMP)
+        assertArrayEquals(byteArrayOf(0x0A, 0x55, 0x01, 0x01, 0x02, 0x0C, 0x03, 0xFC.toByte(), 0xFD.toByte()), SPDBLEConstants.CMD_REALTIME_STATUS_GEAR)
+        assertArrayEquals(byteArrayOf(0x0A, 0x55, 0x01, 0x06, 0x0C, 0x01, 0x25, 0x19), SPDBLEConstants.CMD_INFO_MODEL)
+        assertArrayEquals(byteArrayOf(0x0A, 0x55, 0x01, 0x06, 0x08, 0x04, 0xE7.toByte(), 0xDA.toByte()), SPDBLEConstants.CMD_INFO_SOFT_VERSION)
+
+        val cfg = ExternalControllerConfig(
+            enabled = true,
+            kind = ExternalControllerKind.SPD,
+            wheelCircumferenceMeters = 1.50,
+            speedCalibrationFactor = 1.0
+        )
+        val driver = SPDControllerDriver()
+        var tel = ExternalControllerTelemetry()
+
+        val initFrames = driver.initialReadOnlyFrames(cfg)
+        assertEquals(3, initFrames.size)
+        assertArrayEquals(SPDBLEConstants.CMD_INFO_MODEL, initFrames[0].data)
+        assertArrayEquals(SPDBLEConstants.CMD_INFO_SOFT_VERSION, initFrames[1].data)
+        assertArrayEquals(SPDBLEConstants.CMD_REALTIME_CORE, initFrames[2].data)
+
+        assertTrue(driver.nextReadOnlyFrames(10.15, 10.0, null, 10.0, tel, cfg).frames.isEmpty())
+        val r0 = driver.nextReadOnlyFrames(10.30, 10.0, null, 10.10, tel, cfg).frames.first().data
+        val r1 = driver.nextReadOnlyFrames(10.42, 10.0, null, 10.30, tel, cfg).frames.first().data
+        val r2 = driver.nextReadOnlyFrames(10.54, 10.0, null, 10.42, tel, cfg).frames.first().data
+        val r3 = driver.nextReadOnlyFrames(10.66, 10.0, null, 10.54, tel, cfg).frames.first().data
+        assertArrayEquals(SPDBLEConstants.CMD_REALTIME_CORE, r0)
+        assertArrayEquals(SPDBLEConstants.CMD_REALTIME_STATUS_GEAR, r1)
+        assertArrayEquals(SPDBLEConstants.CMD_REALTIME_CORE, r2)
+        assertArrayEquals(SPDBLEConstants.CMD_REALTIME_FAULT_TEMP, r3)
+
+        val errAck = byteArrayOf(0x0A, 0x55, 0x10, 0x05, 0x01, 0x01, 0xD4.toByte(), 0xB5.toByte())
+        val modelReply = MockSPDFrameBuilder.buildInfoReply(featureId = 0x01, asciiText = "SPD7215000A1")
+        val fwReply = MockSPDFrameBuilder.buildInfoReply(featureId = 0x04, asciiText = "V1.08 ")
+        val faultTempReply = MockSPDFrameBuilder.buildFaultTempReply(motorTempC = 63, faultBits32 = 1L shl 25)
+        val statusGearReply = MockSPDFrameBuilder.buildStatusGearReply(statusBits = (1 shl 4) or 0x01, gear = 3, throttlePercent = 45)
+        val coreReply = MockSPDFrameBuilder.buildCoreRealtimeReply(
+            rpm = 0x550A, // LE bytes 0A 55 inside payload!
+            speedKmh = 58,
+            voltageVolts = 76.4,
+            busCurrentAmps = -15.2,
+            phaseCurrentAmps = 88.5,
+            mosTempC = 44
+        )
+        val wire = byteArrayOf(0x0A, 0x55, 0x99.toByte()) + errAck + modelReply + fwReply + faultTempReply + statusGearReply + coreReply
+        val nowMs = 100_000L
+        var idx = 0
+        var sawAuto = false
+        var sawSpeed = false
+        while (idx < wire.size) {
+            val end = minOf(wire.size, idx + 7)
+            val res = driver.ingestNotification(wire.copyOfRange(idx, end), tel, cfg, nowMs, 11.0)
+            tel = res.telemetry
+            sawAuto = sawAuto || res.autoParamsUpdated
+            sawSpeed = sawSpeed || res.speedUpdated
+            idx = end
+        }
+
+        assertTrue(sawAuto)
+        assertTrue(sawSpeed)
+        assertEquals("SPD-7215000-A1", tel.autoParams.controllerModel)
+        assertEquals("V1.08", tel.autoParams.firmwareVersion)
+        assertEquals(58.0, tel.speedKmh ?: 0.0, 0.01)
+        assertEquals(76.4, tel.packVoltageVolts ?: 0.0, 0.05)
+        assertEquals(-15.2, tel.lineCurrentAmps ?: 0.0, 0.05)
+        assertEquals(76.4 * -15.2, tel.powerWatts ?: 0.0, 1.0)
+        assertEquals(88.5, tel.phaseACurrentAmps ?: 0.0, 0.05)
+        assertEquals(44, tel.controllerTempC)
+        assertEquals(63, tel.motorTempC)
+        assertEquals(3, tel.gear)
+        assertEquals(true, tel.brakeActive)
+        assertTrue((tel.faultFlags ?: 0) != 0)
+
+        val manualCfg = cfg.copy(manualOverrideGearRatio = true, gearRatio = 21.77)
+        tel = driver.recomputeDerivedMetrics(tel, manualCfg)
+        assertEquals(90.0, tel.speedKmh ?: 0.0, 0.05)
     }
 }
