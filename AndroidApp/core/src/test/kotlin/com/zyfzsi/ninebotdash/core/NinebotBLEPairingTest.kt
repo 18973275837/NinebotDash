@@ -622,4 +622,98 @@ class NinebotBLEPairingTest {
             client.shutdown()
         }
     }
+
+    @Test
+    fun testPairedCredentialPersistenceGuardsFailureAndTerminalClear() {
+        val baseStore = InMemoryNinebotCredentialStore()
+        var failPairedSave = false
+        val store = object : com.zyfzsi.ninebotdash.core.ble.NinebotCredentialStoreProtocol {
+            override fun loadCredentials() = baseStore.loadCredentials()
+            override fun saveCredentials(credentials: NinebotBLECredentials) = baseStore.saveCredentials(credentials)
+            override fun deleteCredentials() = baseStore.deleteCredentials()
+            override fun loadPairedCredentials() = baseStore.loadPairedCredentials()
+            override fun savePairedCredentials(credentials: NinebotBLECredentials) {
+                if (failPairedSave) throw IllegalStateException("KeystoreUserNotAuthenticated")
+                baseStore.savePairedCredentials(credentials)
+            }
+            override fun deletePairedCredentials() = baseStore.deletePairedCredentials()
+            override fun loadProfile() = baseStore.loadProfile()
+            override fun saveProfile(profile: NinebotVehicleProfile) = baseStore.saveProfile(profile)
+        }
+
+        val manual = NinebotBLECredentials(sn = VEC_SN, bleKeyHex = VEC_OLD_KEY_16)
+        val oldPaired = NinebotBLECredentials(sn = VEC_SN, bleKeyHex = "22".repeat(32))
+        val newSameBike = NinebotBLECredentials(sn = VEC_SN, bleKeyHex = NinebotHex.encode(VEC_NEW_KEY_32))
+        val otherBike = NinebotBLECredentials(sn = "N2GTR2500B9999", bleKeyHex = "33".repeat(32))
+
+        store.saveCredentials(manual)
+        store.savePairedCredentials(oldPaired)
+
+        // 1. Keystore failure preserves old paired + manual credentials
+        failPairedSave = true
+        val failMsg = "车辆已确认配对，但未能将蓝牙凭证存入系统安全存储。请解锁手机后重新配对。"
+        val failed = com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingPersistence.commitPairedCredentials(
+            credentials = otherBike,
+            previousPaired = oldPaired,
+            store = store,
+            platformFailureMessage = failMsg
+        )
+        assertTrue("Expected Failed result, got $failed", failed is com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingPersistenceResult.Failed)
+        val failCast = failed as com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingPersistenceResult.Failed
+        assertEquals(failMsg, failCast.userMessage)
+        assertTrue(failCast.underlyingErrorDescription.contains("KeystoreUserNotAuthenticated"))
+        for (forbidden in FORBIDDEN_UI_TERMS) {
+            assertFalse(failCast.userMessage.contains(forbidden))
+        }
+        assertEquals(oldPaired, store.loadPairedCredentials())
+        assertEquals(manual, store.loadCredentials())
+
+        // 2. Same-vehicle re-pair succeeds with switchedVehicle == false
+        failPairedSave = false
+        val sameSaved = com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingPersistence.commitPairedCredentials(
+            credentials = newSameBike,
+            previousPaired = oldPaired,
+            store = store,
+            platformFailureMessage = failMsg
+        )
+        assertEquals(
+            com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingPersistenceResult.Saved(newSameBike, false),
+            sameSaved
+        )
+        assertEquals(newSameBike, store.loadPairedCredentials())
+
+        // 3. Different-vehicle pair succeeds with switchedVehicle == true
+        val switchedSaved = com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingPersistence.commitPairedCredentials(
+            credentials = otherBike,
+            previousPaired = newSameBike,
+            store = store,
+            platformFailureMessage = failMsg
+        )
+        assertEquals(
+            com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingPersistenceResult.Saved(otherBike, true),
+            switchedSaved
+        )
+        assertEquals(otherBike, store.loadPairedCredentials())
+
+        // 4. clearTerminalState immediately clears terminal Succeeded state
+        val transport = MockBLETransport()
+        val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_OLD_KEY_16).apply {
+            enablePairingSimulation = true
+            autoConfirmButtonAfterReadyProbes = 1
+        }
+        vehicle.attach(transport)
+
+        val doneLatch = CountDownLatch(1)
+        val client = NinebotBLEPairingClient(transport, fastTiming(), keyGenerator = { VEC_NEW_KEY_32.copyOf() })
+        client.onPairingSucceeded = { doneLatch.countDown() }
+        client.startPairing(NinebotBLEPairingTarget("d-persist", VEC_SN))
+        assertTrue(doneLatch.await(3, TimeUnit.SECONDS))
+        assertTrue(client.state is NinebotBLEPairingState.Succeeded)
+
+        client.clearTerminalState()
+        assertEquals(NinebotBLEPairingState.Idle, client.state)
+        client.syncBarrier()
+        assertEquals(NinebotBLEPairingState.Idle, client.state)
+        client.shutdown()
+    }
 }

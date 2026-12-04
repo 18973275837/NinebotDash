@@ -1414,6 +1414,8 @@ final class DashboardController: ObservableObject {
     private var disableDemoOnceControllerConnects: Bool = false
     private var isInBackgroundState: Bool = false
     private var hasTriggeredInitialUpdateCheck: Bool = false
+    private let pairingEpochLock = NSLock()
+    private var _pairingSessionEpoch: UInt64 = 0
     private lazy var bleTransportSwitch = NinebotBLETransportSwitch(underlying: bleTransport)
     private lazy var bleClient = NinebotBLETelemetryClient(transport: bleTransportSwitch.telemetryPort)
     private lazy var blePairingClient = NinebotBLEPairingClient(transport: bleTransportSwitch.pairingPort)
@@ -1887,6 +1889,18 @@ final class DashboardController: ObservableObject {
         bleClient.connect(candidates: candidates, profile: vehicleProfile)
     }
 
+    private func currentPairingSessionEpoch() -> UInt64 {
+        pairingEpochLock.withLock { _pairingSessionEpoch }
+    }
+
+    @discardableResult
+    private func advancePairingSessionEpoch() -> UInt64 {
+        pairingEpochLock.withLock {
+            _pairingSessionEpoch &+= 1
+            return _pairingSessionEpoch
+        }
+    }
+
     /// Starts explicit, owner-confirmed Ninebot BLE one-click pairing (`0x5B -> 0x5C -> P button -> 0x5D`).
     func startOneClickBLEPairing(device: BLEDiscoveredDevice) {
         let rawName = device.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1894,6 +1908,7 @@ final class DashboardController: ObservableObject {
             blePairingState = .failed(message: "当前设备暂不支持一键蓝牙配对，请重新扫描并选择九号车辆")
             return
         }
+        advancePairingSessionEpoch()
         bleTransport.stopScan()
         bleClient.disconnect()
         bleTransportSwitch.setActiveMode(.pairing)
@@ -1913,6 +1928,7 @@ final class DashboardController: ObservableObject {
             blePairingState = .failed(message: "尚无已保存车辆，请先扫描并选择九号车辆配对")
             return
         }
+        advancePairingSessionEpoch()
         bleTransport.stopScan()
         bleClient.disconnect()
         bleTransportSwitch.setActiveMode(.pairing)
@@ -1927,6 +1943,7 @@ final class DashboardController: ObservableObject {
     }
 
     func cancelBLEPairing() {
+        advancePairingSessionEpoch()
         let wasActive = blePairingState.isActive
         blePairingClient.cancelPairing()
         bleTransportSwitch.setActiveMode(.telemetry)
@@ -1936,6 +1953,7 @@ final class DashboardController: ObservableObject {
     }
 
     func clearBLEPairingTerminalState() {
+        advancePairingSessionEpoch()
         blePairingClient.clearTerminalState()
         if !blePairingState.isActive {
             blePairingState = .idle
@@ -2059,11 +2077,9 @@ final class DashboardController: ObservableObject {
         }
     }
 
-    private func savePairedBLECredentials(_ credentials: NinebotBLECredentials) throws {
-        let previousSN = pairedBLECredentials?.sn
-        try credentialStore.savePairedCredentials(credentials)
+    private func applySavedPairedBLECredentials(_ credentials: NinebotBLECredentials, switchedVehicle: Bool) {
         pairedBLECredentials = credentials
-        if let previousSN, !previousSN.isEmpty, previousSN != credentials.sn, bleTFTNaviThemeMode.isEnabled {
+        if switchedVehicle, bleTFTNaviThemeMode.isEnabled {
             bleTFTNaviThemeMode = .off
             UserDefaults.standard.set(NinebotTFTNaviThemeMode.off.rawValue, forKey: "nd_ble_tft_navi_theme_mode")
             bleClient.configureTFTNaviTheme(nil)
@@ -2074,11 +2090,10 @@ final class DashboardController: ObservableObject {
         }
         let priorityHint = (bleCredentials?.isConfigured == true) ? "（备用，离线凭证优先）" : ""
         appendLog("已保存本机一键配对密钥到钥匙串\(priorityHint)：SN=\(credentials.sn)", category: "BLE")
-        evaluateDashboardWiFiAutoTrigger(reason: "已保存本机配对密钥")
     }
 
-    private func handleBLEPairingState(_ state: NinebotBLEPairingState) async {
-        guard state == blePairingClient.state else { return }
+    private func handleBLEPairingState(_ state: NinebotBLEPairingState, sessionEpoch: UInt64) async {
+        guard sessionEpoch == currentPairingSessionEpoch(), state == blePairingClient.state else { return }
         if !state.isActive {
             bleTransportSwitch.setActiveMode(.telemetry)
         }
@@ -2087,13 +2102,23 @@ final class DashboardController: ObservableObject {
             return
         }
 
-        do {
-            try savePairedBLECredentials(credentials)
-        } catch {
-            blePairingState = .failed(message: "车辆已确认配对，但 iPhone 未能将蓝牙凭证存入钥匙串。请解锁 iPhone 后重新配对。")
-            appendLog("保存本机配对密钥到钥匙串失败：\(error.localizedDescription)", category: "BLE")
+        let persistResult = NinebotBLEPairingPersistence.commitPairedCredentials(
+            credentials,
+            previousPaired: pairedBLECredentials,
+            to: credentialStore,
+            platformFailureMessage: "车辆已确认配对，但 iPhone 未能将蓝牙凭证存入钥匙串。请解锁 iPhone 后重新配对。"
+        )
+        switch persistResult {
+        case .saved(let savedCreds, let switchedVehicle):
+            applySavedPairedBLECredentials(savedCreds, switchedVehicle: switchedVehicle)
+        case .failed(let userMessage, let errorDetail):
+            advancePairingSessionEpoch()
+            blePairingClient.clearTerminalState()
+            blePairingState = .failed(message: userMessage)
+            appendLog("保存本机配对密钥到钥匙串失败：\(errorDetail)", category: "BLE")
             return
         }
+
         blePairingState = state
         if !hasEverConnectedBLE {
             hasEverConnectedBLE = true
@@ -2102,9 +2127,14 @@ final class DashboardController: ObservableObject {
         bleProjectionTriggerEnabled = true
         UserDefaults.standard.set(true, forKey: "nd_ble_tft_trigger")
         bleClient.configureTFTProjection(enabled: true, mode: bleProjectionMode)
+        syncWiFiPollTimer()
+        evaluateDashboardWiFiAutoTrigger(reason: "已保存本机配对密钥")
         appendLog("一键蓝牙配对成功（SN=\(credentials.sn)），已保存为本机配对密钥并自动开启「投屏时自动开启仪表画面」，即将自动建立蓝牙连接", category: "BLE")
         try? await Task.sleep(nanoseconds: 350_000_000)
-        guard blePairingClient.state == state, pairedBLECredentials == credentials, !isBLEActive else { return }
+        guard sessionEpoch == currentPairingSessionEpoch(),
+              blePairingClient.state == state,
+              pairedBLECredentials == credentials,
+              !isBLEActive else { return }
         connectBLE(disableDemoImmediately: false)
     }
 
@@ -2113,7 +2143,9 @@ final class DashboardController: ObservableObject {
         if !hasRemainingPaired {
             // Synchronously revoke write authorization and connection request BEFORE deleting the last credentials
             // so any concurrent in-flight auth callback cannot emit a stale 0x06 frame or resurrect state.
+            advancePairingSessionEpoch()
             blePairingClient.cancelPairing()
+            blePairingClient.clearTerminalState()
             bleTransportSwitch.setActiveMode(.telemetry)
             blePairingState = .idle
             bleClient.configureTFTNaviTheme(nil)
@@ -2146,7 +2178,9 @@ final class DashboardController: ObservableObject {
     }
 
     func clearPairedBLECredentials() {
+        advancePairingSessionEpoch()
         blePairingClient.cancelPairing()
+        blePairingClient.clearTerminalState()
         bleTransportSwitch.setActiveMode(.telemetry)
         blePairingState = .idle
         let hasRemainingOffline = bleCredentials?.isConfigured == true
@@ -2885,8 +2919,10 @@ final class DashboardController: ObservableObject {
             self?.bleTransport.connectedPeripheralID
         }
         blePairingClient.onStateChanged = { [weak self] state in
+            guard let self else { return }
+            let emittedEpoch = self.currentPairingSessionEpoch()
             Task { @MainActor [weak self] in
-                await self?.handleBLEPairingState(state)
+                await self?.handleBLEPairingState(state, sessionEpoch: emittedEpoch)
             }
         }
         blePairingClient.onReadyForButtonPress = {

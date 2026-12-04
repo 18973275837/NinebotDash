@@ -190,7 +190,7 @@ fun SettingsSheet(
                     RowDivider()
                     ListRow(
                         title = "九号车辆蓝牙",
-                        subtitle = if (state.hasValidBleCredentials) "已导入凭证，${state.bleState.statusText}" else "车辆 SN、离线凭证与车型",
+                        subtitle = if (state.hasValidBleCredentials) "已保存凭证，${state.bleState.statusText}" else "按车上 P 键配对，或导入已有凭证",
                         icon = Icons.Default.Bluetooth,
                         iconTint = DashColors.Blue,
                         onClick = onOpenBleSettings

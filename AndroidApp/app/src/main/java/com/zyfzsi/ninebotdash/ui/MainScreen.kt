@@ -160,6 +160,7 @@ fun MainScreen(
     var primaryTab by rememberSaveable { mutableStateOf(MainPrimaryTab.DASHBOARD) }
     var showSettings by remember { mutableStateOf(false) }
     var showBleSettings by remember { mutableStateOf(false) }
+    var openBlePairingDirectly by remember { mutableStateOf(false) }
     var showControllerSettings by remember { mutableStateOf(false) }
     var showBatterySettings by remember { mutableStateOf(false) }
     var showNavigationSheet by remember { mutableStateOf(false) }
@@ -175,6 +176,7 @@ fun MainScreen(
     LaunchedEffect(isZeeho) {
         if (isZeeho) {
             showBleSettings = false
+            openBlePairingDirectly = false
         }
     }
 
@@ -302,20 +304,34 @@ fun MainScreen(
                 )
                 if (!isZeeho) {
                     RowDivider()
+                    val openFirstTimePairingOrSettings: () -> Unit = {
+                        val needsSetup = !state.hasValidBleCredentials && !state.isBleActive
+                        if (needsSetup) {
+                            if (!AndroidBleTransport.hasPermissions(context)) {
+                                onRequestBlePermissions()
+                                openBlePairingDirectly = false
+                            } else {
+                                openBlePairingDirectly = true
+                            }
+                        } else {
+                            openBlePairingDirectly = false
+                        }
+                        showBleSettings = true
+                    }
                     BleRow(
                         state = state,
                         onToggleBle = {
-                            if (!AndroidBleTransport.hasPermissions(context)) {
-                                onRequestBlePermissions()
-                                return@BleRow
-                            }
                             if (state.hasValidBleCredentials || state.isBleActive) {
+                                if (!AndroidBleTransport.hasPermissions(context)) {
+                                    onRequestBlePermissions()
+                                    return@BleRow
+                                }
                                 runtime.toggleBleConnection()
                             } else {
-                                showBleSettings = true
+                                openFirstTimePairingOrSettings()
                             }
                         },
-                        onOpenSettings = { showBleSettings = true }
+                        onOpenSettings = openFirstTimePairingOrSettings
                     )
                 }
                 if (state.externalControllerConfig.enabled) {
@@ -479,6 +495,7 @@ fun MainScreen(
             onDismiss = { showSettings = false },
             onOpenBleSettings = {
                 showSettings = false
+                openBlePairingDirectly = false
                 showBleSettings = true
             },
             onOpenControllerSettings = {
@@ -579,9 +596,11 @@ fun MainScreen(
     if (showBleSettings && !isZeeho) {
         BleSettingsSheet(
             state = state,
+            openPairingScannerInitially = openBlePairingDirectly,
             onDismiss = {
                 runtime.stopBleScan()
                 runtime.cancelBlePairing()
+                openBlePairingDirectly = false
                 showBleSettings = false
             },
             onToggleBle = {
@@ -1368,7 +1387,7 @@ private fun BleRow(
     val needsSetup = !state.hasValidBleCredentials && !state.isBleActive
     ListRow(
         title = "九号车辆蓝牙",
-        subtitle = if (needsSetup) "未导入凭证，不影响手机测速" else state.bleState.statusText,
+        subtitle = if (needsSetup) "与车辆配对后，手机会自动保存蓝牙凭证" else state.bleState.statusText,
         subtitleColor = when (state.bleState) {
             is NinebotBLEConnectionState.Connected -> DashColors.Green
             is NinebotBLEConnectionState.KeyInvalid, is NinebotBLEConnectionState.Error -> DashColors.Red
@@ -1379,7 +1398,7 @@ private fun BleRow(
         onClick = onOpenSettings
     ) {
         when {
-            needsSetup -> PillButton("配置", onOpenSettings, filled = false)
+            needsSetup -> PillButton("配对", onToggleBle)
             state.isBleActive -> PillButton("断开", onToggleBle, color = DashColors.Red, filled = false)
             else -> PillButton("连接", onToggleBle)
         }
@@ -1681,7 +1700,7 @@ private fun WelcomeNoticeDialog(
 ) {
     val steps = remember {
         listOf(
-            Triple("1", "一键配对车辆蓝牙（推荐 · 免开九号出行）", "彻底关闭官方「九号出行」后台，车辆通电靠近车头；在首页进入「九号车辆蓝牙 → 扫描并一键配对」，等提示车机就绪后短按车上 P 键确认，会自动开启「投屏时自动开启仪表画面」。"),
+            Triple("1", "一键配对车辆蓝牙（推荐 · 免开九号出行）", "彻底关闭官方「九号出行」后台，车辆通电靠近车头；在首页点击「九号车辆蓝牙 → 配对」选中车辆，等提示车机就绪后短按车上 P 键确认，会自动开启「投屏时自动开启仪表画面」。"),
             Triple("2", "连接仪表 Wi-Fi 或直连", "手机连上仪表 Wi-Fi，或在首页直接通过 Wi-Fi Direct 直连仪表。"),
             Triple("3", "点击「开始投屏」自动开屏", "回到首页点「开始投屏」，仪表会自动进入投屏画面，并同步读取实车车速、功率与电量。"),
             Triple("4", "暂不配对蓝牙也能用（备用）", "若不想配对蓝牙，可先连仪表 Wi-Fi，用「九号出行」开启仪表投屏出画后彻底划掉其后台，再切回本 App 点「开始投屏」（极核仪表连上仪表 Wi-Fi 后可直接投屏）。")

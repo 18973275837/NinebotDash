@@ -121,6 +121,7 @@ class NinebotBLEPairingClient(
     private var _state: NinebotBLEPairingState = NinebotBLEPairingState.Idle
     private var phase: Phase = Phase.IDLE
     private var generation: Long = 0L
+    private var requestedGeneration: Long = 0L
     private var activeTarget: NinebotBLEPairingTarget? = null
     private var resolvedDeviceID: String? = null
     private var candidateKey: ByteArray? = null
@@ -155,14 +156,20 @@ class NinebotBLEPairingClient(
     }
 
     fun startPairing(target: NinebotBLEPairingTarget) {
+        val targetGen = synchronized(stateLock) {
+            requestedGeneration += 1L
+            requestedGeneration
+        }
         executor.execute {
+            val isLatest = synchronized(stateLock) { requestedGeneration == targetGen }
+            if (!isLatest) return@execute
+            generation = targetGen
             if (target.trimmedBleName.isEmpty()) {
                 setState(NinebotBLEPairingState.Failed("未获取到车辆蓝牙名称，请重新扫描后重试"))
                 return@execute
             }
 
             cancelAllTimers()
-            generation += 1L
             framer.reset()
             cipher.reset()
 
@@ -195,10 +202,20 @@ class NinebotBLEPairingClient(
     }
 
     fun cancelPairing() {
+        val cancelGen = synchronized(stateLock) {
+            requestedGeneration += 1L
+            if (_state.isActive) {
+                _state = NinebotBLEPairingState.Idle
+            }
+            requestedGeneration
+        }
         executor.execute {
             val wasActive = phase != Phase.IDLE
             cancelAllTimers()
-            generation += 1L
+            val stillCurrent = synchronized(stateLock) { requestedGeneration == cancelGen }
+            if (stillCurrent) {
+                generation = cancelGen
+            }
             phase = Phase.IDLE
             framer.reset()
             cipher.reset()
@@ -212,16 +229,28 @@ class NinebotBLEPairingClient(
             transport.disconnect()
             if (wasActive) {
                 emitLog("用户已取消九号一键配对")
-                setState(NinebotBLEPairingState.Idle)
+                if (stillCurrent) {
+                    setState(NinebotBLEPairingState.Idle)
+                }
             }
         }
     }
 
     fun clearTerminalState() {
+        val clearedGen = synchronized(stateLock) {
+            if (_state.isActive || _state == NinebotBLEPairingState.Idle) {
+                null
+            } else {
+                requestedGeneration += 1L
+                _state = NinebotBLEPairingState.Idle
+                requestedGeneration
+            }
+        } ?: return
         executor.execute {
             if (phase != Phase.IDLE) return@execute
-            val cur = state
-            if (!cur.isActive && cur != NinebotBLEPairingState.Idle) {
+            val stillCurrent = synchronized(stateLock) { requestedGeneration == clearedGen }
+            if (stillCurrent) {
+                generation = clearedGen
                 setState(NinebotBLEPairingState.Idle)
             }
         }
@@ -622,7 +651,15 @@ class NinebotBLEPairingClient(
         )
 
         cancelAllTimers()
-        generation += 1L
+        val completedGen = synchronized(stateLock) {
+            if (generation == requestedGeneration) {
+                requestedGeneration += 1L
+                requestedGeneration
+            } else {
+                generation
+            }
+        }
+        generation = completedGen
         phase = Phase.IDLE
         framer.reset()
         cipher.reset()
@@ -636,8 +673,9 @@ class NinebotBLEPairingClient(
         transport.disconnect()
 
         emitLog("九号一键配对成功！SN=${credentials.normalizedSN} · 密钥=${credentials.maskedBLEKey} · serial=$serial")
-        setState(NinebotBLEPairingState.Succeeded(credentials))
-        onPairingSucceeded?.invoke(credentials)
+        if (setState(NinebotBLEPairingState.Succeeded(credentials))) {
+            onPairingSucceeded?.invoke(credentials)
+        }
     }
 
     private fun handleDisconnected(reason: String?) {
@@ -729,7 +767,15 @@ class NinebotBLEPairingClient(
 
     private fun finishFailure(message: String) {
         cancelAllTimers()
-        generation += 1L
+        val failedGen = synchronized(stateLock) {
+            if (generation == requestedGeneration) {
+                requestedGeneration += 1L
+                requestedGeneration
+            } else {
+                generation
+            }
+        }
+        generation = failedGen
         phase = Phase.IDLE
         framer.reset()
         cipher.reset()
@@ -754,9 +800,18 @@ class NinebotBLEPairingClient(
         reconnectFuture = null
     }
 
-    private fun setState(newState: NinebotBLEPairingState) {
-        synchronized(stateLock) { _state = newState }
+    private fun setState(newState: NinebotBLEPairingState): Boolean {
+        val accepted = synchronized(stateLock) {
+            if (generation != requestedGeneration) {
+                false
+            } else {
+                _state = newState
+                true
+            }
+        }
+        if (!accepted) return false
         onStateChanged?.invoke(newState)
+        return true
     }
 
     private fun emitLog(msg: String) {
@@ -842,5 +897,41 @@ class NinebotBLETransportSwitch(private val underlying: BLETransport) {
     private fun currentPort(): Port = when (activeMode) {
         Mode.TELEMETRY -> _telemetryPort
         Mode.PAIRING -> _pairingPort
+    }
+}
+
+sealed class NinebotBLEPairingPersistenceResult {
+    data class Saved(
+        val credentials: NinebotBLECredentials,
+        val switchedVehicle: Boolean
+    ) : NinebotBLEPairingPersistenceResult()
+
+    data class Failed(
+        val userMessage: String,
+        val underlyingErrorDescription: String
+    ) : NinebotBLEPairingPersistenceResult()
+}
+
+object NinebotBLEPairingPersistence {
+    fun commitPairedCredentials(
+        credentials: NinebotBLECredentials,
+        previousPaired: NinebotBLECredentials?,
+        store: NinebotCredentialStoreProtocol,
+        platformFailureMessage: String
+    ): NinebotBLEPairingPersistenceResult {
+        val prevSN = previousPaired?.normalizedSN?.trim().orEmpty()
+        val switchedVehicle = prevSN.isNotEmpty() && !prevSN.equals(credentials.normalizedSN, ignoreCase = true)
+        return try {
+            store.savePairedCredentials(credentials)
+            NinebotBLEPairingPersistenceResult.Saved(
+                credentials = credentials,
+                switchedVehicle = switchedVehicle
+            )
+        } catch (t: Throwable) {
+            NinebotBLEPairingPersistenceResult.Failed(
+                userMessage = platformFailureMessage,
+                underlyingErrorDescription = t.message ?: t::class.java.simpleName
+            )
+        }
     }
 }

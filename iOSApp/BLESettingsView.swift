@@ -53,7 +53,11 @@ struct BLESettingsView: View {
         NavigationStack {
             switch page {
             case .pairing:
-                BLEOneClickPairingScanner(controller: controller, onBack: { page = .settings }) { device in
+                BLEOneClickPairingScanner(
+                    controller: controller,
+                    onBack: { page = .settings },
+                    onClose: { dismiss() }
+                ) { device in
                     page = .settings
                     controller.startOneClickBLEPairing(device: device)
                 }
@@ -815,6 +819,7 @@ private struct BLEScannerSheet: View {
 private struct BLEOneClickPairingScanner: View {
     @ObservedObject var controller: DashboardController
     let onBack: () -> Void
+    let onClose: () -> Void
     let onSelect: (BLEDiscoveredDevice) -> Void
 
     private var candidateDevices: [BLEDiscoveredDevice] {
@@ -874,14 +879,17 @@ private struct BLEOneClickPairingScanner: View {
             } header: {
                 Text("附近的九号车辆")
             } footer: {
-                Text("点选您的车辆后会自动建立蓝牙握手；请等待屏幕提示「车机已就绪」后再短按车上的 P 键确认。")
+                Text("点选您的车辆后会自动建立蓝牙握手；请等待屏幕提示「车机已就绪」后再短按车上的 P 键确认。如需导入已有离线凭证或切换车型预设，可点左上角「蓝牙设置」。")
             }
         }
         .navigationTitle("选择九号车辆配对")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
-                Button("返回蓝牙设置", action: onBack)
+                Button("蓝牙设置", action: onBack)
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button("完成", action: onClose)
             }
         }
         .onAppear { controller.startBLEScan() }

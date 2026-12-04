@@ -77,6 +77,7 @@ import java.util.Locale
 @Composable
 fun BleSettingsSheet(
     state: DashboardUiState,
+    openPairingScannerInitially: Boolean = false,
     onDismiss: () -> Unit,
     onToggleBle: () -> Unit,
     onStartOneClickPair: (BLEDiscoveredDevice) -> Unit,
@@ -105,8 +106,14 @@ fun BleSettingsSheet(
     var feedbackError by remember { mutableStateOf(false) }
 
     var showScannerDialog by remember { mutableStateOf(false) }
-    var showOneClickPairScannerDialog by remember { mutableStateOf(false) }
+    var showOneClickPairScannerDialog by remember { mutableStateOf(openPairingScannerInitially) }
     var showDeletePairedKeyDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(openPairingScannerInitially) {
+        if (openPairingScannerInitially) {
+            onStartScan()
+        }
+    }
 
     LaunchedEffect(state.blePairingState.isReadyForButtonPress) {
         if (state.blePairingState.isReadyForButtonPress) {
@@ -164,15 +171,30 @@ fun BleSettingsSheet(
                             fontSize = 11.5.sp
                         )
                     }
+                    val needsPairing = !state.hasValidBleCredentials && !state.isBleActive
                     Button(
-                        onClick = onToggleBle,
-                        enabled = (state.hasValidBleCredentials || state.isBleActive) && !state.isBlePairingActive,
+                        onClick = {
+                            if (needsPairing) {
+                                onStartScan()
+                                showOneClickPairScannerDialog = true
+                            } else {
+                                onToggleBle()
+                            }
+                        },
+                        enabled = !state.isBlePairingActive,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (state.isBleActive) DashColors.Red else DashColors.Cyan,
                             contentColor = if (state.isBleActive) Color.White else Color.Black
                         )
                     ) {
-                        Text(if (state.isBleActive) "断开" else "连接车辆", fontWeight = FontWeight.Bold)
+                        Text(
+                            when {
+                                needsPairing -> "配对"
+                                state.isBleActive -> "断开"
+                                else -> "连接车辆"
+                            },
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
                 Spacer(Modifier.height(8.dp))

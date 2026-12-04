@@ -648,4 +648,108 @@ final class NinebotBLEPairingTests: XCTestCase {
             XCTAssertEqual(transport.connectCount, connectsAtStop, "Must stop auto-reconnect after all candidates exhausted")
         }
     }
+
+    // MARK: - 10. Paired Credential Persistence Guard & Terminal State Cleanup
+
+    private final class FailingPairedSaveCredentialStore: NinebotCredentialStoreProtocol {
+        let base = InMemoryNinebotCredentialStore()
+        var failPairedSave: Bool = false
+
+        struct MockKeychainLockedError: LocalizedError {
+            var errorDescription: String? { "errSecInteractionNotAllowed (-25308)" }
+        }
+
+        func loadCredentials() throws -> NinebotBLECredentials? { try base.loadCredentials() }
+        func saveCredentials(_ credentials: NinebotBLECredentials) throws { try base.saveCredentials(credentials) }
+        func deleteCredentials() throws { try base.deleteCredentials() }
+        func loadPairedCredentials() throws -> NinebotBLECredentials? { try base.loadPairedCredentials() }
+        func savePairedCredentials(_ credentials: NinebotBLECredentials) throws {
+            if failPairedSave {
+                throw MockKeychainLockedError()
+            }
+            try base.savePairedCredentials(credentials)
+        }
+        func deletePairedCredentials() throws { try base.deletePairedCredentials() }
+        func loadProfile() throws -> NinebotVehicleProfile? { try base.loadProfile() }
+        func saveProfile(_ profile: NinebotVehicleProfile) throws { try base.saveProfile(profile) }
+    }
+
+    func testPairedCredentialPersistenceGuardsFailureAndTerminalClear() throws {
+        let store = FailingPairedSaveCredentialStore()
+        let manual = NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecOldKey16)
+        let oldPaired = NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: String(repeating: "22", count: 32))
+        let newSameBike = NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecNewKey32.ninebotHexString)
+        let otherBike = NinebotBLECredentials(sn: "N2GTR2500B9999", bleKeyHex: String(repeating: "33", count: 32))
+
+        try store.saveCredentials(manual)
+        try store.savePairedCredentials(oldPaired)
+
+        // 1. Keychain/Keystore write failure preserves both existing paired and manual credentials
+        store.failPairedSave = true
+        let failMsg = "车辆已确认配对，但 iPhone 未能将蓝牙凭证存入钥匙串。请解锁 iPhone 后重新配对。"
+        let failed = NinebotBLEPairingPersistence.commitPairedCredentials(
+            otherBike,
+            previousPaired: oldPaired,
+            to: store,
+            platformFailureMessage: failMsg
+        )
+        if case .failed(let userMessage, let detail) = failed {
+            XCTAssertEqual(userMessage, failMsg)
+            XCTAssertTrue(detail.contains("-25308"))
+            for forbidden in Self.forbiddenUITerms {
+                XCTAssertFalse(userMessage.contains(forbidden))
+            }
+        } else {
+            XCTFail("Expected persistence failure, got \(failed)")
+        }
+        XCTAssertEqual(try store.loadPairedCredentials(), oldPaired)
+        XCTAssertEqual(try store.loadCredentials(), manual)
+
+        // 2. Same-vehicle re-pair succeeds with switchedVehicle == false
+        store.failPairedSave = false
+        let sameSaved = NinebotBLEPairingPersistence.commitPairedCredentials(
+            newSameBike,
+            previousPaired: oldPaired,
+            to: store,
+            platformFailureMessage: failMsg
+        )
+        XCTAssertEqual(sameSaved, .saved(credentials: newSameBike, switchedVehicle: false))
+        XCTAssertEqual(try store.loadPairedCredentials(), newSameBike)
+
+        // 3. Different-vehicle pair succeeds with switchedVehicle == true
+        let switchedSaved = NinebotBLEPairingPersistence.commitPairedCredentials(
+            otherBike,
+            previousPaired: newSameBike,
+            to: store,
+            platformFailureMessage: failMsg
+        )
+        XCTAssertEqual(switchedSaved, .saved(credentials: otherBike, switchedVehicle: true))
+        XCTAssertEqual(try store.loadPairedCredentials(), otherBike)
+
+        // 4. Terminal .succeeded state clears synchronously via clearTerminalState() so stale credentials never linger
+        let transport = MockBLETransport()
+        let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecOldKey16)
+        vehicle.enablePairingSimulation = true
+        vehicle.autoConfirmButtonAfterReadyProbes = 1
+        vehicle.attach(to: transport)
+
+        let client = NinebotBLEPairingClient(
+            transport: transport,
+            timing: makeFastTiming(),
+            keyGenerator: { Self.vecNewKey32 }
+        )
+        let doneExp = expectation(description: "Pairing succeeded")
+        client.onPairingSucceeded = { _ in doneExp.fulfill() }
+        client.startPairing(target: NinebotBLEPairingTarget(deviceID: "d-persist", bleName: Self.vecSN))
+        wait(for: [doneExp], timeout: 3.0)
+        if case .succeeded = client.state {
+            // expected
+        } else {
+            XCTFail("Expected .succeeded, got \(client.state)")
+        }
+        client.clearTerminalState()
+        XCTAssertEqual(client.state, .idle, "clearTerminalState must immediately clear terminal credentials")
+        client.syncBarrier()
+        XCTAssertEqual(client.state, .idle)
+    }
 }

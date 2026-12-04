@@ -192,6 +192,7 @@ public final class NinebotBLEPairingClient {
     private var _state: NinebotBLEPairingState = .idle
     private var phase: Phase = .idle
     private var generation: UInt64 = 0
+    private var requestedGeneration: UInt64 = 0
     private var activeTarget: NinebotBLEPairingTarget?
     private var resolvedDeviceID: String?
     private var candidateKey: Data?
@@ -260,15 +261,21 @@ public final class NinebotBLEPairingClient {
 
     /// Starts an explicit one-click pairing session against the chosen Ninebot scooter.
     public func startPairing(target: NinebotBLEPairingTarget) {
+        let targetGen: UInt64 = stateLock.withLock {
+            requestedGeneration &+= 1
+            return requestedGeneration
+        }
         queue.async { [weak self] in
             guard let self else { return }
+            let isLatest = self.stateLock.withLock { self.requestedGeneration == targetGen }
+            guard isLatest else { return }
+            self.generation = targetGen
             guard !target.bleName.isEmpty else {
                 self.setState(.failed(message: "未获取到车辆蓝牙名称，请重新扫描后重试"))
                 return
             }
 
             self.cancelAllTimersOnQueue()
-            self.generation &+= 1
             self.framer.reset()
             self.cipher.reset()
 
@@ -294,11 +301,21 @@ public final class NinebotBLEPairingClient {
 
     /// Cancels an active pairing attempt and cleanly disconnects the BLE link.
     public func cancelPairing() {
+        let cancelGen: UInt64 = stateLock.withLock {
+            requestedGeneration &+= 1
+            if _state.isActive {
+                _state = .idle
+            }
+            return requestedGeneration
+        }
         queue.async { [weak self] in
             guard let self else { return }
             let wasActive = self.phase != .idle
             self.cancelAllTimersOnQueue()
-            self.generation &+= 1
+            let stillCurrent = self.stateLock.withLock { self.requestedGeneration == cancelGen }
+            if stillCurrent {
+                self.generation = cancelGen
+            }
             self.phase = .idle
             self.framer.reset()
             self.cipher.reset()
@@ -311,17 +328,27 @@ public final class NinebotBLEPairingClient {
             self.transport.disconnect()
             if wasActive {
                 self.emitLog("用户已取消九号一键配对")
-                self.setState(.idle)
+                if stillCurrent {
+                    self.setState(.idle)
+                }
             }
         }
     }
 
     /// Resets a terminal `.succeeded` / `.failed` state back to `.idle` without disrupting an active attempt.
     public func clearTerminalState() {
+        let clearedGen: UInt64? = stateLock.withLock {
+            guard !_state.isActive && _state != .idle else { return nil }
+            requestedGeneration &+= 1
+            _state = .idle
+            return requestedGeneration
+        }
+        guard let clearedGen else { return }
         queue.async { [weak self] in
             guard let self, self.phase == .idle else { return }
-            let current = self.state
-            if !current.isActive && current != .idle {
+            let stillCurrent = self.stateLock.withLock { self.requestedGeneration == clearedGen }
+            if stillCurrent {
+                self.generation = clearedGen
                 self.setState(.idle)
             }
         }
@@ -736,7 +763,12 @@ public final class NinebotBLEPairingClient {
         )
 
         cancelAllTimersOnQueue()
-        generation &+= 1
+        let completedGen: UInt64 = stateLock.withLock {
+            guard generation == requestedGeneration else { return generation }
+            requestedGeneration &+= 1
+            return requestedGeneration
+        }
+        generation = completedGen
         phase = .idle
         framer.reset()
         cipher.reset()
@@ -749,8 +781,9 @@ public final class NinebotBLEPairingClient {
         transport.disconnect()
 
         emitLog("九号一键配对成功！SN=\(credentials.sn) · 密钥=\(credentials.maskedBLEKey) · serial=\(serial)")
-        setState(.succeeded(credentials: credentials))
-        onPairingSucceeded?(credentials)
+        if setState(.succeeded(credentials: credentials)) {
+            onPairingSucceeded?(credentials)
+        }
     }
 
     // MARK: - Disconnection & Automatic Recovery
@@ -846,7 +879,12 @@ public final class NinebotBLEPairingClient {
 
     private func finishFailureOnQueue(_ message: String) {
         cancelAllTimersOnQueue()
-        generation &+= 1
+        let failedGen: UInt64 = stateLock.withLock {
+            guard generation == requestedGeneration else { return generation }
+            requestedGeneration &+= 1
+            return requestedGeneration
+        }
+        generation = failedGen
         phase = .idle
         framer.reset()
         cipher.reset()
@@ -870,9 +908,16 @@ public final class NinebotBLEPairingClient {
         reconnectTimer = nil
     }
 
-    private func setState(_ newState: NinebotBLEPairingState) {
-        stateLock.withLock { _state = newState }
+    @discardableResult
+    private func setState(_ newState: NinebotBLEPairingState) -> Bool {
+        let accepted: Bool = stateLock.withLock {
+            guard generation == requestedGeneration else { return false }
+            _state = newState
+            return true
+        }
+        guard accepted else { return false }
         onStateChanged?(newState)
+        return true
     }
 
     private func emitLog(_ msg: String) {
@@ -987,6 +1032,34 @@ public final class NinebotBLETransportSwitch {
         switch activeMode {
         case .telemetry: return _telemetryPort
         case .pairing: return _pairingPort
+        }
+    }
+}
+
+// MARK: - Paired Credential Persistence Helper
+
+public enum NinebotBLEPairingPersistenceResult: Equatable, Sendable {
+    case saved(credentials: NinebotBLECredentials, switchedVehicle: Bool)
+    case failed(userMessage: String, underlyingErrorDescription: String)
+}
+
+public enum NinebotBLEPairingPersistence {
+    public static func commitPairedCredentials(
+        _ credentials: NinebotBLECredentials,
+        previousPaired: NinebotBLECredentials?,
+        to store: NinebotCredentialStoreProtocol,
+        platformFailureMessage: String
+    ) -> NinebotBLEPairingPersistenceResult {
+        let prevSN = previousPaired?.sn.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let switchedVehicle = !prevSN.isEmpty && prevSN.caseInsensitiveCompare(credentials.sn) != .orderedSame
+        do {
+            try store.savePairedCredentials(credentials)
+            return .saved(credentials: credentials, switchedVehicle: switchedVehicle)
+        } catch {
+            return .failed(
+                userMessage: platformFailureMessage,
+                underlyingErrorDescription: error.localizedDescription
+            )
         }
     }
 }
