@@ -1795,6 +1795,79 @@ class NinebotDashCoreTest {
         val cont2 = deepPacer.recordReply(echoed = 16L, currentCounter = 24L, rttMs = 8_050.0, now = 107.8)
         assertEquals(3, cont2.startedDrainSkipTicks)
         assertFalse(cont2.feedCongestionGovernor)
+
+        // 8. Edge-triggered (`EPOLLET`) 5-inch dashboard fixed 3-packet pipeline:
+        // zero replies arrive while paused, and resuming TX pops counter-3 in ~25ms without shrinking lag.
+        val epollPacer = NinebotHeartbeatPacer()
+        for (c in 1L..4L) {
+            val t = c.toDouble()
+            assertTrue(epollPacer.consumePeriodicTick(t))
+            epollPacer.recordSent(t, c)
+        }
+        epollPacer.recordReply(echoed = 1L, currentCounter = 4L, rttMs = 3020.0, now = 4.02)
+        assertTrue(epollPacer.consumePeriodicTick(5.0))
+        epollPacer.recordSent(5.0, 5L)
+        epollPacer.recordReply(echoed = 2L, currentCounter = 5L, rttMs = 3020.0, now = 5.02)
+        assertTrue(epollPacer.consumePeriodicTick(6.0))
+        epollPacer.recordSent(6.0, 6L)
+        val probeStart = epollPacer.recordReply(echoed = 3L, currentCounter = 6L, rttMs = 3060.0, now = 6.06)
+        assertEquals(3, probeStart.startedDrainSkipTicks)
+
+        assertFalse(epollPacer.consumePeriodicTick(7.0))
+        assertFalse(epollPacer.consumePeriodicTick(8.0))
+        assertFalse(epollPacer.consumePeriodicTick(9.0))
+
+        assertTrue(epollPacer.consumePeriodicTick(10.0))
+        epollPacer.recordSent(10.0, 7L)
+        val afterProbe1 = epollPacer.recordReply(echoed = 4L, currentCounter = 7L, rttMs = 6025.0, now = 10.025)
+        assertFalse(afterProbe1.newlyPinnedPipelineLag)
+        assertEquals(0, afterProbe1.pinnedPipelineLag)
+
+        var lastProbe2Trigger: NinebotHeartbeatPacer.ReplyDecision? = null
+        for (step in 0 until 9) {
+            val sendT = 11.0 + step.toDouble()
+            val ctr = 8L + step.toLong()
+            assertTrue(epollPacer.consumePeriodicTick(sendT))
+            epollPacer.recordSent(sendT, ctr)
+            lastProbe2Trigger = epollPacer.recordReply(echoed = ctr - 3L, currentCounter = ctr, rttMs = 3020.0, now = sendT + 0.02)
+            assertFalse(lastProbe2Trigger?.feedCongestionGovernor ?: true)
+        }
+        assertEquals(3, lastProbe2Trigger?.startedDrainSkipTicks)
+        assertFalse(epollPacer.consumePeriodicTick(20.0))
+        assertFalse(epollPacer.consumePeriodicTick(21.0))
+        assertFalse(epollPacer.consumePeriodicTick(22.0))
+
+        assertTrue(epollPacer.consumePeriodicTick(23.0))
+        epollPacer.recordSent(23.0, 17L)
+        val pinned = epollPacer.recordReply(echoed = 14L, currentCounter = 17L, rttMs = 6025.0, now = 23.025)
+        assertTrue(pinned.newlyPinnedPipelineLag)
+        assertEquals(3, pinned.pinnedPipelineLag)
+        assertTrue(pinned.snapSmoothedRtt)
+        assertEquals(25.0, pinned.effectiveRttMs, 0.5)
+        assertFalse(epollPacer.isDraining)
+
+        for (step in 0 until 15) {
+            val sendT = 24.0 + step.toDouble()
+            val ctr = 18L + step.toLong()
+            assertTrue(epollPacer.consumePeriodicTick(sendT))
+            epollPacer.recordSent(sendT, ctr)
+            val dec = epollPacer.recordReply(echoed = ctr - 3L, currentCounter = ctr, rttMs = 3020.0, now = sendT + 0.02)
+            assertEquals(0, dec.startedDrainSkipTicks)
+            assertEquals(20.0, dec.effectiveRttMs, 0.5)
+            assertTrue(dec.feedCongestionGovernor)
+        }
+
+        // Real Wi-Fi congestion adding 2 excess packets atop pinned lag=3 reports ~2040ms and drains only 2 packets
+        epollPacer.recordSent(50.0, 44L)
+        epollPacer.recordSent(51.0, 45L)
+        epollPacer.recordSent(52.0, 46L)
+        val realCong1 = epollPacer.recordReply(echoed = 41L, currentCounter = 46L, rttMs = 5040.0, now = 52.04)
+        assertEquals(2040.0, realCong1.effectiveRttMs, 1.0)
+        epollPacer.recordSent(53.0, 47L)
+        epollPacer.recordReply(echoed = 42L, currentCounter = 47L, rttMs = 5040.0, now = 53.04)
+        epollPacer.recordSent(54.0, 48L)
+        val realCong3 = epollPacer.recordReply(echoed = 43L, currentCounter = 48L, rttMs = 5040.0, now = 54.04)
+        assertEquals(2, realCong3.startedDrainSkipTicks)
     }
 
     @Test

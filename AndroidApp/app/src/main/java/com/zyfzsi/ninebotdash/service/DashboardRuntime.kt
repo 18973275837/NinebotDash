@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import com.zyfzsi.ninebotdash.BuildConfig
 import com.zyfzsi.ninebotdash.ble.AndroidBleTransport
@@ -229,6 +230,7 @@ data class DashboardUiState(
     val showWhatsNew: Boolean = false,
     val hasFineLocationPermission: Boolean = false,
     val hasBackgroundLocationPermission: Boolean = false,
+    val ignoringBatteryOptimizations: Boolean = false,
     val updateCheck: UpdateCheckUiState = UpdateCheckUiState(),
     val appVersionLabel: String = "${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})"
 ) {
@@ -668,7 +670,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             showWelcomeNotice = showWelcome,
             showWhatsNew = showWhatsNew,
             hasFineLocationPermission = sensorProvider.hasLocationPermission(),
-            hasBackgroundLocationPermission = sensorProvider.hasBackgroundLocationPermission()
+            hasBackgroundLocationPermission = sensorProvider.hasBackgroundLocationPermission(),
+            ignoringBatteryOptimizations = isIgnoringBatteryOptimizations()
         )
     }
 
@@ -779,12 +782,27 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
     }
 
+    private var loggedBatteryOptLockHint = false
+
+    fun isIgnoringBatteryOptimizations(): Boolean {
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return runCatching { pm.isIgnoringBatteryOptimizations(appContext.packageName) }.getOrDefault(false)
+    }
+
+    fun refreshBatteryOptimizationState() {
+        val ignoring = isIgnoringBatteryOptimizations()
+        if (_uiState.value.ignoringBatteryOptimizations != ignoring) {
+            _uiState.update { it.copy(ignoringBatteryOptimizations = ignoring) }
+        }
+    }
+
     fun setAppForeground(foreground: Boolean) {
         val changed = appForeground != foreground
         appForeground = foreground
         syncBackgroundPowerState()
         if (foreground) {
             refreshLocalIp()
+            refreshBatteryOptimizationState()
             refreshLocationPermissionState(upgradeRunningServiceIfNeeded = true)
             maybeAutoConnectBleOnForeground("应用进入前台")
             val cur = _uiState.value
@@ -799,12 +817,23 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 scheduleStreamP2pRecovery("应用回到前台恢复直连", immediate = true)
             }
         } else {
+            val ignoringNow = isIgnoringBatteryOptimizations()
+            if (_uiState.value.ignoringBatteryOptimizations != ignoringNow) {
+                _uiState.update { it.copy(ignoringBatteryOptimizations = ignoringNow) }
+            }
             val cur = _uiState.value
             if (changed && cur.isStreamingToNinebot) {
                 appendLog(
-                    "应用切入后台/锁屏（投屏保持运行，省电模式=${if (cur.powerSavingEnabled) "开" else "关"}）",
+                    "应用切入后台/锁屏（投屏保持运行，省电模式=${if (cur.powerSavingEnabled) "开" else "关"}，电池无限制=${if (ignoringNow) "已开启" else "未开启"}）",
                     "SYS"
                 )
+                if (!ignoringNow && !loggedBatteryOptLockHint) {
+                    loggedBatteryOptLockHint = true
+                    appendLog(
+                        "⚠️ 当前未开启「关闭电池优化（后台无限制）」，锁屏装兜骑行时可能被系统省电冻结导致画面卡住；建议在设置页点「关闭电池优化」设为无限制",
+                        "SYS"
+                    )
+                }
             }
             if (!cur.isStreamingToNinebot &&
                 !cur.p2pState.isGroupFormed &&
@@ -875,6 +904,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val prevFine = _uiState.value.hasFineLocationPermission
         val prevBg = _uiState.value.hasBackgroundLocationPermission
         sensorProvider.onPermissionGranted()
+        refreshBatteryOptimizationState()
         refreshLocationPermissionState(upgradeRunningServiceIfNeeded = !prevFine || !prevBg)
         linkManager.p2pManager.refreshConnectionInfo()
         applyXiaohaScannerConfig()
@@ -4053,6 +4083,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             "BLE 0x23:0x71 开屏" to "开关=${if (s.bleProjectionTriggerEnabled) "开(${s.bleProjectionMode.shortName})" else "关"} | 状态=${s.tftProjectionState.statusText} | 探活应答=${bleClient.tftProjectionStats.keepaliveRepliesSent} 次 | 退屏ACK=${bleClient.tftProjectionStats.exitAcksSent} 次 | P2P自动联动=${if (s.autoConnectAndCastOnP2p) "开" else "关"}",
             "TFT字体颜色" to "模式=${s.bleTFTNaviThemeMode.shortName} | 当前目标=${resolvedEffectiveTFTNaviTheme(s)?.displayName ?: "不控制"} | 已提交=${bleClient.tftNaviThemeStats.sentCount} 次 | 最近=${bleClient.tftNaviThemeStats.lastEventSummary ?: "无"}",
             "电量来源与电压" to "${s.resolvedBattery.summaryText} | 电压寄存器=${s.bleTelemetry.activeVoltageSourceDesc ?: String.format(Locale.US, "0x%02X:0x%02X", s.vehicleProfile.voltageReg.board, s.vehicleProfile.voltageReg.register)} | 小哈=${if (s.batterySettings.xiaohaEnabled) "开" else "关"} | 容量=${s.batterySettings.batteryCapacityAh.toInt()}Ah",
+            "后台保活与省电" to "锁屏保活=${if (s.keepAliveEnabled) "开" else "关"} | 电池无限制=${if (isIgnoringBatteryOptimizations()) "已开启" else "未开启(锁屏易冻结)"}",
             "定位权限" to "精确定位=${if (s.hasFineLocationPermission) "已授予" else "未授予"} | 后台始终允许=${if (s.hasBackgroundLocationPermission) "已授予" else "未授予"}",
             "主题与模式" to "${s.selectedTheme.displayName} (${s.selectedTheme.rawValue}) · 模拟骑行=${s.isDemoMode} · BLE优先=${s.preferBleTelemetry} · IMU融合=${s.imuFusionEnabled} · 省电模式=${if (s.powerSavingEnabled) "开" else "关"} · 帧率=${s.targetFps} FPS",
             "HTTP 预览" to if (s.isPreviewServerRunning) s.httpPreviewUrl else "已关闭"

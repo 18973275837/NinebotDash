@@ -174,6 +174,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        runtime.refreshBatteryOptimizationState()
         runtime.refreshLocationPermissionState(upgradeRunningServiceIfNeeded = true)
     }
 
@@ -293,12 +294,28 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openBatterySettings() {
-        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        runCatching { startActivity(intent) }.onFailure {
+        if (runtime.isIgnoringBatteryOptimizations()) {
+            Toast.makeText(this, "已开启后台无限制，可在此复查系统省电与自启动策略", Toast.LENGTH_SHORT).show()
             runCatching {
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                     data = Uri.fromParts("package", packageName, null)
                 })
+            }
+            return
+        }
+        val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.fromParts("package", packageName, null)
+        }
+        runCatching { startActivity(directIntent) }.onFailure {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }.onFailure {
+                Toast.makeText(this, "请在「省电策略 / 电池」中选择「无限制」", Toast.LENGTH_LONG).show()
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", packageName, null)
+                    })
+                }
             }
         }
     }

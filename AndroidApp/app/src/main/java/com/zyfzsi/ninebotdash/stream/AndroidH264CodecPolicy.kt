@@ -18,6 +18,77 @@ object H264CodecSelectionPolicy {
     const val COLOR_FORMAT_YUV420_SEMIPLANAR = 21 // NV12
     const val COLOR_FORMAT_YUV420_PLANAR = 19 // I420
     const val DEFAULT_FALLBACK_CODEC = "<default-avc>"
+    const val MIN_STANDARD_CONFIGURED_BPS = 450_000
+    const val MIN_MTK_VBR_CONFIGURED_BPS = 320_000
+    val MTK_VBR_SCALE_STEPS = doubleArrayOf(1.0, 0.72, 0.54)
+
+    data class DrainedFrameDecision<T>(
+        val selectedFrame: T?,
+        val awaitingRecoveryIdr: Boolean
+    )
+
+    /**
+     * Computes the actual `KEY_BIT_RATE` passed to `MediaCodec` when MediaTek VBR hardware encoders
+     * overshoot target bitrates under congestion, stepping down at most twice (`1.0 -> 0.72 -> 0.54`)
+     * so VBR QP converges cleanly without infinite `MediaCodec` teardown loops.
+     */
+    fun effectiveConfiguredBitrate(
+        targetBitrateBps: Int,
+        isMediaTekHardware: Boolean,
+        isCbrMode: Boolean,
+        mtkVbrScaleStep: Int
+    ): Int {
+        if (!isMediaTekHardware || isCbrMode) {
+            return targetBitrateBps.coerceAtLeast(MIN_STANDARD_CONFIGURED_BPS)
+        }
+        val clampedStep = mtkVbrScaleStep.coerceIn(0, MTK_VBR_SCALE_STEPS.lastIndex)
+        if (clampedStep == 0) {
+            return targetBitrateBps.coerceAtLeast(MIN_STANDARD_CONFIGURED_BPS)
+        }
+        val scaled = (targetBitrateBps.toDouble() * MTK_VBR_SCALE_STEPS[clampedStep]).toInt()
+        return scaled.coerceAtLeast(MIN_MTK_VBR_CONFIGURED_BPS)
+    }
+
+    /**
+     * Selects at most one decodable frame from [preDrained] + [postDrained] while strictly preserving
+     * H.264 P-frame reference integrity whenever stale queued frames had to be discarded.
+     */
+    fun <T> selectOutputFrame(
+        preDrained: List<T>,
+        postDrained: List<T>,
+        wasAwaitingRecoveryIdr: Boolean,
+        isKeyframe: (T) -> Boolean
+    ): DrainedFrameDecision<T> {
+        val all = when {
+            preDrained.isEmpty() -> postDrained
+            postDrained.isEmpty() -> preDrained
+            else -> preDrained + postDrained
+        }
+        if (all.isEmpty()) {
+            return DrainedFrameDecision(selectedFrame = null, awaitingRecoveryIdr = wasAwaitingRecoveryIdr)
+        }
+        if (all.size == 1) {
+            val only = all[0]
+            return when {
+                isKeyframe(only) -> DrainedFrameDecision(selectedFrame = only, awaitingRecoveryIdr = false)
+                wasAwaitingRecoveryIdr -> DrainedFrameDecision(selectedFrame = null, awaitingRecoveryIdr = true)
+                else -> DrainedFrameDecision(selectedFrame = only, awaitingRecoveryIdr = false)
+            }
+        }
+        val latestIdrIdx = all.indexOfLast { isKeyframe(it) }
+        if (latestIdrIdx >= 0) {
+            val discardedTrailingPFrames = latestIdrIdx < all.lastIndex
+            return DrainedFrameDecision(
+                selectedFrame = all[latestIdrIdx],
+                awaitingRecoveryIdr = discardedTrailingPFrames
+            )
+        }
+        return if (!wasAwaitingRecoveryIdr) {
+            DrainedFrameDecision(selectedFrame = all[0], awaitingRecoveryIdr = true)
+        } else {
+            DrainedFrameDecision(selectedFrame = null, awaitingRecoveryIdr = true)
+        }
+    }
 
     enum class InputMode(val tag: String) {
         SURFACE("surface"),

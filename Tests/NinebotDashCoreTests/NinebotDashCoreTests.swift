@@ -2633,6 +2633,85 @@ final class NinebotDashCoreTests: XCTestCase {
         let cont2 = deepPacer.recordReply(echoed: 16, currentCounter: 24, rttMs: 8_050.0, at: 107.8)
         XCTAssertEqual(cont2.startedDrainSkipTicks, 3)
         XCTAssertFalse(cont2.feedCongestionGovernor)
+
+        // 8. Edge-triggered (`EPOLLET`) 5-inch dashboard fixed 3-packet pipeline:
+        // zero replies arrive while paused, and resuming TX pops counter-3 in ~25ms without shrinking lag.
+        // Pacer must pin pipeline lag=3, stop repeating 3s pauses, and report true ~25ms wireless RTT.
+        let epollPacer = NinebotHeartbeatPacer()
+        for c: UInt32 in 1...4 {
+            let t = Double(c)
+            XCTAssertTrue(epollPacer.consumePeriodicTick(at: t))
+            epollPacer.recordSent(at: t, counter: c)
+        }
+        _ = epollPacer.recordReply(echoed: 1, currentCounter: 4, rttMs: 3020.0, at: 4.02)
+        XCTAssertTrue(epollPacer.consumePeriodicTick(at: 5.0))
+        epollPacer.recordSent(at: 5.0, counter: 5)
+        _ = epollPacer.recordReply(echoed: 2, currentCounter: 5, rttMs: 3020.0, at: 5.02)
+        XCTAssertTrue(epollPacer.consumePeriodicTick(at: 6.0))
+        epollPacer.recordSent(at: 6.0, counter: 6)
+        let probeStart = epollPacer.recordReply(echoed: 3, currentCounter: 6, rttMs: 3060.0, at: 6.06)
+        XCTAssertEqual(probeStart.startedDrainSkipTicks, 3)
+        // 3 ticks skipped (7.0, 8.0, 9.0) with zero autonomous replies from dashboard
+        XCTAssertFalse(epollPacer.consumePeriodicTick(at: 7.0))
+        XCTAssertFalse(epollPacer.consumePeriodicTick(at: 8.0))
+        XCTAssertFalse(epollPacer.consumePeriodicTick(at: 9.0))
+        // Resume TX at 10.0s (counter=7) -> dashboard immediately echoes counter=4 at 10.025s (lag still 3!)
+        // Probe #1 records candidate but waits for 12s cooldown + Probe #2 before pinning (zero false positives)
+        XCTAssertTrue(epollPacer.consumePeriodicTick(at: 10.0))
+        epollPacer.recordSent(at: 10.0, counter: 7)
+        let afterProbe1 = epollPacer.recordReply(echoed: 4, currentCounter: 7, rttMs: 6025.0, at: 10.025)
+        XCTAssertFalse(afterProbe1.newlyPinnedPipelineLag)
+        XCTAssertEqual(afterProbe1.pinnedPipelineLag, 0)
+
+        // Advance past 12s cooldown from 6.06s (11.0..19.0 -> 19.02 >= 18.06) -> Probe #2 triggers at t=19.02
+        var lastProbe2Trigger: NinebotHeartbeatPacer.ReplyDecision?
+        for step in 0..<9 {
+            let sendT = 11.0 + Double(step)
+            let ctr = UInt32(8 + step)
+            XCTAssertTrue(epollPacer.consumePeriodicTick(at: sendT))
+            epollPacer.recordSent(at: sendT, counter: ctr)
+            lastProbe2Trigger = epollPacer.recordReply(echoed: ctr - 3, currentCounter: ctr, rttMs: 3020.0, at: sendT + 0.02)
+            XCTAssertFalse(lastProbe2Trigger?.feedCongestionGovernor ?? true)
+        }
+        XCTAssertEqual(lastProbe2Trigger?.startedDrainSkipTicks, 3)
+        XCTAssertFalse(epollPacer.consumePeriodicTick(at: 20.0))
+        XCTAssertFalse(epollPacer.consumePeriodicTick(at: 21.0))
+        XCTAssertFalse(epollPacer.consumePeriodicTick(at: 22.0))
+
+        // Probe #2 resume at 23.0s (counter=17, echoed=14 in 25ms) -> 2nd confirmation pins pipeline lag=3!
+        XCTAssertTrue(epollPacer.consumePeriodicTick(at: 23.0))
+        epollPacer.recordSent(at: 23.0, counter: 17)
+        let pinned = epollPacer.recordReply(echoed: 14, currentCounter: 17, rttMs: 6025.0, at: 23.025)
+        XCTAssertTrue(pinned.newlyPinnedPipelineLag)
+        XCTAssertEqual(pinned.pinnedPipelineLag, 3)
+        XCTAssertTrue(pinned.snapSmoothedRtt)
+        XCTAssertEqual(pinned.effectiveRttMs, 25.0, accuracy: 0.5)
+        XCTAssertFalse(epollPacer.isDraining)
+
+        // Steady 1Hz ticks thereafter never trigger another 3s pause and keep reporting ~20ms wireless RTT
+        for step in 0..<15 {
+            let sendT = 24.0 + Double(step)
+            let ctr = UInt32(18 + step)
+            XCTAssertTrue(epollPacer.consumePeriodicTick(at: sendT))
+            epollPacer.recordSent(at: sendT, counter: ctr)
+            let dec = epollPacer.recordReply(echoed: ctr - 3, currentCounter: ctr, rttMs: 3020.0, at: sendT + 0.02)
+            XCTAssertEqual(dec.startedDrainSkipTicks, 0)
+            XCTAssertEqual(dec.effectiveRttMs, 20.0, accuracy: 0.5)
+            XCTAssertTrue(dec.feedCongestionGovernor)
+        }
+
+        // If genuine Wi-Fi congestion later adds 2 extra queued packets on top of pinned lag=3 (total lag=5),
+        // effective RTT reflects the 2s excess delay and drains only the 2 excess packets!
+        epollPacer.recordSent(at: 50.0, counter: 44)
+        epollPacer.recordSent(at: 51.0, counter: 45)
+        epollPacer.recordSent(at: 52.0, counter: 46)
+        let realCong1 = epollPacer.recordReply(echoed: 41, currentCounter: 46, rttMs: 5040.0, at: 52.04)
+        XCTAssertEqual(realCong1.effectiveRttMs, 2040.0, accuracy: 1.0)
+        epollPacer.recordSent(at: 53.0, counter: 47)
+        _ = epollPacer.recordReply(echoed: 42, currentCounter: 47, rttMs: 5040.0, at: 53.04)
+        epollPacer.recordSent(at: 54.0, counter: 48)
+        let realCong3 = epollPacer.recordReply(echoed: 43, currentCounter: 48, rttMs: 5040.0, at: 54.04)
+        XCTAssertEqual(realCong3.startedDrainSkipTicks, 2)
     }
 
     func testDISStatus0xB2LockBitDecodingAndPowerCyclePolling() {

@@ -351,13 +351,22 @@ fun SettingsSheet(
                 RowDivider()
                 ListRow(
                     title = "关闭电池优化",
-                    subtitle = "前往系统设置，防止后台被杀",
+                    subtitle = if (state.ignoringBatteryOptimizations) {
+                        "已设为后台「无限制」，防止锁屏装兜骑行时画面被冻结"
+                    } else {
+                        "当前受系统后台省电限制，锁屏骑行易被冻结卡住，点此设为「无限制」"
+                    },
                     icon = Icons.Default.BatteryAlert,
-                    iconTint = DashColors.Red,
+                    iconTint = if (state.ignoringBatteryOptimizations) DashColors.Green else DashColors.Amber,
                     onClick = onOpenBatteryOptimization,
                     showChevron = false
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = DashColors.TextTertiary, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (state.ignoringBatteryOptimizations) "已无限制" else "去开启",
+                        color = if (state.ignoringBatteryOptimizations) DashColors.Green else DashColors.Amber,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
 
