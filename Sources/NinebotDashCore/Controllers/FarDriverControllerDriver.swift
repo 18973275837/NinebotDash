@@ -44,9 +44,9 @@ public enum FarDriverBLEConstants {
         "YUANQU", "FARDRIVER", "FD-", "ND72", "ND84", "ND96", "CONTROLDM", "HMSOFT", "BT05"
     ]
 
-    /// Known non-FarDriver devices that also advertise the generic FFE0 serial service (BMS, APT, LingBo, LEDs, other scooters).
+    /// Known non-FarDriver devices that also advertise the generic FFE0 serial service (BMS, AUSI, APT, LingBo, LEDs, other scooters).
     public static let excludedNameKeywords: [String] = [
-        "ANT@", "ANT-", "ANT_", "ANTBLE", "APT", "ANPEI", "LINGBO", "LBMC",
+        "ANT@", "ANT-", "ANT_", "ANTBLE", "AUSI", "APT", "ANPEI", "LINGBO", "LBMC",
         "JK-", "JK_", "JBD", "DALY",
         "HBB", "LEDDMX", "LEDLIKE", "NINEBOT", "SEGWAY", "AIMA", "YADEA", "YD_", "TCL_"
     ]

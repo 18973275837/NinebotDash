@@ -54,7 +54,7 @@ object LingBoBLEConstants {
 
     val EXCLUDED_NAME_KEYWORDS = listOf(
         "NINEBOT", "SEGWAY", "YUANQU", "FARDRIVER", "CONTROLDM",
-        "APT", "ANPEI", "ANT@", "ANT-", "ANT_", "JK-", "JK_", "JBD", "DALY", "HBB", "LEDDMX"
+        "AUSI", "APT", "ANPEI", "ANT@", "ANT-", "ANT_", "JK-", "JK_", "JBD", "DALY", "HBB", "LEDDMX"
     )
 
     fun makeBondPayload(password: String): ByteArray? {

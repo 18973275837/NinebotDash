@@ -42,6 +42,15 @@ enum class ExternalControllerKind(
         usesPolePairsForSpeed = false,
         isAPTVariant = false
     ),
+    AUSI(
+        rawValue = "ausi",
+        displayName = "AUSI 控制器",
+        shortBadge = "AUSI蓝牙",
+        subtitle = "支持 AUSI（玉铖科技）实时车速、功率、电压与温度读取",
+        supportsAutoReadParams = false,
+        usesPolePairsForSpeed = false,
+        isAPTVariant = false
+    ),
     APT_AUTO(
         rawValue = "apt_auto",
         displayName = "APT 自动识别",

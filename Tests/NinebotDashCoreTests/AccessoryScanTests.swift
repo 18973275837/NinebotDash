@@ -50,13 +50,20 @@ final class AccessoryScanTests: XCTestCase {
     func testControllerNamesWithExplicitProtocolAndGenericRetailNames() {
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("a", "APTA8-F400")), .aptA8)
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("b", "aptAUSI_01")), .aptAusi)
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("b2", "AUSI-P400")), .ausi)
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("b3", "AI-720")), .ausi)
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("b4", "AI7260")), .ausi)
+        XCTAssertNil(ExternalControllerRegistry.matchedKind(for: device("b5", "AIMA-EBike")))
+        XCTAssertNil(ExternalControllerRegistry.matchedKind(for: device("b6", "AirPods Pro")))
         XCTAssertNil(APTControllerDriver.explicitVariant(forDeviceName: "APT-F400"))
         XCTAssertEqual(ExternalControllerRegistry.scannerBadgeText(for: device("c", "APT-F400")), "APT 控制器")
+        XCTAssertEqual(ExternalControllerRegistry.scannerBadgeText(for: device("c2", "AUSI-W500")), "AUSI 控制器")
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: device("d", "USB Adapter A8")))
         let retail = device("e", "APT-F750")
         XCTAssertEqual(ExternalControllerRegistry.selectionKind(for: retail, current: .fardriver), .aptAuto)
         XCTAssertEqual(ExternalControllerRegistry.selectionKind(for: retail, current: .aptAusi), .aptAusi)
         XCTAssertEqual(ExternalControllerRegistry.selectionKind(for: device("f", "APTA8-F300"), current: .aptAuto), .aptA8)
+        XCTAssertEqual(ExternalControllerRegistry.selectionKind(for: device("g", "AUSI_V1000"), current: .fardriver), .ausi)
     }
 
     func testAutomaticAPTWaitsForLiveDataAndAcceptsLateSplitA8() throws {
@@ -209,5 +216,105 @@ final class AccessoryScanTests: XCTestCase {
         XCTAssertEqual(transport.writtenFrames.first, APTBLEConstants.a8InitPacket)
         client.disconnect()
         client.syncBarrier()
+    }
+
+    func testAUSIHandshakeHeartbeatFramingAndFragmentReassembly() throws {
+        // 1. Exact byte-for-byte parity with reference handshake & zero-seq heartbeat
+        XCTAssertTrue(AUSIChecksum.isValidFrame(Array(AUSIBLEConstants.handshakePacket)))
+        XCTAssertEqual(
+            AUSIChecksum.crc16Modbus([0x0C, 0x00, 0x31, 0x01, 0x1F, 0x01, 0x41, 0x55, 0x02, 0x00, 0x07]),
+            0x3883
+        )
+        XCTAssertEqual(AUSIChecksum.makeHeartbeatPacket(seq: 0, ack: 0), AUSIBLEConstants.zeroSeqHeartbeatPacket)
+
+        // 2. Handshake quiet window (200 ms) -> incrementing seq/ack heartbeat @ 120 ms -> 2.0s retry
+        let cfg = ExternalControllerConfig(enabled: true, kind: .ausi, wheelCircumferenceMeters: 1.50)
+        let driver = AUSIControllerDriver()
+        var tel = ExternalControllerTelemetry()
+        XCTAssertEqual(driver.initialReadOnlyFrames(config: cfg).first?.data, AUSIBLEConstants.handshakePacket)
+        XCTAssertTrue(
+            driver.nextReadOnlyFrames(
+                uptime: 10.15, connectedAtUptime: 10.0, lastValidFrameUptime: nil,
+                lastWriteUptime: 10.0, currentTelemetry: tel, config: cfg
+            ).frames.isEmpty
+        )
+        let hb1 = try XCTUnwrap(
+            driver.nextReadOnlyFrames(
+                uptime: 10.21, connectedAtUptime: 10.0, lastValidFrameUptime: nil,
+                lastWriteUptime: 10.0, currentTelemetry: tel, config: cfg
+            ).frames.first?.data
+        )
+        XCTAssertEqual(hb1, AUSIChecksum.makeHeartbeatPacket(seq: 1, ack: 0))
+        let hb2 = try XCTUnwrap(
+            driver.nextReadOnlyFrames(
+                uptime: 10.34, connectedAtUptime: 10.0, lastValidFrameUptime: nil,
+                lastWriteUptime: 10.21, currentTelemetry: tel, config: cfg
+            ).frames.first?.data
+        )
+        XCTAssertEqual(hb2, AUSIChecksum.makeHeartbeatPacket(seq: 2, ack: 1))
+
+        // At 2.0s without valid realtime telemetry, retries handshake once and waits 200ms again
+        let retry = try XCTUnwrap(
+            driver.nextReadOnlyFrames(
+                uptime: 12.05, connectedAtUptime: 10.0, lastValidFrameUptime: nil,
+                lastWriteUptime: 11.90, currentTelemetry: tel, config: cfg
+            ).frames.first?.data
+        )
+        XCTAssertEqual(retry, AUSIBLEConstants.handshakePacket)
+        XCTAssertTrue(
+            driver.nextReadOnlyFrames(
+                uptime: 12.18, connectedAtUptime: 10.0, lastValidFrameUptime: nil,
+                lastWriteUptime: 12.05, currentTelemetry: tel, config: cfg
+            ).frames.isEmpty
+        )
+
+        // 3. Spurious 0xAA noise + out-of-order fragment rejection + 3-fragment 0x33/0x33/0x31 decode across 7-byte BLE chunks
+        let frags = MockAUSIFrameBuilder.buildFragmentedRealtimeFrames(
+            faultState: (1 << 3) | (1 << 17), // overVoltage + motorOverheat
+            voltageVolts: 72.0,
+            busCurrentAmps: -12.5,            // regen
+            rpm: -800,                        // reverse / negative hall phase -> positive speed magnitude
+            phaseCurrentAmps: 65.0,
+            mosTempC: 41.2,
+            motorTempC: 53.8,
+            gear: 3,
+            brake: true
+        )
+        XCTAssertEqual(frags.count, 3)
+        XCTAssertEqual(frags[0][3], 0x33)
+        XCTAssertEqual(frags[1][3], 0x33)
+        XCTAssertEqual(frags[2][3], 0x31)
+
+        // Feed orphan seq=1 fragment first -> must be discarded cleanly without poisoning subsequent seq=0..2
+        let now = Date()
+        let orphanRes = driver.ingestNotification(frags[1], into: &tel, config: cfg, now: now, uptime: 12.30)
+        XCTAssertFalse(orphanRes.speedUpdated)
+        XCTAssertNil(tel.speedKmh)
+
+        var wireStream = Data([0xAA, 0x02, 0xFF]) // leading garbage with spurious 0xAA
+        wireStream.append(MockAUSIFrameBuilder.buildHandshakeAckFrame())
+        for f in frags { wireStream.append(f) }
+
+        var idx = 0
+        var lastRes = ControllerDecodeResult()
+        while idx < wireStream.count {
+            let end = min(wireStream.count, idx + 7)
+            let res = driver.ingestNotification(wireStream.subdata(in: idx..<end), into: &tel, config: cfg, now: now, uptime: 12.40)
+            if res.speedUpdated { lastRes = res }
+            idx = end
+        }
+
+        XCTAssertTrue(lastRes.speedUpdated)
+        XCTAssertEqual(try XCTUnwrap(tel.packVoltageVolts), 72.0, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(tel.lineCurrentAmps), -12.5, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(tel.powerWatts), -900.0, accuracy: 0.1)
+        XCTAssertEqual(tel.peakRegenWatts, -900.0, accuracy: 0.1)
+        XCTAssertEqual(try XCTUnwrap(tel.speedKmh), 72.0, accuracy: 0.01)
+        XCTAssertEqual(tel.controllerTempC, 41)
+        XCTAssertEqual(tel.motorTempC, 54)
+        XCTAssertEqual(try XCTUnwrap(tel.phaseACurrentAmps), 65.0, accuracy: 0.1)
+        XCTAssertEqual(tel.gear, 3)
+        XCTAssertEqual(tel.brakeActive, true)
+        XCTAssertNotEqual(tel.faultFlags ?? 0, 0)
     }
 }

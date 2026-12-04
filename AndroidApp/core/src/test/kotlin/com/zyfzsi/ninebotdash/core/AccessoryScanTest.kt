@@ -11,12 +11,17 @@ import com.zyfzsi.ninebotdash.core.ble.VehicleBLETelemetry
 import com.zyfzsi.ninebotdash.core.bms.BMSDriverRegistry
 import com.zyfzsi.ninebotdash.core.controller.APTBLEConstants
 import com.zyfzsi.ninebotdash.core.controller.APTControllerDriver
+import com.zyfzsi.ninebotdash.core.controller.AUSIBLEConstants
+import com.zyfzsi.ninebotdash.core.controller.AUSIChecksum
+import com.zyfzsi.ninebotdash.core.controller.AUSIControllerDriver
+import com.zyfzsi.ninebotdash.core.controller.ControllerDecodeResult
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerBLEClient
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerConfig
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerKind
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerRegistry
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerTelemetry
 import com.zyfzsi.ninebotdash.core.controller.MockAPTFrameBuilder
+import com.zyfzsi.ninebotdash.core.controller.MockAUSIFrameBuilder
 import com.zyfzsi.ninebotdash.core.controller.MockControllerBLETransport
 import com.zyfzsi.ninebotdash.core.controller.TelemetrySourceArbiter
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
@@ -97,8 +102,14 @@ class AccessoryScanTest {
     fun controllerNamesWithExplicitProtocolAndGenericRetailNames() {
         assertEquals(ExternalControllerKind.APT_A8, ExternalControllerRegistry.matchedKind(device("a", "APTA8-F400")))
         assertEquals(ExternalControllerKind.APT_AUSI, ExternalControllerRegistry.matchedKind(device("b", "aptAUSI_01")))
+        assertEquals(ExternalControllerKind.AUSI, ExternalControllerRegistry.matchedKind(device("b2", "AUSI-P400")))
+        assertEquals(ExternalControllerKind.AUSI, ExternalControllerRegistry.matchedKind(device("b3", "AI-720")))
+        assertEquals(ExternalControllerKind.AUSI, ExternalControllerRegistry.matchedKind(device("b4", "AI7260")))
+        assertNull(ExternalControllerRegistry.matchedKind(device("b5", "AIMA-EBike")))
+        assertNull(ExternalControllerRegistry.matchedKind(device("b6", "AirPods Pro")))
         assertNull(APTControllerDriver.explicitVariant("APT-F400"))
         assertEquals("APT 控制器", ExternalControllerRegistry.scannerBadgeText(device("c", "APT-F400")))
+        assertEquals("AUSI 控制器", ExternalControllerRegistry.scannerBadgeText(device("c2", "AUSI-W500")))
         assertNull(ExternalControllerRegistry.matchedKind(device("d", "USB Adapter A8")))
 
         val retail = device("e", "APT-F750")
@@ -315,5 +326,83 @@ class AccessoryScanTest {
         client.syncBarrier()
         assertArrayEquals(APTBLEConstants.A8_INIT_PACKET, transport.writtenFrames.first())
         client.shutdown()
+    }
+
+    @Test
+    fun ausiHandshakeHeartbeatFramingAndFragmentReassembly() {
+        assertTrue(AUSIChecksum.isValidFrame(AUSIBLEConstants.HANDSHAKE_PACKET))
+        assertEquals(
+            0x3883,
+            AUSIChecksum.crc16Modbus(
+                byteArrayOf(0x0C, 0x00, 0x31, 0x01, 0x1F, 0x01, 0x41, 0x55, 0x02, 0x00, 0x07)
+            )
+        )
+        assertArrayEquals(AUSIBLEConstants.ZERO_SEQ_HEARTBEAT_PACKET, AUSIChecksum.makeHeartbeatPacket(seq = 0, ack = 0))
+
+        val cfg = ExternalControllerConfig(
+            enabled = true,
+            kind = ExternalControllerKind.AUSI,
+            wheelCircumferenceMeters = 1.50
+        )
+        val driver = AUSIControllerDriver()
+        var tel = ExternalControllerTelemetry()
+        assertArrayEquals(AUSIBLEConstants.HANDSHAKE_PACKET, driver.initialReadOnlyFrames(cfg).first().data)
+        assertTrue(driver.nextReadOnlyFrames(10.15, 10.0, null, 10.0, tel, cfg).frames.isEmpty())
+
+        val hb1 = driver.nextReadOnlyFrames(10.21, 10.0, null, 10.0, tel, cfg).frames.first().data
+        assertArrayEquals(AUSIChecksum.makeHeartbeatPacket(seq = 1, ack = 0), hb1)
+        val hb2 = driver.nextReadOnlyFrames(10.34, 10.0, null, 10.21, tel, cfg).frames.first().data
+        assertArrayEquals(AUSIChecksum.makeHeartbeatPacket(seq = 2, ack = 1), hb2)
+
+        val retry = driver.nextReadOnlyFrames(12.05, 10.0, null, 11.90, tel, cfg).frames.first().data
+        assertArrayEquals(AUSIBLEConstants.HANDSHAKE_PACKET, retry)
+        assertTrue(driver.nextReadOnlyFrames(12.18, 10.0, null, 12.05, tel, cfg).frames.isEmpty())
+
+        val frags = MockAUSIFrameBuilder.buildFragmentedRealtimeFrames(
+            faultState = (1L shl 3) or (1L shl 17),
+            voltageVolts = 72.0,
+            busCurrentAmps = -12.5,
+            rpm = -800,
+            phaseCurrentAmps = 65.0,
+            mosTempC = 41.2,
+            motorTempC = 53.8,
+            gear = 3,
+            brake = true
+        )
+        assertEquals(3, frags.size)
+        assertEquals(0x33, frags[0][3].toInt() and 0xFF)
+        assertEquals(0x33, frags[1][3].toInt() and 0xFF)
+        assertEquals(0x31, frags[2][3].toInt() and 0xFF)
+
+        val nowMs = 100_000L
+        val orphanRes = driver.ingestNotification(frags[1], tel, cfg, nowMs, 12.30)
+        assertFalse(orphanRes.speedUpdated)
+        assertNull(orphanRes.telemetry.speedKmh)
+
+        val ack = MockAUSIFrameBuilder.buildHandshakeAckFrame()
+        val garbage = byteArrayOf(0xAA.toByte(), 0x02, 0xFF.toByte())
+        val stream = garbage + ack + frags[0] + frags[1] + frags[2]
+        var idx = 0
+        var lastRes: ControllerDecodeResult? = null
+        while (idx < stream.size) {
+            val end = minOf(stream.size, idx + 7)
+            val res = driver.ingestNotification(stream.copyOfRange(idx, end), tel, cfg, nowMs, 12.40)
+            tel = res.telemetry
+            if (res.speedUpdated) lastRes = res
+            idx = end
+        }
+
+        assertNotNull(lastRes)
+        assertEquals(72.0, tel.packVoltageVolts ?: 0.0, 0.01)
+        assertEquals(-12.5, tel.lineCurrentAmps ?: 0.0, 0.01)
+        assertEquals(-900.0, tel.powerWatts ?: 0.0, 0.1)
+        assertEquals(-900.0, tel.peakRegenWatts, 0.1)
+        assertEquals(72.0, tel.speedKmh ?: 0.0, 0.01)
+        assertEquals(41, tel.controllerTempC)
+        assertEquals(54, tel.motorTempC)
+        assertEquals(65.0, tel.phaseACurrentAmps ?: 0.0, 0.1)
+        assertEquals(3, tel.gear)
+        assertEquals(true, tel.brakeActive)
+        assertTrue((tel.faultFlags ?: 0) != 0)
     }
 }

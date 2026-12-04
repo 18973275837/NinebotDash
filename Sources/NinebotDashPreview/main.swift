@@ -495,7 +495,30 @@ private func runExternalControllerSelfTest(_ check: (Bool, String) -> Void) {
         lastHistoryUptime: &lastH
     )
     check(dual.snapshot.telemetrySource == .externalController && dual.snapshot.vehicleMainPowerOn == true && dual.snapshot.vehicleRangeKm == 52.0, "Dual-BLE arbiter coexistence")
-    print("[PASS] 19/19 External controller FarDriver driver, auto-params writeback & dual-BLE arbiter")
+
+    let ausiDriver = AUSIControllerDriver()
+    let ausiCfg = ExternalControllerConfig(enabled: true, kind: .ausi, wheelCircumferenceMeters: 1.50)
+    check(AUSIChecksum.isValidFrame(Array(AUSIBLEConstants.handshakePacket)), "AUSI handshake CRC16/MODBUS")
+    check(AUSIChecksum.makeHeartbeatPacket(seq: 0, ack: 0) == AUSIBLEConstants.zeroSeqHeartbeatPacket, "AUSI heartbeat CRC16/MODBUS")
+    let ausiFrags = MockAUSIFrameBuilder.buildFragmentedRealtimeFrames(
+        faultState: 0b1001,
+        voltageVolts: 72.0,
+        busCurrentAmps: 25.0,
+        rpm: 1200,
+        phaseCurrentAmps: 80.0,
+        mosTempC: 38.0,
+        motorTempC: 46.0,
+        gear: 3,
+        brake: true
+    )
+    check(ausiFrags.count == 3, "AUSI 44B payload splits into 3 fragments (0x33/0x33/0x31)")
+    var ausiTel = ExternalControllerTelemetry()
+    var ausiRes = ControllerDecodeResult()
+    for frag in ausiFrags {
+        ausiRes = ausiDriver.ingestNotification(frag, into: &ausiTel, config: ausiCfg, now: Date(), uptime: 12.0)
+    }
+    check(ausiRes.speedUpdated && abs((ausiTel.speedKmh ?? 0) - 108.0) < 0.05 && abs((ausiTel.powerWatts ?? 0) - 1800.0) < 0.5, "AUSI 3-fragment reassembly & realtime decode")
+    print("[PASS] 19/19 External controller FarDriver + AUSI drivers, auto-params writeback & dual-BLE arbiter")
 }
 
 if CommandLine.arguments.contains("--self-test") {

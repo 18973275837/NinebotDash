@@ -109,6 +109,7 @@ object ExternalControllerRegistry {
         when (kind) {
             ExternalControllerKind.FARDRIVER -> FarDriverControllerDriver()
             ExternalControllerKind.LINGBO -> LingBoControllerDriver()
+            ExternalControllerKind.AUSI -> AUSIControllerDriver()
             ExternalControllerKind.APT_AUTO,
             ExternalControllerKind.APT_LEGACY,
             ExternalControllerKind.APT_A8,
@@ -126,6 +127,7 @@ object ExternalControllerRegistry {
             ExternalControllerKind.FARDRIVER,
             ExternalControllerKind.LINGBO,
             ExternalControllerKind.APT_AUSI,
+            ExternalControllerKind.AUSI,
             ExternalControllerKind.APT_A8,
             ExternalControllerKind.APT_LEGACY
         )

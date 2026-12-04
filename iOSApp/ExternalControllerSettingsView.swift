@@ -125,6 +125,10 @@ struct ExternalControllerSettingsView: View {
                     Text("F300、F750 等销售型号可能只显示 APT。协议不明时请选择「APT 自动识别」，也可手动指定已知协议。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                } else if cfg.kind == .ausi {
+                    Text("部分早期或安沛代工的 AUSI 型号使用 APT 协议；若连接后无车速，可切换至「APT（AUSI 版）」尝试。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 if cfg.kind == .lingbo {
@@ -185,7 +189,7 @@ struct ExternalControllerSettingsView: View {
             Text("基础开关")
         } footer: {
             if !cfg.enabled {
-                Text("适用于加装或改装第三方控制器（如远驱、凌博、APT 等）的车辆；关闭后不会扫描或占用蓝牙资源。")
+                Text("适用于加装或改装第三方控制器（如远驱、凌博、AUSI、APT 等）的车辆；关闭后不会扫描或占用蓝牙资源。")
             }
         }
     }
