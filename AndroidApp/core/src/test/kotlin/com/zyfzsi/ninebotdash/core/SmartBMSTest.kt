@@ -12,6 +12,8 @@ import com.zyfzsi.ninebotdash.core.ble.BLEDiscoveredDevice
 import com.zyfzsi.ninebotdash.core.ble.VehicleBLETelemetry
 import com.zyfzsi.ninebotdash.core.bms.ANTBMSDriver
 import com.zyfzsi.ninebotdash.core.bms.AutoDetectBMSDriver
+import com.zyfzsi.ninebotdash.core.bms.BMSBLECharacteristic
+import com.zyfzsi.ninebotdash.core.bms.BMSBLEEndpoints
 import com.zyfzsi.ninebotdash.core.bms.BMSChecksum
 import com.zyfzsi.ninebotdash.core.bms.BMSConfig
 import com.zyfzsi.ninebotdash.core.bms.BMSConnectionState
@@ -278,6 +280,16 @@ class SmartBMSTest {
 
         // Legacy 140B AA 55 AA FF
         val legacy = ANTBMSDriver()
+        val lf = makeLegacyAntFrame()
+        val pl = legacy.ingestNotification(lf, BMSTelemetry(), 2000L, 12.0)
+        assertEquals(1, pl.second.validFrames)
+        assertEquals(41, pl.first.socPercent)
+        assertEquals(54.2, pl.first.packVoltageVolts ?: 0.0, 0.05)
+        assertEquals(-8.0, pl.first.currentAmps ?: 0.0, 0.05)
+        assertEquals(-4.0, pl.first.temperaturesC.last(), 0.05)
+    }
+
+    private fun makeLegacyAntFrame(): ByteArray {
         val lf = ByteArray(140)
         lf[0] = 0xAA.toByte(); lf[1] = 0x55; lf[2] = 0xAA.toByte(); lf[3] = 0xFF.toByte()
         putUInt16BE(lf, 4, 542)
@@ -286,13 +298,11 @@ class SmartBMSTest {
         lf[74] = 41
         putUInt32BE(lf, 75, 50_000_000L)
         putUInt32BE(lf, 79, 20_500_000L)
+        putUInt16BE(lf, 91, 25)
+        putUInt16BE(lf, 101, (-4) and 0xFFFF)
         lf[103] = 1; lf[104] = 1; lf[123] = 4
         putUInt16BE(lf, 138, BMSChecksum.sum16(lf, 4, 138))
-        val pl = legacy.ingestNotification(lf, BMSTelemetry(), 2000L, 12.0)
-        assertEquals(1, pl.second.validFrames)
-        assertEquals(41, pl.first.socPercent)
-        assertEquals(54.2, pl.first.packVoltageVolts ?: 0.0, 0.05)
-        assertEquals(-8.0, pl.first.currentAmps ?: 0.0, 0.05)
+        return lf
     }
 
     @Test
@@ -1695,5 +1705,172 @@ class SmartBMSTest {
             bgTransport.writtenFrames.any { it.contentEquals(JikongBMSDriver.DEVICE_INFO_COMMAND) }
         )
         bgClient.shutdown()
+    }
+
+    @Test
+    fun testAntEndpointsFragmentAlignmentAutoServicesAndSilentChannelAdvance() {
+        for (profile in listOf(ANTBMSDriver.BLE_PROFILE, AutoDetectBMSDriver.BLE_PROFILE)) {
+            for ((first, second) in listOf("FFE2" to "FFE3", "FFE4" to "FFE5")) {
+                val writer = BMSBLECharacteristic(uuid = first, canWrite = true, canNotify = false)
+                val reader = BMSBLECharacteristic(uuid = second, canWrite = false, canNotify = true)
+                assertEquals(
+                    listOf(BMSBLEEndpoints(write = 1, notify = 0)),
+                    profile.endpoints("FFE0", listOf(reader, writer))
+                )
+                val reverse = listOf(
+                    BMSBLECharacteristic(uuid = first, canWrite = false, canNotify = true),
+                    BMSBLECharacteristic(uuid = second, canWrite = true, canNotify = false)
+                )
+                assertEquals(
+                    listOf(BMSBLEEndpoints(write = 1, notify = 0)),
+                    profile.endpoints("FFE0", reverse)
+                )
+                val duplex = BMSBLECharacteristic(
+                    uuid = BMSChecksum.normalizeUUID(second).lowercase(),
+                    canWrite = true,
+                    canNotify = true
+                )
+                assertEquals(
+                    listOf(BMSBLEEndpoints(write = 0, notify = 0)),
+                    profile.endpoints(BMSChecksum.normalizeUUID(first), listOf(duplex))
+                )
+                assertTrue(profile.endpoints(first, listOf(reader)).isEmpty())
+                assertTrue(profile.endpoints("180F", listOf(reader, writer)).isEmpty())
+                val legacy = listOf(
+                    BMSBLECharacteristic(uuid = "FFE1", canWrite = true, canNotify = false),
+                    BMSBLECharacteristic(uuid = "FFE1", canWrite = false, canNotify = true)
+                )
+                assertEquals(
+                    listOf(BMSBLEEndpoints(write = 0, notify = 1), BMSBLEEndpoints(write = 3, notify = 2)),
+                    profile.endpoints("FFE0", legacy + listOf(reader, writer))
+                )
+            }
+            val incomplete = listOf(
+                BMSBLECharacteristic(uuid = "FFE2", canWrite = true, canNotify = false),
+                BMSBLECharacteristic(uuid = "FFE5", canWrite = false, canNotify = true)
+            )
+            assertTrue(profile.endpoints("FFE0", incomplete).isEmpty())
+        }
+        assertEquals(listOf("FFE0", "FFE2", "FFE4"), ANTBMSDriver.BLE_PROFILE.allCandidateServiceUUIDs)
+        val ffe2Preferred = AutoDetectBMSDriver().bleProfileForDeviceNameHint("BLUE-ANT")
+        assertEquals(listOf("FFE0", "FF00", "FFF0", "FFE2", "FFE4"), ffe2Preferred.allCandidateServiceUUIDs)
+        assertEquals(
+            listOf(BMSBLEEndpoints(write = 1, notify = 0)),
+            ffe2Preferred.endpoints(
+                "FFE0",
+                listOf(
+                    BMSBLECharacteristic(uuid = "FFE1", canWrite = true, canNotify = true),
+                    BMSBLECharacteristic(uuid = "FFE2", canWrite = true, canNotify = false)
+                )
+            )
+        )
+        assertTrue(
+            ANTBMSDriver.BLE_PROFILE.endpoints(
+                "FFE0",
+                listOf(
+                    BMSBLECharacteristic(uuid = "2A05", canWrite = false, canNotify = true),
+                    BMSBLECharacteristic(uuid = "2B29", canWrite = true, canNotify = false)
+                )
+            ).isEmpty()
+        )
+        val anonymous = BLEDiscoveredDevice(
+            id = "AA:BB:CC:11:22:33",
+            name = "",
+            rssi = -58,
+            advertisesNUS = false,
+            advertisedServiceUUIDs = listOf("FFE4")
+        )
+        assertNull(BMSDriverRegistry.inferKind(anonymous))
+        assertFalse(JikongBMSDriver.BLE_PROFILE.allCandidateServiceUUIDs.contains("FFE4"))
+
+        // Split notification chunk starting with header bytes preserves pending 140B frame
+        val fragFrame = makeLegacyAntFrame()
+        fragFrame[20] = 0xAA.toByte(); fragFrame[21] = 0x55; fragFrame[22] = 0xAA.toByte(); fragFrame[23] = 0xFF.toByte()
+        putUInt16BE(fragFrame, 138, BMSChecksum.sum16(fragFrame, 4, 138))
+        val fragDriver = ANTBMSDriver()
+        val p1 = fragDriver.ingestNotification(fragFrame.copyOfRange(0, 20), BMSTelemetry(), 1000L, 1.0)
+        assertEquals(0, p1.second.validFrames)
+        val p2 = fragDriver.ingestNotification(fragFrame.copyOfRange(20, fragFrame.size), p1.first, 2000L, 2.0)
+        assertEquals(1, p2.second.validFrames)
+        assertEquals(41, p2.first.socPercent)
+
+        // Dedicated FFE2 / FFE4 services lock directly onto ANT and ignore command echoes
+        for (service in listOf("FFE2", "FFE4")) {
+            val auto = AutoDetectBMSDriver()
+            auto.onConnected("", service)
+            assertTrue(auto.initialHandshakeFrames().single().contentEquals(ANTBMSDriver.MODERN_STATUS_COMMAND))
+            val poll = auto.nextPollFrames(103.0, 100.0, null, 100.0, 1.0)
+            assertTrue(poll.single().contentEquals(ANTBMSDriver.LEGACY_STATUS_COMMAND))
+
+            val bad = makeLegacyAntFrame().also { it[50] = (it[50].toInt() xor 1).toByte() }
+            val ignored = auto.ingestNotification(ANTBMSDriver.MODERN_STATUS_COMMAND + bad, BMSTelemetry(), 3000L, 104.0)
+            assertEquals(0, ignored.second.validFrames)
+            assertNull(ignored.first.socPercent)
+
+            var cur = BMSTelemetry()
+            for (b in makeLegacyAntFrame()) {
+                cur = auto.ingestNotification(byteArrayOf(b), cur, 4000L, 105.0).first
+            }
+            assertEquals(BMSKind.ANT, cur.detectedKind)
+            assertEquals(listOf(3.38, 3.39, 3.40, 3.41), cur.cellVoltagesVolts)
+            assertEquals(-4.0, cur.temperaturesC.last(), 0.05)
+        }
+
+        // Silent channel advances once, resets write mode to WriteWithoutResponse, and normal reconnects on confirmed data loss
+        val clockLock = Any()
+        var nowSec = 100.0
+        val transport = MockBMSBLETransport()
+        val client = SmartBMSBLEClient(
+            transport = transport,
+            timing = SmartBMSBLEClient.TimingConfig(0.05, 5.0, 2.0, 5.0, 5.0),
+            clockSec = { synchronized(clockLock) { nowSec } }
+        )
+        val didFlip = java.util.concurrent.atomic.AtomicBoolean(false)
+        val didAdvance = java.util.concurrent.atomic.AtomicBoolean(false)
+        val didReconnect = java.util.concurrent.atomic.AtomicBoolean(false)
+        transport.onWriteHook = { _, preferWithResp ->
+            if (preferWithResp) didFlip.set(true)
+        }
+        transport.onTryNextReadChannel = {
+            transport.clearRecordedWrites()
+            transport.onConnected?.invoke("ANT-BLE", transport.simulatedDeviceID, "FFE4")
+            didAdvance.set(true)
+            true
+        }
+        client.onStateChanged = { st ->
+            if (st is BMSConnectionState.Reconnecting) didReconnect.set(true)
+        }
+        client.connect(BMSConfig(enabled = true, kind = BMSKind.ANT, deviceNameHint = "ANT-BLE", pollIntervalSec = 1.0))
+        client.syncBarrier()
+        client.syncBarrier()
+        transport.simulateNotification(ANTBMSDriver.MODERN_STATUS_COMMAND)
+        client.syncBarrier()
+        assertEquals(0L, client.frameStats.first)
+
+        synchronized(clockLock) { nowSec = 103.0 }
+        val flipDeadline = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < flipDeadline && !didFlip.get()) Thread.sleep(20)
+        assertTrue(didFlip.get())
+
+        synchronized(clockLock) { nowSec = 110.0 }
+        val advDeadline = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < advDeadline && !didAdvance.get()) Thread.sleep(20)
+        assertTrue(didAdvance.get())
+        client.syncBarrier()
+        assertEquals(false, transport.writtenModes.firstOrNull())
+
+        transport.simulateNotification(makeLegacyAntFrame())
+        client.syncBarrier()
+        assertEquals(1, transport.connectCount)
+        assertEquals(41, client.telemetry.socPercent)
+        assertEquals(1L, client.frameStats.first)
+
+        synchronized(clockLock) { nowSec = 120.0 }
+        val recDeadline = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < recDeadline && !didReconnect.get()) Thread.sleep(20)
+        assertTrue(didReconnect.get())
+        client.syncBarrier()
+        assertNull(client.telemetry.socPercent)
+        client.shutdown()
     }
 }

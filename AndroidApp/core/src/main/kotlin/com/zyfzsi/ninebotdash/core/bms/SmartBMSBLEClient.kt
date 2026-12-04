@@ -53,6 +53,7 @@ class SmartBMSBLEClient(
     private var connectedAtUptimeSec = 0.0
     private var lastValidFrameUptimeSec: Double? = null
     private var lastPollUptimeSec: Double? = null
+    private var channelGeneration: Long = 0L
     private var preferWriteWithResponse = false
     private var hasFlippedWriteModeInSession = false
     private var watchdogFuture: ScheduledFuture<*>? = null
@@ -291,12 +292,14 @@ class SmartBMSBLEClient(
         cancelTimers()
         driver.reset()
         driver.onConnected(deviceName, activeServiceUUID)
+        channelGeneration += 1L
         isReconnectingDisconnect = false
         reconnectAttempt = 0
         val now = clockSec()
         connectedAtUptimeSec = now
         lastValidFrameUptimeSec = null
         lastPollUptimeSec = null
+        preferWriteWithResponse = false
         hasFlippedWriteModeInSession = false
 
         val displayLabel = deviceName.ifEmpty {
@@ -345,7 +348,7 @@ class SmartBMSBLEClient(
     }
 
     private fun handleNotificationOnWorker(chunk: ByteArray) {
-        if (!userWantsConnection || backgroundStandbyMode) return
+        if (!userWantsConnection || !state.isConnected || backgroundStandbyMode) return
         val nowUptime = clockSec()
         val nowWall = System.currentTimeMillis()
         var decodeResult = BMSDecodeResult()
@@ -387,6 +390,7 @@ class SmartBMSBLEClient(
         if (frames.isEmpty() || backgroundStandbyMode) return
         lastPollUptimeSec = now
         val mode = preferWriteWithResponse
+        val generation = channelGeneration
         frames.forEachIndexed { idx, frame ->
             if (idx == 0) {
                 transport.write(frame, mode)
@@ -394,7 +398,7 @@ class SmartBMSBLEClient(
                 var scheduledRef: ScheduledFuture<*>? = null
                 val fut = worker.schedule({
                     scheduledRef?.let { pendingTailFutures.remove(it) }
-                    if (userWantsConnection && state.isConnected && !backgroundStandbyMode) {
+                    if (userWantsConnection && state.isConnected && !backgroundStandbyMode && channelGeneration == generation) {
                         transport.write(frame, preferWriteWithResponse)
                     }
                 }, idx * 140L, TimeUnit.MILLISECONDS)
@@ -436,7 +440,26 @@ class SmartBMSBLEClient(
             return
         }
 
-        // 2. Periodic read-only poll
+        // 2. Try unused read channels only until the first valid frame on this connection,
+        //    otherwise trigger silent-disconnect watchdog reconnect.
+        val staleTimeout = max(timing.staleFrameMinTimeoutSec, activeConfig.pollIntervalSec * 4.0)
+        val ref = lastValidFrameUptimeSec ?: connectedAtUptimeSec
+        if (ref > 0.0 && (now - ref) >= staleTimeout) {
+            if (lastValidFrameUptimeSec == null && transport.tryNextReadChannel()) {
+                cancelTimers()
+                hasSentInitialHandshake = false
+                channelGeneration += 1L
+                setState(BMSConnectionState.Connecting)
+                emitLog("当前 BMS 通道未收到有效回包，正在尝试下一蓝牙通道")
+                return
+            }
+            val reason = if (lastValidFrameUptimeSec == null) "未收到 BMS 数据回包" else "BMS 数据超时中断"
+            emitLog(String.format(Locale.US, "蓝牙 BMS 超过 %.0fs 无有效帧，主动断开重连（%s）", staleTimeout, reason))
+            forceReconnectOnWorker(reason)
+            return
+        }
+
+        // 3. Periodic read-only poll
         val pollFrames = driver.nextPollFrames(
             uptimeSec = now,
             connectedAtUptimeSec = connectedAtUptimeSec,
@@ -446,15 +469,6 @@ class SmartBMSBLEClient(
         )
         if (pollFrames.isNotEmpty()) {
             sendFramesOnWorker(pollFrames, now)
-        }
-
-        // 3. Silent disconnect watchdog
-        val staleTimeout = max(timing.staleFrameMinTimeoutSec, activeConfig.pollIntervalSec * 4.0)
-        val ref = lastValidFrameUptimeSec ?: connectedAtUptimeSec
-        if (ref > 0.0 && (now - ref) >= staleTimeout) {
-            val reason = if (lastValidFrameUptimeSec == null) "未收到 BMS 数据回包" else "BMS 数据超时中断"
-            emitLog(String.format(Locale.US, "蓝牙 BMS 超过 %.0fs 无有效帧，主动断开重连（%s）", staleTimeout, reason))
-            forceReconnectOnWorker(reason)
         }
     }
 

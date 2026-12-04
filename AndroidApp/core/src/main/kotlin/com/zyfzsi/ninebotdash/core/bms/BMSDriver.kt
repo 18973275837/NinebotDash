@@ -117,7 +117,8 @@ class AutoDetectBMSDriver(
             nameHintPrefixes = listOf("JK-", "JK_", "JKBMS", "JBD-", "ANT-BLE", "ANT_BLE", "DL-", "TP_", "YY-", "YY_", "YYBMS", "YANYANG", "彦阳", "NIU_", "BLUEBABE", "BLUE", "LB", "蓝宝", "EM2APP", "EM02"),
             manufacturerIds = listOf(0x0B65, 0x4B4A, 0x0102, 0x0104, 0x0107, 0x0302, 0x0303, 0x0402),
             skipMtuRequest = true,
-            allowAnyNotifyCharacteristicFallback = true
+            allowAnyNotifyCharacteristicFallback = true,
+            additionalChannels = ANTBMSDriver.ADDITIONAL_CHANNELS
         )
 
         private val BLE_PROFILE_PREFER_FFE2_WRITE = BLE_PROFILE.copy(
@@ -188,6 +189,8 @@ class AutoDetectBMSDriver(
             upperName.startsWith("NIU_") || upperName.contains("HELTEC")
 
         val baseOrderedKinds = when {
+            listOf("FFE2", "FFE4").any { BMSChecksum.uuidMatches(normSvc, it) } ->
+                listOf(BMSKind.ANT)
             BMSChecksum.uuidMatches(normSvc, "FF00") -> when {
                 looksYanyang -> listOf(BMSKind.YANYANG, BMSKind.JBD, BMSKind.TIANPOWER)
                 upperName.startsWith("TP_") -> listOf(BMSKind.TIANPOWER, BMSKind.JBD)
@@ -253,7 +256,7 @@ class AutoDetectBMSDriver(
         if (candidates.isEmpty()) return emptyList()
 
         val probeRef = if (lastProbeSwitchUptimeSec > 0.0) lastProbeSwitchUptimeSec else connectedAtUptimeSec
-        if (uptimeSec - probeRef >= 2.0) {
+        if (candidates.size > 1 && uptimeSec - probeRef >= 2.0) {
             if (candidates[probeIndex].kind == BMSKind.LUXING) {
                 candidates[probeIndex].reset()
             }

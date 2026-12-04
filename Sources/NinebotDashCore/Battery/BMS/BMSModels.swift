@@ -373,15 +373,24 @@ public struct BMSBLEProfile: Sendable, Equatable {
         }
         if !matches.isEmpty || !primaryService { return matches }
 
-        // Preserve the existing generic fallback without borrowing an endpoint from a partial ANT pair.
+        // Preserve the existing generic fallback without borrowing an endpoint from a partial ANT pair
+        // or standard GATT infrastructure characteristics (2A05 Service Changed / 2B29 Client Features).
         let legacyIndices = characteristics.indices.filter { i in
             !channels.contains { BMSChecksum.uuidMatches(characteristics[i].uuid, expected: $0.write) ||
                 BMSChecksum.uuidMatches(characteristics[i].uuid, expected: $0.notify) }
         }
-        let fallbackNotify = legacyIndices.first { characteristics[$0].canNotify }
+        let fallbackNotify = legacyIndices.first {
+            characteristics[$0].canNotify && !BMSChecksum.uuidMatches(characteristics[$0].uuid, expected: "2A05")
+        }
         let duplexWrite = preferredWrite.flatMap { characteristics[$0].canNotify ? $0 : nil }
         guard let notify = preferredNotify ?? (allowAnyNotifyCharacteristicFallback ? (fallbackNotify ?? duplexWrite) : nil) else { return [] }
-        let write = preferredWrite ?? (characteristics[notify].canWrite ? notify : legacyIndices.first { characteristics[$0].canWrite })
+        let write = preferredWrite ?? (
+            characteristics[notify].canWrite
+                ? notify
+                : legacyIndices.first {
+                    characteristics[$0].canWrite && !BMSChecksum.uuidMatches(characteristics[$0].uuid, expected: "2B29")
+                }
+        )
         return [.init(write: write, notify: notify)]
     }
 }

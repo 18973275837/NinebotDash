@@ -326,6 +326,7 @@ public final class SmartBMSBLEClient {
         connectedAtUptime = now
         lastValidFrameUptime = nil
         lastPollUptime = nil
+        preferWriteWithResponse = false
         hasFlippedWriteModeInSession = false
 
         let displayLabel = deviceName.isEmpty
@@ -481,6 +482,9 @@ public final class SmartBMSBLEClient {
         let ref = lastValidFrameUptime ?? connectedAtUptime
         if ref > 0 && (now - ref) >= staleTimeout {
             if lastValidFrameUptime == nil, transport.tryNextReadChannel() {
+                cancelTimers()
+                hasSentInitialHandshake = false
+                channelGeneration &+= 1
                 setState(.connecting)
                 emitLog("当前 BMS 通道未收到有效回包，正在尝试下一蓝牙通道")
                 return

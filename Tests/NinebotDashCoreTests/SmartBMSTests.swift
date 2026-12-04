@@ -409,6 +409,27 @@ final class SmartBMSTests: XCTestCase {
             XCTAssertTrue(profile.endpoints(forService: "FFE0", characteristics: incomplete).isEmpty)
         }
         XCTAssertEqual(ANTBMSDriver.bleProfileStatic.allCandidateServiceUUIDs, ["FFE0", "FFE2", "FFE4"])
+        let ffe2Preferred = AutoDetectBMSDriver().bleProfile(forDeviceNameHint: "BLUE-ANT")
+        XCTAssertEqual(ffe2Preferred.allCandidateServiceUUIDs, ["FFE0", "FF00", "FFF0", "FFE2", "FFE4"])
+        XCTAssertEqual(
+            ffe2Preferred.endpoints(
+                forService: "FFE0",
+                characteristics: [
+                    Characteristic(uuid: "FFE1", canWrite: true, canNotify: true),
+                    Characteristic(uuid: "FFE2", canWrite: true, canNotify: false)
+                ]
+            ),
+            [Endpoints(write: 1, notify: 0)]
+        )
+        XCTAssertTrue(
+            ANTBMSDriver.bleProfileStatic.endpoints(
+                forService: "FFE0",
+                characteristics: [
+                    Characteristic(uuid: "2A05", canWrite: false, canNotify: true),
+                    Characteristic(uuid: "2B29", canWrite: true, canNotify: false)
+                ]
+            ).isEmpty
+        )
         let anonymous = BLEDiscoveredDevice(id: "fixture", name: "", rssi: -58, advertisesNUS: false,
                                             advertisedServiceUUIDs: ["FFE4"])
         XCTAssertNil(BMSDriverRegistry.inferKind(for: anonymous))
@@ -456,13 +477,22 @@ final class SmartBMSTests: XCTestCase {
         let lock = NSLock()
         var now = 100.0
         let client = SmartBMSBLEClient(transport: transport,
-            timing: .init(watchdogTickSec: 0.05, staleFrameMinTimeoutSec: 5, writeModeFlipTimeoutSec: 30,
+            timing: .init(watchdogTickSec: 0.05, staleFrameMinTimeoutSec: 5, writeModeFlipTimeoutSec: 2,
                           reconnectBaseDelaySec: 5, reconnectMaxDelaySec: 5),
             uptimeProvider: { lock.withLock { now } })
+        let flipped = expectation(description: "write mode flipped on silent channel")
         let advanced = expectation(description: "silent channel advanced")
         let reconnect = expectation(description: "lost confirmed data triggers normal reconnect")
+        var didObserveFlip = false
+        transport.onWriteHook = { _, preferWithResp in
+            if preferWithResp && !didObserveFlip {
+                didObserveFlip = true
+                flipped.fulfill()
+            }
+        }
         transport.onTryNextReadChannel = { [weak transport] in
             guard let transport else { return false }
+            transport.clearRecordedWrites()
             transport.onConnected?("ANT-BLE", transport.simulatedDeviceID, "FFE4")
             advanced.fulfill()
             return true
@@ -476,9 +506,12 @@ final class SmartBMSTests: XCTestCase {
         transport.simulateNotification(ANTBMSDriver.modernStatusCommand)
         client.syncBarrier()
         XCTAssertEqual(client.frameStats.valid, 0)
+        lock.withLock { now = 103 }
+        wait(for: [flipped], timeout: 2)
         lock.withLock { now = 110 }
         wait(for: [advanced], timeout: 2)
         client.syncBarrier()
+        XCTAssertEqual(transport.writtenModes.first, false, "Next read channel must reset to default writeWithoutResponse first")
         transport.simulateNotification(Self.makeLegacyANTFrame())
         client.syncBarrier()
         XCTAssertEqual(transport.connectCount, 1)

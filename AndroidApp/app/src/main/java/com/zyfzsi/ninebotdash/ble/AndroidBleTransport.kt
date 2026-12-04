@@ -37,6 +37,7 @@ import com.zyfzsi.ninebotdash.core.ble.NinebotBLEAdvertisement
 import com.zyfzsi.ninebotdash.core.ble.NinebotDiscoveryEvidence
 import com.zyfzsi.ninebotdash.core.ble.NinebotNUSConstants
 import com.zyfzsi.ninebotdash.core.bms.AutoDetectBMSDriver
+import com.zyfzsi.ninebotdash.core.bms.BMSBLECharacteristic
 import com.zyfzsi.ninebotdash.core.bms.BMSBLEProfile
 import com.zyfzsi.ninebotdash.core.bms.BMSBLETransport
 import com.zyfzsi.ninebotdash.core.bms.BMSDriverRegistry
@@ -359,6 +360,12 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
     private val controllerChannelAdapter = ControllerChannelAdapter()
     val controllerChannel: ControllerBLETransport get() = controllerChannelAdapter
 
+    private data class BmsResolvedChannel(
+        val serviceUuid: String,
+        val writeChar: BluetoothGattCharacteristic?,
+        val notifyChar: BluetoothGattCharacteristic
+    )
+
     // Independent tertiary GATT slot for smart BMS protection boards (runs simultaneously with Ninebot NUS & controller)
     @Volatile
     private var bmsGatt: BluetoothGatt? = null
@@ -381,6 +388,8 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
     @Volatile
     private var bmsNotifiedReady = false
     @Volatile
+    private var bmsActiveNotifyEnabled = false
+    @Volatile
     private var bmsServicesDiscoveryStarted = false
     @Volatile
     private var bmsServicesDiscovered = false
@@ -388,10 +397,13 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
     private var bmsCccdWriteStarted = false
     @Volatile
     private var bmsFallbackScanWhileConnecting = false
+    private val bmsRemainingChannels = ArrayDeque<BmsResolvedChannel>()
     private var bmsServiceDiscoveryBusyRetries = 0
     private var bmsServiceDiscoveryTimeouts = 0
     private var bmsSavedMacFallbackFuture: ScheduledFuture<*>? = null
     private var bmsServiceDiscoveryWatchdogFuture: ScheduledFuture<*>? = null
+    private var bmsSetupTimeoutFuture: ScheduledFuture<*>? = null
+    private var bmsCccdRetryFuture: ScheduledFuture<*>? = null
 
     private inner class BmsChannelAdapter : BMSBLETransport {
         override val adapterState: BLEAdapterState
@@ -437,12 +449,21 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             }
         }
 
+        override fun tryNextReadChannel(): Boolean {
+            if (Thread.currentThread().name == "NinebotDash-BLE") {
+                return tryNextBmsReadChannelOnWorker()
+            }
+            return runCatching {
+                worker.submit<Boolean> { tryNextBmsReadChannelOnWorker() }.get(2, TimeUnit.SECONDS)
+            }.getOrDefault(false)
+        }
+
         @SuppressLint("MissingPermission")
         override fun write(data: ByteArray, preferWithResponse: Boolean) {
             worker.execute {
                 val gatt = bmsGatt ?: return@execute
                 val ch = bmsWriteChar ?: return@execute
-                if (!hasPermissions(appContext)) return@execute
+                if (!bmsNotifiedReady || !hasPermissions(appContext)) return@execute
                 val maxChunk = 20
                 var offset = 0
                 while (offset < data.size) {
@@ -2623,6 +2644,11 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         bmsServiceDiscoveryWatchdogFuture = null
         bmsSavedMacFallbackFuture?.cancel(false)
         bmsSavedMacFallbackFuture = null
+        bmsSetupTimeoutFuture?.cancel(false)
+        bmsSetupTimeoutFuture = null
+        bmsCccdRetryFuture?.cancel(false)
+        bmsCccdRetryFuture = null
+        bmsRemainingChannels.clear()
         bmsFallbackScanWhileConnecting = false
         val g = bmsGatt
         bmsGatt = null
@@ -2631,6 +2657,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         bmsNotifyChar = null
         bmsActiveServiceUuid = null
         bmsNotifiedReady = false
+        bmsActiveNotifyEnabled = false
         bmsServicesDiscoveryStarted = false
         bmsServicesDiscovered = false
         bmsCccdWriteStarted = false
@@ -2640,6 +2667,106 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             runCatching { g.disconnect() }
             runCatching { g.close() }
         }
+    }
+
+    private fun tryNextBmsReadChannelOnWorker(): Boolean {
+        val gatt = bmsGatt ?: return false
+        if (bmsConnectedAddress == null || !bmsNotifiedReady || bmsProfile?.additionalChannels?.isNotEmpty() != true) {
+            return false
+        }
+        return useNextBmsChannelOnWorker(gatt)
+    }
+
+    private fun advanceBmsChannelOrDisconnectOnWorker(gatt: BluetoothGatt) {
+        if (gatt != bmsGatt) return
+        if (!useNextBmsChannelOnWorker(gatt)) {
+            bmsSetupTimeoutFuture?.cancel(false)
+            bmsSetupTimeoutFuture = null
+            bmsChannelAdapter.onLog?.invoke("没有其他可用的 BMS 蓝牙通道，断开重试")
+            cleanupBmsGatt(closeGatt = true)
+            bmsChannelAdapter.onDisconnected?.invoke("未找到可用 BMS 蓝牙通道")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun useNextBmsChannelOnWorker(gatt: BluetoothGatt): Boolean {
+        if (gatt != bmsGatt || bmsRemainingChannels.isEmpty()) return false
+        bmsNotifiedReady = false
+        bmsCccdWriteStarted = false
+        bmsSetupTimeoutFuture?.cancel(false)
+        bmsCccdRetryFuture?.cancel(false)
+        bmsCccdRetryFuture = null
+        bmsSetupTimeoutFuture = worker.schedule({
+            if (bmsGatt == gatt && !bmsNotifiedReady) {
+                bmsChannelAdapter.onLog?.invoke("BMS 通道初始化超时（8s），尝试下一候选通道…")
+                advanceBmsChannelOrDisconnectOnWorker(gatt)
+            }
+        }, 8_000L, TimeUnit.MILLISECONDS)
+
+        val previous = bmsNotifyChar
+        val next = bmsRemainingChannels.removeFirst()
+        val sameNotifyHandle = previous != null &&
+            previous.uuid == next.notifyChar.uuid &&
+            previous.instanceId == next.notifyChar.instanceId &&
+            bmsActiveNotifyEnabled
+        if (previous != null && !sameNotifyHandle) {
+            runCatching { gatt.setCharacteristicNotification(previous, false) }
+            bmsActiveNotifyEnabled = false
+        }
+
+        bmsNotifyChar = next.notifyChar
+        bmsWriteChar = next.writeChar
+        bmsActiveServiceUuid = next.serviceUuid
+        bmsChannelAdapter.onLog?.invoke(
+            "已锁定 BMS 通道：svc=${next.serviceUuid} | notify=${next.notifyChar.uuid.toString().uppercase()} | write=${next.writeChar?.uuid?.toString()?.uppercase() ?: "只读"}"
+        )
+
+        if (sameNotifyHandle) {
+            markBmsChannelReadyOnWorker(gatt, next.notifyChar)
+            return true
+        }
+
+        gatt.setCharacteristicNotification(next.notifyChar, true)
+        val cccd = next.notifyChar.getDescriptor(CCCD_UUID)
+        if (cccd != null) {
+            bmsCccdWriteStarted = true
+            val enableVal = if ((next.notifyChar.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
+                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            } else {
+                BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+            }
+            if (!writeControllerDescriptorCompat(gatt, cccd, enableVal)) {
+                bmsCccdRetryFuture = worker.schedule({
+                    if (bmsGatt == gatt && bmsNotifyChar?.instanceId == next.notifyChar.instanceId && !bmsNotifiedReady) {
+                        if (!writeControllerDescriptorCompat(gatt, cccd, enableVal)) {
+                            bmsChannelAdapter.onLog?.invoke("开启 BMS 通知 CCCD 请求被系统拒绝，尝试下一候选通道…")
+                            advanceBmsChannelOrDisconnectOnWorker(gatt)
+                        }
+                    }
+                }, 150L, TimeUnit.MILLISECONDS)
+            }
+        } else {
+            markBmsChannelReadyOnWorker(gatt, next.notifyChar)
+        }
+        return true
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun markBmsChannelReadyOnWorker(gatt: BluetoothGatt, notify: BluetoothGattCharacteristic) {
+        if (gatt != bmsGatt || bmsNotifiedReady) return
+        bmsSetupTimeoutFuture?.cancel(false)
+        bmsSetupTimeoutFuture = null
+        bmsCccdRetryFuture?.cancel(false)
+        bmsCccdRetryFuture = null
+        bmsNotifiedReady = true
+        bmsActiveNotifyEnabled = true
+        val devName = runCatching { gatt.device?.name }.getOrNull()?.trim().orEmpty()
+        val devAddr = gatt.device?.address.orEmpty()
+        val svcUuid = bmsActiveServiceUuid ?: notify.service?.uuid?.toString()?.uppercase()
+        bmsChannelAdapter.onLog?.invoke(
+            "BMS 通知通道已开启（写入 ${bmsWriteChar?.uuid?.toString()?.uppercase() ?: "无"}、通知 ${notify.uuid.toString().uppercase()}）"
+        )
+        bmsChannelAdapter.onConnected?.invoke(devName, devAddr, svcUuid)
     }
 
     private val bmsGattCallback = object : BluetoothGattCallback() {
@@ -2683,74 +2810,66 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
 
                 val profile = bmsProfile
                 val services = gatt.services.orEmpty()
-                val preferredSvcUuids = profile?.preferredServiceUUIDs.orEmpty()
-                val fallbackSvcUuids = profile?.fallbackServiceUUIDs.orEmpty()
-                val preferredNotifyUuids = profile?.preferredNotifyUUIDs.orEmpty()
-                val preferredWriteUuids = profile?.preferredWriteUUIDs.orEmpty()
-
-                val orderedServices = ArrayList<android.bluetooth.BluetoothGattService>()
-                for (want in preferredSvcUuids) {
-                    services.firstOrNull { uuidMatches(it.uuid.toString(), want) }?.let { if (it !in orderedServices) orderedServices.add(it) }
-                }
-                for (want in fallbackSvcUuids) {
-                    services.firstOrNull { uuidMatches(it.uuid.toString(), want) }?.let { if (it !in orderedServices) orderedServices.add(it) }
-                }
-                if (orderedServices.isEmpty()) {
-                    // Never fall back to standard Bluetooth SIG infrastructure services
-                    // (e.g. 0x1800 Generic Access, 0x1801 Generic Attribute / 2A05 Service Changed, 0x180A Device Info),
-                    // which otherwise trap unknown modules like FSC-BT1026C-LE in a 40s zero-frame reconnect loop.
-                    val nonInfrastructure = services.filterNot { isStandardGattInfrastructureService(it.uuid.toString()) }
-                    orderedServices.addAll(nonInfrastructure)
-                }
-
-                // Prefer selecting both notify and write from the first matched BMS service
-                // (handles dual-FFE1 characteristics cleanly, e.g. JK BMS).
-                var matchedService: android.bluetooth.BluetoothGattService? = null
-                var foundNotify: BluetoothGattCharacteristic? = null
-                var foundWrite: BluetoothGattCharacteristic? = null
-
-                for (svc in orderedServices) {
-                    val chars = svc.characteristics.orEmpty()
-                    var n: BluetoothGattCharacteristic? = null
-                    for (want in preferredNotifyUuids) {
-                        val hit = chars.firstOrNull { ch ->
-                            uuidMatches(ch.uuid.toString(), want) &&
-                                ((ch.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0)
+                bmsRemainingChannels.clear()
+                val candidateSvcUuids = profile?.allCandidateServiceUUIDs.orEmpty()
+                val matchedServices = ArrayList<android.bluetooth.BluetoothGattService>()
+                for (want in candidateSvcUuids) {
+                    for (svc in services) {
+                        if (uuidMatches(svc.uuid.toString(), want) && svc !in matchedServices) {
+                            matchedServices.add(svc)
                         }
-                        if (hit != null) { n = hit; break }
                     }
-                    if (n == null && (profile?.allowAnyNotifyCharacteristicFallback != false)) {
-                        n = chars.firstOrNull { ch ->
+                }
+
+                if (profile != null) {
+                    for (svc in matchedServices) {
+                        val chars = svc.characteristics.orEmpty()
+                        val props = chars.map { ch ->
+                            BMSBLECharacteristic(
+                                uuid = ch.uuid.toString(),
+                                canWrite = (ch.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)) != 0,
+                                canNotify = (ch.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0
+                            )
+                        }
+                        val svcUuid = svc.uuid.toString().uppercase()
+                        for (pair in profile.endpoints(svcUuid, props)) {
+                            bmsRemainingChannels.addLast(
+                                BmsResolvedChannel(
+                                    serviceUuid = svcUuid,
+                                    writeChar = pair.write?.let { chars[it] },
+                                    notifyChar = chars[pair.notify]
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // Never fall back to standard Bluetooth SIG infrastructure services
+                // (e.g. 0x1800 Generic Access, 0x1801 Generic Attribute / 2A05 Service Changed, 0x180A Device Info),
+                // while preserving support for custom 128-bit UART bridge services when no candidate service matched.
+                if (bmsRemainingChannels.isEmpty() && matchedServices.isEmpty() && (profile?.allowAnyNotifyCharacteristicFallback != false)) {
+                    for (svc in services) {
+                        val svcUuid = svc.uuid.toString().uppercase()
+                        if (isStandardGattInfrastructureService(svcUuid)) continue
+                        val chars = svc.characteristics.orEmpty()
+                        val n = chars.firstOrNull { ch ->
                             !uuidMatches(ch.uuid.toString(), "2A05") &&
                                 ((ch.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0)
-                        }
-                    }
-                    if (n != null) {
-                        matchedService = svc
-                        foundNotify = n
-                        for (want in preferredWriteUuids) {
-                            val hit = chars.firstOrNull { ch ->
-                                uuidMatches(ch.uuid.toString(), want) &&
-                                    ((ch.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_WRITE)) != 0)
-                            }
-                            if (hit != null) { foundWrite = hit; break }
-                        }
-                        if (foundWrite == null &&
-                            ((n.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_WRITE)) != 0)
-                        ) {
-                            foundWrite = n
-                        }
-                        if (foundWrite == null) {
-                            foundWrite = chars.firstOrNull { ch ->
+                        } ?: continue
+                        val w = if ((n.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_WRITE)) != 0) {
+                            n
+                        } else {
+                            chars.firstOrNull { ch ->
                                 !uuidMatches(ch.uuid.toString(), "2B29") &&
                                     ((ch.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_WRITE)) != 0)
                             }
                         }
+                        bmsRemainingChannels.addLast(BmsResolvedChannel(serviceUuid = svcUuid, writeChar = w, notifyChar = n))
                         break
                     }
                 }
 
-                if (foundNotify == null) {
+                if (bmsRemainingChannels.isEmpty()) {
                     val foundList = services.joinToString(", ") { it.uuid.toString().uppercase() }.ifEmpty { "无" }
                     bmsChannelAdapter.onLog?.invoke("该蓝牙设备不含可用的 BMS 数据通道（设备服务列表：$foundList），已断开")
                     cleanupBmsGatt(closeGatt = true)
@@ -2758,29 +2877,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                     return@execute
                 }
 
-                bmsNotifyChar = foundNotify
-                bmsWriteChar = foundWrite
-                bmsActiveServiceUuid = matchedService?.uuid?.toString()?.uppercase()
-                val devName = runCatching { gatt.device?.name }.getOrNull()?.trim().orEmpty()
-                val devAddr = gatt.device?.address.orEmpty()
-                bmsChannelAdapter.onLog?.invoke(
-                    "已锁定 BMS 通道：svc=${bmsActiveServiceUuid ?: "-"} | notify=${foundNotify.uuid.toString().uppercase()} | write=${foundWrite?.uuid?.toString()?.uppercase() ?: "只读"}"
-                )
-
-                gatt.setCharacteristicNotification(foundNotify, true)
-                val cccd = foundNotify.getDescriptor(CCCD_UUID)
-                if (cccd != null) {
-                    bmsCccdWriteStarted = true
-                    val enableVal = if ((foundNotify.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
-                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                    } else {
-                        BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
-                    }
-                    writeDescriptorCompat(gatt, cccd, enableVal)
-                } else if (!bmsNotifiedReady) {
-                    bmsNotifiedReady = true
-                    bmsChannelAdapter.onConnected?.invoke(devName, devAddr, bmsActiveServiceUuid)
-                }
+                advanceBmsChannelOrDisconnectOnWorker(gatt)
             }
         }
 
@@ -2788,19 +2885,18 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             if (gatt != bmsGatt || descriptor.uuid != CCCD_UUID) return
             worker.execute {
-                if (status != BluetoothGatt.GATT_SUCCESS) {
-                    bmsChannelAdapter.onLog?.invoke("开启 BMS 通知 CCCD 失败 (status=$status)")
-                    cleanupBmsGatt(closeGatt = true)
-                    bmsChannelAdapter.onDisconnected?.invoke("开启 BMS 通知失败")
+                val activeNotify = bmsNotifyChar ?: return@execute
+                if (descriptor.characteristic.uuid != activeNotify.uuid ||
+                    descriptor.characteristic.instanceId != activeNotify.instanceId
+                ) {
                     return@execute
                 }
-                if (!bmsNotifiedReady) {
-                    bmsNotifiedReady = true
-                    val devName = runCatching { gatt.device?.name }.getOrNull()?.trim().orEmpty()
-                    val devAddr = gatt.device?.address.orEmpty()
-                    bmsChannelAdapter.onLog?.invoke("BMS 通知通道已开启（仅只读采集电量与电压）")
-                    bmsChannelAdapter.onConnected?.invoke(devName, devAddr, bmsActiveServiceUuid)
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    bmsChannelAdapter.onLog?.invoke("开启 BMS 通知 CCCD 失败 (status=$status)")
+                    advanceBmsChannelOrDisconnectOnWorker(gatt)
+                    return@execute
                 }
+                markBmsChannelReadyOnWorker(gatt, activeNotify)
             }
         }
 
@@ -2809,7 +2905,14 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
-            if (gatt != bmsGatt || characteristic.uuid != bmsNotifyChar?.uuid || value.isEmpty()) return
+            val activeNotify = bmsNotifyChar
+            if (gatt != bmsGatt || !bmsNotifiedReady || activeNotify == null ||
+                characteristic.uuid != activeNotify.uuid ||
+                characteristic.instanceId != activeNotify.instanceId ||
+                value.isEmpty()
+            ) {
+                return
+            }
             bmsChannelAdapter.onNotification?.invoke(value.copyOf())
         }
 
@@ -2820,7 +2923,13 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             characteristic: BluetoothGattCharacteristic
         ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
-            if (gatt != bmsGatt || characteristic.uuid != bmsNotifyChar?.uuid) return
+            val activeNotify = bmsNotifyChar
+            if (gatt != bmsGatt || !bmsNotifiedReady || activeNotify == null ||
+                characteristic.uuid != activeNotify.uuid ||
+                characteristic.instanceId != activeNotify.instanceId
+            ) {
+                return
+            }
             val bytes = characteristic.value ?: return
             if (bytes.isEmpty()) return
             bmsChannelAdapter.onNotification?.invoke(bytes.copyOf())

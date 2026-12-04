@@ -166,7 +166,8 @@ public final class AutoDetectBMSDriver: BMSDriver {
         nameHintPrefixes: bleProfileStatic.nameHintPrefixes,
         manufacturerIDs: bleProfileStatic.manufacturerIDs,
         skipMtuRequest: true,
-        allowAnyNotifyCharacteristicFallback: true
+        allowAnyNotifyCharacteristicFallback: true,
+        additionalChannels: ANTBMSDriver.additionalChannels
     )
 
     public var kind: BMSKind { .auto }

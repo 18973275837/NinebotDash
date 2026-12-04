@@ -2210,6 +2210,12 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         bmsRemainingServices = profile.allCandidateServiceUUIDs.flatMap { uuid in
             services.filter { uuidMatches($0.uuid, expectedUUID: uuid) }
         }
+        if bmsRemainingServices.isEmpty {
+            let foundList = services.map { $0.uuid.uuidString }.joined(separator: ", ")
+            bmsAdapter?.onLog?("未命中预期 BMS 服务（设备服务列表：\(foundList.isEmpty ? "无" : foundList)），断开重试")
+            central.cancelPeripheralConnection(peripheral)
+            return
+        }
         advanceBMSChannelOrDisconnect(peripheral)
     }
 
@@ -2244,14 +2250,13 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         guard !bmsRemainingChannels.isEmpty || !bmsRemainingServices.isEmpty else { return false }
         bmsNotifiedReady = false
         bmsSetupTimeout?.cancel()
-        if bmsProfile?.additionalChannels.isEmpty == false {
-            let timeout = DispatchWorkItem { [weak self, weak peripheral] in
-                guard let self, let peripheral, peripheral === self.bmsPeripheral, !self.bmsNotifiedReady else { return }
-                self.advanceBMSChannelOrDisconnect(peripheral)
-            }
-            bmsSetupTimeout = timeout
-            queue.asyncAfter(deadline: .now() + 8, execute: timeout)
+        let timeout = DispatchWorkItem { [weak self, weak peripheral] in
+            guard let self, let peripheral, peripheral === self.bmsPeripheral, !self.bmsNotifiedReady else { return }
+            self.bmsAdapter?.onLog?("BMS 通道初始化超时（8s），尝试下一候选通道…")
+            self.advanceBMSChannelOrDisconnect(peripheral)
         }
+        bmsSetupTimeout = timeout
+        queue.asyncAfter(deadline: .now() + 8, execute: timeout)
 
         let previous = bmsNotifyCharacteristic
         let next = bmsRemainingChannels.isEmpty ? nil : bmsRemainingChannels.removeFirst()
