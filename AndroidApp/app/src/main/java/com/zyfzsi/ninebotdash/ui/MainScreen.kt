@@ -54,12 +54,10 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
@@ -349,7 +347,7 @@ fun MainScreen(
                     subtitle = if (state.isDemoMode) {
                         "正在用模拟数据驱动实车投屏，上车前请关闭"
                     } else {
-                        "无车桌面测试投屏或网页预览时开启；挑表盘可在顶部「主题」页试看"
+                        "无车桌面测试投屏时开启；挑表盘可在顶部「主题」页试看"
                     },
                     icon = Icons.Default.Speed,
                     iconTint = DashColors.Purple,
@@ -372,13 +370,6 @@ fun MainScreen(
                         onCheckedChange = { runtime.setNitroEnabled(it) }
                     )
                 }
-                RowDivider()
-                WebPreviewRows(
-                    state = state,
-                    onToggle = { runtime.togglePreviewServer() },
-                    onCopyUrl = { onCopyText("预览地址", state.httpPreviewUrl) },
-                    onOpenLocal = { onOpenUrl("http://127.0.0.1:${state.activeHttpPort}") }
-                )
                 RowDivider()
                 ListRow(
                     title = "里程清零",
@@ -521,6 +512,9 @@ fun MainScreen(
             onNitroModeChange = { runtime.setNitroMode(it) },
             onNitroSensitivityChange = { runtime.setNitroSensitivity(it) },
             onNitroCooldownChange = { runtime.setNitroAlgorithmCooldownEnabled(it) },
+            onToggleHttpPreview = { runtime.setPreviewServerEnabled(it) },
+            onCopyHttpPreviewUrl = { onCopyText("预览地址", state.httpPreviewUrl) },
+            onOpenHttpPreviewLocal = { onOpenUrl("http://127.0.0.1:${state.activeHttpPort}") },
             onHttpPortChange = { runtime.setHttpPort(it) },
             onRestartHttp = { runtime.startPreviewServer() },
             onRequestBackgroundLocation = onRequestBackgroundLocation,
@@ -1468,50 +1462,6 @@ private fun BatteryRow(state: DashboardUiState, onOpen: () -> Unit) {
 /* -------------------------------------------------------------------------- */
 /*  Tools                                                                      */
 /* -------------------------------------------------------------------------- */
-
-@Composable
-private fun WebPreviewRows(
-    state: DashboardUiState,
-    onToggle: () -> Unit,
-    onCopyUrl: () -> Unit,
-    onOpenLocal: () -> Unit
-) {
-    SwitchRow(
-        title = "网页预览",
-        subtitle = if (state.isPreviewServerRunning) "同一局域网的浏览器可查看画面、切主题、下载日志" else "在电脑浏览器查看实时画面与诊断日志",
-        icon = Icons.Default.Language,
-        iconTint = DashColors.Cyan,
-        checked = state.isPreviewServerRunning,
-        onCheckedChange = { onToggle() }
-    )
-    AnimatedVisibility(visible = state.isPreviewServerRunning, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 64.dp, end = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                state.httpPreviewUrl,
-                color = DashColors.Cyan,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(DashShapes.Small)
-                    .background(DashColors.BgObsidian)
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-            )
-            IconButton(onClick = onCopyUrl) {
-                Icon(Icons.Default.ContentCopy, contentDescription = "复制地址", tint = DashColors.TextSecondary, modifier = Modifier.size(20.dp))
-            }
-            IconButton(onClick = onOpenLocal) {
-                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "本机打开", tint = DashColors.TextSecondary, modifier = Modifier.size(20.dp))
-            }
-        }
-    }
-}
 
 @Composable
 private fun LogsRows(

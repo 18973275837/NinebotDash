@@ -131,7 +131,6 @@ struct ContentView: View {
     @State private var showNavigationSheet = false
     @State private var showLogs = false
     @State private var confirmResetTrip = false
-    @State private var copiedURLHint = false
     @State private var copiedLogHint = false
     @State private var exportedShareItem: ShareableURL?
     @State private var homeViewportHeight: CGFloat = 0
@@ -366,7 +365,7 @@ struct ContentView: View {
                         title: "模拟骑行（驱动投屏）",
                         subtitle: controller.isDemoMode
                             ? "正在用模拟数据驱动实车投屏，上车前请关闭"
-                            : "无车桌面测试投屏或网页预览时开启；挑表盘可在顶部「主题」页试看",
+                            : "无车桌面测试投屏时开启；挑表盘可在顶部「主题」页试看",
                         icon: "gauge.with.dots.needle.67percent",
                         tint: DS.purple,
                         accent: DS.purple,
@@ -392,8 +391,6 @@ struct ContentView: View {
                             isOn: $controller.nitroEnabled
                         )
                     }
-                    RowDivider()
-                    webPreviewRows
                     RowDivider()
                     ListRow(
                         title: "清零 App 行程统计",
@@ -888,58 +885,6 @@ struct ContentView: View {
     }
 
     // MARK: Tools
-
-    @ViewBuilder
-    private var webPreviewRows: some View {
-        SwitchRow(
-            title: "网页预览",
-            subtitle: controller.isPreviewServerRunning ? "同一局域网的浏览器可查看画面、切主题、下载日志" : "在电脑浏览器查看实时画面与诊断日志",
-            icon: "globe",
-            tint: DS.accent,
-            accent: DS.accent,
-            isOn: Binding(
-                get: { controller.isPreviewServerRunning },
-                set: { _ in controller.togglePreviewServer() }
-            )
-        )
-        if controller.isPreviewServerRunning {
-            HStack(spacing: 6) {
-                Text(controller.httpPreviewURLString)
-                    .font(.footnote.monospaced())
-                    .foregroundStyle(DS.accentText)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(DS.bg)
-                    .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-                Button {
-                    UIPasteboard.general.string = controller.httpPreviewURLString
-                    copiedURLHint = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedURLHint = false }
-                } label: {
-                    Image(systemName: copiedURLHint ? "checkmark" : "doc.on.doc")
-                        .font(.subheadline)
-                        .foregroundStyle(copiedURLHint ? DS.green : DS.textSecondary)
-                        .frame(width: 36, height: 36)
-                }
-                .accessibilityLabel("复制地址")
-                if let url = URL(string: "http://127.0.0.1:\(controller.activeHttpPort)") {
-                    Link(destination: url) {
-                        Image(systemName: "arrow.up.right.square")
-                            .font(.subheadline)
-                            .foregroundStyle(DS.textSecondary)
-                            .frame(width: 36, height: 36)
-                    }
-                    .accessibilityLabel("本机打开")
-                }
-            }
-            .padding(.leading, 64)
-            .padding(.trailing, 10)
-            .padding(.bottom, 12)
-        }
-    }
 
     @ViewBuilder
     private var logsRows: some View {
@@ -1803,6 +1748,7 @@ private struct SettingsSheet: View {
     let onOpenWhatsNew: () -> Void
     let onOpenWelcomeNotice: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var copiedURLHint = false
 
     var body: some View {
         NavigationStack {
@@ -2033,17 +1979,57 @@ private struct SettingsSheet: View {
                 }
 
                 Section("网页预览服务") {
-                    HStack {
-                        Text("服务端口")
-                        Spacer()
-                        TextField("9888", value: $controller.httpPort, format: .number.grouping(.never))
-                            .multilineTextAlignment(.trailing)
-                            .keyboardType(.numberPad)
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                    Toggle(isOn: Binding(
+                        get: { controller.isPreviewServerRunning },
+                        set: { controller.setPreviewServerEnabled($0) }
+                    )) {
+                        SettingsLabel(
+                            title: "网页预览",
+                            subtitle: controller.isPreviewServerRunning
+                                ? "同一局域网浏览器可查看画面与导出日志"
+                                : "默认关闭，调试时开启局域网浏览器预览与日志下载",
+                            icon: "globe",
+                            tint: DS.accent
+                        )
                     }
-                    Button("应用端口并重启预览服务") {
-                        controller.startPreviewServer()
+                    if controller.isPreviewServerRunning {
+                        HStack(spacing: 8) {
+                            Text(controller.httpPreviewURLString)
+                                .font(.footnote.monospaced())
+                                .foregroundStyle(DS.accentText)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button {
+                                UIPasteboard.general.string = controller.httpPreviewURLString
+                                copiedURLHint = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedURLHint = false }
+                            } label: {
+                                Image(systemName: copiedURLHint ? "checkmark" : "doc.on.doc")
+                                    .foregroundStyle(copiedURLHint ? DS.green : DS.textSecondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("复制地址")
+                            if let url = URL(string: "http://127.0.0.1:\(controller.activeHttpPort)") {
+                                Link(destination: url) {
+                                    Image(systemName: "arrow.up.right.square")
+                                        .foregroundStyle(DS.textSecondary)
+                                }
+                                .accessibilityLabel("本机打开")
+                            }
+                        }
+                        HStack {
+                            Text("服务端口")
+                            Spacer()
+                            TextField("9888", value: $controller.httpPort, format: .number.grouping(.never))
+                                .multilineTextAlignment(.trailing)
+                                .keyboardType(.numberPad)
+                                .font(.body.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        Button("应用端口并重启预览服务") {
+                            controller.startPreviewServer()
+                        }
                     }
                 }
 

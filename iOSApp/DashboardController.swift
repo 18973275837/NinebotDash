@@ -1252,6 +1252,7 @@ final class DashboardController: ObservableObject {
     }
 
     @Published var isStreamingToNinebot: Bool = false
+    @Published var httpPreviewEnabled: Bool = false
     @Published var isPreviewServerRunning: Bool = false
     @Published var activeHttpPort: UInt16 = 9888
     @Published var localIP: String = LocalNetworkAddress.preferredIPv4()
@@ -1475,6 +1476,9 @@ final class DashboardController: ObservableObject {
         if d.object(forKey: "nd_power_saving") != nil {
             powerSavingEnabled = d.bool(forKey: "nd_power_saving")
         }
+        if d.object(forKey: "nd_http_preview_enabled") != nil {
+            httpPreviewEnabled = d.bool(forKey: "nd_http_preview_enabled")
+        }
         streamer.setPowerSavingEnabled(powerSavingEnabled)
         if d.object(forKey: "nd_anti_preempt") != nil {
             antiPreemptKeepalive = d.bool(forKey: "nd_anti_preempt")
@@ -1573,7 +1577,9 @@ final class DashboardController: ObservableObject {
         startDashboardWiFiMonitor()
         logEnvironmentSnapshot(reason: "应用启动")
         sensorProvider.start()
-        startPreviewServer()
+        if httpPreviewEnabled {
+            startPreviewServer()
+        }
         pipeline.startTimer(fps: targetFps)
         syncBackgroundPowerState()
     }
@@ -1759,17 +1765,28 @@ final class DashboardController: ObservableObject {
         streamer.retryExclusivePortRebind()
     }
 
-    func togglePreviewServer() {
-        if isPreviewServerRunning {
+    func setPreviewServerEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: "nd_http_preview_enabled")
+        httpPreviewEnabled = enabled
+        if enabled {
+            startPreviewServer()
+        } else {
             previewServer.stop()
             isPreviewServerRunning = false
+            syncBackgroundPowerState()
             appendLog("已关闭 HTTP 预览服务", category: "HTTP")
-        } else {
-            startPreviewServer()
         }
     }
 
+    func togglePreviewServer() {
+        setPreviewServerEnabled(!isPreviewServerRunning)
+    }
+
     func startPreviewServer() {
+        if !httpPreviewEnabled {
+            httpPreviewEnabled = true
+            UserDefaults.standard.set(true, forKey: "nd_http_preview_enabled")
+        }
         refreshLocalIP()
         let p = UInt16(max(1024, min(65535, httpPort)))
         previewServer.start(port: p)
@@ -3290,7 +3307,7 @@ final class DashboardController: ObservableObject {
         }
         previewServer.onReady = { [weak self] actualPort in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.httpPreviewEnabled else { return }
                 self.activeHttpPort = actualPort
                 self.isPreviewServerRunning = true
                 self.refreshLocalIP()

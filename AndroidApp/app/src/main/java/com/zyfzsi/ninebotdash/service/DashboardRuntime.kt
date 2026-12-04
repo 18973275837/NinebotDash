@@ -178,6 +178,7 @@ data class DashboardUiState(
     val demoNitroState: String = "auto",
     val isStreamingToNinebot: Boolean = false,
     val isAutoConnectingP2p: Boolean = false,
+    val httpPreviewEnabled: Boolean = false,
     val isPreviewServerRunning: Boolean = false,
     val localIp: String = "127.0.0.1",
     val streamStats: NinebotStreamStats = NinebotStreamStats(),
@@ -492,7 +493,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         observeP2pState()
         logEnvironmentSnapshot("应用启动")
         sensorProvider.start()
-        startPreviewServer()
+        if (_uiState.value.httpPreviewEnabled) {
+            startPreviewServer()
+        }
         startRenderTimer(_uiState.value.targetFps)
         syncBackgroundPowerState()
         checkForUpdates(manual = false)
@@ -526,6 +529,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val maxScale = prefs.getFloat("nd_max_scale", 80f).toDouble().coerceIn(40.0, 160.0)
         val keepAlive = prefs.getBoolean("nd_keep_alive", true)
         val powerSaving = prefs.getBoolean("nd_power_saving", true)
+        val httpPreviewEnabled = prefs.getBoolean("nd_http_preview_enabled", false)
         val antiPreempt = prefs.getBoolean("nd_anti_preempt", false)
         val hasEverBle = prefs.getBoolean("nd_has_ever_connected_ble", false)
         val autoCastOnP2p = if (hasEverBle) prefs.getBoolean("nd_auto_cast_on_p2p", false) else false
@@ -572,6 +576,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             maxScaleKmh = maxScale,
             keepAliveEnabled = keepAlive,
             powerSavingEnabled = powerSaving,
+            httpPreviewEnabled = httpPreviewEnabled,
             antiPreemptKeepalive = antiPreempt,
             hasEverConnectedBle = hasEverBle,
             autoConnectAndCastOnP2p = autoCastOnP2p,
@@ -1546,17 +1551,28 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     // MARK: - HTTP Preview & Trip Actions
 
-    fun togglePreviewServer() {
-        if (_uiState.value.isPreviewServerRunning) {
-            previewServer.stop()
-            _uiState.update { it.copy(isPreviewServerRunning = false) }
-            appendLog("已关闭 HTTP 预览服务", "HTTP")
-        } else {
+    fun setPreviewServerEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("nd_http_preview_enabled", enabled).apply()
+        if (enabled) {
+            _uiState.update { it.copy(httpPreviewEnabled = true) }
             startPreviewServer()
+        } else {
+            _uiState.update { it.copy(httpPreviewEnabled = false, isPreviewServerRunning = false) }
+            previewServer.stop()
+            syncBackgroundPowerState()
+            appendLog("已关闭 HTTP 预览服务", "HTTP")
         }
     }
 
+    fun togglePreviewServer() {
+        setPreviewServerEnabled(!_uiState.value.isPreviewServerRunning)
+    }
+
     fun startPreviewServer() {
+        if (!_uiState.value.httpPreviewEnabled) {
+            prefs.edit().putBoolean("nd_http_preview_enabled", true).apply()
+            _uiState.update { it.copy(httpPreviewEnabled = true) }
+        }
         refreshLocalIp()
         previewServer.start(_uiState.value.httpPort)
     }
@@ -3511,7 +3527,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
 
         previewServer.onReady = { actualPort ->
-            _uiState.update { it.copy(activeHttpPort = actualPort, isPreviewServerRunning = true) }
+            _uiState.update { cur ->
+                if (!cur.httpPreviewEnabled) cur else cur.copy(activeHttpPort = actualPort, isPreviewServerRunning = true)
+            }
         }
         previewServer.onLog = { msg -> appendLog(msg, "HTTP") }
         previewServer.onRequestLogs = { exportDiagnosticText() }
