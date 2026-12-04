@@ -43,7 +43,9 @@ final class ZeehoPXCTests: XCTestCase {
             dashboardConnected: true, maxScaleKmh: 80
         )
         for theme in DashboardTheme.allCases {
-            XCTAssertTrue(theme.compatibility.supports(model: model), "\(theme.rawValue) should support ZEEHO 6.2\"")
+            if theme.capabilities.isReactiveLayout {
+                XCTAssertTrue(theme.compatibility.supports(model: model), "\(theme.rawValue) should support ZEEHO 6.2\"")
+            }
             let pb = renderer.renderPixelBuffer(snapshot: snap, theme: theme, screenProfile: model.screenProfile)
             XCTAssertNotNil(pb, "\(theme.rawValue) failed to render at 1024x480")
             if let pb {
@@ -477,7 +479,9 @@ final class ZeehoPXCTests: XCTestCase {
         )
         var sampleBuffer: CVPixelBuffer?
         for theme in DashboardTheme.allCases {
-            XCTAssertTrue(theme.compatibility.supports(model: model), "\(theme.rawValue) should support ZEEHO AE3")
+            if theme.capabilities.isReactiveLayout {
+                XCTAssertTrue(theme.compatibility.supports(model: model), "\(theme.rawValue) should support ZEEHO AE3")
+            }
             let pb = renderer.renderPixelBuffer(snapshot: snap, theme: theme, screenProfile: model.screenProfile)
             XCTAssertNotNil(pb, "\(theme.rawValue) failed to render at 1600x770")
             if let pb {

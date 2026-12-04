@@ -164,6 +164,9 @@ final class PreviewRunner {
     private var demoNavEnabled = false
     private var demoTpmsEnabled = true
     private var demoNitroState: String
+    private var nitroColorPreset: NitroColorPreset = .purple
+    private var scriptedBurstClearUntilUptime: TimeInterval = 0
+    private var scriptedBurstEndUptime: TimeInterval = 0
     private var lastTick = ProcessInfo.processInfo.systemUptime
     private var frozenSnapshot: TelemetrySnapshot
     private let renderQueue = DispatchQueue(label: "NinebotDashPreview.render")
@@ -184,7 +187,7 @@ final class PreviewRunner {
         self.activeTheme = initialTheme
         self.dashboardModel = dashboardModel
         self.activeScreen = screenOverride ?? dashboardModel.screenProfile
-        self.demoNitroState = forceNitro ? "force" : "off"
+        self.demoNitroState = forceNitro ? "force" : "auto"
         self.frozenSnapshot = simulator.advance(dt: 0.04, dashboardConnected: false, includeNavigation: false)
     }
 
@@ -224,6 +227,8 @@ final class PreviewRunner {
                 self.recordLog("模拟胎压热插拔 -> \(enabled ? "开（挂载优先胎压组件）" : "关（拔出收起胎压组件）")", category: "UI")
             } else if action == "toggle_demo_nitro" {
                 let nextState = self.lock.withLock { () -> String in
+                    self.scriptedBurstClearUntilUptime = 0
+                    self.scriptedBurstEndUptime = 0
                     switch self.demoNitroState {
                     case "auto": self.demoNitroState = "force"
                     case "force": self.demoNitroState = "off"
@@ -231,8 +236,35 @@ final class PreviewRunner {
                     }
                     return self.demoNitroState
                 }
-                let label = nextState == "force" ? "常开爆发（穿梭流线+双侧爆闪持续演示）" : (nextState == "off" ? "关闭" : "自动跟随加减速")
+                let label = nextState == "force" ? "常开纯氮气稳态" : (nextState == "off" ? "关闭" : "自动跟随加减速")
                 self.recordLog("氮气预览模式 -> \(label)", category: "NOS")
+            } else if action == "replay_nitro_burst" {
+                let nowUp = ProcessInfo.processInfo.systemUptime
+                let colorName = self.lock.withLock { () -> String in
+                    if !self.demoEnabled { self.demoEnabled = true }
+                    // Briefly clear any active overlay for 0.45s so the 2s left/right pre-strobe visibly fires over the live theme
+                    self.scriptedBurstClearUntilUptime = nowUp + 0.45
+                    self.scriptedBurstEndUptime = nowUp + 0.45 + 12.82
+                    if self.demoNitroState == "force" {
+                        self.demoNitroState = "auto"
+                    }
+                    return self.nitroColorPreset.displayName
+                }
+                self.recordLog("开始演练完整氮气三段式（2s 双侧爆闪 -> 穿梭 -> 10s 纯氮气）| 配色=\(colorName)", category: "NOS")
+            } else if action.hasPrefix("nitro_color_") {
+                let rawKey = String(action.dropFirst("nitro_color_".count))
+                let preset = NitroColorPreset.fromRaw(rawKey)
+                let nowUp = ProcessInfo.processInfo.systemUptime
+                self.lock.withLock {
+                    self.nitroColorPreset = preset
+                    // If not already locked in steady force mode or mid-burst, kick off a burst so the rider sees the new color immediately
+                    if self.demoNitroState != "force" && nowUp >= self.scriptedBurstEndUptime {
+                        if !self.demoEnabled { self.demoEnabled = true }
+                        self.scriptedBurstClearUntilUptime = nowUp + 0.25
+                        self.scriptedBurstEndUptime = nowUp + 0.25 + 12.82
+                    }
+                }
+                self.recordLog("氮气配色切换 -> \(preset.displayName)", category: "NOS")
             }
         }
         previewServer.onRequestLogs = { [weak self] in
@@ -280,8 +312,8 @@ final class PreviewRunner {
         let dt = now - lastTick
         lastTick = now
 
-        let (theme, screen, demo, demoNav, demoTpms, nitroPreview) = lock.withLock {
-            (activeTheme, activeScreen, demoEnabled, demoNavEnabled, demoTpmsEnabled, demoNitroState)
+        let (theme, screen, demo, demoNav, demoTpms, nitroPreview, nitroColor, clearUntil, burstUntil) = lock.withLock {
+            (activeTheme, activeScreen, demoEnabled, demoNavEnabled, demoTpmsEnabled, demoNitroState, nitroColorPreset, scriptedBurstClearUntilUptime, scriptedBurstEndUptime)
         }
         let stats = streamer.stats
 
@@ -314,7 +346,13 @@ final class PreviewRunner {
 
         var snapWithNitro = snap
         let autoNitro = nitroEngine.step(
-            config: NitroBoostConfig(enabled: nitroPreview != "off", mode: .auto, sensitivity: .standard, algorithmCooldownEnabled: true),
+            config: NitroBoostConfig(
+                enabled: nitroPreview != "off",
+                mode: .auto,
+                sensitivity: .standard,
+                algorithmCooldownEnabled: true,
+                colorPreset: nitroColor
+            ),
             dt: dt,
             speedKmh: snap.speedKmh,
             vehiclePowerWatts: snap.vehiclePowerWatts,
@@ -327,7 +365,21 @@ final class PreviewRunner {
             factoryNosUpdatedUptime: nil,
             isSimulated: demo
         )
-        if nitroPreview == "force" {
+        if now < clearUntil {
+            snapWithNitro.nitro = NitroReading(colorId: nitroColor.rawValue)
+        } else if now < burstUntil {
+            let remFrac = max(0.0, min(1.0, (burstUntil - now) / 12.82))
+            snapWithNitro.nitro = NitroReading(
+                isEnabled: true,
+                hasTank: true,
+                isOpen: true,
+                isActive: true,
+                levelPercent: remFrac * 100.0,
+                intensity: 1.0,
+                isFactorySource: false,
+                colorId: nitroColor.rawValue
+            )
+        } else if nitroPreview == "force" {
             snapWithNitro.nitro = NitroReading(
                 isEnabled: true,
                 hasTank: true,
@@ -335,7 +387,8 @@ final class PreviewRunner {
                 isActive: true,
                 levelPercent: 82.0,
                 intensity: 1.0,
-                isFactorySource: false
+                isFactorySource: false,
+                colorId: nitroColor.rawValue
             )
         } else {
             snapWithNitro.nitro = autoNitro
@@ -353,6 +406,7 @@ final class PreviewRunner {
                 demoNavEnabled: demoNav,
                 demoTirePressureEnabled: demoTpms,
                 demoNitroState: nitroPreview,
+                nitroColor: nitroColor.rawValue,
                 nitroActive: snapWithNitro.nitro.isActive,
                 speedKmh: snap.speedKmh,
                 maxSpeedKmh: snap.maxSpeedKmh,
@@ -1200,10 +1254,10 @@ if CommandLine.arguments.contains("--self-test") {
                 )
                 check(!sBrake.isActive, "Factory Nitro cuts off immediately on regen braking")
 
-                // Algorithmic mode with cooldown vs zero-cooldown on 48V commuter e-bike
+                // Algorithmic mode with urban anti-blip commitment & cooldown on 48V commuter e-bike
                 let aEngine = NitroBoostEngine()
                 var lastRead = NitroReading()
-                for i in 0..<12 {
+                for i in 0..<22 {
                     lastRead = aEngine.step(
                         config: NitroBoostConfig(enabled: true, mode: .auto, sensitivity: .standard, algorithmCooldownEnabled: true),
                         dt: 0.05, speedKmh: 16.0 + Double(i) * 1.1, vehiclePowerWatts: 720, longitudinalG: 0.22,
@@ -1211,12 +1265,41 @@ if CommandLine.arguments.contains("--self-test") {
                         factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 20.0 + Double(i) * 0.05, isSimulated: false
                     )
                 }
-                check(lastRead.isActive && !lastRead.isFactorySource, "Auto mode falls back to algorithm when 0x5E is [0,0] and fires on 48V 720W pull")
+                check(lastRead.isActive && !lastRead.isFactorySource, "Auto mode falls back to algorithm when 0x5E is [0,0] and fires on sustained 48V 720W pull")
 
-                // Full-bleed pure Nitro takeover audit: leftmost (x=0) & rightmost (x=847) lit top-to-bottom (0..<480),
-                // and dark & light themes produce the exact same pure Nitro takeover screen!
+                // Three-Stage Nitro Choreography Audit:
+                // 1) Stage 1 (0..2.0s): Left/right edges visibly flash ON and OFF at 15 FPS over uncovered original theme
+                // 2) Stage 3 (>=2.72s): Pure steady Nitro takeover (zero flashing, dark == light theme 100% identical)
+                let stageRenderer = DashboardRenderer()
+                var seqSnap = snap
+                seqSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_100.0)
+                seqSnap.nitro = NitroReading()
+                _ = stageRenderer.renderPixelBuffer(snapshot: seqSnap, theme: .cyberSport, screenProfile: .fiveInch, drawKeepoutGuides: false)!
+
+                seqSnap.nitro = NitroReading(
+                    isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+                    levelPercent: 90.0, intensity: 1.0, isFactorySource: true
+                )
+                var maxEdgeLumaStage1: Int = 0
+                var minEdgeLumaStage1: Int = 255
+                for f in 1...12 { // 0.8s @ 15 FPS inside Stage 1 (2.0s pre-strobe)
+                    seqSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_100.0 + Double(f) / 15.0)
+                    let pb = stageRenderer.renderPixelBuffer(snapshot: seqSnap, theme: .cyberSport, screenProfile: .fiveInch, drawKeepoutGuides: false)!
+                    CVPixelBufferLockBaseAddress(pb, .readOnly)
+                    let p = CVPixelBufferGetBaseAddress(pb)!.assumingMemoryBound(to: UInt8.self)
+                    let rowBytes = CVPixelBufferGetBytesPerRow(pb)
+                    let oL = 240 * rowBytes + 2 * 4
+                    let oR = 240 * rowBytes + 845 * 4
+                    let luma = (Int(p[oL]) + Int(p[oL + 1]) + Int(p[oL + 2]) + Int(p[oR]) + Int(p[oR + 1]) + Int(p[oR + 2])) / 6
+                    if luma > maxEdgeLumaStage1 { maxEdgeLumaStage1 = luma }
+                    if luma < minEdgeLumaStage1 { minEdgeLumaStage1 = luma }
+                    CVPixelBufferUnlockBaseAddress(pb, .readOnly)
+                }
+                check(maxEdgeLumaStage1 > 185 && minEdgeLumaStage1 < 45, "Stage 1 left/right strobe visibly flashes ON (\(maxEdgeLumaStage1)) and OFF (\(minEdgeLumaStage1)) at 15 FPS")
+
+                // Static single-frame snapshot verifies steady Stage 3 Pure Nitro takeover (dark == light theme, zero edge strobe)
                 var nitroSnap = snap
-                nitroSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_100.0)
+                nitroSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_200.0)
                 nitroSnap.nitro = NitroReading(
                     isEnabled: true, hasTank: true, isOpen: true, isActive: true,
                     levelPercent: 74.0, intensity: 1.0, isFactorySource: true
@@ -1232,14 +1315,6 @@ if CommandLine.arguments.contains("--self-test") {
                 let baseC = CVPixelBufferGetBaseAddress(pbCyber)!.assumingMemoryBound(to: UInt8.self)
                 let baseD = CVPixelBufferGetBaseAddress(pbDaylight)!.assumingMemoryBound(to: UInt8.self)
                 let bpr = CVPixelBufferGetBytesPerRow(pbCyber)
-                // Verify top (y=4), middle (y=240), and bottom (y=475) on BOTH leftmost (x=1) and rightmost (x=846) are lit purple/lavender!
-                for sampleY in [4, 240, 475] {
-                    let oL = sampleY * bpr + 1 * 4
-                    let oR = sampleY * bpr + 846 * 4
-                    check(baseC[oL] > 120 && baseC[oL + 2] > 120, "Leftmost edge (x=1, y=\(sampleY)) full-height strobe lit")
-                    check(baseC[oR] > 120 && baseC[oR + 2] > 120, "Rightmost edge (x=846, y=\(sampleY)) full-height strobe lit")
-                }
-                // Verify pure takeover replaces underlying theme completely (daylight white theme produces identical pixels to cyberSport!)
                 var themeDiff = 0
                 for y in stride(from: 0, to: 480, by: 8) {
                     for x in stride(from: 0, to: 848, by: 8) {
@@ -1248,7 +1323,7 @@ if CommandLine.arguments.contains("--self-test") {
                     }
                 }
                 check(themeDiff == 0, "Pure Nitro takeover replaces underlying theme 100% (diff=\(themeDiff))")
-                print("[PASS] 20/20 Nitro Boost (0x01:0x5E EMA + cross-power algorithmic + full-bleed pure Nitro takeover HUD)")
+                print("[PASS] 20/20 Nitro Boost (2s explosive strobe -> warp -> steady pure Nitro + urban algorithm)")
             }
 
             print("ALL 20 SELF-TESTS PASSED!")

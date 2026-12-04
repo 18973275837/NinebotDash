@@ -344,12 +344,14 @@ public final class DashboardRenderer {
             return nil
         }
 
-        let candidateBundles: [Bundle] = [
-            Bundle.main,
-            Bundle(for: DashboardRenderer.self)
-        ]
+        var candidateBundles: [Bundle] = []
+        #if SWIFT_PACKAGE
+        candidateBundles.append(Bundle.module)
+        #endif
+        candidateBundles.append(Bundle.main)
+        candidateBundles.append(Bundle(for: DashboardRenderer.self))
 
-        let subdirs: [String?] = ["Resources", nil]
+        let subdirs: [String?] = ["Resources/Firefly", "Firefly", "Resources", nil]
         var foundURL: URL?
         outer: for bundle in candidateBundles {
             for sub in subdirs {

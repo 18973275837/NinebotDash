@@ -73,6 +73,7 @@
 		1A8FE7D0C8517FB8C1D0C544 /* CyberSportTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4ED7DB15D19CA74C86361639 /* CyberSportTheme.swift */; };
 		C92F29BB7BC8A711019FA878 /* DashCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2491ACEBEA236A43FCAB3DE8 /* DashCanvas.swift */; };
 		4BAC09980D0C5A14191C613E /* DaylightCleanTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E66087741876E486DA29F46 /* DaylightCleanTheme.swift */; };
+		1832DF7FACB78E2F3833190A /* FireflyTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = EED6BA125A40C340F33C3A73 /* FireflyTheme.swift */; };
 		0D44286C3F7DB4EB2405273D /* HyperdriveTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52764C60C1041BE3851148F7 /* HyperdriveTheme.swift */; };
 		56B1DC229428A9766A996C69 /* KinetikRaceTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF2F1A5C57B5B34C7BCDD22E /* KinetikRaceTheme.swift */; };
 		93F7A4F04FC684DF7BAE8A2D /* MotoSportTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6967B2667DF2FC308FCEF508 /* MotoSportTheme.swift */; };
@@ -106,6 +107,15 @@
 		AB6211C718258E2F342F823C /* ThemeGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D026DF07C95BC7B94A104028 /* ThemeGalleryView.swift */; };
 		C7441443747F15F1DDA48A5D /* UpdateNotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905EA5CC6F584A46D8AD7419 /* UpdateNotificationManager.swift */; };
 		93DA970B8EDD453989F028BA /* WhatsNewOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A406D97FDD7ECA83E8210B28 /* WhatsNewOverlayView.swift */; };
+		3031ADB979A93902E1316527 /* firefly_body.png in Resources */ = {isa = PBXBuildFile; fileRef = B0E678EC464672DCB07721E5 /* firefly_body.png */; };
+		9336168CAACA0C9FFF0F4693 /* firefly_hair_back.png in Resources */ = {isa = PBXBuildFile; fileRef = C281762A6137B5D4A7394D80 /* firefly_hair_back.png */; };
+		50323F5F05C035838E9E5B9D /* firefly_head_closed.png in Resources */ = {isa = PBXBuildFile; fileRef = 1345EFBBE3AE25EDF0BE31A7 /* firefly_head_closed.png */; };
+		A271231883B917D5A2DBC462 /* firefly_head_half.png in Resources */ = {isa = PBXBuildFile; fileRef = D20F211F303DE3F608D82147 /* firefly_head_half.png */; };
+		FCEACC31F1A307DE6FA43E5D /* firefly_head_open.png in Resources */ = {isa = PBXBuildFile; fileRef = FD6B227D79A7629E88141570 /* firefly_head_open.png */; };
+		048124515BE18F35C7F01015 /* firefly_hsr_logo.png in Resources */ = {isa = PBXBuildFile; fileRef = 0F3F23F15F1219BF3D435F24 /* firefly_hsr_logo.png */; };
+		FC95567A8E3DF6211DC907CD /* firefly_sam_core.png in Resources */ = {isa = PBXBuildFile; fileRef = 4929D098C1381BDA5131CB17 /* firefly_sam_core.png */; };
+		A12C7545A32D5C35FC48E8C7 /* firefly_sam_wing_l.png in Resources */ = {isa = PBXBuildFile; fileRef = D681BE8B1AB835A4196F67FA /* firefly_sam_wing_l.png */; };
+		CBCFAF8221B1533C5FE33F79 /* firefly_sam_wing_r.png in Resources */ = {isa = PBXBuildFile; fileRef = 808B3AA10B37E96E199955D1 /* firefly_sam_wing_r.png */; };
 		77AC19BA822A36558E872458 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 8DF494B08EFE863EF94FD574 /* LICENSE */; };
 		88DEF819B7A3305D6049D524 /* NOTICE in Resources */ = {isa = PBXBuildFile; fileRef = E99C112CD7462D14E2AA6772 /* NOTICE */; };
 /* End PBXBuildFile section */
@@ -179,6 +189,7 @@
 		4ED7DB15D19CA74C86361639 /* CyberSportTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CyberSportTheme.swift"; path = "Sources/NinebotDashCore/Themes/CyberSportTheme.swift"; sourceTree = "<group>"; };
 		2491ACEBEA236A43FCAB3DE8 /* DashCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DashCanvas.swift"; path = "Sources/NinebotDashCore/Themes/DashCanvas.swift"; sourceTree = "<group>"; };
 		0E66087741876E486DA29F46 /* DaylightCleanTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DaylightCleanTheme.swift"; path = "Sources/NinebotDashCore/Themes/DaylightCleanTheme.swift"; sourceTree = "<group>"; };
+		EED6BA125A40C340F33C3A73 /* FireflyTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FireflyTheme.swift"; path = "Sources/NinebotDashCore/Themes/FireflyTheme.swift"; sourceTree = "<group>"; };
 		52764C60C1041BE3851148F7 /* HyperdriveTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HyperdriveTheme.swift"; path = "Sources/NinebotDashCore/Themes/HyperdriveTheme.swift"; sourceTree = "<group>"; };
 		CF2F1A5C57B5B34C7BCDD22E /* KinetikRaceTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KinetikRaceTheme.swift"; path = "Sources/NinebotDashCore/Themes/KinetikRaceTheme.swift"; sourceTree = "<group>"; };
 		6967B2667DF2FC308FCEF508 /* MotoSportTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MotoSportTheme.swift"; path = "Sources/NinebotDashCore/Themes/MotoSportTheme.swift"; sourceTree = "<group>"; };
@@ -212,6 +223,15 @@
 		D026DF07C95BC7B94A104028 /* ThemeGalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ThemeGalleryView.swift"; path = "iOSApp/ThemeGalleryView.swift"; sourceTree = "<group>"; };
 		905EA5CC6F584A46D8AD7419 /* UpdateNotificationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UpdateNotificationManager.swift"; path = "iOSApp/UpdateNotificationManager.swift"; sourceTree = "<group>"; };
 		A406D97FDD7ECA83E8210B28 /* WhatsNewOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WhatsNewOverlayView.swift"; path = "iOSApp/WhatsNewOverlayView.swift"; sourceTree = "<group>"; };
+		B0E678EC464672DCB07721E5 /* firefly_body.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "firefly_body.png"; path = "Sources/NinebotDashCore/Resources/Firefly/firefly_body.png"; sourceTree = "<group>"; };
+		C281762A6137B5D4A7394D80 /* firefly_hair_back.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "firefly_hair_back.png"; path = "Sources/NinebotDashCore/Resources/Firefly/firefly_hair_back.png"; sourceTree = "<group>"; };
+		1345EFBBE3AE25EDF0BE31A7 /* firefly_head_closed.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "firefly_head_closed.png"; path = "Sources/NinebotDashCore/Resources/Firefly/firefly_head_closed.png"; sourceTree = "<group>"; };
+		D20F211F303DE3F608D82147 /* firefly_head_half.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "firefly_head_half.png"; path = "Sources/NinebotDashCore/Resources/Firefly/firefly_head_half.png"; sourceTree = "<group>"; };
+		FD6B227D79A7629E88141570 /* firefly_head_open.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "firefly_head_open.png"; path = "Sources/NinebotDashCore/Resources/Firefly/firefly_head_open.png"; sourceTree = "<group>"; };
+		0F3F23F15F1219BF3D435F24 /* firefly_hsr_logo.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "firefly_hsr_logo.png"; path = "Sources/NinebotDashCore/Resources/Firefly/firefly_hsr_logo.png"; sourceTree = "<group>"; };
+		4929D098C1381BDA5131CB17 /* firefly_sam_core.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "firefly_sam_core.png"; path = "Sources/NinebotDashCore/Resources/Firefly/firefly_sam_core.png"; sourceTree = "<group>"; };
+		D681BE8B1AB835A4196F67FA /* firefly_sam_wing_l.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "firefly_sam_wing_l.png"; path = "Sources/NinebotDashCore/Resources/Firefly/firefly_sam_wing_l.png"; sourceTree = "<group>"; };
+		808B3AA10B37E96E199955D1 /* firefly_sam_wing_r.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "firefly_sam_wing_r.png"; path = "Sources/NinebotDashCore/Resources/Firefly/firefly_sam_wing_r.png"; sourceTree = "<group>"; };
 		8DF494B08EFE863EF94FD574 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; name = "LICENSE"; path = "LICENSE"; sourceTree = "<group>"; };
 		E99C112CD7462D14E2AA6772 /* NOTICE */ = {isa = PBXFileReference; lastKnownFileType = text; name = "NOTICE"; path = "NOTICE"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -306,6 +326,7 @@
 				4ED7DB15D19CA74C86361639 /* CyberSportTheme.swift */,
 				2491ACEBEA236A43FCAB3DE8 /* DashCanvas.swift */,
 				0E66087741876E486DA29F46 /* DaylightCleanTheme.swift */,
+				EED6BA125A40C340F33C3A73 /* FireflyTheme.swift */,
 				52764C60C1041BE3851148F7 /* HyperdriveTheme.swift */,
 				CF2F1A5C57B5B34C7BCDD22E /* KinetikRaceTheme.swift */,
 				6967B2667DF2FC308FCEF508 /* MotoSportTheme.swift */,
@@ -325,6 +346,15 @@
 				20E5D2CC035E574C1F6395BE /* WhatsNewModels.swift */,
 				E19446947D24DD771E25CD56 /* ZeehoPXCProtocol.swift */,
 				DB8E9C5E727A6F9D0700721C /* ZeehoPXCStreamer.swift */,
+				B0E678EC464672DCB07721E5 /* firefly_body.png */,
+				C281762A6137B5D4A7394D80 /* firefly_hair_back.png */,
+				1345EFBBE3AE25EDF0BE31A7 /* firefly_head_closed.png */,
+				D20F211F303DE3F608D82147 /* firefly_head_half.png */,
+				FD6B227D79A7629E88141570 /* firefly_head_open.png */,
+				0F3F23F15F1219BF3D435F24 /* firefly_hsr_logo.png */,
+				4929D098C1381BDA5131CB17 /* firefly_sam_core.png */,
+				D681BE8B1AB835A4196F67FA /* firefly_sam_wing_l.png */,
+				808B3AA10B37E96E199955D1 /* firefly_sam_wing_r.png */,
 			);
 			name = NinebotDashCore;
 			sourceTree = "<group>";
@@ -420,6 +450,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				2CA16B31FED43AAEFC452DCE /* Assets.xcassets in Resources */,
+				3031ADB979A93902E1316527 /* firefly_body.png in Resources */,
+				9336168CAACA0C9FFF0F4693 /* firefly_hair_back.png in Resources */,
+				50323F5F05C035838E9E5B9D /* firefly_head_closed.png in Resources */,
+				A271231883B917D5A2DBC462 /* firefly_head_half.png in Resources */,
+				FCEACC31F1A307DE6FA43E5D /* firefly_head_open.png in Resources */,
+				048124515BE18F35C7F01015 /* firefly_hsr_logo.png in Resources */,
+				FC95567A8E3DF6211DC907CD /* firefly_sam_core.png in Resources */,
+				A12C7545A32D5C35FC48E8C7 /* firefly_sam_wing_l.png in Resources */,
+				CBCFAF8221B1533C5FE33F79 /* firefly_sam_wing_r.png in Resources */,
 				77AC19BA822A36558E872458 /* LICENSE in Resources */,
 				88DEF819B7A3305D6049D524 /* NOTICE in Resources */,
 			);
@@ -497,6 +536,7 @@
 				1A8FE7D0C8517FB8C1D0C544 /* CyberSportTheme.swift in Sources */,
 				C92F29BB7BC8A711019FA878 /* DashCanvas.swift in Sources */,
 				4BAC09980D0C5A14191C613E /* DaylightCleanTheme.swift in Sources */,
+				1832DF7FACB78E2F3833190A /* FireflyTheme.swift in Sources */,
 				0D44286C3F7DB4EB2405273D /* HyperdriveTheme.swift in Sources */,
 				56B1DC229428A9766A996C69 /* KinetikRaceTheme.swift in Sources */,
 				93F7A4F04FC684DF7BAE8A2D /* MotoSportTheme.swift in Sources */,

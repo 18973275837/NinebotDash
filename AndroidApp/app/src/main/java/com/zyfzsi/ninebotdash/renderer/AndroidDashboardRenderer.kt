@@ -35,7 +35,7 @@ class AndroidDashboardRenderer(private val appContext: Context? = null) {
     companion object {
         const val WIDTH = 848
         const val HEIGHT = 480
-        private val ASSET_SUBDIRS = arrayOf("themes")
+        private val ASSET_SUBDIRS = arrayOf("themes/firefly", "themes")
     }
 
     private val powerFX = PowerFXState()

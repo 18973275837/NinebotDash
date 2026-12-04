@@ -225,6 +225,14 @@ class ModalDialogLayoutPolicyTest {
 
         assertTrue("WhatsNewDialog must use ModalCardDialog", whatsNew.contains("ModalCardDialog("))
         assertFalse("WhatsNewDialog must not use fixed .height(48.dp) on CTA button", whatsNew.contains(".height(48.dp)"))
+
+        val settingsSheet = resolveUiFile("SettingsSheet.kt").readText()
+        val modelPickerStart = settingsSheet.indexOf("private fun DashboardModelPickerDialog(")
+        assertTrue("DashboardModelPickerDialog must exist in SettingsSheet.kt", modelPickerStart >= 0)
+        val modelPickerBody = settingsSheet.substring(modelPickerStart)
+        assertTrue("DashboardModelPickerDialog must use ModalCardDialog", modelPickerBody.contains("ModalCardDialog("))
+        assertTrue("DashboardModelPickerDialog must allow back press dismissal", modelPickerBody.contains("dismissOnBackPress = true"))
+        assertFalse("DashboardModelPickerDialog must not use fixed .height(44.dp) on CTA button", modelPickerBody.contains(".height(44.dp)"))
     }
 
     private fun resolveUiFile(name: String): File {

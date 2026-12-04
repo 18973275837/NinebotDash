@@ -512,6 +512,7 @@ fun MainScreen(
             onNitroModeChange = { runtime.setNitroMode(it) },
             onNitroSensitivityChange = { runtime.setNitroSensitivity(it) },
             onNitroCooldownChange = { runtime.setNitroAlgorithmCooldownEnabled(it) },
+            onNitroColorChange = { runtime.setNitroColorPreset(it) },
             onToggleHttpPreview = { runtime.setPreviewServerEnabled(it) },
             onCopyHttpPreviewUrl = { onCopyText("预览地址", state.httpPreviewUrl) },
             onOpenHttpPreviewLocal = { onOpenUrl("http://127.0.0.1:${state.activeHttpPort}") },
@@ -1247,11 +1248,11 @@ private fun LiveTelemetrySection(state: DashboardUiState) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (d.tirePressure.hasSamples) {
                     val fp = d.tirePressure.frontPressureBar?.let { String.format(Locale.US, "%.1f", it) } ?: "--"
-                    val ft = d.tirePressure.frontTemperatureC?.let { String.format(Locale.US, " · %.0f℃", it) } ?: ""
+                    val ft = d.tirePressure.frontTemperatureC?.let { String.format(Locale.US, "%.0f℃", it) } ?: ""
                     val rp = d.tirePressure.rearPressureBar?.let { String.format(Locale.US, "%.1f", it) } ?: "--"
-                    val rt = d.tirePressure.rearTemperatureC?.let { String.format(Locale.US, " · %.0f℃", it) } ?: ""
-                    MetricTile("前轮胎压", fp, Modifier.weight(1f), unit = "bar$ft", accent = DashColors.Cyan)
-                    MetricTile("后轮胎压", rp, Modifier.weight(1f), unit = "bar$rt", accent = DashColors.Cyan)
+                    val rt = d.tirePressure.rearTemperatureC?.let { String.format(Locale.US, "%.0f℃", it) } ?: ""
+                    MetricTile("前轮胎压", fp, Modifier.weight(1f), unit = ft, accent = DashColors.Cyan)
+                    MetricTile("后轮胎压", rp, Modifier.weight(1f), unit = rt, accent = DashColors.Cyan)
                 }
                 d.tripDistanceKm?.let { gDist ->
                     MetricTile("原车里程", String.format(Locale.US, "%.1f", gDist), Modifier.weight(1f), unit = "km", accent = DashColors.Green)

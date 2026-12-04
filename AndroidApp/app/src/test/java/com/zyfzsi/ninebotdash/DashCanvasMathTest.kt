@@ -78,7 +78,7 @@ class DashCanvasMathTest {
 
     @Test
     fun allAutoRegisteredThemesDrawAcrossDeclaredScreenProfilesWithoutThrowing() {
-        assertEquals(11, DashboardTheme.officialThemes.size)
+        assertEquals(12, DashboardTheme.officialThemes.size)
         assertEquals(
             DashboardTheme.entries.size,
             DashboardTheme.officialThemes.size + DashboardTheme.communityThemes.size
@@ -97,7 +97,10 @@ class DashCanvasMathTest {
             assertTrue("${theme.rawValue} must support pluggable navigation", theme.capabilities.supportsNavigation)
             assertTrue("${theme.rawValue} must advertise map backdrop", theme.capabilities.usesMapBackdrop)
             if (theme.tier == ThemeTier.OFFICIAL) {
-                assertEquals(theme == DashboardTheme.WARP_TUNNEL, theme.isContinuousDynamic)
+                assertEquals(
+                    theme == DashboardTheme.WARP_TUNNEL || theme == DashboardTheme.FIREFLY,
+                    theme.isContinuousDynamic
+                )
             }
             assertTrue("${theme.rawValue} may declare at most 3 style tags", theme.styleTags.size <= 3)
             assertEquals("${theme.rawValue} styleTags must be unique", theme.styleTags.toSet().size, theme.styleTags.size)
@@ -114,6 +117,7 @@ class DashCanvasMathTest {
         assertEquals("极简", DashboardTheme.MOON.primaryStyleLabel)
         assertEquals("导航", DashboardTheme.NAV_HUD.primaryStyleLabel)
         assertEquals("科幻", DashboardTheme.WARP_TUNNEL.primaryStyleLabel)
+        assertEquals("科幻", DashboardTheme.FIREFLY.primaryStyleLabel)
         assertEquals("竞速", DashboardTheme.TRACK_PRO.primaryStyleLabel)
 
         val ninebot5Only = ThemeCompatibility(
@@ -189,20 +193,22 @@ class DashCanvasMathTest {
     @Test
     fun allTenThemesHandleNoBatteryVoltageIntegerWattsAndPriorityTirePressure() {
         val texts = mutableListOf<String>()
+        val unclippedTexts = mutableListOf<String>()
+        val clipStack = mutableListOf(false)
         var solidCardCount = 0
         var glassCardCount = 0
         var borderedPillCount = 0
         val tpmsSizes = mutableListOf<Double>()
         val recordingCanvas = object : DashCanvas {
             override var screen: DashScreenProfile = DashScreenProfile.FIVE_INCH
-            override fun save() {}
-            override fun restore() {}
+            override fun save() { clipStack.add(clipStack.last()) }
+            override fun restore() { if (clipStack.size > 1) clipStack.removeAt(clipStack.lastIndex) }
             override fun translate(dx: Double, dy: Double) {}
             override fun scale(sx: Double, sy: Double) {}
             override fun clipRect(rect: DashRect) {}
             override fun clipPath(path: DashPath, evenOdd: Boolean) {}
             override fun clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
-            override fun clipOutKeepouts() {}
+            override fun clipOutKeepouts() { clipStack[clipStack.lastIndex] = true }
             override fun setShadow(blur: Double, color: DashColor) {}
             override fun clearShadow() {}
             override fun fillRect(rect: DashRect, color: DashColor) {}
@@ -225,12 +231,14 @@ class DashCanvasMathTest {
             override fun drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: List<DashColor>, locations: List<Double>) {}
             override fun drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Boolean, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {
                 texts.add(text)
+                if (!clipStack.last()) unclippedTexts.add(text)
                 if (text == "2.4" || text == "2.6") {
                     tpmsSizes.add(size)
                 }
             }
             override fun drawGradientText(text: String, x: Double, y: Double, size: Double, colors: List<DashColor>, glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Boolean) {
                 texts.add(text)
+                if (!clipStack.last()) unclippedTexts.add(text)
             }
             override fun drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Boolean) {}
         }
@@ -300,18 +308,23 @@ class DashCanvasMathTest {
             }
 
             texts.clear()
+            unclippedTexts.clear()
+            clipStack.clear()
+            clipStack.add(false)
             solidCardCount = 0
             glassCardCount = 0
             borderedPillCount = 0
             tpmsSizes.clear()
             dispatchGeneratedTheme(theme, recordingCanvas, fx, ReactiveThemeState(), tpmsSnap)
-            assertTrue("$name did not prioritize Front 2.4 bar TPMS! texts=$texts", texts.any { it.contains("2.4") })
-            assertTrue("$name did not prioritize Rear 2.6 bar TPMS! texts=$texts", texts.any { it.contains("2.6") })
+            assertTrue("$name did not prioritize Front 2.4 TPMS! texts=$texts", texts.any { it.contains("2.4") })
+            assertTrue("$name did not prioritize Rear 2.6 TPMS! texts=$texts", texts.any { it.contains("2.6") })
             assertTrue("$name did not render tire temperature! texts=$texts", texts.any { it.contains("25°C") } && texts.any { it.contains("30°C") })
-            assertEquals("$name must not draw web-style solidCards in Spec v3.2", 0, solidCardCount)
-            assertEquals("$name must not draw web-style glassCards in Spec v3.2", 0, glassCardCount)
-            assertEquals("$name must not draw bordered pills in Spec v3.2", 0, borderedPillCount)
-            assertTrue("$name TPMS font sizes must stay compact (<= 16pt): $tpmsSizes", tpmsSizes.isNotEmpty() && tpmsSizes.all { it <= 16.0 })
+            assertFalse("$name must omit all 'bar' units from TPMS per Spec v3.3! texts=$texts", texts.any { it.equals("bar", ignoreCase = true) || it.contains(" bar", ignoreCase = true) || it.lowercase().endsWith("bar") })
+            assertTrue("$name must draw all readable text inside clipOutKeepouts()! unclipped=$unclippedTexts", unclippedTexts.isEmpty())
+            assertEquals("$name must not draw web-style solidCards in Spec v3.3", 0, solidCardCount)
+            assertEquals("$name must not draw web-style glassCards in Spec v3.3", 0, glassCardCount)
+            assertEquals("$name must not draw bordered pills in Spec v3.3", 0, borderedPillCount)
+            assertTrue("$name TPMS font sizes must be enlarged yet subordinate (16..19pt): $tpmsSizes", tpmsSizes.size == 2 && tpmsSizes.all { it in 16.0..19.0 })
         }
 
         // Verify multi-screen topology auto-mirroring & idle navigation collapse on JVM

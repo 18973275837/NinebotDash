@@ -25,6 +25,7 @@ enum class DashboardTheme(
     DAYLIGHT_CLEAN("daylight", "极简高亮", "超大高对比字号 · 强光直视 · 响应式导航", "强光白底", "白底黑字日间高反差风格：纯白底色配粗黑超大号车速、高对比度进度刻度条与深色紧凑胎压/电量读数，大幅抑制正午户外强光反射，烈日直视依然一眼可读。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", true),
     MOTO_SPORT("motosport", "Moto Sport", "机车运动 TFT · 172pt 主车速 · 动态能量梯尺", "机车 TFT 运动", "机车全彩 TFT 座舱风格：高挑斜体超大车速搭配经典弧形拐角三色渐升速度带与 20 段锥形功率/纵向 G 量程弧，左侧配备可随导航热插拔动态折叠的 9 阶斜切电量阶梯柱与紧凑胎压栏。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
     HYPERDRIVE("hyper", "超维引擎", "曲速星流 · 反应堆速度环 · 随速旋转涡轮", "曲速反应堆", "超维环形反应堆风格：分段式圆形速度主环配合随里程旋转的装饰外环与功率/纵向 G 能量弧，发起高德导航时主环平滑平移让位，科技感与信息清晰度兼得。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
+    FIREFLY("firefly", "流萤 · 萨姆", "崩铁流萤 Live2D · 萨姆光翼觉醒 · 萤火燃烧特效", "Live2D 萨姆", "崩坏星穹铁道流萤主题仪表：多层骨骼驱动伪 Live2D 呼吸眨眼立绘与随速飘动长发，叠加萨姆四型完全燃烧等离子光翼与萤火粒子特效。（非商业同人致敬二创，角色与游戏标识版权归米哈游《崩坏：星穹铁道》所有）", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
     BLADE_SPORT("blade", "锋线竞速", "折线功率条 · 超大斜体车速 · 橙黑运动风", "折线功率条", "橙黑锋锐折线运动风格：超大斜体主车速搭配折线形功率/纵向 G 推进带与动能回收槽，右侧无框直显实时功率、峰值功率与骑行统计，支持导航视口动态让位。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
     KINETIK_RACE("kinetik", "动能竞速", "中置功率弧环 · 红白竞速美学 · 峰值动态光晕", "中置功率环", "红白中置功率圆环风格：居中的开放式能量环直显实时整瓦功率输出与左下动能回收（无功率时同环切换为纵向 G 值），搭配底部无框能量条、右侧遥测读数与可插拔导航视口。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
     VIRTUAL_COCKPIT("cockpit", "超跑座舱", "金属红针表盘 · 响应式圆表 · 双侧对称数据区", "金属红针表盘", "双表盘金属座舱风格：居中机械指针车速大表盘配红区警告刻度，左上配置功率/纵向 G 共用副圆表，搭配无框对称遥测读数、紧凑胎压条与可插拔导航视口，兼顾经典机械质感与现代清晰度。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
@@ -48,6 +49,7 @@ enum class DashboardTheme(
             DAYLIGHT_CLEAN -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
             MOTO_SPORT -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
             HYPERDRIVE -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
+            FIREFLY -> ThemeCapabilities(isReactiveLayout = false, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true)
             BLADE_SPORT -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
             KINETIK_RACE -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
             VIRTUAL_COCKPIT -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
@@ -69,6 +71,7 @@ enum class DashboardTheme(
             DAYLIGHT_CLEAN -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             MOTO_SPORT -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             HYPERDRIVE -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
+            FIREFLY -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT), screens = listOf(DashboardScreenSize.FIVE_INCH), supportsAllBrands = false, supportsAllScreens = false)
             BLADE_SPORT -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             KINETIK_RACE -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             VIRTUAL_COCKPIT -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
@@ -90,6 +93,7 @@ enum class DashboardTheme(
             DAYLIGHT_CLEAN -> listOf(ThemeStyleTag.MINIMAL)
             MOTO_SPORT -> listOf(ThemeStyleTag.RACING, ThemeStyleTag.MECHANICAL)
             HYPERDRIVE -> listOf(ThemeStyleTag.SCIFI)
+            FIREFLY -> listOf(ThemeStyleTag.SCIFI)
             BLADE_SPORT -> listOf(ThemeStyleTag.RACING)
             KINETIK_RACE -> listOf(ThemeStyleTag.RACING)
             VIRTUAL_COCKPIT -> listOf(ThemeStyleTag.MECHANICAL, ThemeStyleTag.RACING)

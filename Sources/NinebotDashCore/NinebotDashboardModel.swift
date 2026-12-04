@@ -73,6 +73,57 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         }
     }
 
+    /// Clean brand + size label without experimental suffixes, used in compact Settings rows and grouped pickers.
+    public var compactTitle: String {
+        switch self {
+        case .fiveInch: return "九号 5 寸"
+        case .fourThreeInch: return "九号 4.3 寸"
+        case .sevenInch: return "九号 7 寸"
+        case .zeehoSixTwoInch: return "极核 6.2 寸"
+        case .zeehoAE3FiveInch: return "极核 AE3 5 寸"
+        }
+    }
+
+    /// Canonical `W×H` pixel resolution label (e.g. `848×480`, `1600×770`).
+    public var resolutionText: String {
+        "\(width)×\(height)"
+    }
+
+    /// Concise, scannable `<resolution> · <trait>` subtitle shown in Settings rows and grouped model pickers.
+    public var pickerSubtitle: String {
+        switch self {
+        case .fiveInch:
+            return "\(resolutionText) · 主力推荐（默认）"
+        case .fourThreeInch:
+            return "\(resolutionText) · 紧凑小屏（实验）"
+        case .sevenInch:
+            return "\(resolutionText) · 宽幅大屏（实验）"
+        case .zeehoSixTwoInch:
+            return "\(resolutionText) · 支持 60 FPS（实验）"
+        case .zeehoAE3FiveInch:
+            return "\(resolutionText) · 原生高清 60 FPS（实验）"
+        }
+    }
+
+    /// Brand-grouped model list in canonical `DashboardBrand` order for Settings menus and dialogs.
+    public struct BrandModelGroup: Identifiable, Equatable, Sendable {
+        public let brand: DashboardBrand
+        public let models: [NinebotDashboardModel]
+        public var id: DashboardBrand { brand }
+
+        public init(brand: DashboardBrand, models: [NinebotDashboardModel]) {
+            self.brand = brand
+            self.models = models
+        }
+    }
+
+    public static var groupedByBrand: [BrandModelGroup] {
+        DashboardBrand.allCases.compactMap { brand in
+            let models = allCases.filter { $0.brand == brand }
+            return models.isEmpty ? nil : BrandModelGroup(brand: brand, models: models)
+        }
+    }
+
     public var width: Int {
         switch self {
         case .fiveInch: return 848
