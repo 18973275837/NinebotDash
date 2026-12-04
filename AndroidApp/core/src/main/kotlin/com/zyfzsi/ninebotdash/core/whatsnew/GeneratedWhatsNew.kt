@@ -8,33 +8,36 @@ package com.zyfzsi.ninebotdash.core.whatsnew
 
 object WhatsNewCatalog {
     val current: WhatsNewRelease = WhatsNewRelease(
-        version = "1.6.4",
-        releaseKey = "1.6.4",
+        version = "1.6.5",
+        releaseKey = "1.6.5",
         title = "版本更新",
         subtitle = "来看看这次的新贡献和新功能",
         authorWorks = listOf(
             WhatsNewAuthorWork(
-                author = "deanwu333",
-                authorUrl = "https://github.com/deanwu333",
-                thanks = "非常感谢 deanwu333 提供陆行电量计接入方案并参与实车验证！",
+                author = "chang797",
+                authorUrl = "https://github.com/chang797",
+                thanks = "非常感谢 chang797 连续贡献快捷指令上车自启、蓝牙配对引导以及蚂蚁 BMS 和控制器兼容优化！",
                 works = listOf(
-                    WhatsNewWorkItem(title = "陆行电量计", summary = "支持蓝牙连接陆行 EM2APP / EM02 电量计，实时查看电量、电压与功率。", themeId = null)
+                    WhatsNewWorkItem(title = "连接车辆蓝牙自动打开 App", summary = "iOS 新增快捷指令操作与设置向导，连上车辆媒体蓝牙即可自动拉起 App。", themeId = null),
+                    WhatsNewWorkItem(title = "蚂蚁 BMS 多通道与 APT 自动识别", summary = "兼容更多蚂蚁 BMS 蓝牙通道，自动匹配 APT 控制器车速并优化首次配对引导。", themeId = null)
                 )
             ),
             WhatsNewAuthorWork(
-                author = "502134796",
-                authorUrl = "https://github.com/502134796",
-                thanks = "感谢 502134796 贡献极核 AE3 5 寸仪表实车适配并完成陆行 EM02 实机测试！",
+                author = "cixiangtao",
+                authorUrl = "https://github.com/cixiangtao",
+                thanks = "感谢 cixiangtao 继续打磨像素风主题的显示细节！",
                 works = listOf(
-                    WhatsNewWorkItem(title = "极核 AE3 5 寸仪表", summary = "新增极核 AE3 5 寸屏投屏支持，所有主题自动满屏适配。", themeId = null)
+                    WhatsNewWorkItem(title = "街机投币", summary = "未连车辆蓝牙时自动隐藏空的电压和功率，纯手机测速画面更清爽。", themeId = "coinop"),
+                    WhatsNewWorkItem(title = "掌机像素", summary = "同步优化未连蓝牙时的数据排版，不再显示多余占位符。", themeId = "pocketarcade")
                 )
             )
         ),
         features = listOf(
-            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.BLUETOOTH, title = "九号一键蓝牙配对", summary = "无需折腾提取凭证，车旁按一下 P 键即可完成配对，并自动打开「投屏时自动开启仪表画面」。"),
-            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.SPARKLES, title = "离线优先与配对密钥管理", summary = "同时存在离线凭证和本机配对密钥时优先读取离线凭证，配对密钥支持左滑单独删除。"),
-            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.BOLT, title = "凌博 / APT 控制器支持", summary = "外接控制器新增凌博与 APT 协议直连，车速、功率和温度直接上屏。")
+            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.PALETTE, title = "新增「流萤 · 萨姆」主题", summary = "新增崩铁流萤动态立绘与萨姆光翼主题（非商业同人致敬），随车速呼吸飘发与展开光翼。"),
+            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.BATTERY, title = "后台省电模式", summary = "仪表未连上时自动暂停编码，退后台不投屏时蓝牙自动降频待机，日常挂后台更省电。"),
+            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.BOLT, title = "8 款氮气配色与爆发升级", summary = "氮气特效升级为先爆闪 2 秒再进入约 10 秒纯氮气，新增幻影紫、液氮蓝、幻彩光等 8 款配色。"),
+            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.SPARKLES, title = "胎压大字号与设置整理", summary = "胎压去掉多余单位并放大字号更易看清，仪表尺寸改用下拉选择，网页预览移入设置按需开启。")
         ),
-        bugfixSummary = "修复了若干 bug（笑），弹窗显示和蓝牙重连更稳了。"
+        bugfixSummary = "修复了若干 bug（笑），解决了 iOS 设置二级菜单点完成直接退回首页、安卓无线投屏断连重连等问题，用起来更稳了。"
     )
 }
