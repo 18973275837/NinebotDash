@@ -518,7 +518,26 @@ private func runExternalControllerSelfTest(_ check: (Bool, String) -> Void) {
         ausiRes = ausiDriver.ingestNotification(frag, into: &ausiTel, config: ausiCfg, now: Date(), uptime: 12.0)
     }
     check(ausiRes.speedUpdated && abs((ausiTel.speedKmh ?? 0) - 108.0) < 0.05 && abs((ausiTel.powerWatts ?? 0) - 1800.0) < 0.5, "AUSI 3-fragment reassembly & realtime decode")
-    print("[PASS] 19/19 External controller FarDriver + AUSI drivers, auto-params writeback & dual-BLE arbiter")
+
+    let suniuDriver = SuniuControllerDriver()
+    let suniuCfg = ExternalControllerConfig(enabled: true, kind: .suniu, wheelCircumferenceMeters: 1.50)
+    check(SuniuBLEConstants.cmdConnect == Data([0x28, 0x01, 0xD0, 0xD1, 0x29]) && SuniuBLEConstants.cmdRunRealtime == Data([0x28, 0x02, 0xD3, 0xF3, 0x22, 0x29]), "Suniu XOR command framing")
+    var suniuTel = ExternalControllerTelemetry()
+    _ = suniuDriver.ingestNotification(MockSuniuFrameBuilder.buildFuncGearReply(gearIndex: 2), into: &suniuTel, config: suniuCfg, now: Date(), uptime: 14.0)
+    let suniuRes = suniuDriver.ingestNotification(
+        MockSuniuFrameBuilder.buildRunRealtimeReply(voltageVolts: 72.0, busCurrentAmps: 20.0, phaseCurrentAmps: 55.0, mosTempC: 36.0, motorTempC: 48.0, rpm: 800),
+        into: &suniuTel, config: suniuCfg, now: Date(), uptime: 14.1
+    )
+    check(suniuRes.speedUpdated && abs((suniuTel.speedKmh ?? 0) - 72.0) < 0.05 && abs((suniuTel.powerWatts ?? 0) - 1440.0) < 0.5 && suniuTel.gear == 3, "Suniu 0x93 F1/F3 big-endian decode")
+
+    let aptA8Driver = APTControllerDriver(kind: .aptA8)
+    let aptA8Cfg = ExternalControllerConfig(enabled: true, kind: .aptA8, wheelCircumferenceMeters: 1.50)
+    check(APTBLEConstants.a8InitPacket == Data([0xA8, 0x02, 0x01, 0x22, 0x0A, 0x2A, 0x95, 0x8A]) && APTBLEConstants.a8RealtimePacket == Data([0xA8, 0x02, 0x01, 0x24, 0x01, 0x1B, 0x8C, 0x95]), "APT A8 binary S-Box checksums (SUM_R / SUM_T)")
+    var aptA8Tel = ExternalControllerTelemetry()
+    let aptBin = MockAPTFrameBuilder.buildA8BinaryRealtimeFrame(prefixBytes: [0x24, 0x01, 0x1B], voltageVolts: 72.0, busCurrentAmps: 15.0, rpm: 600, mosTempC: 35, motorTempC: 45, phasePeakAmps: 50.0)
+    let aptA8Res = aptA8Driver.ingestNotification(aptBin, into: &aptA8Tel, config: aptA8Cfg, now: Date(), uptime: 15.0)
+    check(aptA8Res.speedUpdated && abs((aptA8Tel.speedKmh ?? 0) - 54.0) < 0.05, "APT A8 binary 24-01-1B realtime decode")
+    print("[PASS] 23/23 External controller FarDriver + LingBo + Suniu + AUSI + APT drivers, auto-params writeback & dual-BLE arbiter")
 }
 
 if CommandLine.arguments.contains("--self-test") {

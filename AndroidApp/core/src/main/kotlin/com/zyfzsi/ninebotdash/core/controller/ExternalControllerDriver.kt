@@ -109,6 +109,7 @@ object ExternalControllerRegistry {
         when (kind) {
             ExternalControllerKind.FARDRIVER -> FarDriverControllerDriver()
             ExternalControllerKind.LINGBO -> LingBoControllerDriver()
+            ExternalControllerKind.SUNIU -> SuniuControllerDriver()
             ExternalControllerKind.AUSI -> AUSIControllerDriver()
             ExternalControllerKind.APT_AUTO,
             ExternalControllerKind.APT_LEGACY,
@@ -126,6 +127,7 @@ object ExternalControllerRegistry {
         val probeOrder = listOf(
             ExternalControllerKind.FARDRIVER,
             ExternalControllerKind.LINGBO,
+            ExternalControllerKind.SUNIU,
             ExternalControllerKind.APT_AUSI,
             ExternalControllerKind.AUSI,
             ExternalControllerKind.APT_A8,

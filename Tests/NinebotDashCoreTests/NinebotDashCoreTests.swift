@@ -3860,7 +3860,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: fdDevice), .fardriver)
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: yqDevice), .fardriver)
         XCTAssertFalse(FarDriverControllerDriver().matchesDiscoveredDevice(aptCtrl))
-        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: aptCtrl), .aptLegacy)
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: aptCtrl), .aptA8)
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: antBms))
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: ledStrip))
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: yadea))
@@ -5601,12 +5601,67 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(a8Tel.phaseACurrentAmps ?? 0, 112.5, accuracy: 0.05)
         XCTAssertEqual(a8Tel.brakeActive, true)
 
-        // Passive A8 mode must NOT keep polling once valid frames are flowing
-        let passivePlan = a8Driver.nextReadOnlyFrames(
+        // Active A8 mode MUST poll `a8RealtimePacket` (`A8 02 01 24 01 1B 8C 95`) every 80 ms!
+        XCTAssertEqual(APTBLEConstants.a8InitPacket, Data([0xA8, 0x02, 0x01, 0x22, 0x0A, 0x2A, 0x95, 0x8A]))
+        XCTAssertEqual(APTBLEConstants.a8RealtimePacket, Data([0xA8, 0x02, 0x01, 0x24, 0x01, 0x1B, 0x8C, 0x95]))
+        let activePlan = a8Driver.nextReadOnlyFrames(
             uptime: 31.0, connectedAtUptime: 29.0, lastValidFrameUptime: 30.0,
-            lastWriteUptime: 29.0, currentTelemetry: a8Tel, config: a8Cfg
+            lastWriteUptime: 30.90, currentTelemetry: a8Tel, config: a8Cfg
         )
-        XCTAssertTrue(passivePlan.frames.isEmpty)
+        XCTAssertEqual(activePlan.frames.first?.data, APTBLEConstants.a8RealtimePacket)
+        let throttledPlan = a8Driver.nextReadOnlyFrames(
+            uptime: 30.95, connectedAtUptime: 29.0, lastValidFrameUptime: 30.0,
+            lastWriteUptime: 30.90, currentTelemetry: a8Tel, config: a8Cfg
+        )
+        XCTAssertTrue(throttledPlan.frames.isEmpty)
+
+        // Binary A8 `24 01 1B` 30-byte payload (with embedded 0xA8 byte: 42.4V = 0x01A8) split across 20B BLE chunks
+        let binA8Frame = MockAPTFrameBuilder.buildA8BinaryRealtimeFrame(
+            prefixBytes: [0x24, 0x01, 0x1B],
+            littleEndian: false,
+            voltageVolts: 42.4,
+            busCurrentAmps: 25.0,
+            rpm: 500,
+            mosTempC: 41,
+            motorTempC: 56,
+            phasePeakAmps: 68.5,
+            throttleVolts: 1.85,
+            gear: 3,
+            statusBits: (1 << 4)
+        )
+        let binA8Driver = APTControllerDriver(kind: .aptA8)
+        var binA8Tel = ExternalControllerTelemetry()
+        _ = binA8Driver.ingestNotification(binA8Frame.prefix(20), into: &binA8Tel, config: a8Cfg, now: now, uptime: 32.0)
+        XCTAssertNil(binA8Tel.speedKmh)
+        let binA8Res = binA8Driver.ingestNotification(binA8Frame.dropFirst(20), into: &binA8Tel, config: a8Cfg, now: now, uptime: 32.05)
+        XCTAssertTrue(binA8Res.speedUpdated)
+        XCTAssertEqual(binA8Tel.packVoltageVolts ?? 0, 42.4, accuracy: 0.05)
+        XCTAssertEqual(binA8Tel.lineCurrentAmps ?? 0, 25.0, accuracy: 0.05)
+        XCTAssertEqual(binA8Tel.speedKmh ?? 0, 500.0 * 1.42 * 60.0 / 1000.0, accuracy: 0.02)
+        XCTAssertEqual(binA8Tel.phaseACurrentAmps ?? 0, 68.5, accuracy: 0.05)
+        XCTAssertEqual(binA8Tel.gear, 3)
+        XCTAssertEqual(binA8Tel.brakeActive, true)
+
+        // Parked 72V scooter tie-break: 77.0V (0x0302) / 0A / 0RPM withholds first 2 frames then resolves BE on 3rd frame
+        let parkedBE = MockAPTFrameBuilder.buildA8BinaryRealtimeFrame(
+            prefixBytes: [0x24, 0x01, 0x1B],
+            littleEndian: false,
+            voltageVolts: 77.0,
+            busCurrentAmps: 0.0,
+            rpm: 0,
+            mosTempC: 28,
+            motorTempC: 30,
+            phasePeakAmps: 0.0,
+            throttleVolts: 0.0
+        )
+        let parkedDriver = APTControllerDriver(kind: .aptA8)
+        var parkedTel = ExternalControllerTelemetry()
+        XCTAssertFalse(parkedDriver.ingestNotification(parkedBE, into: &parkedTel, config: a8Cfg, now: now, uptime: 40.0).speedUpdated)
+        XCTAssertFalse(parkedDriver.ingestNotification(parkedBE, into: &parkedTel, config: a8Cfg, now: now, uptime: 40.08).speedUpdated)
+        let parkedThird = parkedDriver.ingestNotification(parkedBE, into: &parkedTel, config: a8Cfg, now: now, uptime: 40.16)
+        XCTAssertTrue(parkedThird.speedUpdated)
+        XCTAssertEqual(parkedTel.packVoltageVolts ?? 0, 77.0, accuracy: 0.05)
+        XCTAssertEqual(parkedTel.speedKmh ?? -1, 0.0, accuracy: 0.01)
 
         // 4. Discovery matching & Ninebot NUS isolation
         let lbDev = BLEDiscoveredDevice(id: "lb", name: "LingBo_72182", rssi: -62, advertisesNUS: false, advertisedServiceUUIDs: ["FFF0"])
@@ -5959,12 +6014,13 @@ final class NinebotDashCoreTests: XCTestCase {
         staleClient.disconnect()
         staleClient.syncBarrier()
 
-        // Repro #7 & #11: Zero Ninebot NUS UUID in APT/LingBo profiles + exact 20ms binary APT tick for 100ms/120ms
+        // Repro #7 & #11: Zero Ninebot NUS UUID in APT/LingBo/Suniu profiles + exact 20ms APT tick for 80ms/100ms/120ms
         XCTAssertFalse(APTBLEConstants.fallbackServiceUUIDs.contains(NinebotNUSConstants.serviceUUID))
         XCTAssertFalse(LingBoBLEConstants.fallbackServiceUUIDs.contains(NinebotNUSConstants.serviceUUID))
+        XCTAssertFalse(SuniuBLEConstants.fallbackServiceUUIDs.contains(NinebotNUSConstants.serviceUUID))
         XCTAssertEqual(APTControllerDriver(kind: .aptLegacy).preferredTickIntervalSec, 0.02, accuracy: 0.001)
         XCTAssertEqual(APTControllerDriver(kind: .aptAusi).preferredTickIntervalSec, 0.02, accuracy: 0.001)
-        XCTAssertEqual(APTControllerDriver(kind: .aptA8).preferredTickIntervalSec, 0.25, accuracy: 0.001)
+        XCTAssertEqual(APTControllerDriver(kind: .aptA8).preferredTickIntervalSec, 0.02, accuracy: 0.001)
 
         // --- Codex Round-3 Repro Regression Guards ---
 

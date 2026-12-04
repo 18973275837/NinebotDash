@@ -11,6 +11,7 @@ import Foundation
 public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Identifiable {
     case fardriver = "fardriver"
     case lingbo = "lingbo"
+    case suniu = "suniu"
     case ausi = "ausi"
     case aptAuto = "apt_auto"
     case aptLegacy = "apt_legacy"
@@ -23,6 +24,7 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
         switch self {
         case .fardriver: return "远驱控制器"
         case .lingbo: return "凌博控制器"
+        case .suniu: return "速牛控制器"
         case .ausi: return "AUSI 控制器"
         case .aptAuto: return "APT 自动识别"
         case .aptLegacy: return "APT 旧版控制器"
@@ -35,6 +37,7 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
         switch self {
         case .fardriver: return "远驱蓝牙"
         case .lingbo: return "凌博蓝牙"
+        case .suniu: return "速牛蓝牙"
         case .ausi: return "AUSI蓝牙"
         case .aptAuto: return "APT自动"
         case .aptLegacy: return "APT旧版"
@@ -47,8 +50,9 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
         switch self {
         case .fardriver: return "支持主流远驱型号实时车速、功率、电压与参数自动读取"
         case .lingbo: return "支持凌博主流型号实时车速、功率、电压与温度读取（支持可选配对密码）"
+        case .suniu: return "支持速牛主流型号实时车速、功率、电压、温度与档位读取"
         case .ausi: return "支持 AUSI（玉铖科技）实时车速、功率、电压与温度读取"
-        case .aptAuto: return "连接后依次尝试 A8、旧版和 AUSI 实时协议，收到车速后持续使用当前协议"
+        case .aptAuto: return "连接后依次尝试新版 A8、旧版和 AUSI 实时协议，收到车速后持续使用当前协议"
         case .aptLegacy: return "支持 APT / 安沛旧版（自动兼容 V6.0 以下与 V6.0 以上）实时车速、功率与温度读取"
         case .aptA8: return "支持 APT / 安沛新版实时车速、功率、电压与温度读取"
         case .aptAusi: return "支持 APT（AUSI 定制版）实时车速、功率、电压与温度读取"
@@ -58,23 +62,23 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
     public var supportsAutoReadParams: Bool {
         switch self {
         case .fardriver: return true
-        case .lingbo, .ausi, .aptAuto, .aptLegacy, .aptA8, .aptAusi: return false
+        case .lingbo, .suniu, .ausi, .aptAuto, .aptLegacy, .aptA8, .aptAusi: return false
         }
     }
 
     /// True when the controller reports electrical/normalized RPM requiring pole-pair conversion.
-    /// LingBo, AUSI, and APT directly emit mechanical RPM.
+    /// LingBo, Suniu, AUSI, and APT directly emit mechanical RPM.
     public var usesPolePairsForSpeed: Bool {
         switch self {
         case .fardriver: return true
-        case .lingbo, .ausi, .aptAuto, .aptLegacy, .aptA8, .aptAusi: return false
+        case .lingbo, .suniu, .ausi, .aptAuto, .aptLegacy, .aptA8, .aptAusi: return false
         }
     }
 
     public var isAPTVariant: Bool {
         switch self {
         case .aptAuto, .aptLegacy, .aptA8, .aptAusi: return true
-        case .fardriver, .lingbo, .ausi: return false
+        case .fardriver, .lingbo, .suniu, .ausi: return false
         }
     }
 }

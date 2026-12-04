@@ -163,7 +163,7 @@ fun ExternalControllerSettingsSheet(
                 if (!cfg.enabled) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "适用于加装或改装第三方控制器（如远驱、凌博、AUSI、APT 等）的车辆；关闭后不会扫描或占用蓝牙资源。",
+                        "适用于加装或改装第三方控制器（如远驱、凌博、速牛、AUSI、APT 等）的车辆；关闭后不会扫描或占用蓝牙资源。",
                         color = DashColors.TextSecondary,
                         fontSize = 11.5.sp
                     )

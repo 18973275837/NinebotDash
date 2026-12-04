@@ -49,21 +49,27 @@ final class AccessoryScanTests: XCTestCase {
 
     func testControllerNamesWithExplicitProtocolAndGenericRetailNames() {
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("a", "APTA8-F400")), .aptA8)
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("a2", "APTNeoPolo")), .aptA8)
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("a3", "AP-T400")), .aptLegacy)
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("b", "aptAUSI_01")), .aptAusi)
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("b2", "AUSI-P400")), .ausi)
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("b3", "AI-720")), .ausi)
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("b4", "AI7260")), .ausi)
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("sn1", "SUNIU-72100")), .suniu)
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: device("sn2", "速牛_F120")), .suniu)
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: device("b5", "AIMA-EBike")))
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: device("b6", "AirPods Pro")))
         XCTAssertNil(APTControllerDriver.explicitVariant(forDeviceName: "APT-F400"))
         XCTAssertEqual(ExternalControllerRegistry.scannerBadgeText(for: device("c", "APT-F400")), "APT 控制器")
         XCTAssertEqual(ExternalControllerRegistry.scannerBadgeText(for: device("c2", "AUSI-W500")), "AUSI 控制器")
+        XCTAssertEqual(ExternalControllerRegistry.scannerBadgeText(for: device("c3", "SUNIU-72100")), "速牛控制器")
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: device("d", "USB Adapter A8")))
         let retail = device("e", "APT-F750")
         XCTAssertEqual(ExternalControllerRegistry.selectionKind(for: retail, current: .fardriver), .aptAuto)
         XCTAssertEqual(ExternalControllerRegistry.selectionKind(for: retail, current: .aptAusi), .aptAusi)
         XCTAssertEqual(ExternalControllerRegistry.selectionKind(for: device("f", "APTA8-F300"), current: .aptAuto), .aptA8)
         XCTAssertEqual(ExternalControllerRegistry.selectionKind(for: device("g", "AUSI_V1000"), current: .fardriver), .ausi)
+        XCTAssertEqual(ExternalControllerRegistry.selectionKind(for: device("h", "SUNIU-84"), current: .fardriver), .suniu)
     }
 
     func testAutomaticAPTWaitsForLiveDataAndAcceptsLateSplitA8() throws {
@@ -75,21 +81,25 @@ final class AccessoryScanTests: XCTestCase {
             driver.nextReadOnlyFrames(uptime: time, connectedAtUptime: 10, lastValidFrameUptime: nil,
                                       lastWriteUptime: nil, currentTelemetry: telemetry, config: cfg).frames.first?.data
         }
-        XCTAssertEqual(driver.initialReadOnlyFrames(config: cfg).first?.data, APTBLEConstants.a8InitPacket)
+        let initial = driver.initialReadOnlyFrames(config: cfg)
+        XCTAssertEqual(initial.first?.data, APTBLEConstants.a8InitPacket)
+        XCTAssertEqual(initial.last?.data, APTBLEConstants.a8RealtimePacket)
         let echo = driver.ingestNotification(APTBLEConstants.a8InitPacket, into: &telemetry, config: cfg, now: now, uptime: 11)
         XCTAssertFalse(echo.speedUpdated)
         XCTAssertNil(telemetry.speedKmh)
-        XCTAssertEqual(next(at: 12.1), APTBLEConstants.a8InitPacket)
-        let frame = MockAPTFrameBuilder.buildA8RealtimeFrame(
+        XCTAssertEqual(next(at: 11.5), APTBLEConstants.a8InitPacket)
+        XCTAssertEqual(next(at: 12.0), APTBLEConstants.a8RealtimePacket)
+        let frame = MockAPTFrameBuilder.buildA8BinaryRealtimeFrame(
+            prefixBytes: [0x24, 0x01, 0x1B],
             voltageVolts: 72, busCurrentAmps: 3, rpm: 400, mosTempC: 30, motorTempC: 40, phasePeakAmps: 8
         )
-        _ = driver.ingestNotification(frame.prefix(9), into: &telemetry, config: cfg, now: now, uptime: 12.9)
-        XCTAssertEqual(next(at: 13.1), APTBLEConstants.cmdRealtimeV5)
-        let received = driver.ingestNotification(frame.dropFirst(9), into: &telemetry, config: cfg, now: now, uptime: 13.2)
+        _ = driver.ingestNotification(frame.prefix(12), into: &telemetry, config: cfg, now: now, uptime: 12.3)
+        XCTAssertEqual(next(at: 12.5), APTBLEConstants.cmdRealtimeV5)
+        let received = driver.ingestNotification(frame.dropFirst(12), into: &telemetry, config: cfg, now: now, uptime: 12.6)
         XCTAssertTrue(received.speedUpdated)
         XCTAssertEqual(try XCTUnwrap(telemetry.speedKmh), 36, accuracy: 0.01)
         XCTAssertTrue(telemetry.detectedProtocolLabel?.contains("A8") == true)
-        XCTAssertNil(next(at: 20))
+        XCTAssertEqual(next(at: 20), APTBLEConstants.a8RealtimePacket)
     }
 
     func testAutomaticAPTTriesEachBinaryQueryAndRepeatsAfterWriteModeChange() throws {
@@ -106,10 +116,10 @@ final class AccessoryScanTests: XCTestCase {
                                           lastWriteUptime: nil, currentTelemetry: telemetry, config: cfg).frames.first?.data
             }
             for index in 0...target {
-                XCTAssertEqual(next(at: 13.1 + Double(index) * 1.9), queries[index])
+                XCTAssertEqual(next(at: 12.5 + Double(index) * 1.9), queries[index])
             }
             let now = Date()
-            let receivedAt = 13.2 + Double(target) * 1.9
+            let receivedAt = 12.6 + Double(target) * 1.9
             for _ in 0..<3 {
                 let warmup = driver.ingestNotification(sample, into: &telemetry, config: cfg, now: now, uptime: receivedAt)
                 XCTAssertFalse(warmup.speedUpdated)
@@ -123,9 +133,9 @@ final class AccessoryScanTests: XCTestCase {
             XCTAssertEqual(next(at: 23.5), queries.first)
             driver.onWriteModeFlipped(uptime: 24)
             XCTAssertEqual(driver.initialReadOnlyFrames(config: cfg).first?.data, APTBLEConstants.a8InitPacket)
-            XCTAssertNil(next(at: 25))
-            XCTAssertEqual(next(at: 27.1), queries.first)
-            XCTAssertGreaterThan(driver.minimumWriteModeProbeSec, 3 + 3 * 1.8)
+            XCTAssertEqual(next(at: 25), APTBLEConstants.a8RealtimePacket)
+            XCTAssertEqual(next(at: 26.5), queries.first)
+            XCTAssertGreaterThan(driver.minimumWriteModeProbeSec, 2.4 + 3 * 1.8)
         }
     }
 
@@ -204,7 +214,7 @@ final class AccessoryScanTests: XCTestCase {
         client.syncBarrier()
 
         XCTAssertEqual(reportedName, "")
-        XCTAssertEqual(transport.writtenFrames.last, APTBLEConstants.a8InitPacket)
+        XCTAssertEqual(transport.writtenFrames.first, APTBLEConstants.a8InitPacket)
 
         // Enter standby, advance past A8 window without locking realtime data, then wake: must restart from A8 init.
         client.setBackgroundStandbyMode(true)
@@ -313,6 +323,81 @@ final class AccessoryScanTests: XCTestCase {
         XCTAssertEqual(tel.controllerTempC, 41)
         XCTAssertEqual(tel.motorTempC, 54)
         XCTAssertEqual(try XCTUnwrap(tel.phaseACurrentAmps), 65.0, accuracy: 0.1)
+        XCTAssertEqual(tel.gear, 3)
+        XCTAssertEqual(tel.brakeActive, true)
+        XCTAssertNotEqual(tel.faultFlags ?? 0, 0)
+    }
+
+    func testSuniuStartupMultiRatePollingAndBigEndianTelemetryDecode() throws {
+        // 1. Exact wire bytes for all 4 read-only Suniu commands (`suniu.pretty.js`)
+        XCTAssertEqual(SuniuBLEConstants.cmdConnect, Data([0x28, 0x01, 0xD0, 0xD1, 0x29]))
+        XCTAssertEqual(SuniuBLEConstants.cmdFaults, Data([0x28, 0x02, 0xD3, 0xF0, 0x21, 0x29]))
+        XCTAssertEqual(SuniuBLEConstants.cmdFuncGear, Data([0x28, 0x02, 0xD3, 0xF1, 0x20, 0x29]))
+        XCTAssertEqual(SuniuBLEConstants.cmdRunRealtime, Data([0x28, 0x02, 0xD3, 0xF3, 0x22, 0x29]))
+
+        let cfg = ExternalControllerConfig(enabled: true, kind: .suniu, wheelCircumferenceMeters: 1.50)
+        let driver = SuniuControllerDriver()
+        var tel = ExternalControllerTelemetry()
+
+        // 2. Startup burst (`D0` -> `D3 F3` -> `D3 F0`) & multi-rate scheduling
+        let initFrames = driver.initialReadOnlyFrames(config: cfg)
+        XCTAssertEqual(initFrames.map(\.data), [
+            SuniuBLEConstants.cmdConnect,
+            SuniuBLEConstants.cmdRunRealtime,
+            SuniuBLEConstants.cmdFaults
+        ])
+
+        let p1 = driver.nextReadOnlyFrames(
+            uptime: 10.10, connectedAtUptime: 10.0, lastValidFrameUptime: nil,
+            lastWriteUptime: 10.0, currentTelemetry: tel, config: cfg
+        )
+        XCTAssertEqual(p1.frames.first?.data, SuniuBLEConstants.cmdRunRealtime)
+
+        let p2 = driver.nextReadOnlyFrames(
+            uptime: 10.13, connectedAtUptime: 10.0, lastValidFrameUptime: nil,
+            lastWriteUptime: 10.10, currentTelemetry: tel, config: cfg
+        )
+        XCTAssertEqual(p2.frames.first?.data, SuniuBLEConstants.cmdFuncGear)
+
+        let p3 = driver.nextReadOnlyFrames(
+            uptime: 10.31, connectedAtUptime: 10.0, lastValidFrameUptime: nil,
+            lastWriteUptime: 10.25, currentTelemetry: tel, config: cfg
+        )
+        XCTAssertEqual(p3.frames.first?.data, SuniuBLEConstants.cmdConnect)
+
+        // 3. Big-endian 0x93 F0 + F1 + F3 decode across 9-byte chunks (including embedded 0x28/0x29 payload values: 4.0A = 40 = 0x0028, 4.1C = 41 = 0x0029)
+        let f0 = MockSuniuFrameBuilder.buildFaultReply(b1: 0x02, b2: 0x40, b3: 0x00, b4: 0x00) // fault + brake (0x40)
+        let f1 = MockSuniuFrameBuilder.buildFuncGearReply(gearIndex: 2) // 0=L->1, 1=M->2, 2=H->3
+        let f3 = MockSuniuFrameBuilder.buildRunRealtimeReply(
+            voltageVolts: 76.5,
+            busCurrentAmps: -4.0,   // -40 -> regen, and 40 = 0x28 tests length-based framing
+            phaseCurrentAmps: 4.0,  // +40 = 0x0028 (embedded 0x28 head byte inside payload!)
+            mosTempC: 4.1,          // +41 = 0x0029 (embedded 0x29 tail byte inside payload!)
+            motorTempC: 52.3,
+            rpm: -600               // negative hall direction -> positive speed magnitude
+        )
+        var wire = Data([0x28, 0xFF, 0x00]) // spurious 0x28 noise
+        wire.append(f0)
+        wire.append(f1)
+        wire.append(f3)
+
+        let now = Date()
+        var idx = 0
+        var gotSpeed = false
+        while idx < wire.count {
+            let end = min(wire.count, idx + 9)
+            let res = driver.ingestNotification(wire.subdata(in: idx..<end), into: &tel, config: cfg, now: now, uptime: 10.5)
+            gotSpeed = gotSpeed || res.speedUpdated
+            idx = end
+        }
+        XCTAssertTrue(gotSpeed)
+        XCTAssertEqual(try XCTUnwrap(tel.packVoltageVolts), 76.5, accuracy: 0.05)
+        XCTAssertEqual(try XCTUnwrap(tel.lineCurrentAmps), -4.0, accuracy: 0.05)
+        XCTAssertEqual(try XCTUnwrap(tel.powerWatts), -306.0, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(tel.phaseACurrentAmps), 4.0, accuracy: 0.05)
+        XCTAssertEqual(tel.controllerTempC, 4)
+        XCTAssertEqual(tel.motorTempC, 52)
+        XCTAssertEqual(try XCTUnwrap(tel.speedKmh), 54.0, accuracy: 0.02)
         XCTAssertEqual(tel.gear, 3)
         XCTAssertEqual(tel.brakeActive, true)
         XCTAssertNotEqual(tel.faultFlags ?? 0, 0)

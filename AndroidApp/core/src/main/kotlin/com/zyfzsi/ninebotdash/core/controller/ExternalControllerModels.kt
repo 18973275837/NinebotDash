@@ -42,6 +42,15 @@ enum class ExternalControllerKind(
         usesPolePairsForSpeed = false,
         isAPTVariant = false
     ),
+    SUNIU(
+        rawValue = "suniu",
+        displayName = "速牛控制器",
+        shortBadge = "速牛蓝牙",
+        subtitle = "支持速牛主流型号实时车速、功率、电压、温度与档位读取",
+        supportsAutoReadParams = false,
+        usesPolePairsForSpeed = false,
+        isAPTVariant = false
+    ),
     AUSI(
         rawValue = "ausi",
         displayName = "AUSI 控制器",
@@ -55,7 +64,7 @@ enum class ExternalControllerKind(
         rawValue = "apt_auto",
         displayName = "APT 自动识别",
         shortBadge = "APT自动",
-        subtitle = "连接后依次尝试 A8、旧版和 AUSI 实时协议，收到车速后持续使用当前协议",
+        subtitle = "连接后依次尝试新版 A8、旧版和 AUSI 实时协议，收到车速后持续使用当前协议",
         supportsAutoReadParams = false,
         usesPolePairsForSpeed = false,
         isAPTVariant = true

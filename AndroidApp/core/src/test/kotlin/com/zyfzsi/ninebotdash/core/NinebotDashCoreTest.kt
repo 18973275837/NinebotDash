@@ -2838,7 +2838,7 @@ class NinebotDashCoreTest {
         assertEquals(ExternalControllerKind.FARDRIVER, ExternalControllerRegistry.matchedKind(fdDevice))
         assertEquals(ExternalControllerKind.FARDRIVER, ExternalControllerRegistry.matchedKind(yqDevice))
         assertFalse(FarDriverControllerDriver().matchesDiscoveredDevice(aptCtrl))
-        assertEquals(ExternalControllerKind.APT_LEGACY, ExternalControllerRegistry.matchedKind(aptCtrl))
+        assertEquals(ExternalControllerKind.APT_A8, ExternalControllerRegistry.matchedKind(aptCtrl))
         assertNull(ExternalControllerRegistry.matchedKind(antBms))
         assertNull(ExternalControllerRegistry.matchedKind(ledStrip))
         assertNull(ExternalControllerRegistry.matchedKind(yadea))
@@ -3717,8 +3717,67 @@ class NinebotDashCoreTest {
         assertEquals(112.5, a8Tel.phaseACurrentAmps!!, 0.05)
         assertEquals(true, a8Tel.brakeActive)
 
-        val passivePlan = a8Driver.nextReadOnlyFrames(31.0, 29.0, 30.0, 29.0, a8Tel, a8Cfg)
-        assertTrue(passivePlan.frames.isEmpty())
+        // Active A8 mode MUST poll A8_REALTIME_PACKET (`A8 02 01 24 01 1B 8C 95`) every 80 ms!
+        assertArrayEquals(
+            byteArrayOf(0xA8.toByte(), 0x02, 0x01, 0x22, 0x0A, 0x2A, 0x95.toByte(), 0x8A.toByte()),
+            APTBLEConstants.A8_INIT_PACKET
+        )
+        assertArrayEquals(
+            byteArrayOf(0xA8.toByte(), 0x02, 0x01, 0x24, 0x01, 0x1B, 0x8C.toByte(), 0x95.toByte()),
+            APTBLEConstants.A8_REALTIME_PACKET
+        )
+        val activePlan = a8Driver.nextReadOnlyFrames(31.0, 29.0, 30.0, 30.90, a8Tel, a8Cfg)
+        assertArrayEquals(APTBLEConstants.A8_REALTIME_PACKET, activePlan.frames.first().data)
+        val throttledPlan = a8Driver.nextReadOnlyFrames(30.95, 29.0, 30.0, 30.90, a8Tel, a8Cfg)
+        assertTrue(throttledPlan.frames.isEmpty())
+
+        // Binary A8 `24 01 1B` 30-byte payload (with embedded 0xA8 byte: 42.4V = 0x01A8) split across 20B BLE chunks
+        val binA8Frame = MockAPTFrameBuilder.buildA8BinaryRealtimeFrame(
+            prefixBytes = byteArrayOf(0x24, 0x01, 0x1B),
+            littleEndian = false,
+            voltageVolts = 42.4,
+            busCurrentAmps = 25.0,
+            rpm = 500,
+            mosTempC = 41,
+            motorTempC = 56,
+            phasePeakAmps = 68.5,
+            throttleVolts = 1.85,
+            gear = 3,
+            statusBits = (1 shl 4)
+        )
+        val binA8Driver = APTControllerDriver(ExternalControllerKind.APT_A8)
+        val binHalf1 = binA8Driver.ingestNotification(binA8Frame.copyOfRange(0, 20), ExternalControllerTelemetry(), a8Cfg, 3200L, 32.0)
+        assertNull(binHalf1.telemetry.speedKmh)
+        val binHalf2 = binA8Driver.ingestNotification(binA8Frame.copyOfRange(20, binA8Frame.size), binHalf1.telemetry, a8Cfg, 3250L, 32.05)
+        assertTrue(binHalf2.speedUpdated)
+        assertEquals(42.4, binHalf2.telemetry.packVoltageVolts!!, 0.05)
+        assertEquals(25.0, binHalf2.telemetry.lineCurrentAmps!!, 0.05)
+        assertEquals(500.0 * 1.42 * 60.0 / 1000.0, binHalf2.telemetry.speedKmh!!, 0.02)
+        assertEquals(68.5, binHalf2.telemetry.phaseACurrentAmps!!, 0.05)
+        assertEquals(3, binHalf2.telemetry.gear)
+        assertEquals(true, binHalf2.telemetry.brakeActive)
+
+        // Parked 72V scooter tie-break: 77.0V (0x0302) / 0A / 0RPM withholds first 2 frames then resolves BE on 3rd frame
+        val parkedBE = MockAPTFrameBuilder.buildA8BinaryRealtimeFrame(
+            prefixBytes = byteArrayOf(0x24, 0x01, 0x1B),
+            littleEndian = false,
+            voltageVolts = 77.0,
+            busCurrentAmps = 0.0,
+            rpm = 0,
+            mosTempC = 28,
+            motorTempC = 30,
+            phasePeakAmps = 0.0,
+            throttleVolts = 0.0
+        )
+        val parkedDriver = APTControllerDriver(ExternalControllerKind.APT_A8)
+        val p1 = parkedDriver.ingestNotification(parkedBE, ExternalControllerTelemetry(), a8Cfg, 4000L, 40.0)
+        assertFalse(p1.speedUpdated)
+        val p2 = parkedDriver.ingestNotification(parkedBE, p1.telemetry, a8Cfg, 4080L, 40.08)
+        assertFalse(p2.speedUpdated)
+        val p3 = parkedDriver.ingestNotification(parkedBE, p2.telemetry, a8Cfg, 4160L, 40.16)
+        assertTrue(p3.speedUpdated)
+        assertEquals(77.0, p3.telemetry.packVoltageVolts!!, 0.05)
+        assertEquals(0.0, p3.telemetry.speedKmh!!, 0.01)
 
         // 4. Discovery & Ninebot NUS isolation
         val lbDev = BLEDiscoveredDevice("lb", "LingBo_72182", -62, advertisesNUS = false, advertisedServiceUUIDs = listOf("FFF0"))
@@ -4025,12 +4084,13 @@ class NinebotDashCoreTest {
         assertEquals(1, staleTransport.writtenFrames.count { it.contentEquals(APTBLEConstants.A8_INIT_PACKET) })
         staleClient.shutdown()
 
-        // Repro #7 & #11: No Ninebot NUS UUID in APT/LingBo profiles + 20ms binary APT tick
+        // Repro #7 & #11: No Ninebot NUS UUID in APT/LingBo/Suniu profiles + 20ms APT tick for 80ms/100ms/120ms
         assertFalse(APTBLEConstants.FALLBACK_SERVICE_UUIDS.contains(NinebotNUSConstants.SERVICE_UUID))
         assertFalse(LingBoBLEConstants.FALLBACK_SERVICE_UUIDS.contains(NinebotNUSConstants.SERVICE_UUID))
+        assertFalse(SuniuBLEConstants.FALLBACK_SERVICE_UUIDS.contains(NinebotNUSConstants.SERVICE_UUID))
         assertEquals(0.02, APTControllerDriver(ExternalControllerKind.APT_LEGACY).preferredTickIntervalSec, 0.001)
         assertEquals(0.02, APTControllerDriver(ExternalControllerKind.APT_AUSI).preferredTickIntervalSec, 0.001)
-        assertEquals(0.25, APTControllerDriver(ExternalControllerKind.APT_A8).preferredTickIntervalSec, 0.001)
+        assertEquals(0.02, APTControllerDriver(ExternalControllerKind.APT_A8).preferredTickIntervalSec, 0.001)
 
         // --- Codex Round-3 Repro Regression Guards ---
 
