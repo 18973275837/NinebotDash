@@ -40,7 +40,7 @@ public func drawStudio4580012345Theme(canvas: DashCanvas, powerFX: PowerFXState,
     let driveWatts = dMax(0.0, s.vehiclePowerWatts ?? 0.0)
     let wattsInGear = dRem(driveWatts, wattsPerGear)
     let gialloFraction = wattsInGear / wattsPerGear
-    let gearValue = s.vehiclePowerWatts == nil ? "—" : "G" + fmt0((driveWatts - wattsInGear) / wattsPerGear + 1.0)
+    let gearValue = s.vehiclePowerWatts == nil ? "—" : fmt0((driveWatts - wattsInGear) / wattsPerGear + 1.0)
     let speedValue = "\(iMax(0, roundInt(s.speedKmh)))"
     let tripValue = fmt1(dMax(0.0, s.displayedTripDistanceKm)) + " km"
     let voltageValue = ctx.battery.voltageText ?? "—"

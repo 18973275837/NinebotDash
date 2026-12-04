@@ -52,7 +52,7 @@ fun drawStudio4580012345Theme(canvas: DashCanvas, powerFX: PowerFXState, reactiv
     val driveWatts = dMax(0.0, s.vehiclePowerWatts ?: 0.0)
     val wattsInGear = dRem(driveWatts, wattsPerGear)
     val gialloFraction = wattsInGear / wattsPerGear
-    val gearValue = if (s.vehiclePowerWatts == null) "—" else "G" + fmt0((driveWatts - wattsInGear) / wattsPerGear + 1.0)
+    val gearValue = if (s.vehiclePowerWatts == null) "—" else fmt0((driveWatts - wattsInGear) / wattsPerGear + 1.0)
     val speedValue = "${iMax(0, roundInt(s.speedKmh))}"
     val tripValue = fmt1(dMax(0.0, s.displayedTripDistanceKm)) + " km"
     val voltageValue = ctx.battery.voltageText ?: "—"
