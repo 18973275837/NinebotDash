@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 import Foundation
 
@@ -126,7 +127,7 @@ public enum BMSDriverRegistry {
         return best
     }
 
-    public static var allCandidateServiceUUIDs: [String] {
+    public static let allCandidateServiceUUIDs: [String] = {
         var result: [String] = []
         var seen = Set<String>()
         for kind in BMSKind.concreteKinds {
@@ -138,7 +139,7 @@ public enum BMSDriverRegistry {
             }
         }
         return result
-    }
+    }()
 }
 
 /// Protocol auto-prober for `BMSKind.auto`.

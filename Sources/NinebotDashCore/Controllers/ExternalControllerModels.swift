@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 import Foundation
 
@@ -10,6 +11,7 @@ import Foundation
 public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Identifiable {
     case fardriver = "fardriver"
     case lingbo = "lingbo"
+    case aptAuto = "apt_auto"
     case aptLegacy = "apt_legacy"
     case aptA8 = "apt_a8"
     case aptAusi = "apt_ausi"
@@ -20,6 +22,7 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
         switch self {
         case .fardriver: return "远驱控制器"
         case .lingbo: return "凌博控制器"
+        case .aptAuto: return "APT 自动识别"
         case .aptLegacy: return "APT 旧版控制器"
         case .aptA8: return "APT 新版控制器"
         case .aptAusi: return "APT（AUSI 版）"
@@ -30,6 +33,7 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
         switch self {
         case .fardriver: return "远驱蓝牙"
         case .lingbo: return "凌博蓝牙"
+        case .aptAuto: return "APT自动"
         case .aptLegacy: return "APT旧版"
         case .aptA8: return "APT新版"
         case .aptAusi: return "APT-AUSI"
@@ -40,6 +44,7 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
         switch self {
         case .fardriver: return "支持主流远驱型号实时车速、功率、电压与参数自动读取"
         case .lingbo: return "支持凌博主流型号实时车速、功率、电压与温度读取（支持可选配对密码）"
+        case .aptAuto: return "连接后依次尝试 A8、旧版和 AUSI 实时协议，收到车速后持续使用当前协议"
         case .aptLegacy: return "支持 APT / 安沛旧版（自动兼容 V6.0 以下与 V6.0 以上）实时车速、功率与温度读取"
         case .aptA8: return "支持 APT / 安沛新版实时车速、功率、电压与温度读取"
         case .aptAusi: return "支持 APT（AUSI 定制版）实时车速、功率、电压与温度读取"
@@ -49,7 +54,7 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
     public var supportsAutoReadParams: Bool {
         switch self {
         case .fardriver: return true
-        case .lingbo, .aptLegacy, .aptA8, .aptAusi: return false
+        case .lingbo, .aptAuto, .aptLegacy, .aptA8, .aptAusi: return false
         }
     }
 
@@ -58,13 +63,13 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
     public var usesPolePairsForSpeed: Bool {
         switch self {
         case .fardriver: return true
-        case .lingbo, .aptLegacy, .aptA8, .aptAusi: return false
+        case .lingbo, .aptAuto, .aptLegacy, .aptA8, .aptAusi: return false
         }
     }
 
     public var isAPTVariant: Bool {
         switch self {
-        case .aptLegacy, .aptA8, .aptAusi: return true
+        case .aptAuto, .aptLegacy, .aptA8, .aptAusi: return true
         case .fardriver, .lingbo: return false
         }
     }
@@ -402,6 +407,8 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
 
 /// Unified normalized live telemetry emitted by any external motor controller driver.
 public struct ExternalControllerTelemetry: Sendable, Equatable {
+    public static let speedFreshnessInterval: TimeInterval = 6
+
     public var speedKmh: Double?
     public var motorRpm: Double?
     public var rawRpm: Int?
@@ -431,6 +438,16 @@ public struct ExternalControllerTelemetry: Sendable, Equatable {
     public var autoParams = ExternalControllerAutoParams()
 
     public init() {}
+
+    public func speedAge(at uptime: TimeInterval, now: Date = Date()) -> TimeInterval? {
+        if let lastSpeedUpdatedUptime { return max(0, uptime - lastSpeedUpdatedUptime) }
+        return lastSpeedUpdatedAt.map { max(0, now.timeIntervalSince($0)) }
+    }
+
+    public func freshSpeedKmh(at uptime: TimeInterval, now: Date = Date()) -> Double? {
+        guard let age = speedAge(at: uptime, now: now), age < Self.speedFreshnessInterval else { return nil }
+        return speedKmh
+    }
 
     /// Clears instantaneous live fields on disconnect while preserving trip peaks/distance until reset.
     public mutating func clearLiveReadings() {

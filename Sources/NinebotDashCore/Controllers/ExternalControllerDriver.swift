@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 import Foundation
 
@@ -70,6 +71,8 @@ public protocol ExternalControllerDriver: AnyObject {
     var extraHandshakeGraceSec: TimeInterval { get }
     /// Whether client may automatically flip WriteWithoutResponse <-> WriteWithResponse once if silent.
     var supportsWriteModeAutoFlip: Bool { get }
+    /// Minimum time needed to try a driver's initial read protocols in one BLE write mode.
+    var minimumWriteModeProbeSec: TimeInterval { get }
 
     func reset()
     func matchesDiscoveredDevice(_ device: BLEDiscoveredDevice) -> Bool
@@ -121,6 +124,7 @@ public extension ExternalControllerDriver {
     var preferredTickIntervalSec: TimeInterval { 0.5 }
     var extraHandshakeGraceSec: TimeInterval { 0.0 }
     var supportsWriteModeAutoFlip: Bool { false }
+    var minimumWriteModeProbeSec: TimeInterval { 0 }
 
     func bleProfile(for config: ExternalControllerConfig) -> ControllerBLEProfile {
         bleProfile
@@ -160,12 +164,8 @@ public enum ExternalControllerRegistry {
             return FarDriverControllerDriver()
         case .lingbo:
             return LingBoControllerDriver()
-        case .aptLegacy:
-            return APTControllerDriver(kind: .aptLegacy)
-        case .aptA8:
-            return APTControllerDriver(kind: .aptA8)
-        case .aptAusi:
-            return APTControllerDriver(kind: .aptAusi)
+        case .aptAuto, .aptLegacy, .aptA8, .aptAusi:
+            return APTControllerDriver(kind: kind)
         }
     }
 
@@ -199,10 +199,18 @@ public enum ExternalControllerRegistry {
         return kind.displayName
     }
 
+    public static func selectionKind(for device: BLEDiscoveredDevice, current: ExternalControllerKind) -> ExternalControllerKind {
+        guard let matched = matchedKind(for: device) else { return current }
+        if matched.isAPTVariant && !APTControllerDriver.hasExplicitVariantHint(deviceName: device.name) {
+            return current.isAPTVariant ? current : .aptAuto
+        }
+        return matched
+    }
+
     /// Global candidate Service UUIDs used for scanning / querying OS-connected external controllers.
     /// Deliberately excludes Ninebot's Nordic UART Service (`6E400001-...`) so connected Ninebot
     /// scooters never leak into external controller discovery lists.
-    public static var allCandidateServiceUUIDs: [String] {
+    public static let allCandidateServiceUUIDs: [String] = {
         let excludedNUS = NinebotNUSConstants.serviceUUID.uppercased()
         var result: [String] = []
         var seen = Set<String>()
@@ -216,5 +224,5 @@ public enum ExternalControllerRegistry {
             }
         }
         return result
-    }
+    }()
 }

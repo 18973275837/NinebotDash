@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 #if os(iOS)
 import CoreBluetooth
@@ -1176,14 +1177,15 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
             advertisedServiceUUIDs: serviceUUIDStrings,
             manufacturerIDs: manufacturerIDs,
             ninebotAdvertisement: mergedNinebotAdv,
-            isConnectable: effectiveConnectable
+            isConnectable: effectiveConnectable,
+            nameSource: effectiveName.isEmpty ? .placeholder : (advName.isEmpty ? .cached : .advertised)
         )
-        onDiscoveredDevice?(device)
+        if userScanning { onDiscoveredDevice?(device) }
         // Never forward Ninebot NUS / Ninebot SN / Ninebot manufacturer advertisements into the external controller picker
-        if !device.looksLikeNinebotSN && !device.advertisesNUS && device.ninebotAdvertisement == nil {
+        if controllerUserScanning && !device.isNinebotCandidate {
             controllerAdapter?.onDiscoveredDevice?(device)
         }
-        bmsAdapter?.onDiscoveredDevice?(device)
+        if bmsUserScanning { bmsAdapter?.onDiscoveredDevice?(device) }
 
         // Parse Xiaoha lithium battery broadcast (`HBB...SOCxxx`) whenever discovered
         if let xh = XiaohaAdvertisementParser.parse(
@@ -1630,7 +1632,8 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
                 name: rawName.isEmpty ? "外接控制器 (系统已连)" : rawName,
                 rssi: 0,
                 advertisesNUS: false,
-                advertisedServiceUUIDs: ExternalControllerRegistry.allCandidateServiceUUIDs
+                advertisedServiceUUIDs: peripheral.services?.map { $0.uuid.uuidString } ?? [],
+                nameSource: rawName.isEmpty ? .placeholder : .cached
             )
             if device.looksLikeNinebotSN { continue }
             controllerAdapter?.onDiscoveredDevice?(device)
@@ -2049,7 +2052,8 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
                 name: rawName.isEmpty ? "BMS / 计量模块 (系统已连)" : rawName,
                 rssi: 0,
                 advertisesNUS: false,
-                advertisedServiceUUIDs: BMSDriverRegistry.allCandidateServiceUUIDs
+                advertisedServiceUUIDs: peripheral.services?.map { $0.uuid.uuidString } ?? [],
+                nameSource: rawName.isEmpty ? .placeholder : .cached
             )
             bmsAdapter?.onDiscoveredDevice?(device)
         }

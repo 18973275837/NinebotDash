@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 #if os(iOS)
 import SwiftUI
@@ -55,7 +56,9 @@ struct ExternalControllerSettingsView: View {
                 syncDraftsFromConfig()
             }
             .sheet(isPresented: $showScannerSheet) {
-                ExternalControllerScannerSheet(controller: controller) { device in
+                ExternalControllerScannerSheet(scan: controller.controllerDeviceScan,
+                                               start: controller.startExternalControllerScan,
+                                               stop: controller.stopExternalControllerScan) { device in
                     controller.selectExternalControllerDevice(device)
                     deviceNameDraft = device.name
                     feedbackText = "已选择控制器：\(device.name)"
@@ -100,6 +103,11 @@ struct ExternalControllerSettingsView: View {
                 Text(cfg.kind.subtitle)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                if cfg.kind.isAPTVariant {
+                    Text("F300、F750 等销售型号可能只显示 APT。协议不明时请选择「APT 自动识别」，也可手动指定已知协议。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
 
                 if cfg.kind == .lingbo {
                     HStack {
@@ -182,14 +190,24 @@ struct ExternalControllerSettingsView: View {
                 .disabled(!cfg.isDeviceConfigured && !controller.isControllerActive)
             }
 
+            LabeledContent("仪表当前车速来源", value: speedSourceName)
+
             if controller.controllerState.isConnected {
                 let t = controller.controllerTelemetry
-                let spd = t.speedKmh.map { String(format: "%.1f km/h", $0) } ?? "--"
                 let pwr = TelemetrySnapshot.formatPower(t.powerWatts)
                 let volt = t.packVoltageVolts.map { String(format: "%.1fV", $0) } ?? "--"
-                Text("实时车速 \(spd) | 功率 \(pwr) | 电压 \(volt)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(DS.accentText)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let speed = t.freshSpeedKmh(at: ProcessInfo.processInfo.systemUptime, now: context.date)
+                    let spd = speed.map { String(format: "%.1f km/h", $0) } ?? "等待车速"
+                    VStack(alignment: .leading) {
+                        Text("控制器 \(spd) | 功率 \(pwr) | 电压 \(volt)")
+                        if cfg.kind == .aptAuto, speed != nil, let label = t.detectedProtocolLabel {
+                            Text("实时协议 \(label)")
+                        }
+                    }
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(DS.accentText)
             }
 
             Toggle(isOn: Binding(
@@ -472,6 +490,15 @@ struct ExternalControllerSettingsView: View {
         }
     }
 
+    private var speedSourceName: String {
+        switch controller.activeTelemetrySource {
+        case .externalController: return "外接控制器"
+        case .vehicleBLE: return "九号车辆蓝牙"
+        case .gpsIMU: return "手机 GPS / IMU"
+        case .demo: return "模拟骑行"
+        }
+    }
+
     private var statusColor: Color {
         switch controller.controllerState {
         case .connected: return DS.green
@@ -536,23 +563,31 @@ struct ExternalControllerSettingsView: View {
 }
 
 private struct ExternalControllerScannerSheet: View {
-    @ObservedObject var controller: DashboardController
+    @ObservedObject var scan: AccessoryDeviceScan
+    let start: () -> Void
+    let stop: () -> Void
     let onSelect: (BLEDiscoveredDevice) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var showAllDevices = false
+
+    private var visibleDevices: [BLEDiscoveredDevice] {
+        showAllDevices ? scan.snapshot.devices : scan.snapshot.matchingDevices
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                if controller.discoveredControllerDevices.isEmpty {
+                Toggle("显示未识别的设备", isOn: $showAllDevices)
+                if visibleDevices.isEmpty {
                     HStack(spacing: 10) {
                         ProgressView()
-                        Text("正在扫描附近控制器…（请确保车辆已通电，并关闭官方控制器 App）")
+                        Text(scan.snapshot.devices.isEmpty ? "正在扫描附近控制器…（请确保车辆已通电，并关闭官方控制器 App）" : "尚未识别到控制器，可打开「显示未识别的设备」查看。")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 12)
                 } else {
-                    ForEach(controller.discoveredControllerDevices) { device in
+                    ForEach(visibleDevices) { device in
                         let badgeText = ExternalControllerRegistry.scannerBadgeText(for: device)
                         Button {
                             onSelect(device)
@@ -580,7 +615,7 @@ private struct ExternalControllerScannerSheet: View {
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(DS.accentText)
                                 } else {
-                                    Text(device.rssi >= -65 ? "信号强" : (device.rssi >= -80 ? "信号中" : "信号弱"))
+                                    Text(device.rssi == 127 ? "—" : (device.rssi >= -65 ? "信号强" : (device.rssi >= -80 ? "信号中" : "信号弱")))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -596,8 +631,8 @@ private struct ExternalControllerScannerSheet: View {
                     Button("关闭") { dismiss() }
                 }
             }
-            .onAppear { controller.startExternalControllerScan() }
-            .onDisappear { controller.stopExternalControllerScan() }
+            .onAppear(perform: start)
+            .onDisappear(perform: stop)
         }
     }
 }
