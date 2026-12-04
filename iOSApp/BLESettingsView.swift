@@ -19,8 +19,11 @@ struct BLESettingsView: View {
     }
 
     @ObservedObject var controller: DashboardController
+    private let embedsInNavigationStack: Bool
+    private let onDone: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var page: Page
+    @State private var hasVisitedSettingsPage: Bool
 
     @State private var snInput: String = ""
     @State private var credentialInput: String = ""
@@ -44,20 +47,48 @@ struct BLESettingsView: View {
     @State private var nosRegHex: String = "5E"
     @State private var autoProbeVoltage: Bool = true
 
-    init(controller: DashboardController, initialPage: Page = .settings) {
+    init(
+        controller: DashboardController,
+        initialPage: Page = .settings,
+        embedsInNavigationStack: Bool = true,
+        onDone: (() -> Void)? = nil
+    ) {
         self.controller = controller
+        self.embedsInNavigationStack = embedsInNavigationStack
+        self.onDone = onDone
         _page = State(initialValue: initialPage)
+        _hasVisitedSettingsPage = State(initialValue: initialPage == .settings)
     }
 
     var body: some View {
-        NavigationStack {
+        if embedsInNavigationStack {
+            NavigationStack {
+                pageContent
+            }
+        } else {
+            pageContent
+        }
+    }
+
+    private var pageContent: some View {
+        Group {
             switch page {
             case .pairing:
                 BLEOneClickPairingScanner(
                     controller: controller,
-                    onBack: { page = .settings },
-                    onClose: { dismiss() }
+                    onBack: {
+                        hasVisitedSettingsPage = true
+                        page = .settings
+                    },
+                    onClose: {
+                        if hasVisitedSettingsPage {
+                            page = .settings
+                        } else {
+                            closeView()
+                        }
+                    }
                 ) { device in
+                    hasVisitedSettingsPage = true
                     page = .settings
                     controller.startOneClickBLEPairing(device: device)
                 }
@@ -71,6 +102,14 @@ struct BLESettingsView: View {
             if controller.isBLEPairingActive {
                 controller.cancelBLEPairing()
             }
+        }
+    }
+
+    private func closeView() {
+        if let onDone {
+            onDone()
+        } else {
+            dismiss()
         }
     }
 
@@ -96,7 +135,7 @@ struct BLESettingsView: View {
                     if controller.isBLEPairingActive {
                         controller.cancelBLEPairing()
                     }
-                    dismiss()
+                    closeView()
                 }
             }
         }
@@ -884,6 +923,7 @@ private struct BLEOneClickPairingScanner: View {
         }
         .navigationTitle("选择九号车辆配对")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
                 Button("蓝牙设置", action: onBack)

@@ -14,6 +14,8 @@ import NinebotDashCore
 /// Independent from Ninebot vehicle BLE so both connections stay online simultaneously.
 struct ExternalControllerSettingsView: View {
     @ObservedObject var controller: DashboardController
+    var embedsInNavigationStack: Bool = true
+    var onDone: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     @State private var deviceNameDraft: String = ""
@@ -34,38 +36,54 @@ struct ExternalControllerSettingsView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                enableAndKindSection
-                if cfg.enabled {
-                    connectionSection
-                    deviceSelectionSection
-                    speedCalibrationSection
-                    guideSection
-                }
+        if embedsInNavigationStack {
+            NavigationStack {
+                formContent
             }
-            .navigationTitle("外接控制器")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
-                }
+        } else {
+            formContent
+        }
+    }
+
+    private var formContent: some View {
+        Form {
+            enableAndKindSection
+            if cfg.enabled {
+                connectionSection
+                deviceSelectionSection
+                speedCalibrationSection
+                guideSection
             }
-            .onAppear { syncDraftsFromConfig() }
-            .onChange(of: controller.externalControllerConfig) { _ in
-                syncDraftsFromConfig()
+        }
+        .navigationTitle("外接控制器")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button("完成") { closeView() }
             }
-            .sheet(isPresented: $showScannerSheet) {
-                ExternalControllerScannerSheet(scan: controller.controllerDeviceScan,
-                                               start: controller.startExternalControllerScan,
-                                               stop: controller.stopExternalControllerScan) { device in
-                    controller.selectExternalControllerDevice(device)
-                    deviceNameDraft = device.nameSource == .placeholder ? "" : device.name
-                    feedbackText = "已选择控制器：\(device.name)"
-                    feedbackIsError = false
-                    showScannerSheet = false
-                }
+        }
+        .onAppear { syncDraftsFromConfig() }
+        .onChange(of: controller.externalControllerConfig) { _ in
+            syncDraftsFromConfig()
+        }
+        .sheet(isPresented: $showScannerSheet) {
+            ExternalControllerScannerSheet(scan: controller.controllerDeviceScan,
+                                           start: controller.startExternalControllerScan,
+                                           stop: controller.stopExternalControllerScan) { device in
+                controller.selectExternalControllerDevice(device)
+                deviceNameDraft = device.nameSource == .placeholder ? "" : device.name
+                feedbackText = "已选择控制器：\(device.name)"
+                feedbackIsError = false
+                showScannerSheet = false
             }
+        }
+    }
+
+    private func closeView() {
+        if let onDone {
+            onDone()
+        } else {
+            dismiss()
         }
     }
 

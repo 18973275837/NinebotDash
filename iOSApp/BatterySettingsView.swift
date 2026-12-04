@@ -17,6 +17,8 @@ import NinebotDashCore
 /// - Voltage-based SOC simulation for vehicles without a metering module (auto 48V/72V + Ah input)
 struct BatterySettingsView: View {
     @ObservedObject var controller: DashboardController
+    var embedsInNavigationStack: Bool = true
+    var onDone: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     @State private var capacityDraft: String = ""
@@ -37,42 +39,65 @@ struct BatterySettingsView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                liveStatusSection
-                smartBMSSection
-                xiaohaSection
-                voltageSimulationSection
+        if embedsInNavigationStack {
+            NavigationStack {
+                formContent
             }
-            .navigationTitle("电量源与 BMS / 计量模块")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") {
-                        commitCapacityDraftIfValid()
-                        commitLanbaoMatchCodeIfChanged()
-                        dismiss()
-                    }
-                }
-            }
-            .onAppear {
-                capacityDraft = formatCapacity(controller.batterySettings.batteryCapacityAh)
-                lanbaoMatchCodeDraft = controller.bmsConfig.lanbaoMatchCode
-            }
-            .sheet(isPresented: $showBMSScanner) {
-                BMSScannerSheet(scan: controller.bmsDeviceScan,
-                                start: controller.startBMSScan, stop: controller.stopBMSScan) { device in
-                    controller.selectBMSDevice(device)
-                    showBMSScanner = false
-                }
-            }
-            .sheet(isPresented: $showXiaohaScanner) {
-                XiaohaScannerSheet(controller: controller) { reading in
-                    controller.bindXiaohaBattery(reading)
-                    showXiaohaScanner = false
+        } else {
+            formContent
+        }
+    }
+
+    private var formContent: some View {
+        Form {
+            liveStatusSection
+            smartBMSSection
+            xiaohaSection
+            voltageSimulationSection
+        }
+        .navigationTitle("电量源与 BMS / 计量模块")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button("完成") {
+                    commitPendingDrafts()
+                    closeView()
                 }
             }
         }
+        .onAppear {
+            capacityDraft = formatCapacity(controller.batterySettings.batteryCapacityAh)
+            lanbaoMatchCodeDraft = controller.bmsConfig.lanbaoMatchCode
+        }
+        .onDisappear {
+            commitPendingDrafts()
+        }
+        .sheet(isPresented: $showBMSScanner) {
+            BMSScannerSheet(scan: controller.bmsDeviceScan,
+                            start: controller.startBMSScan, stop: controller.stopBMSScan) { device in
+                controller.selectBMSDevice(device)
+                showBMSScanner = false
+            }
+        }
+        .sheet(isPresented: $showXiaohaScanner) {
+            XiaohaScannerSheet(controller: controller) { reading in
+                controller.bindXiaohaBattery(reading)
+                showXiaohaScanner = false
+            }
+        }
+    }
+
+    private func closeView() {
+        if let onDone {
+            onDone()
+        } else {
+            dismiss()
+        }
+    }
+
+    private func commitPendingDrafts() {
+        commitCapacityDraftIfValid()
+        commitLanbaoMatchCodeIfChanged()
     }
 
     private var liveStatusSection: some View {
@@ -579,7 +604,10 @@ struct BatterySettingsView: View {
     private func commitCapacityDraftIfValid() {
         let cleaned = capacityDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         if let val = Double(cleaned), val >= 5.0, val <= 300.0 {
-            applyCapacity(val)
+            let clamped = min(max(val, 5.0), 300.0)
+            if abs(clamped - controller.batterySettings.batteryCapacityAh) >= 0.01 {
+                applyCapacity(clamped)
+            }
         } else {
             capacityDraft = formatCapacity(controller.batterySettings.batteryCapacityAh)
         }

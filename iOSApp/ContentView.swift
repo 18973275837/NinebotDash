@@ -182,10 +182,6 @@ struct ContentView: View {
                 SettingsSheet(
                     controller: controller,
                     appearance: $panelAppearance,
-                    onOpenBLESettings: { presentAfterSettings { vehicleBluetoothPage = .settings } },
-                    onOpenControllerSettings: { presentAfterSettings { showControllerSettings = true } },
-                    onOpenBatterySettings: { presentAfterSettings { showBatterySettings = true } },
-                    onOpenNavigationSettings: { presentAfterSettings { showNavigationSheet = true } },
                     onOpenWhatsNew: { presentAfterSettings { controller.reopenWhatsNew() } },
                     onOpenWelcomeNotice: { presentAfterSettings { controller.reopenWelcomeNotice() } }
                 )
@@ -1739,20 +1735,25 @@ private struct SettingsNavRow: View {
 }
 
 private struct SettingsSheet: View {
+    private enum Subpage: Hashable {
+        case navigation
+        case battery
+        case ble
+        case bikeLaunchAutomation
+        case externalController
+    }
+
     @Environment(\.openURL) private var openURL
     @ObservedObject var controller: DashboardController
     @Binding var appearance: PanelAppearance
-    let onOpenBLESettings: () -> Void
-    let onOpenControllerSettings: () -> Void
-    let onOpenBatterySettings: () -> Void
-    let onOpenNavigationSettings: () -> Void
     let onOpenWhatsNew: () -> Void
     let onOpenWelcomeNotice: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var navigationPath: [Subpage] = []
     @State private var copiedURLHint = false
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $navigationPath) {
             Form {
                 Section("面板外观") {
                     Picker("面板外观", selection: $appearance) {
@@ -1764,35 +1765,36 @@ private struct SettingsSheet: View {
                 }
 
                 Section("功能") {
-                    SettingsNavRow(
-                        title: "高德骑行导航",
-                        subtitle: controller.amapKeyConfigured
-                            ? "已配置 Key，\(controller.navTravelMode.displayName)"
-                            : "尚未配置高德 Key",
-                        icon: "location.north.line.fill",
-                        tint: DS.accent,
-                        action: onOpenNavigationSettings
-                    )
-                    SettingsNavRow(
-                        title: "电量与电压",
-                        subtitle: controller.resolvedBattery.summaryText,
-                        icon: "battery.75percent",
-                        tint: DS.green,
-                        action: onOpenBatterySettings
-                    )
-                    if controller.dashboardModel.brand != .zeeho {
-                        SettingsNavRow(
-                            title: "九号车辆蓝牙",
-                            subtitle: controller.hasValidBLECredentials
-                                ? "已保存凭证，\(controller.bleState.statusText)"
-                                : "按车上 P 键配对，或导入已有凭证",
-                            icon: "antenna.radiowaves.left.and.right",
-                            tint: DS.blue,
-                            action: onOpenBLESettings
+                    NavigationLink(value: Subpage.navigation) {
+                        SettingsLabel(
+                            title: "高德骑行导航",
+                            subtitle: controller.amapKeyConfigured
+                                ? "已配置 Key，\(controller.navTravelMode.displayName)"
+                                : "尚未配置高德 Key",
+                            icon: "location.north.line.fill",
+                            tint: DS.accent
                         )
-                        NavigationLink {
-                            BikeLaunchAutomationView()
-                        } label: {
+                    }
+                    NavigationLink(value: Subpage.battery) {
+                        SettingsLabel(
+                            title: "电量与电压",
+                            subtitle: controller.resolvedBattery.summaryText,
+                            icon: "battery.75percent",
+                            tint: DS.green
+                        )
+                    }
+                    if controller.dashboardModel.brand != .zeeho {
+                        NavigationLink(value: Subpage.ble) {
+                            SettingsLabel(
+                                title: "九号车辆蓝牙",
+                                subtitle: controller.hasValidBLECredentials
+                                    ? "已保存凭证，\(controller.bleState.statusText)"
+                                    : "按车上 P 键配对，或导入已有凭证",
+                                icon: "antenna.radiowaves.left.and.right",
+                                tint: DS.blue
+                            )
+                        }
+                        NavigationLink(value: Subpage.bikeLaunchAutomation) {
                             SettingsLabel(
                                 title: "连接车辆蓝牙时打开 App",
                                 subtitle: "通过系统「快捷指令」上车自动拉起 App",
@@ -1801,15 +1803,16 @@ private struct SettingsSheet: View {
                             )
                         }
                     }
-                    SettingsNavRow(
-                        title: "外接控制器",
-                        subtitle: controller.externalControllerConfig.enabled
-                            ? "\(controller.externalControllerConfig.kind.displayName)，\(controller.controllerState.statusText)"
-                            : (controller.dashboardModel.brand == .zeeho ? "未启用" : "未启用（可与九号蓝牙同时连接）"),
-                        icon: "cpu",
-                        tint: DS.purple,
-                        action: onOpenControllerSettings
-                    )
+                    NavigationLink(value: Subpage.externalController) {
+                        SettingsLabel(
+                            title: "外接控制器",
+                            subtitle: controller.externalControllerConfig.enabled
+                                ? "\(controller.externalControllerConfig.kind.displayName)，\(controller.controllerState.statusText)"
+                                : (controller.dashboardModel.brand == .zeeho ? "未启用" : "未启用（可与九号蓝牙同时连接）"),
+                            icon: "cpu",
+                            tint: DS.purple
+                        )
+                    }
                 }
 
                 Section {
@@ -2161,8 +2164,49 @@ private struct SettingsSheet: View {
                         .fontWeight(.semibold)
                 }
             }
+            .navigationDestination(for: Subpage.self) { subpage in
+                switch subpage {
+                case .navigation:
+                    NavigationSheetView(
+                        controller: controller,
+                        embedsInNavigationStack: false,
+                        onDone: popSubpage
+                    )
+                case .battery:
+                    BatterySettingsView(
+                        controller: controller,
+                        embedsInNavigationStack: false,
+                        onDone: popSubpage
+                    )
+                case .ble:
+                    BLESettingsView(
+                        controller: controller,
+                        initialPage: .settings,
+                        embedsInNavigationStack: false,
+                        onDone: popSubpage
+                    )
+                case .bikeLaunchAutomation:
+                    BikeLaunchAutomationView(onDone: popSubpage)
+                case .externalController:
+                    ExternalControllerSettingsView(
+                        controller: controller,
+                        embedsInNavigationStack: false,
+                        onDone: popSubpage
+                    )
+                }
+            }
         }
         .tint(DS.accent)
+        .onChange(of: controller.dashboardModel) { model in
+            if model.brand == .zeeho {
+                navigationPath.removeAll { $0 == .ble || $0 == .bikeLaunchAutomation }
+            }
+        }
+    }
+
+    private func popSubpage() {
+        guard !navigationPath.isEmpty else { return }
+        navigationPath.removeLast()
     }
 
     private var fpsHintIsWarning: Bool {
@@ -2204,7 +2248,9 @@ private struct SettingsSheet: View {
 }
 
 private struct BikeLaunchAutomationView: View {
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    var onDone: (() -> Void)? = nil
     @State private var showShortcutsUnavailable = false
 
     var body: some View {
@@ -2234,6 +2280,17 @@ private struct BikeLaunchAutomationView: View {
         }
         .navigationTitle("连接车辆蓝牙时打开 App")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button("完成") {
+                    if let onDone {
+                        onDone()
+                    } else {
+                        dismiss()
+                    }
+                }
+            }
+        }
         .alert("无法打开快捷指令", isPresented: $showShortcutsUnavailable) {
             Button("好", role: .cancel) {}
         } message: {
