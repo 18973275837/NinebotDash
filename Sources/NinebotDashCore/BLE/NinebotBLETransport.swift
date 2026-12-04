@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 import Foundation
 
@@ -20,6 +21,10 @@ public enum BLEAdapterState: String, Sendable, Equatable {
 }
 
 public struct BLEDiscoveredDevice: Identifiable, Sendable, Equatable {
+    public enum NameSource: Int, Sendable {
+        case placeholder, cached, advertised
+    }
+
     public let id: String
     public let name: String
     public let rssi: Int
@@ -28,6 +33,7 @@ public struct BLEDiscoveredDevice: Identifiable, Sendable, Equatable {
     public let manufacturerIDs: [UInt16]
     public let ninebotAdvertisement: NinebotBLEAdvertisement?
     public let isConnectable: Bool
+    public let nameSource: NameSource
 
     public init(
         id: String,
@@ -37,7 +43,8 @@ public struct BLEDiscoveredDevice: Identifiable, Sendable, Equatable {
         advertisedServiceUUIDs: [String] = [],
         manufacturerIDs: [UInt16] = [],
         ninebotAdvertisement: NinebotBLEAdvertisement? = nil,
-        isConnectable: Bool = true
+        isConnectable: Bool = true,
+        nameSource: NameSource = .advertised
     ) {
         self.id = id
         self.name = name
@@ -47,6 +54,7 @@ public struct BLEDiscoveredDevice: Identifiable, Sendable, Equatable {
         self.manufacturerIDs = manufacturerIDs
         self.ninebotAdvertisement = ninebotAdvertisement
         self.isConnectable = isConnectable
+        self.nameSource = nameSource
     }
 
     /// Heuristic check for Ninebot 14-char alphanumeric SN broadcast names.
@@ -85,6 +93,70 @@ public struct BLEDiscoveredDevice: Identifiable, Sendable, Equatable {
             rssi: rssi,
             advertisedServiceUUIDs: advertisedServiceUUIDs
         )
+    }
+}
+
+/// A manual scan keeps its first-seen order. Separate advertisement and scan-response
+/// packets can contribute different pieces of identification for the same peripheral.
+public struct AccessoryScanResults {
+    public private(set) var devices: [BLEDiscoveredDevice] = []
+    public var matchingDevices: [BLEDiscoveredDevice] { matchingIndices.map { devices[$0] } }
+    private var indices: [String: Int] = [:]
+    private var matchingIndices: [Int] = []
+    private let matches: (BLEDiscoveredDevice) -> Bool
+
+    public init(matching: @escaping (BLEDiscoveredDevice) -> Bool = { _ in false }) {
+        matches = matching
+    }
+
+    @discardableResult
+    public mutating func record(_ device: BLEDiscoveredDevice) -> Bool {
+        guard let index = indices[device.id] else {
+            let index = devices.count
+            indices[device.id] = index
+            devices.append(device)
+            if matches(device) { matchingIndices.append(index) }
+            return true
+        }
+        let previous = devices[index]
+        let replaceName = !device.name.isEmpty &&
+            (previous.name.isEmpty || device.nameSource.rawValue > previous.nameSource.rawValue)
+        // 0 is a system-connected lookup and 127 is an unavailable RSSI.
+        // Preserve a real signal reading across either, and ignore small radio fluctuations.
+        let rssi: Int
+        if previous.rssi == 127 {
+            rssi = device.rssi
+        } else if device.rssi != 127 && device.rssi != 0 &&
+                    (previous.rssi == 0 || abs(device.rssi - previous.rssi) >= 5) {
+            rssi = device.rssi
+        } else {
+            rssi = previous.rssi
+        }
+        let combined = BLEDiscoveredDevice(
+            id: previous.id,
+            name: replaceName ? device.name : previous.name,
+            rssi: rssi,
+            advertisesNUS: previous.advertisesNUS || device.advertisesNUS,
+            advertisedServiceUUIDs: previous.advertisedServiceUUIDs + device.advertisedServiceUUIDs.filter {
+                !previous.advertisedServiceUUIDs.contains($0)
+            },
+            manufacturerIDs: previous.manufacturerIDs + device.manufacturerIDs.filter {
+                !previous.manufacturerIDs.contains($0)
+            },
+            ninebotAdvertisement: device.ninebotAdvertisement ?? previous.ninebotAdvertisement,
+            isConnectable: device.isConnectable,
+            nameSource: replaceName ? device.nameSource : previous.nameSource
+        )
+        guard combined != previous else { return false }
+        devices[index] = combined
+        let identificationChanged = previous.name != combined.name
+            || previous.advertisedServiceUUIDs != combined.advertisedServiceUUIDs
+            || previous.manufacturerIDs != combined.manufacturerIDs
+            || previous.isNinebotCandidate != combined.isNinebotCandidate
+        if identificationChanged, !matchingIndices.contains(index), matches(combined) {
+            matchingIndices.append(index)
+        }
+        return true
     }
 }
 

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 #if os(iOS)
 import SwiftUI
@@ -59,7 +60,8 @@ struct BatterySettingsView: View {
                 lanbaoMatchCodeDraft = controller.bmsConfig.lanbaoMatchCode
             }
             .sheet(isPresented: $showBMSScanner) {
-                BMSScannerSheet(controller: controller) { device in
+                BMSScannerSheet(scan: controller.bmsDeviceScan,
+                                start: controller.startBMSScan, stop: controller.stopBMSScan) { device in
                     controller.selectBMSDevice(device)
                     showBMSScanner = false
                 }
@@ -594,16 +596,15 @@ struct BatterySettingsView: View {
 }
 
 private struct BMSScannerSheet: View {
-    @ObservedObject var controller: DashboardController
+    @ObservedObject var scan: AccessoryDeviceScan
+    let start: () -> Void
+    let stop: () -> Void
     let onSelect: (BLEDiscoveredDevice) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var showAllDevices = false
 
     private var visibleDevices: [BLEDiscoveredDevice] {
-        let all = controller.discoveredBMSDevices
-        if showAllDevices { return all }
-        let matched = all.filter { BMSDriverRegistry.inferKind(for: $0) != nil }
-        return matched.isEmpty ? all : matched
+        showAllDevices ? scan.snapshot.devices : scan.snapshot.matchingDevices
     }
 
     var body: some View {
@@ -618,7 +619,7 @@ private struct BMSScannerSheet: View {
                     if visibleDevices.isEmpty {
                         HStack(spacing: 10) {
                             ProgressView()
-                            Text("正在搜索附近蓝牙 BMS / 计量模块…")
+                            Text(scan.snapshot.devices.isEmpty ? "正在搜索附近蓝牙 BMS / 计量模块…" : "尚未识别到 BMS，可打开「显示附近全部蓝牙设备」查看。")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -652,7 +653,7 @@ private struct BMSScannerSheet: View {
                                             .lineLimit(1)
                                     }
                                     Spacer()
-                                    Text(device.rssi == 0 ? "已连" : "\(device.rssi) dBm")
+                                    Text(device.rssi == 0 ? "已连" : (device.rssi == 127 ? "—" : "\(device.rssi) dBm"))
                                         .font(.caption.monospacedDigit())
                                         .foregroundStyle(.secondary)
                                 }
@@ -670,8 +671,8 @@ private struct BMSScannerSheet: View {
                     Button("关闭") { dismiss() }
                 }
             }
-            .onAppear { controller.startBMSScan() }
-            .onDisappear { controller.stopBMSScan() }
+            .onAppear(perform: start)
+            .onDisappear(perform: stop)
         }
     }
 }

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 #if os(iOS)
 import CoreGraphics
@@ -710,6 +711,36 @@ private final class RenderPipeline {
     }
 }
 
+/// Publish one snapshot for a burst of advertisements. Only the open picker observes it.
+@MainActor
+final class AccessoryDeviceScan: ObservableObject {
+    @Published private(set) var snapshot = AccessoryScanResults()
+    private var results: AccessoryScanResults?
+    private var pendingUpdate: Task<Void, Never>?
+
+    func start(matching: @escaping (BLEDiscoveredDevice) -> Bool = { _ in false }) {
+        guard results == nil else { return }
+        snapshot = AccessoryScanResults(matching: matching)
+        results = snapshot
+    }
+
+    func stop() {
+        pendingUpdate?.cancel()
+        pendingUpdate = nil
+        results = nil
+    }
+
+    func receive(_ device: BLEDiscoveredDevice) {
+        guard results?.record(device) == true, pendingUpdate == nil else { return }
+        pendingUpdate = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
+            guard let self, !Task.isCancelled, let results = self.results else { return }
+            self.snapshot = results
+            self.pendingUpdate = nil
+        }
+    }
+}
+
 @MainActor
 final class DashboardController: ObservableObject {
     @Published var selectedTheme: DashboardTheme = .cyberSport {
@@ -1034,13 +1065,13 @@ final class DashboardController: ObservableObject {
     @Published var externalControllerConfig: ExternalControllerConfig = .default
     @Published var controllerState: ExternalControllerConnectionState = .disconnected
     @Published var controllerTelemetry = ExternalControllerTelemetry()
-    @Published var discoveredControllerDevices: [BLEDiscoveredDevice] = []
+    let controllerDeviceScan = AccessoryDeviceScan()
 
     // Independent Bluetooth Smart BMS / metering module (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao / LuXing)
     @Published var bmsConfig: BMSConfig = .default
     @Published var bmsState: BMSConnectionState = .disconnected
     @Published var bmsTelemetry = BMSTelemetry()
-    @Published var discoveredBMSDevices: [BLEDiscoveredDevice] = []
+    let bmsDeviceScan = AccessoryDeviceScan()
 
     // Amap cycling navigation state (user-provided Web Service key stored securely in Keychain)
     @Published var amapKeyConfigured: Bool = false
@@ -1931,19 +1962,12 @@ final class DashboardController: ObservableObject {
     }
 
     func selectExternalControllerDevice(_ device: BLEDiscoveredDevice) {
-        guard !device.looksLikeNinebotSN && !device.advertisesNUS else {
+        guard !device.isNinebotCandidate else {
             appendLog("已忽略九号车辆主蓝牙设备（不可作为外接控制器）：\(device.name)", category: "CTRL")
             return
         }
         var next = externalControllerConfig
-        if let matched = ExternalControllerRegistry.matchedKind(for: device) {
-            let keepChosenAPTVariant = next.kind.isAPTVariant
-                && matched.isAPTVariant
-                && !APTControllerDriver.hasExplicitVariantHint(deviceName: device.name)
-            if !keepChosenAPTVariant {
-                next.kind = matched
-            }
-        }
+        next.kind = ExternalControllerRegistry.selectionKind(for: device, current: next.kind)
         let changedDevice = next.deviceNameHint.caseInsensitiveCompare(device.name) != .orderedSame
             || next.preferredDeviceID != device.id
         next.deviceNameHint = device.name
@@ -1964,12 +1988,14 @@ final class DashboardController: ObservableObject {
     }
 
     func startExternalControllerScan() {
-        discoveredControllerDevices.removeAll()
+        let savedID = externalControllerConfig.preferredDeviceID
+        controllerDeviceScan.start { $0.id == savedID || ExternalControllerRegistry.matchedKind(for: $0) != nil }
         bleTransport.controllerChannel.startScan()
         appendLog("开始扫描附近外接控制器…", category: "CTRL")
     }
 
     func stopExternalControllerScan() {
+        controllerDeviceScan.stop()
         bleTransport.controllerChannel.stopScan()
     }
 
@@ -2045,12 +2071,14 @@ final class DashboardController: ObservableObject {
     }
 
     func startBMSScan() {
-        discoveredBMSDevices.removeAll()
+        let savedID = bmsConfig.preferredDeviceID
+        bmsDeviceScan.start { $0.id == savedID || BMSDriverRegistry.inferKind(for: $0) != nil }
         bleTransport.bmsChannel.startScan()
         appendLog("开始扫描附近蓝牙 BMS / 计量模块…", category: "BMS")
     }
 
     func stopBMSScan() {
+        bmsDeviceScan.stop()
         bleTransport.bmsChannel.stopScan()
     }
 
@@ -2801,18 +2829,7 @@ final class DashboardController: ObservableObject {
         }
         bleTransport.controllerChannel.onDiscoveredDevice = { [weak self] device in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                if let idx = self.discoveredControllerDevices.firstIndex(where: { $0.id == device.id }) {
-                    self.discoveredControllerDevices[idx] = device
-                } else {
-                    self.discoveredControllerDevices.append(device)
-                }
-                self.discoveredControllerDevices.sort { lhs, rhs in
-                    let lMatch = ExternalControllerRegistry.matchedKind(for: lhs) != nil
-                    let rMatch = ExternalControllerRegistry.matchedKind(for: rhs) != nil
-                    if lMatch != rMatch { return lMatch }
-                    return lhs.rssi > rhs.rssi
-                }
+                self?.controllerDeviceScan.receive(device)
             }
         }
         smartBMSClient.onStateChanged = { [weak self] newState in
@@ -2852,18 +2869,7 @@ final class DashboardController: ObservableObject {
         }
         bleTransport.bmsChannel.onDiscoveredDevice = { [weak self] device in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                if let idx = self.discoveredBMSDevices.firstIndex(where: { $0.id == device.id }) {
-                    self.discoveredBMSDevices[idx] = device
-                } else {
-                    self.discoveredBMSDevices.append(device)
-                }
-                self.discoveredBMSDevices.sort { lhs, rhs in
-                    let lScore = BMSDriverRegistry.inferKind(for: lhs)?.score ?? 0
-                    let rScore = BMSDriverRegistry.inferKind(for: rhs)?.score ?? 0
-                    if lScore != rScore { return lScore > rScore }
-                    return lhs.rssi > rhs.rssi
-                }
+                self?.bmsDeviceScan.receive(device)
             }
         }
         bleTransport.onXiaohaReading = { [weak self] reading in

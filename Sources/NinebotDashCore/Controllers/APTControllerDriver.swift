@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 import Foundation
 
@@ -618,7 +619,7 @@ public final class APTA8FrameAccumulator {
     }
 }
 
-// MARK: - Unified Strictly Read-Only APT Driver (.aptLegacy / .aptA8 / .aptAusi)
+// MARK: - Unified Strictly Read-Only APT Driver
 
 public final class APTControllerDriver: ExternalControllerDriver {
     private struct BinaryPollTier {
@@ -634,9 +635,17 @@ public final class APTControllerDriver: ExternalControllerDriver {
         kind == .aptA8 ? 0.25 : 0.02
     }
     public let supportsWriteModeAutoFlip: Bool = true
+    private static let autoA8Window: TimeInterval = 3
+    private static let binaryTierWindow: TimeInterval = 1.8
+
+    public var minimumWriteModeProbeSec: TimeInterval {
+        guard kind == .aptAuto else { return 0 }
+        return Self.autoA8Window + Double(binaryTiers.count) * Self.binaryTierWindow + 0.5
+    }
 
     public var extraHandshakeGraceSec: TimeInterval {
         switch kind {
+        case .aptAuto: return 2 * minimumWriteModeProbeSec
         case .aptA8: return 1.5
         case .aptLegacy: return 3.5
         case .aptAusi: return 4.5
@@ -660,6 +669,8 @@ public final class APTControllerDriver: ExternalControllerDriver {
     private let legacyAccumulator = APTLegacyFrameAccumulator()
     private let a8Accumulator = APTA8FrameAccumulator()
     private let binaryTiers: [BinaryPollTier]
+    private var autoTryingA8 = true
+    private var usesA8: Bool { kind == .aptA8 || (kind == .aptAuto && autoTryingA8) }
 
     private var activeTierIndex: Int = 0
     private var tierStartedUptime: TimeInterval = 0
@@ -673,22 +684,21 @@ public final class APTControllerDriver: ExternalControllerDriver {
 
     public init(kind: ExternalControllerKind = .aptLegacy) {
         self.kind = kind
+        let legacyV5 = BinaryPollTier(command: APTBLEConstants.cmdRealtimeV5, intervalSec: 0.10, label: "APT 旧版(FD4855)")
+        let legacyV6 = BinaryPollTier(command: APTBLEConstants.cmdRealtimeV6, intervalSec: 0.12, label: "APT 旧版(FD4860)")
+        let ausi = BinaryPollTier(command: APTBLEConstants.cmdRealtimeAusi, intervalSec: 0.10, label: "APT AUSI(FD4856)")
         switch kind {
+        case .aptAuto:
+            self.binaryTiers = [legacyV5, legacyV6, ausi]
         case .aptAusi:
-            self.binaryTiers = [
-                BinaryPollTier(command: APTBLEConstants.cmdRealtimeAusi, intervalSec: 0.10, label: "APT AUSI(FD4856)"),
-                BinaryPollTier(command: APTBLEConstants.cmdRealtimeV5, intervalSec: 0.10, label: "APT 旧版(FD4855)"),
-                BinaryPollTier(command: APTBLEConstants.cmdRealtimeV6, intervalSec: 0.12, label: "APT 旧版(FD4860)")
-            ]
+            self.binaryTiers = [ausi, legacyV5, legacyV6]
         default:
-            self.binaryTiers = [
-                BinaryPollTier(command: APTBLEConstants.cmdRealtimeV5, intervalSec: 0.10, label: "APT 旧版(FD4855)"),
-                BinaryPollTier(command: APTBLEConstants.cmdRealtimeV6, intervalSec: 0.12, label: "APT 旧版(FD4860)")
-            ]
+            self.binaryTiers = [legacyV5, legacyV6]
         }
     }
 
     public func reset() {
+        autoTryingA8 = true
         legacyAccumulator.reset()
         a8Accumulator.reset()
         activeTierIndex = 0
@@ -703,7 +713,8 @@ public final class APTControllerDriver: ExternalControllerDriver {
     }
 
     public func onWriteModeFlipped(uptime: TimeInterval) {
-        // Give the active tier a fresh 1.8s dwell window in the newly flipped BLE write mode.
+        // Retry every candidate in the new write mode before the client reconnects.
+        if kind == .aptAuto { reset() }
         tierStartedUptime = uptime
         a8InitRetried = false
     }
@@ -753,10 +764,10 @@ public final class APTControllerDriver: ExternalControllerDriver {
         guard looksLikeAPTBrand(deviceName: deviceName) else { return nil }
         let upper = deviceName.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         let tokens = alphanumericTokens(upper)
-        if tokens.contains("AUSI") {
+        if tokens.contains("AUSI") || tokens.contains("APTAUSI") {
             return .aptAusi
         }
-        if tokens.contains("A8") || tokens.contains("NEW") || upper.contains("新版") {
+        if tokens.contains("A8") || tokens.contains("APTA8") || tokens.contains("NEW") || upper.contains("新版") {
             return .aptA8
         }
         return nil
@@ -777,6 +788,8 @@ public final class APTControllerDriver: ExternalControllerDriver {
         }
         let explicit = Self.explicitVariant(forDeviceName: device.name)
         switch kind {
+        case .aptAuto:
+            return true
         case .aptAusi:
             return explicit == .aptAusi
         case .aptA8:
@@ -815,7 +828,7 @@ public final class APTControllerDriver: ExternalControllerDriver {
     }
 
     public func initialReadOnlyFrames(config: ExternalControllerConfig) -> [ControllerOutboundFrame] {
-        if kind == .aptA8 {
+        if usesA8 {
             return [ControllerOutboundFrame(data: APTBLEConstants.a8InitPacket, delayAfterMs: 120)]
         }
         return [ControllerOutboundFrame(data: binaryTiers[activeTierIndex].command, delayAfterMs: 0)]
@@ -827,7 +840,7 @@ public final class APTControllerDriver: ExternalControllerDriver {
         lastValidFrameUptime: TimeInterval?,
         lastKeepaliveUptime: TimeInterval?
     ) -> Data? {
-        if kind == .aptA8 {
+        if usesA8 {
             return nil
         }
         let tier = binaryTiers[activeTierIndex]
@@ -845,12 +858,22 @@ public final class APTControllerDriver: ExternalControllerDriver {
         currentTelemetry: ExternalControllerTelemetry,
         config: ExternalControllerConfig
     ) -> ControllerTickPlan {
-        if kind == .aptA8 {
+        if tierStartedUptime == 0 {
+            tierStartedUptime = connectedAtUptime > 0 ? connectedAtUptime : uptime
+        }
+        let elapsed = uptime - tierStartedUptime
+        if usesA8 {
+            if kind == .aptAuto && !tierLocked && lastValidFrameUptime == nil && elapsed >= Self.autoA8Window {
+                autoTryingA8 = false
+                tierStartedUptime = uptime
+                return ControllerTickPlan(frames: initialReadOnlyFrames(config: config),
+                                          diagnosticMessage: "APT A8 未收到车速，开始尝试二进制实时协议")
+            }
             // New APT (A8 CSV) is passive after initialization; retry init once if no realtime telemetry arrives in 2.0s.
             if lastValidFrameUptime == nil,
                !a8InitRetried,
                connectedAtUptime > 0,
-               (uptime - connectedAtUptime) >= 2.0 {
+               !tierLocked, elapsed >= 2.0 {
                 a8InitRetried = true
                 return ControllerTickPlan(
                     frames: [ControllerOutboundFrame(data: APTBLEConstants.a8InitPacket, delayAfterMs: 120)],
@@ -860,15 +883,15 @@ public final class APTControllerDriver: ExternalControllerDriver {
             return .none
         }
 
-        if tierStartedUptime == 0 {
-            tierStartedUptime = connectedAtUptime > 0 ? connectedAtUptime : uptime
-        }
-
         // Automatic fallback tier switch after 1.8s without confirmed realtime telemetry
         if !tierLocked && lastValidFrameUptime == nil && binaryTiers.count > 1 {
-            if (uptime - tierStartedUptime) >= 1.8 {
+            if elapsed >= Self.binaryTierWindow {
                 activeTierIndex = (activeTierIndex + 1) % binaryTiers.count
                 tierStartedUptime = uptime
+                if kind == .aptAuto {
+                    legacyAccumulator.reset()
+                    warmupFramesRemaining = APTBLEConstants.legacyWarmupFrameCount
+                }
                 let nextTier = binaryTiers[activeTierIndex]
                 return ControllerTickPlan(
                     frames: [ControllerOutboundFrame(data: nextTier.command, delayAfterMs: 0)],
@@ -891,8 +914,15 @@ public final class APTControllerDriver: ExternalControllerDriver {
         now: Date,
         uptime: TimeInterval
     ) -> ControllerDecodeResult {
-        if kind == .aptA8 {
-            return ingestA8(chunk, into: &telemetry, config: config, now: now, uptime: uptime)
+        if usesA8 || (kind == .aptAuto && !tierLocked) {
+            let result = ingestA8(chunk, into: &telemetry, config: config, now: now, uptime: uptime)
+            // An A8 push can arrive after the first binary query. Keep its partial
+            // frames until either decoder has produced usable telemetry.
+            if result.speedUpdated {
+                autoTryingA8 = true
+                tierLocked = true
+            }
+            if usesA8 { return result }
         }
         return ingestLegacyBinary(chunk, into: &telemetry, config: config, now: now, uptime: uptime)
     }

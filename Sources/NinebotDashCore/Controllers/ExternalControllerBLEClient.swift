@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 import Foundation
 
@@ -546,7 +547,7 @@ public final class ExternalControllerBLEClient {
            lastRealtimeUptime == nil,
            !hasFlippedWriteModeInSession,
            connectedAtUptime > 0,
-           (now - connectedAtUptime) >= timing.writeModeFlipTimeoutSec {
+           (now - connectedAtUptime) >= max(timing.writeModeFlipTimeoutSec, driver.minimumWriteModeProbeSec) {
             hasFlippedWriteModeInSession = true
             preferWriteWithResponse.toggle()
             cancelPendingBursts()
