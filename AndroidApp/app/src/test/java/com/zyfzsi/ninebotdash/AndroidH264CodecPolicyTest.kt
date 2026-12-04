@@ -284,19 +284,19 @@ class AndroidH264CodecPolicyTest {
 
     @Test
     fun mediaTekVbrEffectiveBitrateStepsDownBoundedWhileCbrAndQualcommStayUnscaled() {
-        // Step 0 keeps nominal bitrate (738 kbps)
+        // Step 0 starts with 0.78x VBR headroom (~702 kbps at 900k L0, ~575 kbps at 738k L1)
         assertEquals(
-            738_000,
+            702_000,
             H264CodecSelectionPolicy.effectiveConfiguredBitrate(
-                targetBitrateBps = 738_000,
+                targetBitrateBps = 900_000,
                 isMediaTekHardware = true,
                 isCbrMode = false,
                 mtkVbrScaleStep = 0
             )
         )
-        // Step 1 scales down to 0.72x (~531 kbps) so MediaTek VBR raises QP
+        // Step 1 scales down to 0.58x (~428 kbps at 738k L1) so MediaTek VBR raises QP cleanly
         assertEquals(
-            531_360,
+            428_040,
             H264CodecSelectionPolicy.effectiveConfiguredBitrate(
                 targetBitrateBps = 738_000,
                 isMediaTekHardware = true,
@@ -304,9 +304,9 @@ class AndroidH264CodecPolicyTest {
                 mtkVbrScaleStep = 1
             )
         )
-        // Step 2 scales down to 0.54x (~398 kbps), and out-of-range steps clamp cleanly to Step 2 (>=320 kbps floor)
+        // Step 2 scales down to 0.44x (~324 kbps at 738k), and out-of-range steps clamp cleanly (>=320 kbps floor)
         assertEquals(
-            398_520,
+            324_720,
             H264CodecSelectionPolicy.effectiveConfiguredBitrate(
                 targetBitrateBps = 738_000,
                 isMediaTekHardware = true,
@@ -398,7 +398,7 @@ class AndroidH264CodecPolicyTest {
         assertEquals("IDR7", snappedIdr.selectedFrame?.id)
         assertFalse(snappedIdr.awaitingRecoveryIdr)
 
-        // 6. If a trailing P-frame after an IDR had to be discarded ([IDR8, P9]), emits IDR8 and marks awaiting IDR
+        // 6. If a trailing P-frame after an IDR had to be discarded ([IDR8, P9]), single-frame selector marks awaiting IDR
         val trailingPDiscarded = H264CodecSelectionPolicy.selectOutputFrame(
             preDrained = listOf(StubFrame("IDR8", true), StubFrame("P9", false)),
             postDrained = emptyList(),
@@ -407,5 +407,25 @@ class AndroidH264CodecPolicyTest {
         )
         assertEquals("IDR8", trailingPDiscarded.selectedFrame?.id)
         assertTrue(trailingPDiscarded.awaitingRecoveryIdr)
+
+        // 7. Push-mode selectOutputFrames emits 1-frame catch-up ([P10] + [P11]) contiguously without dropping P11!
+        val catchUpPair = H264CodecSelectionPolicy.selectOutputFrames(
+            preDrained = listOf(StubFrame("P10", false)),
+            postDrained = listOf(StubFrame("P11", false)),
+            wasAwaitingRecoveryIdr = false,
+            isKeyframe = { it.key }
+        )
+        assertEquals(listOf("P10", "P11"), catchUpPair.selectedFrames.map { it.id })
+        assertFalse(catchUpPair.awaitingRecoveryIdr)
+
+        // 8. Push-mode >=3-frame stall ([P12, P13, P14]) emits P12 and arms recovery IDR
+        val deepStall = H264CodecSelectionPolicy.selectOutputFrames(
+            preDrained = listOf(StubFrame("P12", false), StubFrame("P13", false)),
+            postDrained = listOf(StubFrame("P14", false)),
+            wasAwaitingRecoveryIdr = false,
+            isKeyframe = { it.key }
+        )
+        assertEquals(listOf("P12"), deepStall.selectedFrames.map { it.id })
+        assertTrue(deepStall.awaitingRecoveryIdr)
     }
 }

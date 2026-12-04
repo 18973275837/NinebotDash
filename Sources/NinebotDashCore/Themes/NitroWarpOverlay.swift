@@ -376,7 +376,7 @@ public func nitroStrobePulseWave(phase: Double) -> Double {
 }
 
 /// Advances the three-stage Nitro transition state once per frame before theme dispatch so renderers
-/// know whether `fx.takeoverMix >= 0.998` allows skipping the underlying theme completely.
+/// know whether `fx.takeoverMix >= 0.645` (`voidAlpha == 1.0`) allows skipping the underlying theme completely.
 public func stepNitroOverlayFX(
     fx: NitroOverlayFXState,
     s: TelemetrySnapshot,

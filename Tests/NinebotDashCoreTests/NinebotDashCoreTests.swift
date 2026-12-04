@@ -6638,5 +6638,21 @@ final class NinebotDashCoreTests: XCTestCase {
         standbyCtrlClient.disconnect()
         standbyCtrlClient.syncBarrier()
     }
+
+    func testDiagnosticLogStoreCachesPerEntryRedactionAndPreservesRawMode() {
+        let store = DiagnosticLogStore(maxEntries: 1200)
+        for i in 0..<1200 {
+            store.append("SN=23DFB2625J0862 MAC=FD:CC:11:22:33:C0 IP=192.168.1.42 frame=\(i)", category: "BLE")
+        }
+        let redacted = store.allEntries(redacted: true)
+        XCTAssertEqual(redacted.count, 1200)
+        XCTAssertTrue(redacted[0].contains("SN=23D***62"))
+        XCTAssertTrue(redacted[0].contains("FD:CC:**:**:**:C0"))
+        XCTAssertTrue(redacted[0].contains("192.168.1.*"))
+
+        let unredacted = store.allEntries(redacted: false)
+        XCTAssertTrue(unredacted[0].contains("SN=23DFB2625J0862"))
+        XCTAssertTrue(unredacted[0].contains("192.168.1.42"))
+    }
 }
 #endif

@@ -672,7 +672,11 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             null
         }
 
-        val videoBuf = if (activeModel.codec == NinebotTransportCodec.H264_KCP) 262_144 else 65_536
+        val videoBuf = when (activeModel.codec) {
+            NinebotTransportCodec.H264_KCP -> 262_144
+            NinebotTransportCodec.H264_UDP -> 131_072
+            else -> 65_536
+        }
         val vSock = NinebotUdpSocket(
             localIp = resolvedLocal,
             localPort = videoPort,
@@ -1634,47 +1638,18 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             publishStats()
             return
         }
-        val prevLevel = synchronized(lock) { currentStats.congestionLevel }
-        val prevKbps = synchronized(lock) { currentStats.currentKbps }
         val prevBitrate = activeBitrate
         activeBitrate = adj.targetBitrate
         val currentEncoder = encoder
-        val now = uptimeSec()
-        var mtkRebuiltForBitrate = false
-        if (adj.level == 0) {
-            mtkVbrScaleStep = 0
-        }
         consecutiveMtkOvershootSeconds = 0
-        if (adj.level == 0 && prevLevel >= 2 && currentEncoder != null) {
-            // Recreate MediaCodec cleanly when recovering from deep congestion to clear any vendor QP drift.
-            currentEncoder.release()
-            encoder = null
+        // Update bitrate dynamically in-place without tearing down MediaCodec on transient RTT shifts:
+        // destroying a warmed-up MediaTek VBR encoder stalls 100-500ms and resets its VBR sliding window
+        // back to cold-start low QP (~1.8 Mbps bursts). Session-learned mtkVbrScaleStep stays sticky.
+        currentEncoder?.updateBitrate(adj.targetBitrate, mtkVbrScaleStep)
+        if (adj.targetBitrate > prevBitrate) {
             lastKeyframeTime = Double.NEGATIVE_INFINITY
             framesSinceLastKeyframe = 0
             pendingLossRecoveryIDR = false
-        } else if (
-            currentEncoder != null &&
-            currentEncoder.isMediaTekHardware &&
-            adj.targetBitrate < prevBitrate &&
-            prevKbps > (adj.targetBitrate / 1000.0) * 1.15 &&
-            (now - lastMtkBitrateRebuildUptime) >= 12.0
-        ) {
-            // MediaTek hardware AVC encoders often ignore dynamic bitrate reductions;
-            // recreate cleanly at most once per 12s cooldown when congestion lowers targetBitrate.
-            lastMtkBitrateRebuildUptime = now
-            currentEncoder.release()
-            encoder = null
-            lastKeyframeTime = Double.NEGATIVE_INFINITY
-            framesSinceLastKeyframe = 0
-            pendingLossRecoveryIDR = false
-            mtkRebuiltForBitrate = true
-        } else {
-            currentEncoder?.updateBitrate(adj.targetBitrate, mtkVbrScaleStep)
-            if (adj.targetBitrate > prevBitrate) {
-                lastKeyframeTime = Double.NEGATIVE_INFINITY
-                framesSinceLastKeyframe = 0
-                pendingLossRecoveryIDR = false
-            }
         }
         synchronized(lock) {
             currentStats = currentStats.copy(
@@ -1682,8 +1657,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 activeBitrateKbps = adj.targetBitrate / 1000
             )
         }
-        val rebuildNote = if (mtkRebuiltForBitrate) "，已重建天玑硬编以落稳码率" else ""
-        emitLog("自适应流控调整：档位 ${adj.level} -> ${adj.targetBitrate / 1000} kbps$drainNote$rebuildNote（${adj.reason}）")
+        emitLog("自适应流控调整：档位 ${adj.level} -> ${adj.targetBitrate / 1000} kbps$drainNote（${adj.reason}）")
         publishStats()
     }
 
@@ -1873,106 +1847,117 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             return
         }
 
-        val encoded = encodeFrame(bitmap, now, forceIDR) ?: return
-        val tsMs = max(0.0, (now - startedAtSec) * 1000.0).toLong()
+        val encodedFrames = encodeFrames(bitmap, now, forceIDR)
+        if (encodedFrames.isEmpty()) return
         val maxRtpPayload = if (activeModel.codec == NinebotTransportCodec.H264_KCP) {
             NinebotPacketizer.KCP_MAX_PAYLOAD_SIZE
         } else {
             NinebotPacketizer.MAX_PAYLOAD_SIZE
         }
-        val packets = packetizer.makeVideoPackets(
-            annexB = encoded.annexB,
-            timestampMs = tsMs,
-            isKeyframe = encoded.isKeyframe,
-            repeatKeyframe = false,
-            maxPayloadSize = maxRtpPayload
-        )
+        val fallbackTsMs = max(0.0, (now - startedAtSec) * 1000.0).toLong()
 
-        var frameBytes = 0L
-        if (activeModel.codec == NinebotTransportCodec.H264_KCP) {
-            val kcp = kcpSession ?: return
-            if (!kcp.enqueueFrame(packets)) {
-                skippedCongestionFrames += 1
-                lastKeyframeTime = Double.NEGATIVE_INFINITY
-                synchronized(lock) {
-                    currentStats = currentStats.copy(skippedCongestionFrames = skippedCongestionFrames)
-                }
-                return
-            }
-            if (kcpFirstFrameEnqueuedAt == null) {
-                kcpFirstFrameEnqueuedAt = now
-                kcpLastProbeWindowAt = now
-            }
-            kcp.flush(now)
-            for (pkt in packets) frameBytes += pkt.size
-            if (encoded.isKeyframe) {
-                lastKeyframeTime = now
-                framesSinceLastKeyframe = 0
-                pendingLossRecoveryIDR = false
-            } else {
-                framesSinceLastKeyframe += 1
-            }
-            if (!loggedFirstFrame) {
-                loggedFirstFrame = true
-                val hasSps = AnnexBHelper.containsNalType(7, encoded.annexB)
-                val hasPps = AnnexBHelper.containsNalType(8, encoded.annexB)
-                emitLog("首帧 7 寸 H.264/KCP 已入队：${activeModel.width}×${activeModel.height}，${encoded.annexB.size} 字节，${packets.size} 个 RTP 包，SPS=$hasSps，PPS=$hasPps")
-            }
-            recordSentFrameMetricsOnWorker(packets.size, frameBytes, now)
-            return
-        }
+        for (encoded in encodedFrames) {
+            val frameNow = uptimeSec()
+            val tsMs = if (encoded.ptsUs > 0L) (encoded.ptsUs / 1_000L) else fallbackTsMs
+            val packets = packetizer.makeVideoPackets(
+                annexB = encoded.annexB,
+                timestampMs = tsMs,
+                isKeyframe = encoded.isKeyframe,
+                repeatKeyframe = false,
+                maxPayloadSize = maxRtpPayload
+            )
 
-        try {
-            for (index in packets.indices) {
-                if (!synchronized(lock) { active }) return
-                val pkt = packets[index]
-                vSock.send(pkt)
-                frameBytes += pkt.size
-                if (packets.size > 4 && index + 1 < packets.size && (index + 1) % 2 == 0) {
-                    LockSupport.parkNanos(450_000L)
-                }
-            }
-            consecutiveLinkErrors = 0
-            if (encoded.isKeyframe) {
-                lastKeyframeTime = now
-                framesSinceLastKeyframe = 0
-                pendingLossRecoveryIDR = false
-            } else {
-                framesSinceLastKeyframe += 1
-            }
-            if (!loggedFirstFrame) {
-                loggedFirstFrame = true
-                val hasSps = AnnexBHelper.containsNalType(7, encoded.annexB)
-                val hasPps = AnnexBHelper.containsNalType(8, encoded.annexB)
-                emitLog("首帧 H.264 已发出：${activeModel.width}×${activeModel.height}，${encoded.annexB.size} 字节，${packets.size} 个 UDP 包，关键帧=${encoded.isKeyframe}，SPS=$hasSps，PPS=$hasPps")
-            }
-            recordSentFrameMetricsOnWorker(packets.size, frameBytes, now)
-        } catch (t: Throwable) {
-            if (NinebotUdpSocket.isLinkBrokenError(t)) {
-                consecutiveLinkErrors += 1
-                if (now - lastTransientErrorLogTime >= 5.0) {
-                    lastTransientErrorLogTime = now
-                    emitLog("视频 UDP 网卡/路由中断：${t.message}")
-                }
-                if (handleP2pKernelMissingOnWorker(reason = "视频通道检测到 P2P 网卡中断", now = now)) {
+            var frameBytes = 0L
+            if (activeModel.codec == NinebotTransportCodec.H264_KCP) {
+                val kcp = kcpSession ?: return
+                if (!kcp.enqueueFrame(packets)) {
+                    skippedCongestionFrames += 1
+                    lastKeyframeTime = Double.NEGATIVE_INFINITY
+                    synchronized(lock) {
+                        currentStats = currentStats.copy(skippedCongestionFrames = skippedCongestionFrames)
+                    }
                     return
                 }
-                if (consecutiveLinkErrors >= 3) {
-                    attemptSocketRecoveryOnWorker(
-                        reason = "视频通道连续 $consecutiveLinkErrors 次网卡/路由异常",
-                        now = now
-                    )
+                if (kcpFirstFrameEnqueuedAt == null) {
+                    kcpFirstFrameEnqueuedAt = frameNow
+                    kcpLastProbeWindowAt = frameNow
                 }
-            } else if (NinebotUdpSocket.isTransientError(t)) {
-                if (now - lastTransientErrorLogTime >= 5.0) {
-                    lastTransientErrorLogTime = now
-                    emitLog("视频 UDP 暂时发送受阻（等待下一关键帧自动恢复）：${t.message}")
+                kcp.flush(frameNow)
+                for (pkt in packets) frameBytes += pkt.size
+                if (encoded.isKeyframe) {
+                    lastKeyframeTime = frameNow
+                    framesSinceLastKeyframe = 0
+                    pendingLossRecoveryIDR = false
+                } else {
+                    framesSinceLastKeyframe += 1
                 }
-            } else {
-                if (now - lastNonTransientErrorLogTime >= 5.0) {
-                    lastNonTransientErrorLogTime = now
-                    emitLog("视频发送失败：${t.message}")
+                if (!loggedFirstFrame) {
+                    loggedFirstFrame = true
+                    val hasSps = AnnexBHelper.containsNalType(7, encoded.annexB)
+                    val hasPps = AnnexBHelper.containsNalType(8, encoded.annexB)
+                    emitLog("首帧 7 寸 H.264/KCP 已入队：${activeModel.width}×${activeModel.height}，${encoded.annexB.size} 字节，${packets.size} 个 RTP 包，SPS=$hasSps，PPS=$hasPps")
                 }
+                recordSentFrameMetricsOnWorker(packets.size, frameBytes, frameNow)
+                continue
+            }
+
+            try {
+                for (index in packets.indices) {
+                    if (!synchronized(lock) { active }) return
+                    val pkt = packets[index]
+                    vSock.send(pkt)
+                    frameBytes += pkt.size
+                    // Smoothly pace large keyframes & full-screen color transitions (>12 packets) so weak
+                    // 5-inch embedded 2.4 GHz Wi-Fi RX FIFOs don't drop a slice packet during motor/regen bursts.
+                    if (packets.size > 12 && index >= 4 && index + 1 < packets.size) {
+                        LockSupport.parkNanos(320_000L)
+                    } else if (packets.size > 4 && index + 1 < packets.size && (index + 1) % 2 == 0) {
+                        LockSupport.parkNanos(450_000L)
+                    }
+                }
+                consecutiveLinkErrors = 0
+                if (encoded.isKeyframe) {
+                    lastKeyframeTime = frameNow
+                    framesSinceLastKeyframe = 0
+                    pendingLossRecoveryIDR = false
+                } else {
+                    framesSinceLastKeyframe += 1
+                }
+                if (!loggedFirstFrame) {
+                    loggedFirstFrame = true
+                    val hasSps = AnnexBHelper.containsNalType(7, encoded.annexB)
+                    val hasPps = AnnexBHelper.containsNalType(8, encoded.annexB)
+                    emitLog("首帧 H.264 已发出：${activeModel.width}×${activeModel.height}，${encoded.annexB.size} 字节，${packets.size} 个 UDP 包，关键帧=${encoded.isKeyframe}，SPS=$hasSps，PPS=$hasPps")
+                }
+                recordSentFrameMetricsOnWorker(packets.size, frameBytes, frameNow)
+            } catch (t: Throwable) {
+                if (NinebotUdpSocket.isLinkBrokenError(t)) {
+                    consecutiveLinkErrors += 1
+                    if (frameNow - lastTransientErrorLogTime >= 5.0) {
+                        lastTransientErrorLogTime = frameNow
+                        emitLog("视频 UDP 网卡/路由中断：${t.message}")
+                    }
+                    if (handleP2pKernelMissingOnWorker(reason = "视频通道检测到 P2P 网卡中断", now = frameNow)) {
+                        return
+                    }
+                    if (consecutiveLinkErrors >= 3) {
+                        attemptSocketRecoveryOnWorker(
+                            reason = "视频通道连续 $consecutiveLinkErrors 次网卡/路由异常",
+                            now = frameNow
+                        )
+                    }
+                } else if (NinebotUdpSocket.isTransientError(t)) {
+                    if (frameNow - lastTransientErrorLogTime >= 5.0) {
+                        lastTransientErrorLogTime = frameNow
+                        emitLog("视频 UDP 暂时发送受阻（等待下一关键帧自动恢复）：${t.message}")
+                    }
+                } else {
+                    if (frameNow - lastNonTransientErrorLogTime >= 5.0) {
+                        lastNonTransientErrorLogTime = frameNow
+                        emitLog("视频发送失败：${t.message}")
+                    }
+                }
+                return
             }
         }
     }
@@ -2142,14 +2127,15 @@ class AndroidNinebotStreamer(private val appContext: Context) {
             if (enc != null &&
                 enc.isMediaTekHardware &&
                 !enc.isCbrMode &&
-                congestionGovernor.level >= 1 &&
                 mtkVbrScaleStep < maxMtkScaleStep &&
-                (now - encoderCreatedAtUptime) >= 3.0
+                (now - encoderCreatedAtUptime) >= 25.0
             ) {
+                // Allow 25s VBR rate-control warm-up before evaluating steady-state overshoot;
+                // once stepped down, mtkVbrScaleStep stays sticky for the rest of the session.
                 val capKbps = activeBitrate / 1000.0
-                if (kbpsSample > capKbps * 1.30) {
+                if (kbpsSample > capKbps * 1.35) {
                     consecutiveMtkOvershootSeconds += 1
-                    if (consecutiveMtkOvershootSeconds >= 3 && (now - lastMtkBitrateRebuildUptime) >= 20.0) {
+                    if (consecutiveMtkOvershootSeconds >= 5 && (now - lastMtkBitrateRebuildUptime) >= 30.0) {
                         mtkVbrScaleStep += 1
                         lastMtkBitrateRebuildUptime = now
                         consecutiveMtkOvershootSeconds = 0
@@ -2187,13 +2173,13 @@ class AndroidNinebotStreamer(private val appContext: Context) {
         if (shouldRefreshMetrics) publishStats()
     }
 
-    private fun encodeFrame(bitmap: Bitmap, now: Double, forceIDR: Boolean): EncodedH264Frame? {
+    private fun encodeFrames(bitmap: Bitmap, now: Double, forceIDR: Boolean): List<EncodedH264Frame> {
         var activeCodecLabel: String? = encoder?.activeCodecDescription
         var activeCandidateKey: String? = encoder?.activeCandidateKey
         return try {
             if (encoder == null) {
                 if (consecutiveEncoderErrors > 1 && now - lastEncoderErrorTime < 0.5) {
-                    return null
+                    return emptyList()
                 }
                 val newEnc = AndroidH264Encoder(
                     width = activeModel.width,
@@ -2214,15 +2200,15 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 framesSinceLastKeyframe = 0
                 pendingLossRecoveryIDR = false
             }
-            val enc = encoder ?: return null
+            val enc = encoder ?: return emptyList()
             val needKeyframe = forceIDR || !lastKeyframeTime.isFinite()
             val ptsUs = (max(0.0, now - startedAtSec) * 1_000_000.0).toLong()
-            val frame = enc.encodeBitmap(bitmap, ptsUs, needKeyframe)
-            if (frame != null) {
+            val frames = enc.encodeFrames(bitmap, ptsUs, needKeyframe)
+            if (frames.isNotEmpty()) {
                 encoderProducedFrame = true
                 consecutiveEncoderErrors = 0
             }
-            frame
+            frames
         } catch (t: Throwable) {
             val failedBeforeFirstFrame = (encoder != null && !encoderProducedFrame)
             encoder?.release()
@@ -2249,7 +2235,7 @@ class AndroidNinebotStreamer(private val appContext: Context) {
                 val codecNote = activeCodecLabel?.let { " [$it]" } ?: ""
                 emitLog("H.264 编码恢复$codecNote：$detail")
             }
-            null
+            emptyList()
         }
     }
 

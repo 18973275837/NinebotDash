@@ -4530,4 +4530,29 @@ class NinebotDashCoreTest {
         )
         standbyCtrlClient.shutdown()
     }
+
+    @Test
+    fun diagnosticLogStoreCachesPerEntryRedactionAndPreservesRawMode() {
+        val store = com.zyfzsi.ninebotdash.core.telemetry.DiagnosticLogStore(maxEntries = 1200)
+        for (i in 0 until 1200) {
+            store.append("SN=23DFB2625J0862 MAC=FD:CC:11:22:33:C0 IP=192.168.1.42 frame=$i", "BLE")
+        }
+        val redactedFirst = store.allEntries(redacted = true)
+        assertEquals(1200, redactedFirst.size)
+        assertTrue(redactedFirst[0].contains("SN=23D***62"))
+        assertTrue(redactedFirst[0].contains("FD:CC:**:**:**:C0"))
+        assertTrue(redactedFirst[0].contains("192.168.1.*"))
+
+        // Cached pass must remain fast (<30ms for 1,200 entries) and preserve raw toggle
+        val startNs = System.nanoTime()
+        repeat(20) {
+            assertEquals(1200, store.allEntries(redacted = true).size)
+        }
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
+        assertTrue("Expected cached 20x1200 redaction reads under 250ms, took ${elapsedMs}ms", elapsedMs < 250.0)
+
+        val unredacted = store.allEntries(redacted = false)
+        assertTrue(unredacted[0].contains("SN=23DFB2625J0862"))
+        assertTrue(unredacted[0].contains("192.168.1.42"))
+    }
 }

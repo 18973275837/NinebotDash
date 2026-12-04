@@ -266,11 +266,47 @@ class AndroidH264Encoder(
     }
 
     /**
-     * Submits [bitmap] (`848x480` / `1024x600`) to the active MediaCodec encoder (Surface or YUV420 ByteBuffer)
-     * and drains the resulting Annex-B H.264 frame.
-     *
-     * Always drains ready output buffers non-blockingly BEFORE touching `inputSurface` (`lockHardwareCanvas`)
-     * so transient background CPU stalls can never fill MediaCodec's output buffer pool and deadlock Surface.
+     * Push-mode encoder entry (`NinebotStreamer` 5-inch UDP / 7-inch KCP): drains ready output buffers
+     * BEFORE touching `inputSurface` so transient background stalls can never deadlock `lockHardwareCanvas`,
+     * and returns up to 2 contiguous frames on a 1-frame catch-up without dropping a valid P-frame.
+     */
+    fun encodeFrames(bitmap: Bitmap, ptsUs: Long, forceKeyframe: Boolean): List<EncodedH264Frame> {
+        if (released) return emptyList()
+
+        val preDrained = drainAvailableFrames(waitFirstFrameBudgetNs = 0L, fallbackPtsUs = ptsUs)
+        val hasMultiFrameBacklog = preDrained.size >= 2 && !preDrained.last().isKeyframe
+        val requestSyncBeforeSubmit = forceKeyframe || awaitingDroppedChainIdr || hasMultiFrameBacklog
+
+        if (requestSyncBeforeSubmit) {
+            requestSyncFrameNow()
+        }
+
+        if (activePlan.inputMode == H264CodecSelectionPolicy.InputMode.SURFACE) {
+            submitBitmapToSurface(bitmap)
+        } else {
+            submitBitmapToYuvInputBuffer(bitmap, ptsUs)
+        }
+
+        val waitBudgetNs = when {
+            preDrained.size == 1 && !requestSyncBeforeSubmit && !awaitingDroppedChainIdr -> 15_000_000L
+            cachedSpsPps == null -> 65_000_000L
+            else -> 45_000_000L
+        }
+        val postDrained = drainAvailableFrames(waitFirstFrameBudgetNs = waitBudgetNs, fallbackPtsUs = ptsUs)
+        val decision = H264CodecSelectionPolicy.selectOutputFrames(
+            preDrained = preDrained,
+            postDrained = postDrained,
+            wasAwaitingRecoveryIdr = awaitingDroppedChainIdr,
+            isKeyframe = { it.isKeyframe }
+        )
+        awaitingDroppedChainIdr = decision.awaitingRecoveryIdr
+        return decision.selectedFrames
+    }
+
+    /**
+     * Single-frame pull-mode entry (`ZeehoStreamer` & self-test): if [preDrained] already holds 1 valid
+     * contiguous frame, leaves the newly submitted frame in `MediaCodec` for the next pull instead of
+     * discarding a contiguous P-frame.
      */
     fun encodeBitmap(bitmap: Bitmap, ptsUs: Long, forceKeyframe: Boolean): EncodedH264Frame? {
         if (released) return null
@@ -283,19 +319,17 @@ class AndroidH264Encoder(
             requestSyncFrameNow()
         }
 
-        var submittedInput = true
         if (activePlan.inputMode == H264CodecSelectionPolicy.InputMode.SURFACE) {
             submitBitmapToSurface(bitmap)
         } else {
-            submittedInput = submitBitmapToYuvInputBuffer(bitmap, ptsUs)
+            submitBitmapToYuvInputBuffer(bitmap, ptsUs)
         }
 
-        val waitBudgetNs = when {
-            // Steady 1-frame async pipeline already has a valid contiguous frame ready in hand — don't block 45ms
-            preDrained.size == 1 && !requestSyncBeforeSubmit -> 0L
-            cachedSpsPps == null -> 65_000_000L
-            else -> 45_000_000L
+        if (preDrained.size == 1 && !requestSyncBeforeSubmit && !awaitingDroppedChainIdr) {
+            return preDrained[0]
         }
+
+        val waitBudgetNs = if (cachedSpsPps == null) 65_000_000L else 45_000_000L
         val postDrained = drainAvailableFrames(waitFirstFrameBudgetNs = waitBudgetNs, fallbackPtsUs = ptsUs)
         val decision = H264CodecSelectionPolicy.selectOutputFrame(
             preDrained = preDrained,

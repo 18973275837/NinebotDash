@@ -135,6 +135,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.min
@@ -408,6 +409,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     @Volatile
     private var appForeground = true
+    private val uiLogFlushScheduled = AtomicBoolean(false)
+    @Volatile
+    private var uiLogsDirtyInBackground = false
     private val powerStateLock = Any()
     private val renderTimerLock = Any()
     private var renderTimer: ScheduledFuture<*>? = null
@@ -801,6 +805,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         appForeground = foreground
         syncBackgroundPowerState()
         if (foreground) {
+            if (uiLogsDirtyInBackground) {
+                flushLogsToUiStateImmediate()
+            }
             refreshLocalIp()
             refreshBatteryOptimizationState()
             refreshLocationPermissionState(upgradeRunningServiceIfNeeded = true)
@@ -2535,10 +2542,12 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     fun setRedactDiagnosticLogs(enabled: Boolean) {
         logStore.isRedactionEnabled = enabled
+        val snapshot = logStore.allEntries(redacted = enabled)
+        uiLogsDirtyInBackground = false
         _uiState.update {
             it.copy(
                 redactDiagnosticLogs = enabled,
-                logs = logStore.allEntries(redacted = enabled)
+                logs = snapshot
             )
         }
     }
@@ -2562,13 +2571,34 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     fun clearLogs() {
         logStore.clear()
+        uiLogsDirtyInBackground = false
         _uiState.update { it.copy(logs = emptyList()) }
         appendLog("日志已清空", "LOG")
     }
 
+    private fun flushLogsToUiStateImmediate() {
+        uiLogsDirtyInBackground = false
+        val redact = _uiState.value.redactDiagnosticLogs
+        val snapshot = logStore.allEntries(redacted = redact)
+        _uiState.update { it.copy(logs = snapshot) }
+    }
+
     fun appendLog(message: String, category: String = "SYS") {
         logStore.append(message, category)
-        _uiState.update { it.copy(logs = logStore.allEntries(redacted = it.redactDiagnosticLogs)) }
+        if (!appForeground) {
+            uiLogsDirtyInBackground = true
+            return
+        }
+        if (uiLogFlushScheduled.compareAndSet(false, true)) {
+            mainHandler.post {
+                uiLogFlushScheduled.set(false)
+                if (!appForeground) {
+                    uiLogsDirtyInBackground = true
+                    return@post
+                }
+                flushLogsToUiStateImmediate()
+            }
+        }
     }
 
     // MARK: - Render Loop

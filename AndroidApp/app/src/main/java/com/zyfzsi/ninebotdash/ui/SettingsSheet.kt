@@ -4,6 +4,7 @@
 
 package com.zyfzsi.ninebotdash.ui
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -349,10 +350,17 @@ fun SettingsSheet(
                     )
                 }
                 RowDivider()
+                val isXiaomiRom = Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true) ||
+                    Build.BRAND.equals("Redmi", ignoreCase = true) ||
+                    Build.BRAND.equals("POCO", ignoreCase = true)
                 ListRow(
                     title = "关闭电池优化",
                     subtitle = if (state.ignoringBatteryOptimizations) {
-                        "已设为后台「无限制」，防止锁屏装兜骑行时画面被冻结"
+                        if (isXiaomiRom) {
+                            "已开免电池优化；小米/澎湃OS建议点此确认「省电策略」已选「无限制」"
+                        } else {
+                            "已设为后台「无限制」，防止锁屏装兜骑行时画面被冻结"
+                        }
                     } else {
                         "当前受系统后台省电限制，锁屏骑行易被冻结卡住，点此设为「无限制」"
                     },

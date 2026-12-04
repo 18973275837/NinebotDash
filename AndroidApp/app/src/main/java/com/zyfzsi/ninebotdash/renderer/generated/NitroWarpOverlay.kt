@@ -137,7 +137,7 @@ fun nitroStrobePulseWave(phase: Double): Double {
 }
 
 /// Advances the three-stage Nitro transition state once per frame before theme dispatch so renderers
-/// know whether `fx.takeoverMix >= 0.998` allows skipping the underlying theme completely.
+/// know whether `fx.takeoverMix >= 0.645` (`voidAlpha == 1.0`) allows skipping the underlying theme completely.
 fun stepNitroOverlayFX(fx: NitroOverlayFXState, s: TelemetrySnapshot, themeKey: String) {
     val strobePreHoldSec = 2.00
     val warpDissolveSec = 0.72
