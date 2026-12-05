@@ -52,33 +52,24 @@ fun drawStudio4580012345Theme(canvas: DashCanvas, powerFX: PowerFXState, reactiv
         leftTopLabel = "BATTERY"
         leftTopValue = "${percent}%"
     }
-    val wattsPerGear = 1000.0
     var dialUnitText = "×100 W"
-    var gialloFraction = 0.0
+    val gialloFraction = dClamp(ctx.fx.powerDialNeedleFrac, 0.0, 1.0)
     var gearValue = "1"
-    var needleColor = rgba(242.0, 12.0, 4.0)
+    val needleColor = rgba(242.0, 12.0, 4.0)
     var gearTextColor = rgba(249.0, 248.0, 238.0)
     if (s.vehiclePowerWatts != null) {
-        val smoothWatts = ctx.fx.powerDialWattsSmooth
-        if (smoothWatts < -15.0) {
-            gialloFraction = dClamp(dAbs(smoothWatts) / wattsPerGear, 0.0, 1.0)
+        if (ctx.fx.powerDialRegenActive) {
             gearValue = "REG"
-            needleColor = rgba(72.0, 226.0, 152.0)
             gearTextColor = rgba(182.0, 248.0, 212.0)
         } else {
-            val activeGear = iMax(1, ctx.fx.virtualPowerGear)
-            val gearFloor = toDouble(activeGear - 1) * wattsPerGear
-            gialloFraction = dClamp((dMax(0.0, smoothWatts) - gearFloor) / wattsPerGear, 0.0, 1.0)
-            gearValue = "${activeGear}"
+            gearValue = "${iMax(1, ctx.fx.virtualPowerGear)}"
         }
     } else {
         dialUnitText = "×0.1 G"
         val gSmooth = ctx.fx.powerDialGSmooth
         val cleanG = if (dAbs(gSmooth) < 0.005) 0.0 else gSmooth
-        gialloFraction = dClamp(dAbs(cleanG), 0.0, 1.0)
         gearValue = fmtSigned2(cleanG) + "G"
         if (cleanG < -0.03) {
-            needleColor = rgba(72.0, 226.0, 152.0)
             gearTextColor = rgba(182.0, 248.0, 212.0)
         }
     }

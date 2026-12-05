@@ -171,9 +171,13 @@ public final class ReactiveThemeState {
     // Dedicated Live2D animation bus for FireflyTheme
     public var fireflyFX: FireflyFXState = FireflyFXState()
 
-    // Per-renderer damped power/G dial & virtual power gear hysteresis bus
+    // Per-renderer damped power/G dial & mechanical virtual-gear tachometer kinematics
     public var powerDialWattsSmooth: Double = 0.0
     public var powerDialGSmooth: Double = 0.0
+    public var powerDialNeedleFrac: Double = 0.0
+    public var powerDialShiftReset: Bool = false
+    public var powerDialGearHoldSec: Double = 99.0
+    public var powerDialRegenActive: Bool = false
     public var virtualPowerGear: Int = 1
 
     public init() {}
@@ -344,10 +348,29 @@ public func beginReactiveThemeFrame(
         state.rollOffset = 0.0
         state.lastHeading = headingNorm
         state.warpSurge = targetSurge
-        state.powerDialWattsSmooth = s.vehiclePowerWatts ?? 0.0
+        let snapWatts = s.vehiclePowerWatts ?? 0.0
+        state.powerDialWattsSmooth = snapWatts
         state.powerDialGSmooth = gRaw
-        let snapDriveWatts = dMax(0.0, s.vehiclePowerWatts ?? 0.0)
-        state.virtualPowerGear = iMax(1, floorInt(snapDriveWatts / 1000.0) + 1)
+        state.powerDialShiftReset = false
+        state.powerDialGearHoldSec = 99.0
+        if sig.hasPower {
+            if snapWatts < -60.0 {
+                state.powerDialRegenActive = true
+                state.virtualPowerGear = 1
+                state.powerDialNeedleFrac = 0.0
+            } else {
+                state.powerDialRegenActive = false
+                let snapDriveWatts = dMax(0.0, snapWatts)
+                let snapGear = iMax(1, floorInt(snapDriveWatts / 1000.0) + 1)
+                state.virtualPowerGear = snapGear
+                let snapFloor = toDouble(snapGear - 1) * 1000.0
+                state.powerDialNeedleFrac = dClamp((snapDriveWatts - snapFloor) / 1000.0, 0.0, 1.0)
+            }
+        } else {
+            state.powerDialRegenActive = false
+            state.virtualPowerGear = 1
+            state.powerDialNeedleFrac = dClamp(dAbs(gRaw), 0.0, 1.0)
+        }
     } else {
         state.navMix = reactiveExpEase(state.navMix, targetNav, dt, 0.20)
         state.powerMix = reactiveExpEase(state.powerMix, targetPower, dt, 0.18)
@@ -436,34 +459,111 @@ public func beginReactiveThemeFrame(
         }
         state.lastHeading = headingNorm
         state.ambientPhase = dRem(state.ambientPhase + dt * (0.65 + targetOut * 1.85), 1.0)
-        state.powerDialGSmooth = reactiveExpEase(state.powerDialGSmooth, gRaw, dt, 0.10)
+        state.powerDialGSmooth = reactiveExpEase(state.powerDialGSmooth, gRaw, dt, 0.22)
+        state.powerDialGearHoldSec = dMin(99.0, state.powerDialGearHoldSec + dt)
         if let liveWatts = s.vehiclePowerWatts {
             if state.powerMix < 0.05 {
                 state.powerDialWattsSmooth = liveWatts
-                state.virtualPowerGear = iMax(1, floorInt(dMax(0.0, liveWatts) / 1000.0) + 1)
+                state.powerDialShiftReset = false
+                state.powerDialGearHoldSec = 99.0
+                state.powerDialRegenActive = liveWatts < -60.0
+                let initDriveW = dMax(0.0, liveWatts)
+                state.virtualPowerGear = liveWatts <= 0.0 ? 1 : iMax(1, floorInt(initDriveW / 1000.0) + 1)
             } else {
-                let wattsTau = liveWatts >= state.powerDialWattsSmooth ? 0.085 : 0.14
+                let wattsTau = liveWatts >= state.powerDialWattsSmooth ? 0.22 : 0.26
                 state.powerDialWattsSmooth = reactiveExpEase(state.powerDialWattsSmooth, liveWatts, dt, wattsTau)
-                if state.powerDialWattsSmooth < -15.0 {
-                    state.virtualPowerGear = 1
+                if state.powerDialRegenActive {
+                    if liveWatts > -20.0 && state.powerDialWattsSmooth > -20.0 {
+                        state.powerDialRegenActive = false
+                    }
+                } else {
+                    if liveWatts < -60.0 && state.powerDialWattsSmooth < -45.0 {
+                        state.powerDialRegenActive = true
+                    }
+                }
+
+                if liveWatts <= 25.0 || state.powerDialWattsSmooth <= 15.0 {
+                    // Throttle closed / coasting / regenerative braking: return needle calmly to 0 without fake downshift rev-ups
+                    state.powerDialShiftReset = false
+                    let coastDrop = state.powerDialNeedleFrac * (1.0 - dExp(-dt / 0.16))
+                    let stepZero = dMin(0.20, dMax(1.8 * dt, coastDrop))
+                    state.powerDialNeedleFrac = dMax(0.0, state.powerDialNeedleFrac - stepZero)
+                    if state.powerDialNeedleFrac <= 0.05 {
+                        state.virtualPowerGear = 1
+                        state.powerDialGearHoldSec = 99.0
+                    }
                 } else {
                     let wattsStep = 1000.0
-                    let hystWatts = 35.0
+                    let hystWatts = 65.0
                     let smoothDriveW = dMax(0.0, state.powerDialWattsSmooth)
                     let prevGear = iMax(1, state.virtualPowerGear)
                     let rawGear = iMax(1, floorInt(smoothDriveW / wattsStep) + 1)
-                    if rawGear > prevGear + 1 || rawGear < prevGear - 1 {
-                        state.virtualPowerGear = rawGear
-                    } else if rawGear == prevGear + 1 {
-                        if smoothDriveW >= toDouble(prevGear) * wattsStep + hystWatts {
-                            state.virtualPowerGear = prevGear + 1
+
+                    if !state.powerDialShiftReset {
+                        if state.powerDialNeedleFrac <= 0.04 && prevGear == 1 && rawGear > 1 && state.powerDialGearHoldSec >= 0.45 {
+                            // Launching directly from 0 stop pin: engage target gear cleanly and climb smoothly from 0
+                            state.virtualPowerGear = rawGear
+                            state.powerDialGearHoldSec = 0.0
+                        } else if rawGear > prevGear && smoothDriveW >= toDouble(prevGear) * wattsStep + hystWatts && state.powerDialGearHoldSec >= 0.50 {
+                            if state.powerDialNeedleFrac >= 0.74 || state.powerDialGearHoldSec >= 0.90 {
+                                state.virtualPowerGear = rawGear
+                                state.powerDialGearHoldSec = 0.0
+                                if state.powerDialNeedleFrac > 0.06 {
+                                    state.powerDialShiftReset = true
+                                }
+                            }
+                        } else if rawGear < prevGear && smoothDriveW < toDouble(prevGear - 1) * wattsStep - hystWatts && state.powerDialGearHoldSec >= 0.55 {
+                            state.virtualPowerGear = rawGear
+                            state.powerDialGearHoldSec = 0.0
+                            if state.powerDialNeedleFrac > 0.06 {
+                                state.powerDialShiftReset = true
+                            }
                         }
-                    } else if rawGear == prevGear - 1 {
-                        if smoothDriveW < toDouble(prevGear - 1) * wattsStep - hystWatts {
-                            state.virtualPowerGear = iMax(1, prevGear - 1)
+                    }
+
+                    if state.powerDialShiftReset {
+                        // Fast mechanical return-spring whip back to dial head (0), strictly counter-clockwise (<50 deg/frame -> zero 360 illusion)
+                        let springDrop = state.powerDialNeedleFrac * (1.0 - dExp(-dt / 0.042))
+                        let stepBack = dMin(0.22, dMax(5.2 * dt, springDrop))
+                        state.powerDialNeedleFrac = dMax(0.0, state.powerDialNeedleFrac - stepBack)
+                        if state.powerDialNeedleFrac <= 0.025 {
+                            state.powerDialNeedleFrac = 0.0
+                            state.powerDialShiftReset = false
+                        }
+                    } else {
+                        let activeGear = iMax(1, state.virtualPowerGear)
+                        let gearFloor = toDouble(activeGear - 1) * wattsStep
+                        let targetNeedle = dClamp((smoothDriveW - gearFloor) / wattsStep, 0.0, 1.0)
+                        if targetNeedle >= state.powerDialNeedleFrac {
+                            if rawGear > activeGear {
+                                // Pulling briskly into upper shift zone before snapping back to 0
+                                let pullUp = (1.0 - state.powerDialNeedleFrac) * (1.0 - dExp(-dt / 0.16))
+                                let pullStep = dMin(0.11, dMin(2.6 * dt, dMax(0.9 * dt, pullUp)))
+                                state.powerDialNeedleFrac = dClamp(state.powerDialNeedleFrac + pullStep, 0.0, 1.0)
+                            } else {
+                                // Smooth oil-damped mechanical climb from dial head toward reading
+                                let easedUp = (targetNeedle - state.powerDialNeedleFrac) * (1.0 - dExp(-dt / 0.36))
+                                let riseStep = dMin(0.065, dMin(1.40 * dt, easedUp))
+                                state.powerDialNeedleFrac = dClamp(state.powerDialNeedleFrac + riseStep, 0.0, 1.0)
+                            }
+                        } else {
+                            let easedDown = (state.powerDialNeedleFrac - targetNeedle) * (1.0 - dExp(-dt / 0.26))
+                            let fallStep = dMin(0.09, dMin(2.0 * dt, easedDown))
+                            state.powerDialNeedleFrac = dClamp(state.powerDialNeedleFrac - fallStep, 0.0, 1.0)
                         }
                     }
                 }
+            }
+        } else {
+            state.powerDialShiftReset = false
+            state.powerDialRegenActive = false
+            let targetGNeedle = dClamp(dAbs(state.powerDialGSmooth), 0.0, 1.0)
+            if targetGNeedle >= state.powerDialNeedleFrac {
+                let gUp = (targetGNeedle - state.powerDialNeedleFrac) * (1.0 - dExp(-dt / 0.28))
+                state.powerDialNeedleFrac = dClamp(state.powerDialNeedleFrac + dMin(0.07, dMin(1.6 * dt, gUp)), 0.0, 1.0)
+            } else {
+                let gDown = (state.powerDialNeedleFrac - targetGNeedle) * (1.0 - dExp(-dt / 0.22))
+                state.powerDialNeedleFrac = dClamp(state.powerDialNeedleFrac - dMin(0.09, dMin(2.2 * dt, gDown)), 0.0, 1.0)
             }
         }
     }

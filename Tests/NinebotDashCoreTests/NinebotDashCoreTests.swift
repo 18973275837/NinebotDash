@@ -7313,7 +7313,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(canvas.recordedTexts.contains("TIME"))
         XCTAssertFalse(canvas.recordedTexts.contains("—"))
 
-        // 2. Hysteresis around 1000 W boundary: 990 W -> 1015 W stays in gear 1; 1150 W shifts to 2; 985 W stays in 2
+        // 2. Hysteresis + mechanical shift kinematics: upshift whips back to 0 across multiple frames, then climbs smoothly
         let rxHyst = ReactiveThemeState()
         let pfxHyst = PowerFXState()
         drawStudio4580012345Theme(
@@ -7321,37 +7321,77 @@ final class NinebotDashCoreTests: XCTestCase {
             s: TelemetrySnapshot(speedKmh: 45.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 990.0, vehicleBatteryPercent: 80, bleConnected: true, timestamp: t0)
         )
         XCTAssertEqual(rxHyst.virtualPowerGear, 1)
-        for step in 1...12 {
-            canvas.recordedTexts.removeAll()
+        for step in 1...15 {
             drawStudio4580012345Theme(
                 canvas: canvas, powerFX: pfxHyst, reactiveFX: rxHyst,
-                s: TelemetrySnapshot(speedKmh: 46.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 1015.0, vehicleBatteryPercent: 80, bleConnected: true, timestamp: t0.addingTimeInterval(Double(step) * 0.05))
+                s: TelemetrySnapshot(speedKmh: 46.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 1040.0, vehicleBatteryPercent: 80, bleConnected: true, timestamp: t0.addingTimeInterval(Double(step) * (1.0 / 30.0)))
             )
         }
-        XCTAssertEqual(rxHyst.virtualPowerGear, 1, "1015 W is within +35 W upshift hysteresis band and must stay in gear 1")
-        for step in 13...26 {
+        XCTAssertEqual(rxHyst.virtualPowerGear, 1, "1040 W is within +65 W upshift hysteresis band and must stay in gear 1")
+
+        var prevFrac = rxHyst.powerDialNeedleFrac
+        var touchedDialHeadOnUpshift = false
+        for step in 16...75 {
             drawStudio4580012345Theme(
                 canvas: canvas, powerFX: pfxHyst, reactiveFX: rxHyst,
-                s: TelemetrySnapshot(speedKmh: 50.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 1150.0, vehicleBatteryPercent: 80, bleConnected: true, timestamp: t0.addingTimeInterval(Double(step) * 0.05))
+                s: TelemetrySnapshot(speedKmh: 52.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 1450.0, vehicleBatteryPercent: 80, bleConnected: true, timestamp: t0.addingTimeInterval(Double(step) * (1.0 / 30.0)))
             )
+            XCTAssertLessThanOrEqual(abs(rxHyst.powerDialNeedleFrac - prevFrac), 0.221, "Needle must never teleport in 1 frame")
+            if rxHyst.virtualPowerGear == 2 && rxHyst.powerDialNeedleFrac <= 0.025 {
+                touchedDialHeadOnUpshift = true
+            }
+            prevFrac = rxHyst.powerDialNeedleFrac
         }
         XCTAssertEqual(rxHyst.virtualPowerGear, 2)
-        for step in 27...38 {
+        XCTAssertTrue(touchedDialHeadOnUpshift, "Upshift must whip needle back to dial head (0) before climbing")
+        XCTAssertGreaterThan(rxHyst.powerDialNeedleFrac, 0.35, "After returning to 0, needle must climb smoothly toward new gear reading")
+
+        // Downshift under active throttle (Gear 2 -> Gear 1: 1450 W -> 600 W) also whips back to 0 then climbs smoothly
+        var touchedDialHeadOnDownshift = false
+        for step in 76...140 {
             drawStudio4580012345Theme(
                 canvas: canvas, powerFX: pfxHyst, reactiveFX: rxHyst,
-                s: TelemetrySnapshot(speedKmh: 48.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 985.0, vehicleBatteryPercent: 80, bleConnected: true, timestamp: t0.addingTimeInterval(Double(step) * 0.05))
+                s: TelemetrySnapshot(speedKmh: 38.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 600.0, vehicleBatteryPercent: 80, bleConnected: true, timestamp: t0.addingTimeInterval(Double(step) * (1.0 / 30.0)))
             )
+            XCTAssertLessThanOrEqual(abs(rxHyst.powerDialNeedleFrac - prevFrac), 0.221)
+            if rxHyst.virtualPowerGear == 1 && rxHyst.powerDialNeedleFrac <= 0.025 {
+                touchedDialHeadOnDownshift = true
+            }
+            prevFrac = rxHyst.powerDialNeedleFrac
         }
-        XCTAssertEqual(rxHyst.virtualPowerGear, 2, "985 W is within -35 W downshift hysteresis band and must remain in gear 2")
+        XCTAssertEqual(rxHyst.virtualPowerGear, 1)
+        XCTAssertTrue(touchedDialHeadOnDownshift, "Downshift must also snap needle back to dial head (0) before climbing")
+        XCTAssertGreaterThan(rxHyst.powerDialNeedleFrac, 0.45)
 
-        // 3. Regenerative braking (-420 W): renders REG indicator
+        // 3. Regenerative braking (-420 W): needle rests at 0 while LCD shows REG
+        let rxRegen = ReactiveThemeState()
         canvas.recordedTexts.removeAll()
         drawStudio4580012345Theme(
-            canvas: canvas, powerFX: PowerFXState(), reactiveFX: ReactiveThemeState(),
+            canvas: canvas, powerFX: PowerFXState(), reactiveFX: rxRegen,
             s: TelemetrySnapshot(speedKmh: 36.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: -420.0, vehicleBatteryPercent: 79, bleConnected: true, timestamp: t0)
         )
+        XCTAssertEqual(rxRegen.powerDialNeedleFrac, 0.0, accuracy: 1e-6)
         XCTAssertTrue(canvas.recordedTexts.contains("REG"))
         XCTAssertFalse(canvas.recordedTexts.contains("—"))
+
+        // 3b. 60-second (1800 frames @ 30 FPS) DemoRideSimulator + DisplayTelemetryAnimator stress audit: zero 360-wrap or jumps
+        let sim = DemoRideSimulator()
+        let dispAnim = DisplayTelemetryAnimator()
+        let rxSim = ReactiveThemeState()
+        let pfxSim = PowerFXState()
+        var lastSimNeedle: Double?
+        for frame in 0..<1800 {
+            var rawSnap = sim.advance(dt: 1.0 / 30.0, dashboardConnected: true)
+            rawSnap.timestamp = t0.addingTimeInterval(Double(frame) * (1.0 / 30.0))
+            let animSnap = dispAnim.step(target: rawSnap, dt: 1.0 / 30.0)
+            drawStudio4580012345Theme(canvas: canvas, powerFX: pfxSim, reactiveFX: rxSim, s: animSnap)
+            XCTAssertGreaterThanOrEqual(rxSim.powerDialNeedleFrac, 0.0)
+            XCTAssertLessThanOrEqual(rxSim.powerDialNeedleFrac, 1.0)
+            if let prev = lastSimNeedle {
+                XCTAssertLessThanOrEqual(abs(rxSim.powerDialNeedleFrac - prev), 0.221, "Frame \(frame) exceeded mechanical slew limit")
+            }
+            lastSimNeedle = rxSim.powerDialNeedleFrac
+        }
 
         // 4. Phone-only GPS+IMU mode: switches dial to ×0.1 G, sub-window to +0.28G, left top to MAX, right to TIME
         canvas.recordedTexts.removeAll()
