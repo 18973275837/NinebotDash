@@ -124,8 +124,95 @@ data class NavigationRoute(
     val totalDistanceMeters: Double,
     val totalDurationSeconds: Double,
     val steps: List<NavigationRouteStep>,
-    val usedLongDistanceFallback: Boolean = false
-)
+    val usedLongDistanceFallback: Boolean = false,
+    val strategyLabel: String = "",
+    val trafficLightsCount: Int? = null,
+    val tollsYuan: Double? = null,
+    val viaRoads: List<String> = extractMajorViaRoads(steps)
+) {
+    val viaRoadsSummary: String
+        get() = viaRoads.joinToString(" → ")
+
+    fun sampledOverviewPoints(maxPoints: Int = 140): List<NavigationGeoPoint> {
+        val cap = maxOf(8, maxPoints)
+        val all = ArrayList<NavigationGeoPoint>()
+        for (step in steps) {
+            for (pt in step.polyline) {
+                val last = all.lastOrNull()
+                if (last != null && abs(last.latitude - pt.latitude) < 1e-6 && abs(last.longitude - pt.longitude) < 1e-6) {
+                    continue
+                }
+                all.add(pt)
+            }
+        }
+        if (all.size <= cap) return all
+        val out = ArrayList<NavigationGeoPoint>(cap)
+        val denom = (cap - 1).toDouble()
+        val maxIdx = (all.size - 1).toDouble()
+        for (i in 0 until cap) {
+            val idx = minOf(all.size - 1, Math.round(i / denom * maxIdx).toInt())
+            out.add(all[idx])
+        }
+        return out
+    }
+
+    companion object {
+        fun extractMajorViaRoads(steps: List<NavigationRouteStep>, limit: Int = 3): List<String> {
+            if (limit <= 0 || steps.isEmpty()) return emptyList()
+            val totals = LinkedHashMap<String, Double>()
+            val firstOrder = LinkedHashMap<String, Int>()
+            for ((idx, step) in steps.withIndex()) {
+                val name = step.roadName.trim()
+                if (name.isEmpty() || name == "无名道路" || name == "内部道路" || name == "无名路") {
+                    continue
+                }
+                totals[name] = (totals[name] ?: 0.0) + maxOf(0.0, step.distanceMeters)
+                if (!firstOrder.containsKey(name)) {
+                    firstOrder[name] = idx
+                }
+            }
+            return totals.entries
+                .sortedWith(compareByDescending<Map.Entry<String, Double>> { it.value }.thenBy { firstOrder[it.key] ?: 0 })
+                .take(limit)
+                .sortedBy { firstOrder[it.key] ?: 0 }
+                .map { it.key }
+        }
+
+        fun assignCandidateLabels(routes: List<NavigationRoute>): List<String> {
+            if (routes.isEmpty()) return emptyList()
+            val minDuration = routes.minOf { it.totalDurationSeconds }
+            val minDistance = routes.minOf { it.totalDistanceMeters }
+            val lightValues = routes.mapNotNull { it.trafficLightsCount }
+            val minLights = if (lightValues.size >= 2) lightValues.minOrNull() else null
+
+            val labels = ArrayList<String>(routes.size)
+            val usedTags = HashSet<String>()
+            for ((idx, route) in routes.withIndex()) {
+                val rawStrat = route.strategyLabel.trim()
+                val candidate = when {
+                    idx == 0 -> rawStrat.ifEmpty { "推荐路线" }
+                    rawStrat.isNotEmpty() && !usedTags.contains(rawStrat) -> rawStrat
+                    routes.size > 1 &&
+                        route.totalDistanceMeters <= minDistance + 5.0 &&
+                        routes.any { it.totalDistanceMeters > minDistance + 80.0 } &&
+                        !usedTags.contains("距离最短") -> "距离最短"
+                    minLights != null &&
+                        route.trafficLightsCount == minLights &&
+                        routes.any { (it.trafficLightsCount ?: minLights) > minLights } &&
+                        !usedTags.contains("红绿灯最少") -> "红绿灯最少"
+                    routes.size > 1 &&
+                        route.totalDurationSeconds <= minDuration + 5.0 &&
+                        routes.any { it.totalDurationSeconds > minDuration + 30.0 } &&
+                        !usedTags.contains("耗时最短") -> "耗时最短"
+                    else -> "备选方案 ${idx + 1}"
+                }
+                usedTags.add(candidate)
+                labels.add(candidate)
+            }
+            return labels
+        }
+    }
+}
 
 data class NavigationMapPoint(
     val x: Double,

@@ -234,7 +234,8 @@ public final class AmapWebServiceClient {
         originGcj02: NavigationGeoPoint,
         destinationGcj02: NavigationGeoPoint,
         mode: NavigationTravelMode,
-        avoidHighwayForMotorcycle: Bool = true
+        avoidHighwayForMotorcycle: Bool = true,
+        alternativeRouteCount: Int = 1
     ) -> (path: String, params: [(String, String)]) {
         let path: String
         var params: [(String, String)] = [
@@ -250,6 +251,10 @@ public final class AmapWebServiceClient {
         case .motorcycle:
             path = "/v5/direction/driving"
             params.append(("strategy", avoidHighwayForMotorcycle ? drivingStrategyAvoidHighway : drivingStrategyAllowHighway))
+        }
+        let clampedAlt = max(1, min(3, alternativeRouteCount))
+        if clampedAlt > 1 {
+            params.append(("alternative_route", "\(clampedAlt)"))
         }
         params.append(("show_fields", "cost,navi,polyline"))
         return (path, params)
@@ -280,34 +285,75 @@ public final class AmapWebServiceClient {
         }
     }
 
-    public func planCyclingRoute(
+    /// Plans up to `maxAlternatives` (1...3) candidate routes for user selection, with automatic long-distance fallback.
+    public func planRouteOptions(
         key rawKey: String,
         originGcj02: NavigationGeoPoint,
         destinationGcj02: NavigationGeoPoint,
         destinationName: String,
         mode: NavigationTravelMode,
         avoidHighwayForMotorcycle: Bool = true,
+        maxAlternatives: Int = 3,
         allowLongDistanceFallback: Bool = true
-    ) async throws -> NavigationRoute {
+    ) async throws -> [NavigationRoute] {
         let key = Self.normalizedKey(rawKey)
         guard !key.isEmpty else { throw AmapNavigationError.missingKey }
+        let clampedMax = max(1, min(3, maxAlternatives))
 
-        let req = Self.buildDirectionRequest(
-            key: key,
-            originGcj02: originGcj02,
-            destinationGcj02: destinationGcj02,
-            mode: mode,
-            avoidHighwayForMotorcycle: avoidHighwayForMotorcycle
-        )
+        func fetchAndParse(
+            requestMode: NavigationTravelMode,
+            avoidHighway: Bool,
+            outputMode: NavigationTravelMode,
+            isFallback: Bool
+        ) async throws -> [NavigationRoute] {
+            let req = Self.buildDirectionRequest(
+                key: key,
+                originGcj02: originGcj02,
+                destinationGcj02: destinationGcj02,
+                mode: requestMode,
+                avoidHighwayForMotorcycle: avoidHighway,
+                alternativeRouteCount: clampedMax
+            )
+            do {
+                let data = try await getData(path: req.path, params: req.params, useRouteTimeout: true)
+                return try Self.parseDirectionV5Routes(
+                    data,
+                    mode: outputMode,
+                    fallbackOrigin: originGcj02,
+                    fallbackDestination: destinationGcj02,
+                    destinationName: destinationName,
+                    usedLongDistanceFallback: isFallback,
+                    maxRoutes: clampedMax
+                )
+            } catch let AmapNavigationError.serviceError(infocode, _) where infocode == "20000" && clampedMax > 1 {
+                // Defensive retry without `alternative_route` in case a specific Amap endpoint rejects it with INVALID_PARAMS.
+                let singleReq = Self.buildDirectionRequest(
+                    key: key,
+                    originGcj02: originGcj02,
+                    destinationGcj02: destinationGcj02,
+                    mode: requestMode,
+                    avoidHighwayForMotorcycle: avoidHighway,
+                    alternativeRouteCount: 1
+                )
+                let data = try await getData(path: singleReq.path, params: singleReq.params, useRouteTimeout: true)
+                return try Self.parseDirectionV5Routes(
+                    data,
+                    mode: outputMode,
+                    fallbackOrigin: originGcj02,
+                    fallbackDestination: destinationGcj02,
+                    destinationName: destinationName,
+                    usedLongDistanceFallback: isFallback,
+                    maxRoutes: clampedMax
+                )
+            }
+        }
+
         do {
-            let data = try await getData(path: req.path, params: req.params, useRouteTimeout: true)
-            return try Self.parseDirectionV5Response(
-                data,
-                mode: mode,
-                fallbackOrigin: originGcj02,
-                fallbackDestination: destinationGcj02,
-                destinationName: destinationName,
-                usedLongDistanceFallback: false
+            return try await fetchAndParse(
+                requestMode: mode,
+                avoidHighway: avoidHighwayForMotorcycle,
+                outputMode: mode,
+                isFallback: false
             )
         } catch let amapErr as AmapNavigationError {
             let straightDist = GeoCoordMath.haversineMeters(originGcj02, destinationGcj02)
@@ -319,27 +365,38 @@ public final class AmapWebServiceClient {
                   ) else {
                 throw amapErr
             }
-            let fallbackReq = Self.buildDirectionRequest(
-                key: key,
-                originGcj02: originGcj02,
-                destinationGcj02: destinationGcj02,
-                mode: .motorcycle,
-                avoidHighwayForMotorcycle: true
-            )
-            let fallbackData = try await getData(
-                path: fallbackReq.path,
-                params: fallbackReq.params,
-                useRouteTimeout: true
-            )
-            return try Self.parseDirectionV5Response(
-                fallbackData,
-                mode: mode,
-                fallbackOrigin: originGcj02,
-                fallbackDestination: destinationGcj02,
-                destinationName: destinationName,
-                usedLongDistanceFallback: true
+            return try await fetchAndParse(
+                requestMode: .motorcycle,
+                avoidHighway: true,
+                outputMode: mode,
+                isFallback: true
             )
         }
+    }
+
+    public func planCyclingRoute(
+        key rawKey: String,
+        originGcj02: NavigationGeoPoint,
+        destinationGcj02: NavigationGeoPoint,
+        destinationName: String,
+        mode: NavigationTravelMode,
+        avoidHighwayForMotorcycle: Bool = true,
+        allowLongDistanceFallback: Bool = true
+    ) async throws -> NavigationRoute {
+        let routes = try await planRouteOptions(
+            key: rawKey,
+            originGcj02: originGcj02,
+            destinationGcj02: destinationGcj02,
+            destinationName: destinationName,
+            mode: mode,
+            avoidHighwayForMotorcycle: avoidHighwayForMotorcycle,
+            maxAlternatives: 1,
+            allowLongDistanceFallback: allowLongDistanceFallback
+        )
+        guard let first = routes.first else {
+            throw AmapNavigationError.emptyRoute
+        }
+        return first
     }
 
     public static func buildQueryURL(path: String, params: [(String, String)]) -> URL? {
@@ -476,29 +533,103 @@ public final class AmapWebServiceClient {
         destinationName: String,
         usedLongDistanceFallback: Bool = false
     ) throws -> NavigationRoute {
+        let routes = try parseDirectionV5Routes(
+            data,
+            mode: mode,
+            fallbackOrigin: fallbackOrigin,
+            fallbackDestination: fallbackDestination,
+            destinationName: destinationName,
+            usedLongDistanceFallback: usedLongDistanceFallback,
+            maxRoutes: 1
+        )
+        guard let first = routes.first else {
+            throw AmapNavigationError.emptyRoute
+        }
+        return first
+    }
+
+    public static func parseDirectionV5Routes(
+        _ data: Data,
+        mode: NavigationTravelMode,
+        fallbackOrigin: NavigationGeoPoint,
+        fallbackDestination: NavigationGeoPoint,
+        destinationName: String,
+        usedLongDistanceFallback: Bool = false,
+        maxRoutes: Int = 3
+    ) throws -> [NavigationRoute] {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw AmapNavigationError.invalidResponse
         }
         try checkStatus(root)
         guard let routeObj = root["route"] as? [String: Any],
               let paths = routeObj["paths"] as? [[String: Any]],
-              let bestPath = paths.first else {
+              !paths.isEmpty else {
             throw AmapNavigationError.emptyRoute
         }
 
         let origin = NavigationGeoPoint.parseAmapLngLat(stringValue(routeObj["origin"])) ?? fallbackOrigin
         let dest = NavigationGeoPoint.parseAmapLngLat(stringValue(routeObj["destination"])) ?? fallbackDestination
+        let safeName = destinationName.isEmpty ? "目的地" : destinationName
+        let limit = max(1, min(3, maxRoutes))
+        var routes: [NavigationRoute] = []
+        routes.reserveCapacity(min(paths.count, limit))
+
+        for pathObj in paths {
+            if routes.count >= limit { break }
+            guard let parsed = parseSingleDirectionPath(
+                pathObj,
+                mode: mode,
+                origin: origin,
+                destination: dest,
+                destinationName: safeName,
+                usedLongDistanceFallback: usedLongDistanceFallback
+            ) else {
+                continue
+            }
+            let isDup = routes.contains { existing in
+                abs(existing.totalDistanceMeters - parsed.totalDistanceMeters) < 5.0
+                    && abs(existing.totalDurationSeconds - parsed.totalDurationSeconds) < 5.0
+                    && existing.viaRoads == parsed.viaRoads
+                    && existing.steps.count == parsed.steps.count
+            }
+            if !isDup {
+                routes.append(parsed)
+            }
+        }
+
+        guard !routes.isEmpty else {
+            throw AmapNavigationError.emptyRoute
+        }
+        return routes
+    }
+
+    private static func parseSingleDirectionPath(
+        _ bestPath: [String: Any],
+        mode: NavigationTravelMode,
+        origin: NavigationGeoPoint,
+        destination: NavigationGeoPoint,
+        destinationName: String,
+        usedLongDistanceFallback: Bool
+    ) -> NavigationRoute? {
         let pathDist = finiteNonNegativeDouble(bestPath["distance"]) ?? 0.0
         let pathCost = bestPath["cost"] as? [String: Any]
         let pathDur = finiteNonNegativeDouble(bestPath["duration"])
             ?? finiteNonNegativeDouble(pathCost?["duration"])
             ?? 0.0
+        let rawStrategy = stringValue(bestPath["strategy"])
+        let strategyLabel = (!rawStrategy.isEmpty && !rawStrategy.allSatisfy(\.isNumber)) ? rawStrategy : ""
+        let pathLights = finiteNonNegativeDouble(pathCost?["traffic_lights"])
+            ?? finiteNonNegativeDouble(bestPath["traffic_lights"])
+        let pathTolls = finiteNonNegativeDouble(pathCost?["tolls"])
+            ?? finiteNonNegativeDouble(bestPath["tolls"])
 
         let rawSteps = (bestPath["steps"] as? [[String: Any]]) ?? []
         var steps: [NavigationRouteStep] = []
         steps.reserveCapacity(rawSteps.count)
         var sumDist = 0.0
         var sumDur = 0.0
+        var summedStepLights = 0
+        var hasStepLights = false
 
         for stepObj in rawSteps {
             let instruction = stringValue(stepObj["instruction"])
@@ -522,6 +653,10 @@ public final class AmapWebServiceClient {
             case .bicycling: fallbackSpeedMps = 3.8
             }
             let stepDur = parsedDur ?? max(1.0, stepDist / fallbackSpeedMps)
+            if let sLights = finiteNonNegativeDouble(stepCost?["traffic_lights"]) {
+                summedStepLights += Int(sLights.rounded())
+                hasStepLights = true
+            }
             let naviObj = (stepObj["navi"] as? [String: Any]) ?? (stepCost?["navi"] as? [String: Any])
             let rawAction = stringValue(naviObj?["action"]).isEmpty
                 ? stringValue(stepObj["action"])
@@ -548,19 +683,22 @@ public final class AmapWebServiceClient {
             ))
         }
 
-        guard !steps.isEmpty else {
-            throw AmapNavigationError.emptyRoute
-        }
+        guard !steps.isEmpty else { return nil }
 
+        let resolvedLights: Int? = pathLights.map { Int($0.rounded()) } ?? (hasStepLights ? summedStepLights : nil)
         return NavigationRoute(
             travelMode: mode,
             origin: origin,
-            destination: dest,
-            destinationName: destinationName.isEmpty ? "目的地" : destinationName,
+            destination: destination,
+            destinationName: destinationName,
             totalDistanceMeters: pathDist > 0.0 ? pathDist : sumDist,
             totalDurationSeconds: pathDur > 0.0 ? pathDur : sumDur,
             steps: steps,
-            usedLongDistanceFallback: usedLongDistanceFallback
+            usedLongDistanceFallback: usedLongDistanceFallback,
+            strategyLabel: strategyLabel,
+            trafficLightsCount: resolvedLights,
+            tollsYuan: pathTolls,
+            viaRoads: NavigationRoute.extractMajorViaRoads(from: steps)
         )
     }
 

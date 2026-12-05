@@ -3763,6 +3763,121 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(offC.hudState.status, .rerouting)
     }
 
+    func testAmapMultiRouteSelectionParsingFallbackAndLabels() async throws {
+        let bj = NavigationGeoPoint(latitude: 39.989643, longitude: 116.481028)
+        let dest = NavigationGeoPoint(latitude: 39.937492, longitude: 116.455294)
+
+        // 1. buildDirectionRequest includes alternative_route=3 only when > 1
+        let ebikeMulti = AmapWebServiceClient.buildDirectionRequest(
+            key: "testkey1234567890", originGcj02: bj, destinationGcj02: dest, mode: .electrobike, alternativeRouteCount: 3
+        )
+        XCTAssertTrue(ebikeMulti.params.contains(where: { $0.0 == "alternative_route" && $0.1 == "3" }))
+        let ebikeSingle = AmapWebServiceClient.buildDirectionRequest(
+            key: "testkey1234567890", originGcj02: bj, destinationGcj02: dest, mode: .electrobike, alternativeRouteCount: 1
+        )
+        XCTAssertFalse(ebikeSingle.params.contains(where: { $0.0 == "alternative_route" }))
+        let motoMulti = AmapWebServiceClient.buildDirectionRequest(
+            key: "testkey1234567890", originGcj02: bj, destinationGcj02: dest, mode: .motorcycle, avoidHighwayForMotorcycle: true, alternativeRouteCount: 3
+        )
+        XCTAssertEqual(motoMulti.path, "/v5/direction/driving")
+        XCTAssertTrue(motoMulti.params.contains(where: { $0.0 == "strategy" && $0.1 == "35" }))
+        XCTAssertTrue(motoMulti.params.contains(where: { $0.0 == "alternative_route" && $0.1 == "3" }))
+
+        // 2. parseDirectionV5Routes returns up to 3 distinct routes, deduplicating exact duplicates & filtering numeric strategy codes
+        let multiJSON = """
+        {"status":"1","info":"OK","infocode":"10000","count":"4","route":{
+          "origin":"116.481028,39.989643","destination":"116.455294,39.937492",
+          "paths":[
+            {"distance":"7800","strategy":"0","cost":{"duration":"1320","traffic_lights":"14","tolls":"0"},"steps":[
+              {"instruction":"沿望京街行驶","road_name":"望京街","step_distance":"2600","cost":{"duration":"440"},"navi":{"action":"直行"},"polyline":"116.481028,39.989643;116.475000,39.970000"},
+              {"instruction":"沿无名道路行驶","road_name":"无名道路","step_distance":"1200","cost":{"duration":"200"},"navi":{"action":"左转"},"polyline":"116.475000,39.970000;116.468000,39.955000"},
+              {"instruction":"沿三里屯路行驶","road_name":"三里屯路","step_distance":"4000","cost":{"duration":"680"},"navi":{"action":"到达目的地"},"polyline":"116.468000,39.955000;116.455294,39.937492"}
+            ]},
+            {"distance":"7800","strategy":"0","cost":{"duration":"1320","traffic_lights":"14","tolls":"0"},"steps":[
+              {"instruction":"沿望京街行驶","road_name":"望京街","step_distance":"2600","cost":{"duration":"440"},"navi":{"action":"直行"},"polyline":"116.481028,39.989643;116.475000,39.970000"},
+              {"instruction":"沿无名道路行驶","road_name":"无名道路","step_distance":"1200","cost":{"duration":"200"},"navi":{"action":"左转"},"polyline":"116.475000,39.970000;116.468000,39.955000"},
+              {"instruction":"沿三里屯路行驶","road_name":"三里屯路","step_distance":"4000","cost":{"duration":"680"},"navi":{"action":"到达目的地"},"polyline":"116.468000,39.955000;116.455294,39.937492"}
+            ]},
+            {"distance":"7100","strategy":"","cost":{"duration":"1440","traffic_lights":"16","tolls":"0"},"steps":[
+              {"instruction":"沿酒仙桥路行驶","road_name":"酒仙桥路","step_distance":"7100","cost":{"duration":"1440"},"navi":{"action":"到达目的地"},"polyline":"116.481028,39.989643;116.485000,39.960000;116.455294,39.937492"}
+            ]},
+            {"distance":"8300","strategy":"","cost":{"duration":"1380","traffic_lights":"8","tolls":"12"},"steps":[
+              {"instruction":"沿东四环辅路行驶","road_name":"东四环辅路","step_distance":"8300","cost":{"duration":"1380"},"navi":{"action":"到达目的地"},"polyline":"116.481028,39.989643;116.492000,39.960000;116.455294,39.937492"}
+            ]},
+            {"distance":"9500","strategy":"备选四","cost":{"duration":"1700","traffic_lights":"20"},"steps":[
+              {"instruction":"沿东五环行驶","road_name":"东五环","step_distance":"9500","cost":{"duration":"1700"},"navi":{"action":"到达目的地"},"polyline":"116.481028,39.989643;116.510000,39.960000;116.455294,39.937492"}
+            ]}
+          ]
+        }}
+        """.data(using: .utf8)!
+
+        let parsed = try AmapWebServiceClient.parseDirectionV5Routes(
+            multiJSON, mode: .electrobike, fallbackOrigin: bj, fallbackDestination: dest, destinationName: "三里屯", maxRoutes: 3
+        )
+        XCTAssertEqual(parsed.count, 3)
+        XCTAssertEqual(parsed[0].strategyLabel, "") // numeric "0" stripped
+        XCTAssertEqual(parsed[0].viaRoads, ["望京街", "三里屯路"]) // "无名道路" excluded, traversal order preserved
+        XCTAssertEqual(parsed[0].trafficLightsCount, 14)
+        XCTAssertEqual(parsed[2].trafficLightsCount, 8)
+        XCTAssertEqual(parsed[2].tollsYuan ?? -1, 12.0, accuracy: 0.01)
+
+        // 3. Candidate labels differentiate recommended, shortest distance, fewest traffic lights
+        let labels = NavigationRoute.assignCandidateLabels(for: parsed)
+        XCTAssertEqual(labels, ["推荐路线", "距离最短", "红绿灯最少"])
+
+        // 4. Overview downsampling caps vertex count while preserving endpoints
+        let densePts = (0...400).map { i in NavigationGeoPoint(latitude: 39.9 + Double(i) * 0.0005, longitude: 116.4) }
+        let denseRoute = NavigationRoute(
+            travelMode: .motorcycle, origin: densePts.first!, destination: densePts.last!, destinationName: "终点",
+            totalDistanceMeters: 22_000, totalDurationSeconds: 1800,
+            steps: [NavigationRouteStep(instruction: "直行", roadName: "京密路", orientation: "北", distanceMeters: 22_000, durationSeconds: 1800, maneuver: .arrive, rawAction: "到达", polyline: densePts)]
+        )
+        let sampled = denseRoute.sampledOverviewPoints(maxPoints: 60)
+        XCTAssertEqual(sampled.count, 60)
+        XCTAssertEqual(sampled.first, densePts.first)
+        XCTAssertEqual(sampled.last, densePts.last)
+
+        // 5. Defensive retry on 20000 when alternative_route=3 is rejected + long-distance 20803 fallback returning 3 routes
+        final class MultiURLRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var urls: [URL] = []
+            func append(_ u: URL) { lock.withLock { urls.append(u) } }
+            func snapshot() -> [URL] { lock.withLock { urls } }
+        }
+        let rec20000 = MultiURLRecorder()
+        let invalidParamJSON = #"{"status":"0","info":"INVALID_PARAMS","infocode":"20000"}"#.data(using: .utf8)!
+        let retryClient = AmapWebServiceClient(customDataLoader: { url in
+            rec20000.append(url)
+            if url.absoluteString.contains("alternative_route=3") {
+                return invalidParamJSON
+            }
+            return multiJSON
+        })
+        let recovered = try await retryClient.planRouteOptions(
+            key: "testkey1234567890", originGcj02: bj, destinationGcj02: dest, destinationName: "三里屯", mode: .motorcycle, maxAlternatives: 3
+        )
+        XCTAssertEqual(recovered.count, 3)
+        XCTAssertEqual(rec20000.snapshot().count, 2)
+        XCTAssertTrue(rec20000.snapshot()[0].absoluteString.contains("alternative_route=3"))
+        XCTAssertFalse(rec20000.snapshot()[1].absoluteString.contains("alternative_route"))
+
+        let recFallback = MultiURLRecorder()
+        let overRangeJSON = #"{"status":"0","info":"OVER_DIRECTION_RANGE","infocode":"20803"}"#.data(using: .utf8)!
+        let fbClient = AmapWebServiceClient(customDataLoader: { url in
+            recFallback.append(url)
+            if url.path == "/v5/direction/electrobike" { return overRangeJSON }
+            return multiJSON
+        })
+        let fbRoutes = try await fbClient.planRouteOptions(
+            key: "testkey1234567890", originGcj02: bj, destinationGcj02: NavigationGeoPoint(latitude: 39.1256, longitude: 117.1909),
+            destinationName: "天津站", mode: .electrobike, maxAlternatives: 3
+        )
+        XCTAssertEqual(fbRoutes.count, 3)
+        XCTAssertTrue(fbRoutes.allSatisfy { $0.usedLongDistanceFallback && $0.travelMode == .electrobike })
+        XCTAssertEqual(recFallback.snapshot().map(\.path), ["/v5/direction/electrobike", "/v5/direction/driving"])
+        XCTAssertTrue(recFallback.snapshot()[1].absoluteString.contains("alternative_route=3"))
+    }
+
     func testPowerDecodingModeStandardVsUnsignedTenthWattAndBackwardCompat() throws {
         // Default factory profile must remain .standard (signed Int16 * 1 W, zero change for stock users)
         XCTAssertEqual(NinebotVehicleProfile.defaultTwoWheeler.powerDecodingMode, .standard)
