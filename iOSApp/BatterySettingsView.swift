@@ -105,14 +105,31 @@ struct BatterySettingsView: View {
             let bat = controller.resolvedBattery
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(bat.summaryText)
-                        .font(.headline.monospacedDigit())
-                        .foregroundStyle(bat.hasAnyData ? DS.accentText : .secondary)
+                    HStack(spacing: 6) {
+                        Text(bat.summaryText)
+                            .font(.headline.monospacedDigit())
+                            .foregroundStyle(bat.hasAnyData ? DS.accentText : .secondary)
+                        if bat.isEstimated {
+                            Text("估算")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(DS.amber.opacity(0.18))
+                                .foregroundStyle(DS.amber)
+                                .clipShape(Capsule())
+                        }
+                    }
                     if bat.sourceKind == .smartBMS {
                         let proto = bat.bmsProtocolLabel ?? bmsCfg.kind.displayName
-                        Text("蓝牙 BMS / 计量模块直连真电量（\(proto)）")
-                            .font(.caption)
-                            .foregroundStyle(DS.green)
+                        if bat.isEstimated {
+                            Text("已改用 App 能量积分估算电量（\(proto)，保留 BMS 电压/电流/单体）")
+                                .font(.caption)
+                                .foregroundStyle(DS.amber)
+                        } else {
+                            Text("蓝牙 BMS / 计量模块直连真电量（\(proto)）")
+                                .font(.caption)
+                                .foregroundStyle(DS.green)
+                        }
                     } else if controller.bleTelemetry.activeVoltageSourceDesc != nil {
                         Text("已读取车机实时电压")
                             .font(.caption)
@@ -333,6 +350,29 @@ struct BatterySettingsView: View {
                     )
                 )
 
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(
+                        "用 App 能量积分估算电量",
+                        isOn: Binding(
+                            get: { controller.batterySettings.preferIntegratedSOC },
+                            set: { v in
+                                var next = controller.batterySettings
+                                next.preferIntegratedSOC = v
+                                controller.updateBatterySettings(next)
+                            }
+                        )
+                    )
+                    Text("仅适合 BMS 电量靠电压查表易跳变时开启（如铁锂平台区）；保留 BMS 电压、电流、单体压差与温度，按下方电池平台/类型/容量积分估算。库仑计型 BMS（极空、蚂蚁等）请保持关闭。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    if controller.batterySettings.preferIntegratedSOC {
+                        let cfg = controller.batterySettings
+                        Text("当前估算参数：\(cfg.voltagePlatform.displayName) · \(cfg.batteryChemistry.displayName) · \(formatCapacity(cfg.batteryCapacityAh))Ah（可在下方调整）")
+                            .font(.caption2)
+                            .foregroundStyle(DS.amber)
+                    }
+                }
+
                 if controller.bmsState.isConnected && controller.bmsTelemetry.hasValidBatteryData {
                     bmsLiveDetailRows
                 }
@@ -361,10 +401,11 @@ struct BatterySettingsView: View {
             }
             HStack {
                 let soc = t.socPercent.map { "\($0)%" } ?? "--"
+                let socLabel = (controller.batterySettings.preferIntegratedSOC && controller.resolvedBattery.isEstimated) ? "BMS原始" : "电量"
                 let volt = t.packVoltageVolts.map { String(format: "%.2fV", $0) } ?? "--"
                 let cur = t.currentAmps.map { String(format: "%+.1fA", $0) } ?? "--"
                 let pwr = TelemetrySnapshot.formatPower(t.dischargePowerWatts)
-                Text("电量 \(soc) | 总压 \(volt) | 电流 \(cur) | 功率 \(pwr)")
+                Text("\(socLabel) \(soc) | 总压 \(volt) | 电流 \(cur) | 功率 \(pwr)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(DS.green)
             }
@@ -583,7 +624,7 @@ struct BatterySettingsView: View {
         } header: {
             Text("无原厂电量显示：实时电压估算电量")
         } footer: {
-            Text("连接车机蓝牙后，若车辆无原厂电量显示（始终为 0%），会自动读取电池实时电压并在仪表显示；同时支持自动识别 48V / 60V / 72V 平台（亦可手动指定），结合电池容量智能估算平滑电量。")
+            Text("连接车机蓝牙后，若车辆无原厂电量显示（始终为 0%），会自动读取电池实时电压并在仪表显示；同时支持自动识别 48V / 60V / 72V 平台（亦可手动指定），结合电池容量智能估算平滑电量。若在上方 BMS 中开启「用 App 能量积分估算电量」，也会使用这里的平台、类型与容量参数。")
         }
     }
 

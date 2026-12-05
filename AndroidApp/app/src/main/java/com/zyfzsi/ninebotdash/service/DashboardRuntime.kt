@@ -770,7 +770,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         voltagePlatform = BatteryVoltagePlatform.fromRaw(prefs.getString("nd_bat_volt_platform", null)),
         batteryChemistry = BatteryChemistry.fromRaw(prefs.getString("nd_bat_chemistry", null)),
         batteryCapacityAh = prefs.getFloat("nd_bat_capacity_ah", 32f).toDouble(),
-        forceVoltageSimulation = prefs.getBoolean("nd_bat_force_volt_sim", false)
+        forceVoltageSimulation = prefs.getBoolean("nd_bat_force_volt_sim", false),
+        preferIntegratedSOC = prefs.getBoolean("nd_bat_prefer_integrated_soc", false)
     ).normalized()
 
     private fun observeP2pState() {
@@ -2471,6 +2472,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             .putString("nd_bat_chemistry", cfg.batteryChemistry.rawValue)
             .putFloat("nd_bat_capacity_ah", cfg.batteryCapacityAh.toFloat())
             .putBoolean("nd_bat_force_volt_sim", cfg.forceVoltageSimulation)
+            .putBoolean("nd_bat_prefer_integrated_soc", cfg.preferIntegratedSOC)
             .apply()
 
         if (clearXiaoha) {
@@ -2486,12 +2488,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         appendLog(
             String.format(
                 Locale.US,
-                "电量配置已更新：小哈=%s | 平台=%s | 体系=%s | 容量=%.0fAh | 强制电压估算=%s",
+                "电量配置已更新：小哈=%s | 平台=%s | 体系=%s | 容量=%.0fAh | 强制电压估算=%s | BMS能量积分=%s",
                 if (cfg.xiaohaEnabled) "开(${cfg.xiaohaScanIntervalSec.toInt()}s)" else "关",
                 cfg.voltagePlatform.displayName,
                 cfg.batteryChemistry.displayName,
                 cfg.batteryCapacityAh,
-                if (cfg.forceVoltageSimulation) "开" else "关"
+                if (cfg.forceVoltageSimulation) "开" else "关",
+                if (cfg.preferIntegratedSOC) "开" else "关"
             ),
             "BAT"
         )
@@ -4162,7 +4165,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             "蓝牙 BMS / 计量模块" to bmsMeta,
             "BLE 0x23:0x71 开屏" to "开关=${if (s.bleProjectionTriggerEnabled) "开(${s.bleProjectionMode.shortName})" else "关"} | 状态=${s.tftProjectionState.statusText} | 探活应答=${bleClient.tftProjectionStats.keepaliveRepliesSent} 次 | 退屏ACK=${bleClient.tftProjectionStats.exitAcksSent} 次 | P2P自动联动=${if (s.autoConnectAndCastOnP2p) "开" else "关"}",
             "TFT字体颜色" to "模式=${s.bleTFTNaviThemeMode.shortName} | 当前目标=${resolvedEffectiveTFTNaviTheme(s)?.displayName ?: "不控制"} | 已提交=${bleClient.tftNaviThemeStats.sentCount} 次 | 最近=${bleClient.tftNaviThemeStats.lastEventSummary ?: "无"}",
-            "电量来源与电压" to "${s.resolvedBattery.summaryText} | 电压寄存器=${s.bleTelemetry.activeVoltageSourceDesc ?: String.format(Locale.US, "0x%02X:0x%02X", s.vehicleProfile.voltageReg.board, s.vehicleProfile.voltageReg.register)} | 小哈=${if (s.batterySettings.xiaohaEnabled) "开" else "关"} | 容量=${s.batterySettings.batteryCapacityAh.toInt()}Ah",
+            "电量来源与电压" to "${s.resolvedBattery.summaryText} | 电压寄存器=${s.bleTelemetry.activeVoltageSourceDesc ?: String.format(Locale.US, "0x%02X:0x%02X", s.vehicleProfile.voltageReg.board, s.vehicleProfile.voltageReg.register)} | 小哈=${if (s.batterySettings.xiaohaEnabled) "开" else "关"} | 容量=${s.batterySettings.batteryCapacityAh.toInt()}Ah | BMS能量积分=${if (s.batterySettings.preferIntegratedSOC) "开" else "关"}",
             "后台保活与省电" to "锁屏保活=${if (s.keepAliveEnabled) "开" else "关"} | 电池无限制=${if (isIgnoringBatteryOptimizations()) "已开启" else "未开启(锁屏易冻结)"}",
             "定位权限" to "精确定位=${if (s.hasFineLocationPermission) "已授予" else "未授予"} | 后台始终允许=${if (s.hasBackgroundLocationPermission) "已授予" else "未授予"}",
             "主题与模式" to "${s.selectedTheme.displayName} (${s.selectedTheme.rawValue}) · 模拟骑行=${s.isDemoMode} · BLE优先=${s.preferBleTelemetry} · IMU融合=${s.imuFusionEnabled} · 省电模式=${if (s.powerSavingEnabled) "开" else "关"} · 帧率=${s.targetFps} FPS",

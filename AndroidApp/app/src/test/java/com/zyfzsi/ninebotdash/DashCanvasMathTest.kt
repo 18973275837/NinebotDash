@@ -262,6 +262,33 @@ class DashCanvasMathTest {
         assertNull(noBatPres.percent)
         assertEquals("--", noBatPres.percentText)
 
+        // 1b. Smart BMS native vs App energy-integrated estimated SOC presentation
+        val bmsNativePres = resolveBatteryPresentation(
+            TelemetrySnapshot(
+                vehicleBatteryPercent = 82,
+                vehicleBatteryVoltage = 76.4,
+                batterySourceKind = BatterySourceKind.SMART_BMS,
+                batteryIsEstimated = false
+            )
+        )
+        assertFalse(bmsNativePres.isEstimated)
+        assertEquals("BMS", bmsNativePres.tag)
+        assertEquals("82%", bmsNativePres.percentText)
+        assertEquals("BMS 82%", bmsNativePres.compactLabel)
+
+        val bmsEstPres = resolveBatteryPresentation(
+            TelemetrySnapshot(
+                vehicleBatteryPercent = 70,
+                vehicleBatteryVoltage = 79.4,
+                batterySourceKind = BatterySourceKind.SMART_BMS,
+                batteryIsEstimated = true
+            )
+        )
+        assertTrue(bmsEstPres.isEstimated)
+        assertEquals("估算", bmsEstPres.tag)
+        assertEquals("~70%", bmsEstPres.percentText)
+        assertEquals("估 70%", bmsEstPres.compactLabel)
+
         // 2. Voltage-simulated BLE -> EVERY theme MUST render "73.9V"!
         val voltSnap = TelemetrySnapshot(
             speedKmh = 42.0,

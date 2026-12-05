@@ -2499,7 +2499,8 @@ final class DashboardController: ObservableObject {
             voltagePlatform: updated.voltagePlatform,
             batteryChemistry: updated.batteryChemistry,
             batteryCapacityAh: updated.batteryCapacityAh,
-            forceVoltageSimulation: updated.forceVoltageSimulation
+            forceVoltageSimulation: updated.forceVoltageSimulation,
+            preferIntegratedSOC: updated.preferIntegratedSOC
         )
         let xiaohaTurnedOff = batterySettings.xiaohaEnabled && !clamped.xiaohaEnabled
         let bindingChanged = batterySettings.xiaohaBoundPrefix != clamped.xiaohaBoundPrefix
@@ -2521,12 +2522,13 @@ final class DashboardController: ObservableObject {
         applyXiaohaScannerConfig()
         appendLog(
             String(
-                format: "电量配置已更新：小哈=%@ | 平台=%@ | 体系=%@ | 容量=%.0fAh | 强制电压估算=%@",
+                format: "电量配置已更新：小哈=%@ | 平台=%@ | 体系=%@ | 容量=%.0fAh | 强制电压估算=%@ | BMS能量积分=%@",
                 clamped.xiaohaEnabled ? "开(\(Int(clamped.xiaohaScanIntervalSec))s)" : "关",
                 clamped.voltagePlatform.displayName,
                 clamped.batteryChemistry.displayName,
                 clamped.batteryCapacityAh,
-                clamped.forceVoltageSimulation ? "开" : "关"
+                clamped.forceVoltageSimulation ? "开" : "关",
+                clamped.preferIntegratedSOC ? "开" : "关"
             ),
             category: "BAT"
         )
@@ -2915,7 +2917,7 @@ final class DashboardController: ObservableObject {
             ("蓝牙 BMS / 计量模块", bmsMeta),
             ("BLE 0x23:0x71 开屏", "开关=\(bleProjectionTriggerEnabled ? "开(\(bleProjectionMode.shortName))" : "关") | 状态=\(tftProjectionState.statusText) | 探活应答=\(bleClient.tftProjectionStats.keepaliveRepliesSent) 次 | 退屏ACK=\(bleClient.tftProjectionStats.exitAcksSent) 次 | 仪表WiFi自动联动=\(autoConnectAndCastOnDashboardWiFi ? "开" : "关")"),
             ("TFT字体颜色", "模式=\(bleTFTNaviThemeMode.shortName) | 当前目标=\(effectiveTFTNaviThemeAppearance?.displayName ?? "不控制") | 已提交=\(bleClient.tftNaviThemeStats.sentCount) 次 | 最近=\(bleClient.tftNaviThemeStats.lastEventSummary ?? "无")"),
-            ("电量来源与电压", "\(resolvedBattery.summaryText) | 电压寄存器=\(bleTelemetry.activeVoltageSourceDesc ?? String(format: "0x%02X:0x%02X", vehicleProfile.voltageReg.board, vehicleProfile.voltageReg.register)) | 小哈=\(batterySettings.xiaohaEnabled ? "开" : "关") | 容量=\(Int(batterySettings.batteryCapacityAh))Ah"),
+            ("电量来源与电压", "\(resolvedBattery.summaryText) | 电压寄存器=\(bleTelemetry.activeVoltageSourceDesc ?? String(format: "0x%02X:0x%02X", vehicleProfile.voltageReg.board, vehicleProfile.voltageReg.register)) | 小哈=\(batterySettings.xiaohaEnabled ? "开" : "关") | 容量=\(Int(batterySettings.batteryCapacityAh))Ah | BMS能量积分=\(batterySettings.preferIntegratedSOC ? "开" : "关")"),
             ("主题与模式", "\(selectedTheme.displayName) (\(selectedTheme.rawValue)) · 模拟骑行=\(isDemoMode) · BLE优先=\(preferBLETelemetry) · IMU融合=\(imuFusionEnabled) · 省电模式=\(powerSavingEnabled ? "开" : "关") · 帧率=\(targetFps) FPS"),
             ("HTTP 预览", isPreviewServerRunning ? "http://\(localIP):\(activeHttpPort)" : "已关闭")
         ]

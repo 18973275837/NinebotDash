@@ -653,7 +653,7 @@ struct ContentView: View {
                 HStack(spacing: 8) {
                     MetricTile(label: "车速", value: d.speedKmh.map { String(format: "%.1f", $0) } ?? "--", unit: "km/h", accent: DS.accentText)
                     MetricTile(label: "功率", value: power.value, unit: power.unit)
-                    MetricTile(label: "电量", value: battery.value, unit: battery.unit, accent: DS.green)
+                    MetricTile(label: controller.resolvedBattery.isEstimated ? "电量(估)" : "电量", value: battery.value, unit: battery.unit, accent: DS.green)
                     MetricTile(label: "续航", value: rangeVal.map { String(format: "%.1f", $0) } ?? "--", unit: "km")
                 }
                 if d.tirePressure.hasSamples || d.tripDistanceKm != nil || d.tripDurationSec != nil {
@@ -877,6 +877,8 @@ struct ContentView: View {
             subtitleColor: info.1,
             icon: "battery.75percent",
             tint: DS.green,
+            badge: b.isEstimated ? "估算" : nil,
+            badgeColor: DS.amber,
             action: { showBatterySettings = true }
         )
     }
