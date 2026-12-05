@@ -544,6 +544,6 @@ class DashCanvasMathTest {
         val giantX1 = giantGradients.firstOrNull { it.first == "X1" && it.second >= 130.0 }
         assertTrue("Expected giant centered X1 glyph, got $giantGradients", giantX1 != null)
         assertEquals(424.0, giantX1!!.third, 2.0)
-        assertTrue("Expected CUSTOM X1 callout, got $texts", texts.any { it.contains("CUSTOM X1") })
+        assertTrue("Expected spaced CUSTOM X1 callout, got $texts", texts.any { it.contains("C U S T O M   X 1") })
     }
 }

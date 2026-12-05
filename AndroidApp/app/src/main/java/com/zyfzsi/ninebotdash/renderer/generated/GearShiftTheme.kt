@@ -24,8 +24,8 @@ import com.zyfzsi.ninebotdash.renderer.*
 // order: 140
 // name: 脉冲档域
 // shortTag: 全屏换挡变色
-// subtitle: 九号蓝牙实时档位 · 换挡巨字爆发 · 全屏冲击波变色
-// description: 九号蓝牙专属动态换挡座舱：为 A/E/D/S/X1/X2 打造独立霓虹色域，检测到实车切档瞬间在仪表盘居中覆盖超大档位光徽，随后以全屏径向冲击波、光刃与边缘能量流动画展开并切换全局配色。仅支持九号车型，需配对蓝牙凭证读取实时档位。
+// subtitle: 九号蓝牙实时档位 · 居中巨字光幕 · 全屏斜切展开变色
+// description: 九号蓝牙专属动态换挡座舱：为 A/E/D/S/X1/X2 打造深邃暗夜色域，检测到切档瞬间底层仪表优雅隐退，屏幕正中浮现精工巨字档位与双层空心光影回波，并由中央向两侧斜切展开液态光幕切换全局配色。仅支持九号车型，需配对蓝牙凭证。
 // author: @Fancy
 // authorUrl: https://github.com/zyfzsi
 // appearance: dark
@@ -39,59 +39,69 @@ import com.zyfzsi.ninebotdash.renderer.*
 // continuousDynamic: true
 // requiresNinebotBLE: true
 
-// MARK: - Official Dynamic Theme: GEAR SHIFT 脉冲档域 (Ninebot BLE Exclusive Full-Screen Shift FX)
+// MARK: - Official Dynamic Theme: GEAR SHIFT 脉冲档域 (Flagship Architectural Mode-Shift Cockpit)
 // Auto-synced to Android Kotlin via `Tools/sync_themes.py`.
 //
-// Visual Architecture (Spec v3.4):
-//   - Pass 1 (Unclipped 0..W x 0..H): Gear-colored nocturnal plasma cockpit + receding hyper-horizon
-//     energy grid + speed-coupled radial streaks + true geometric radial color-wipe iris transitioning
-//     from the previous gear's color world to the new gear's color world along a blazing shockwave ring.
-//   - Pass 2 (Inside clipOutKeepouts): Frameless high-contrast HUD — pluggable Amap navigation viewport,
-//     twin plasma wing arcs framing giant speed digits, live Ninebot gear ladder rail (0px hidden when
-//     no gear source), shared integer-Watt Power <-> ±G energy blade, clock, battery/voltage, and
-//     priority frameless TPMS (zero 'bar').
-//   - Pass 3 (Shift Takeover Overlay, t = 0.00..1.30s):
-//       3a (Unclipped vector FX only, zero text): cinematic radial scrim, ignition light-blade slash,
-//          expanding twin shockwave rings, kinetic plasma shards, and full-bleed 4-border edge surge.
-//       3b (Inside clipOutKeepouts): giant centered gradient gear emblem with spring-pop & dissolve,
-//          rotating cyber portal arcs, directional up/down shift chevrons, and bilingual mode callout.
+// Design Language (Spec v3.4):
+//   - Deep smoked-obsidian luxury EV cockpit with volumetric ambient domes, smooth aerodynamic silk
+//     light-veils, and precision cabin ambient LED edge filaments (zero dated synthwave grids).
+//   - Complete fixed Ninebot gear ladder (`A · E · D · S · X1 · X2`) with zero layout jump across
+//     custom enabled/disabled gear configurations (0px hidden when no live gear source exists).
+//   - Signature Gear-Shift Choreography (t = 0.00..1.12s):
+//       1) Clean stage handoff: underlying HUD fades gracefully out so ZERO ghost numbers fight the hero.
+//       2) Dual slanted (-14°) volumetric liquid-light curtains sweep symmetrically from center to left
+//          and right edges, unveiling the new gear's color world edge-to-edge with silky feathered bloom
+//          and razor-fine specular wavefronts.
+//       3) Optically dead-centered (W/2, H/2) monolithic titanium-white giant gear glyph accompanied by
+//          two expanding hollow-outline typographic light echoes, wide-tracked mode title, and precision
+//          horizon datum lines.
 
 private data class GearDomainTheme(
     val key: String,
     val englishTag: String,
+    val spacedEnglish: String,
     val chineseTag: String,
     val bgTop: DashColor,
     val bgMid: DashColor,
     val bgBot: DashColor,
     val primary: DashColor,
     val secondary: DashColor,
-    val core: DashColor,
-    val gridTint: DashColor
+    val platinumCore: DashColor,
+    val veilColor: DashColor
 )
 
 private data class GearShiftAnim(
     val isShifting: Boolean,
     val elapsed: Double,
-    val waveFrac: Double,
-    val waveFade: Double,
+    val curtainFrac: Double,
+    val curtainFade: Double,
+    val hudAlpha: Double,
     val hudColorMix: Double,
-    val scrimAlpha: Double,
     val heroAlpha: Double,
     val heroScale: Double,
-    val slashAlpha: Double,
-    val edgeFlash: Double,
+    val echo1Frac: Double,
+    val echo1Alpha: Double,
+    val echo2Frac: Double,
+    val echo2Alpha: Double,
+    val flareAlpha: Double,
+    val edgeBloom: Double,
     val afterglow: Double,
     val shiftDir: Int,
     val prevLabel: String,
     val activeLabel: String,
     val shiftCx: Double,
-    val shiftCy: Double,
-    val maxDiagR: Double
+    val shiftCy: Double
 )
 
 private fun gsPeriodicRad(now: Double, periodSec: Double): Double {
     val cyc = dRem(dAbs(now), periodSec)
     return (cyc / periodSec) * DASH_PI * 2.0
+}
+
+private fun gsEaseOutQuart(t: Double): Double {
+    val u = 1.0 - dClamp(t, 0.0, 1.0)
+    val u2 = u * u
+    return 1.0 - u2 * u2
 }
 
 private fun gsEaseOutCubic(t: Double): Double {
@@ -101,23 +111,23 @@ private fun gsEaseOutCubic(t: Double): Double {
 
 private fun resolveGearDomain(label: String): GearDomainTheme {
     if (label == "A") {
-        return GearDomainTheme( key = "A", englishTag = "ASSIST", chineseTag = "助力推行", bgTop = rgba(9.0, 18.0, 34.0), bgMid = rgba(4.0, 9.0, 18.0), bgBot = rgba(7.0, 14.0, 26.0), primary = rgba(148.0, 214.0, 255.0), secondary = rgba(104.0, 152.0, 255.0), core = rgba(236.0, 248.0, 255.0), gridTint = rgba(128.0, 188.0, 255.0) )
+        return GearDomainTheme( key = "A", englishTag = "ASSIST", spacedEnglish = "A S S I S T", chineseTag = "助力推行", bgTop = rgba(10.0, 16.0, 26.0), bgMid = rgba(4.0, 7.0, 12.0), bgBot = rgba(7.0, 11.0, 19.0), primary = rgba(168.0, 214.0, 255.0), secondary = rgba(102.0, 146.0, 224.0), platinumCore = rgba(238.0, 246.0, 255.0), veilColor = rgba(142.0, 192.0, 248.0) )
     } else if (label == "E") {
-        return GearDomainTheme( key = "E", englishTag = "ECO", chineseTag = "节能续航", bgTop = rgba(4.0, 28.0, 22.0), bgMid = rgba(3.0, 12.0, 11.0), bgBot = rgba(4.0, 20.0, 16.0), primary = rgba(34.0, 242.0, 174.0), secondary = rgba(20.0, 214.0, 232.0), core = rgba(226.0, 255.0, 244.0), gridTint = rgba(38.0, 228.0, 178.0) )
+        return GearDomainTheme( key = "E", englishTag = "ECO", spacedEnglish = "E C O", chineseTag = "节能续航", bgTop = rgba(5.0, 22.0, 18.0), bgMid = rgba(3.0, 9.0, 9.0), bgBot = rgba(4.0, 15.0, 13.0), primary = rgba(36.0, 226.0, 168.0), secondary = rgba(18.0, 182.0, 206.0), platinumCore = rgba(226.0, 252.0, 242.0), veilColor = rgba(32.0, 214.0, 162.0) )
     } else if (label == "D") {
-        return GearDomainTheme( key = "D", englishTag = "DRIVE", chineseTag = "城市巡航", bgTop = rgba(4.0, 20.0, 40.0), bgMid = rgba(3.0, 9.0, 20.0), bgBot = rgba(5.0, 14.0, 30.0), primary = rgba(0.0, 228.0, 255.0), secondary = rgba(58.0, 134.0, 255.0), core = rgba(226.0, 252.0, 255.0), gridTint = rgba(24.0, 198.0, 255.0) )
+        return GearDomainTheme( key = "D", englishTag = "DRIVE", spacedEnglish = "D R I V E", chineseTag = "城市巡航", bgTop = rgba(5.0, 17.0, 32.0), bgMid = rgba(3.0, 7.0, 14.0), bgBot = rgba(4.0, 12.0, 22.0), primary = rgba(28.0, 206.0, 255.0), secondary = rgba(56.0, 124.0, 255.0), platinumCore = rgba(226.0, 248.0, 255.0), veilColor = rgba(32.0, 188.0, 255.0) )
     } else if (label == "S") {
-        return GearDomainTheme( key = "S", englishTag = "SPORT", chineseTag = "运动狂飙", bgTop = rgba(38.0, 10.0, 6.0), bgMid = rgba(16.0, 4.0, 4.0), bgBot = rgba(28.0, 7.0, 5.0), primary = rgba(255.0, 82.0, 38.0), secondary = rgba(255.0, 188.0, 28.0), core = rgba(255.0, 240.0, 222.0), gridTint = rgba(255.0, 108.0, 48.0) )
+        return GearDomainTheme( key = "S", englishTag = "SPORT", spacedEnglish = "S P O R T", chineseTag = "运动狂飙", bgTop = rgba(32.0, 9.0, 7.0), bgMid = rgba(11.0, 4.0, 4.0), bgBot = rgba(22.0, 6.0, 5.0), primary = rgba(255.0, 72.0, 42.0), secondary = rgba(255.0, 152.0, 36.0), platinumCore = rgba(255.0, 236.0, 224.0), veilColor = rgba(255.0, 84.0, 46.0) )
     } else if (label == "4") {
-        return GearDomainTheme( key = "4", englishTag = "TURBO", chineseTag = "狂暴四档", bgTop = rgba(38.0, 6.0, 18.0), bgMid = rgba(16.0, 3.0, 9.0), bgBot = rgba(26.0, 5.0, 14.0), primary = rgba(255.0, 42.0, 112.0), secondary = rgba(255.0, 118.0, 42.0), core = rgba(255.0, 232.0, 240.0), gridTint = rgba(255.0, 66.0, 128.0) )
+        return GearDomainTheme( key = "4", englishTag = "TURBO", spacedEnglish = "T U R B O", chineseTag = "狂暴四档", bgTop = rgba(32.0, 6.0, 15.0), bgMid = rgba(11.0, 3.0, 7.0), bgBot = rgba(21.0, 5.0, 11.0), primary = rgba(248.0, 38.0, 102.0), secondary = rgba(255.0, 102.0, 52.0), platinumCore = rgba(255.0, 230.0, 238.0), veilColor = rgba(244.0, 46.0, 108.0) )
     } else if (label == "X1") {
-        return GearDomainTheme( key = "X1", englishTag = "CUSTOM X1", chineseTag = "极客一档", bgTop = rgba(24.0, 8.0, 44.0), bgMid = rgba(10.0, 4.0, 20.0), bgBot = rgba(18.0, 6.0, 32.0), primary = rgba(186.0, 88.0, 255.0), secondary = rgba(248.0, 64.0, 214.0), core = rgba(246.0, 232.0, 255.0), gridTint = rgba(196.0, 102.0, 255.0) )
+        return GearDomainTheme( key = "X1", englishTag = "CUSTOM X1", spacedEnglish = "C U S T O M   X 1", chineseTag = "极客一档", bgTop = rgba(20.0, 8.0, 36.0), bgMid = rgba(8.0, 4.0, 15.0), bgBot = rgba(14.0, 6.0, 25.0), primary = rgba(172.0, 84.0, 255.0), secondary = rgba(238.0, 68.0, 202.0), platinumCore = rgba(244.0, 232.0, 255.0), veilColor = rgba(178.0, 92.0, 255.0) )
     } else if (label == "X2") {
-        return GearDomainTheme( key = "X2", englishTag = "CUSTOM X2", chineseTag = "极客二档", bgTop = rgba(36.0, 18.0, 4.0), bgMid = rgba(16.0, 7.0, 5.0), bgBot = rgba(26.0, 11.0, 6.0), primary = rgba(255.0, 204.0, 38.0), secondary = rgba(255.0, 62.0, 146.0), core = rgba(255.0, 248.0, 220.0), gridTint = rgba(255.0, 188.0, 48.0) )
+        return GearDomainTheme( key = "X2", englishTag = "CUSTOM X2", spacedEnglish = "C U S T O M   X 2", chineseTag = "极客二档", bgTop = rgba(30.0, 16.0, 6.0), bgMid = rgba(12.0, 6.0, 5.0), bgBot = rgba(20.0, 10.0, 6.0), primary = rgba(255.0, 194.0, 52.0), secondary = rgba(244.0, 76.0, 128.0), platinumCore = rgba(255.0, 246.0, 224.0), veilColor = rgba(255.0, 178.0, 62.0) )
     } else if (label == "R") {
-        return GearDomainTheme( key = "R", englishTag = "REVERSE", chineseTag = "倒车模式", bgTop = rgba(34.0, 12.0, 10.0), bgMid = rgba(14.0, 5.0, 6.0), bgBot = rgba(22.0, 8.0, 8.0), primary = rgba(255.0, 96.0, 96.0), secondary = rgba(255.0, 176.0, 64.0), core = rgba(255.0, 238.0, 236.0), gridTint = rgba(255.0, 112.0, 104.0) )
+        return GearDomainTheme( key = "R", englishTag = "REVERSE", spacedEnglish = "R E V E R S E", chineseTag = "倒车模式", bgTop = rgba(28.0, 10.0, 10.0), bgMid = rgba(11.0, 4.0, 5.0), bgBot = rgba(18.0, 7.0, 7.0), primary = rgba(255.0, 92.0, 92.0), secondary = rgba(255.0, 168.0, 64.0), platinumCore = rgba(255.0, 238.0, 238.0), veilColor = rgba(248.0, 96.0, 96.0) )
     } else if (label == "N") {
-        return GearDomainTheme( key = "N", englishTag = "NEUTRAL", chineseTag = "驻车空挡", bgTop = rgba(8.0, 18.0, 30.0), bgMid = rgba(4.0, 8.0, 16.0), bgBot = rgba(6.0, 12.0, 22.0), primary = rgba(148.0, 184.0, 220.0), secondary = rgba(88.0, 144.0, 224.0), core = rgba(238.0, 246.0, 255.0), gridTint = rgba(128.0, 168.0, 212.0) )
+        return GearDomainTheme( key = "N", englishTag = "NEUTRAL", spacedEnglish = "N E U T R A L", chineseTag = "驻车空挡", bgTop = rgba(9.0, 15.0, 24.0), bgMid = rgba(4.0, 7.0, 12.0), bgBot = rgba(6.0, 10.0, 18.0), primary = rgba(154.0, 186.0, 218.0), secondary = rgba(92.0, 138.0, 208.0), platinumCore = rgba(238.0, 244.0, 252.0), veilColor = rgba(136.0, 172.0, 212.0) )
     } else if (label == "1") {
         return resolveGearDomain(label = "E")
     } else if (label == "2") {
@@ -125,111 +135,147 @@ private fun resolveGearDomain(label: String): GearDomainTheme {
     } else if (label == "3") {
         return resolveGearDomain(label = "S")
     } else if (strLen(label) > 0) {
-        return GearDomainTheme( key = label, englishTag = "GEAR ${label}", chineseTag = "动力档位", bgTop = rgba(24.0, 10.0, 40.0), bgMid = rgba(10.0, 4.0, 18.0), bgBot = rgba(18.0, 6.0, 28.0), primary = rgba(168.0, 92.0, 255.0), secondary = rgba(56.0, 214.0, 255.0), core = rgba(244.0, 236.0, 255.0), gridTint = rgba(154.0, 118.0, 255.0) )
+        return GearDomainTheme( key = label, englishTag = "GEAR ${label}", spacedEnglish = "G E A R   ${label}", chineseTag = "动力档位", bgTop = rgba(20.0, 10.0, 34.0), bgMid = rgba(8.0, 4.0, 14.0), bgBot = rgba(14.0, 6.0, 22.0), primary = rgba(164.0, 92.0, 255.0), secondary = rgba(56.0, 204.0, 255.0), platinumCore = rgba(242.0, 236.0, 255.0), veilColor = rgba(154.0, 118.0, 255.0) )
     }
 
-    // Standby domain when BLE gear is absent (clean deep cyber cyan, zero fake gears drawn)
-    return GearDomainTheme( key = "", englishTag = "STANDBY", chineseTag = "待连蓝牙档位", bgTop = rgba(5.0, 16.0, 32.0), bgMid = rgba(3.0, 8.0, 16.0), bgBot = rgba(4.0, 12.0, 24.0), primary = rgba(42.0, 206.0, 248.0), secondary = rgba(102.0, 134.0, 255.0), core = rgba(232.0, 248.0, 255.0), gridTint = rgba(54.0, 182.0, 238.0) )
+    // Standby domain when BLE gear is absent (calm obsidian cyan, 0px hidden gear rail)
+    return GearDomainTheme( key = "", englishTag = "STANDBY", spacedEnglish = "S T A N D B Y", chineseTag = "待连蓝牙档位", bgTop = rgba(6.0, 15.0, 26.0), bgMid = rgba(3.0, 6.0, 12.0), bgBot = rgba(4.0, 10.0, 18.0), primary = rgba(46.0, 198.0, 242.0), secondary = rgba(96.0, 128.0, 244.0), platinumCore = rgba(232.0, 246.0, 255.0), veilColor = rgba(54.0, 178.0, 232.0) )
 }
 
 private fun blendGearDomain(a: GearDomainTheme, b: GearDomainTheme, k: Double): GearDomainTheme {
     val t = dClamp(k, 0.0, 1.0)
-    return GearDomainTheme( key = b.key, englishTag = b.englishTag, chineseTag = b.chineseTag, bgTop = mixColor(a.bgTop, b.bgTop, t), bgMid = mixColor(a.bgMid, b.bgMid, t), bgBot = mixColor(a.bgBot, b.bgBot, t), primary = mixColor(a.primary, b.primary, t), secondary = mixColor(a.secondary, b.secondary, t), core = mixColor(a.core, b.core, t), gridTint = mixColor(a.gridTint, b.gridTint, t) )
+    return GearDomainTheme( key = b.key, englishTag = b.englishTag, spacedEnglish = b.spacedEnglish, chineseTag = b.chineseTag, bgTop = mixColor(a.bgTop, b.bgTop, t), bgMid = mixColor(a.bgMid, b.bgMid, t), bgBot = mixColor(a.bgBot, b.bgBot, t), primary = mixColor(a.primary, b.primary, t), secondary = mixColor(a.secondary, b.secondary, t), platinumCore = mixColor(a.platinumCore, b.platinumCore, t), veilColor = mixColor(a.veilColor, b.veilColor, t) )
 }
 
 private fun makeGearShiftPalette(dom: GearDomainTheme): DashThemePalette {
-    return DashThemePalette( isDark = true, bgPrimary = dom.bgMid, surfaceFill = mixColor(dom.bgMid, dom.bgTop, 0.55), surfaceStroke = withAlpha(dom.primary, 0.34), trackFill = rgba(164.0, 186.0, 214.0, 0.16), textPrimary = rgba(248.0, 251.0, 255.0), textSecondary = rgba(190.0, 208.0, 228.0), textMuted = rgba(124.0, 144.0, 172.0), accentPrimary = dom.primary, accentSecondary = dom.secondary, accentWarn = rgba(255.0, 188.0, 56.0), accentDanger = rgba(255.0, 62.0, 88.0), accentRegen = rgba(42.0, 238.0, 174.0) )
+    return DashThemePalette( isDark = true, bgPrimary = dom.bgMid, surfaceFill = mixColor(dom.bgMid, dom.bgTop, 0.50), surfaceStroke = withAlpha(dom.primary, 0.30), trackFill = rgba(164.0, 184.0, 210.0, 0.14), textPrimary = rgba(248.0, 251.0, 255.0), textSecondary = rgba(188.0, 204.0, 224.0), textMuted = rgba(118.0, 136.0, 162.0), accentPrimary = dom.primary, accentSecondary = dom.secondary, accentWarn = rgba(255.0, 186.0, 56.0), accentDanger = rgba(255.0, 60.0, 82.0), accentRegen = rgba(42.0, 232.0, 170.0) )
 }
 
-private fun buildGearShiftAnim(ctx: DashThemeContext, stage: ResponsiveStage): GearShiftAnim {
+private fun buildGearShiftAnim(ctx: DashThemeContext): GearShiftAnim {
     val sp = ctx.screen
     val activeLbl = if (strLen(ctx.fx.activeGearLabel) > 0) ctx.fx.activeGearLabel else ctx.effectiveGear.label
     val prevLbl = if (strLen(ctx.fx.previousGearLabel) > 0) ctx.fx.previousGearLabel else activeLbl
     val t = ctx.fx.gearShiftElapsedSec
     val hasGear = ctx.fx.gearMix > 0.05 && strLen(activeLbl) > 0
-    val isShifting = hasGear && t >= 0.0 && t < 1.32
+    val isShifting = hasGear && t >= 0.0 && t < 1.18
 
-    // Center the dramatic shift explosion horizontally on the full screen & vertically inside the safe work area
+    // TRUE physical optical screen center (424, 240 on 5" 848x480)
     val shiftCx = sp.width * 0.5
-    val shiftCy = stage.workRect.midY
-    // Tight upper bound slightly above exact center-to-corner distance so wave visibly sweeps the full screen
-    val maxDiagR = sp.width * 0.54 + sp.height * 0.18
+    val shiftCy = sp.height * 0.5
 
     if (!isShifting) {
-        return GearShiftAnim( isShifting = false, elapsed = 99.0, waveFrac = 1.0, waveFade = 0.0, hudColorMix = 1.0, scrimAlpha = 0.0, heroAlpha = 0.0, heroScale = 1.0, slashAlpha = 0.0, edgeFlash = 0.0, afterglow = 0.0, shiftDir = 0, prevLabel = prevLbl, activeLabel = activeLbl, shiftCx = shiftCx, shiftCy = shiftCy, maxDiagR = maxDiagR )
+        return GearShiftAnim( isShifting = false, elapsed = 99.0, curtainFrac = 1.0, curtainFade = 0.0, hudAlpha = 1.0, hudColorMix = 1.0, heroAlpha = 0.0, heroScale = 1.0, echo1Frac = 1.0, echo1Alpha = 0.0, echo2Frac = 1.0, echo2Alpha = 0.0, flareAlpha = 0.0, edgeBloom = 0.0, afterglow = 0.0, shiftDir = 0, prevLabel = prevLbl, activeLabel = activeLbl, shiftCx = shiftCx, shiftCy = shiftCy )
     }
 
-    // Beat 1 & 2 (0.04..0.60s): Full-screen radial color-expansion shockwave iris (paced so mid-sweep is dramatic!)
-    val rawWave = dClamp((t - 0.04) / 0.56, 0.0, 1.0)
-    val waveFrac = rawWave * 0.58 + smoothstep(rawWave) * 0.42
-    val waveFadeIn = smoothstep(dClamp(t / 0.06, 0.0, 1.0))
-    val waveFadeOut = 1.0 - smoothstep(dClamp((t - 0.50) / 0.22, 0.0, 1.0))
-    val waveFade = waveFadeIn * waveFadeOut
+    // Dual slanted liquid-light curtain sweeps smoothly from center to edges over 0.03..0.56s
+    val rawCurtain = dClamp((t - 0.03) / 0.53, 0.0, 1.0)
+    val curtainFrac = rawCurtain * 0.35 + smoothstep(rawCurtain) * 0.65
+    val curtainIn = smoothstep(dClamp(t / 0.06, 0.0, 1.0))
+    val curtainOut = 1.0 - smoothstep(dClamp((t - 0.44) / 0.22, 0.0, 1.0))
+    val curtainFade = curtainIn * curtainOut
 
-    // HUD palette smoothly morphs as the expanding shockwave crosses the cockpit
-    val hudColorMix = smoothstep(dClamp((t - 0.12) / 0.44, 0.0, 1.0))
+    // Clean sequential stage handoff: giant emblem dissolves (0.56..0.76s) BEFORE HUD returns (0.72..0.98s) -> ZERO overlap!
+    val hudOut = 1.0 - smoothstep(dClamp(t / 0.09, 0.0, 1.0))
+    val hudReturn = smoothstep(dClamp((t - 0.72) / 0.26, 0.0, 1.0))
+    val hudAlpha = dClamp(hudOut + hudReturn, 0.0, 1.0)
+    val hudColorMix = if (t < 0.25) 0.0 else 1.0
 
-    // Focused dark vignette behind giant emblem rises swiftly for crystal contrast, then lifts cleanly
-    val scrimIn = smoothstep(dClamp(t / 0.08, 0.0, 1.0))
-    val scrimOut = 1.0 - smoothstep(dClamp((t - 0.62) / 0.34, 0.0, 1.0))
-    val scrimAlpha = 0.92 * scrimIn * scrimOut
-
-    // Giant centered gear emblem: crisp spring-pop -> heroic hold -> zoom-expand dissolve
-    val heroIn = smoothstep(dClamp(t / 0.08, 0.0, 1.0))
-    val heroOut = 1.0 - smoothstep(dClamp((t - 0.64) / 0.34, 0.0, 1.0))
+    // Monolithic giant gear emblem: poised reveal (0.86 -> 1.00), crisp hold, clean dissolve by 0.76s
+    val heroIn = smoothstep(dClamp((t - 0.02) / 0.10, 0.0, 1.0))
+    val heroOut = 1.0 - smoothstep(dClamp((t - 0.54) / 0.22, 0.0, 1.0))
     val heroAlpha = heroIn * heroOut
 
     val heroScale: Double
-    if (t < 0.11) {
-        val p = gsEaseOutCubic(t / 0.11)
-        heroScale = dLerp(0.42, 1.15, p)
-    } else if (t < 0.22) {
-        val p = smoothstep((t - 0.11) / 0.11)
-        heroScale = dLerp(1.15, 1.00, p)
-    } else if (t < 0.64) {
-        val p = (t - 0.22) / 0.42
-        heroScale = dLerp(1.00, 1.04, p)
+    if (t < 0.16) {
+        heroScale = dLerp(0.86, 1.00, gsEaseOutQuart(t / 0.16))
+    } else if (t < 0.54) {
+        heroScale = dLerp(1.00, 1.02, (t - 0.16) / 0.38)
     } else {
-        val p = gsEaseOutCubic(dClamp((t - 0.64) / 0.34, 0.0, 1.0))
-        heroScale = dLerp(1.04, 1.42, p)
+        heroScale = dLerp(1.02, 1.09, gsEaseOutCubic(dClamp((t - 0.54) / 0.22, 0.0, 1.0)))
     }
 
-    // Crisp ignition light-blade slash across full width right at shift trigger (0.00..0.22s, zero lingering hairline)
-    val slashIn = smoothstep(dClamp(t / 0.035, 0.0, 1.0))
-    val slashOut = 1.0 - smoothstep(dClamp((t - 0.06) / 0.16, 0.0, 1.0))
-    val slashAlpha = slashIn * slashOut
+    // Two architectural hollow-outline typographic echoes rippling smoothly behind the giant letter
+    val echo1Raw = dClamp((t - 0.06) / 0.50, 0.0, 1.0)
+    val echo1Frac = gsEaseOutCubic(echo1Raw)
+    val echo1Alpha = smoothstep(dClamp(echo1Raw / 0.12, 0.0, 1.0)) * (1.0 - smoothstep(dClamp((echo1Raw - 0.18) / 0.82, 0.0, 1.0))) * 0.56
 
-    // Full-bleed edge surge fires when the shockwave slams into the 4 borders (0.42..1.02s)
-    val edgeIn = smoothstep(dClamp((t - 0.42) / 0.14, 0.0, 1.0))
-    val edgeOut = 1.0 - smoothstep(dClamp((t - 0.60) / 0.42, 0.0, 1.0))
-    val edgeFlash = edgeIn * edgeOut
+    val echo2Raw = dClamp((t - 0.16) / 0.54, 0.0, 1.0)
+    val echo2Frac = gsEaseOutCubic(echo2Raw)
+    val echo2Alpha = smoothstep(dClamp(echo2Raw / 0.12, 0.0, 1.0)) * (1.0 - smoothstep(dClamp((echo2Raw - 0.18) / 0.82, 0.0, 1.0))) * 0.32
 
-    // Subtle trailing luminous afterglow on HUD rings & energy bar
-    val afterglow = (1.0 - smoothstep(dClamp((t - 0.55) / 0.72, 0.0, 1.0))) * smoothstep(dClamp(t / 0.18, 0.0, 1.0))
+    // Anamorphic horizontal optical lens flare at ignition (crisp, silky, never harsh)
+    val flareIn = smoothstep(dClamp(t / 0.05, 0.0, 1.0))
+    val flareOut = 1.0 - smoothstep(dClamp((t - 0.09) / 0.34, 0.0, 1.0))
+    val flareAlpha = flareIn * flareOut
 
-    return GearShiftAnim( isShifting = true, elapsed = t, waveFrac = waveFrac, waveFade = waveFade, hudColorMix = hudColorMix, scrimAlpha = scrimAlpha, heroAlpha = heroAlpha, heroScale = heroScale, slashAlpha = slashAlpha, edgeFlash = edgeFlash, afterglow = afterglow, shiftDir = ctx.fx.gearShiftDirection, prevLabel = prevLbl, activeLabel = activeLbl, shiftCx = shiftCx, shiftCy = shiftCy, maxDiagR = maxDiagR )
+    // Cabin ambient edge strip bloom when curtains reach left/right borders
+    val edgeIn = smoothstep(dClamp((t - 0.36) / 0.16, 0.0, 1.0))
+    val edgeOut = 1.0 - smoothstep(dClamp((t - 0.58) / 0.42, 0.0, 1.0))
+    val edgeBloom = edgeIn * edgeOut
+
+    val afterglow = (1.0 - smoothstep(dClamp((t - 0.62) / 0.54, 0.0, 1.0))) * smoothstep(dClamp(t / 0.18, 0.0, 1.0))
+
+    return GearShiftAnim( isShifting = true, elapsed = t, curtainFrac = curtainFrac, curtainFade = curtainFade, hudAlpha = hudAlpha, hudColorMix = hudColorMix, heroAlpha = heroAlpha, heroScale = heroScale, echo1Frac = echo1Frac, echo1Alpha = echo1Alpha, echo2Frac = echo2Frac, echo2Alpha = echo2Alpha, flareAlpha = flareAlpha, edgeBloom = edgeBloom, afterglow = afterglow, shiftDir = ctx.fx.gearShiftDirection, prevLabel = prevLbl, activeLabel = activeLbl, shiftCx = shiftCx, shiftCy = shiftCy )
 }
 
-private fun makeCirclePath(cx: Double, cy: Double, radius: Double, segments: Int): DashPath {
-    val p = DashPath()
-    val seg = iMax(12, segments)
-    for (i in 0 until seg) {
-        val ang = (toDouble(i) / toDouble(seg)) * DASH_PI * 2.0
-        val px = cx + dCos(ang) * radius
-        val py = cy + dSin(ang) * radius
-        if (i == 0) {
-            p.moveTo(px, py)
-        } else {
-            p.lineTo(px, py)
+// MARK: - Pass 1: Luxury Obsidian Volumetric Atmosphere & Silk Airflow Ribbons (0..W x 0..H, Unclipped)
+
+private fun drawAeroSilkRibbon(canvas: DashCanvas, sp: DashScreenProfile, m: DashScaleMetrics, baseY: Double, amp: Double, veilDepth: Double, phaseRad: Double, subPhaseRad: Double, color: DashColor, veilAlpha: Double, rimAlpha: Double, bankTiltY: Double) {
+    val segs = 18
+    val xs = mutableListOf<Double>()
+    val ys = mutableListOf<Double>()
+    var minY = sp.height
+    var maxY = 0.0
+
+    for (idx in 0..segs) {
+        val u = toDouble(idx) / toDouble(segs)
+        val px = sp.width * u
+        val spatial = u * DASH_PI * 2.0 * 1.15
+        val wave = dSin(spatial - phaseRad) + 0.28 * dSin(spatial * 1.7 - subPhaseRad)
+        val py = baseY + wave * amp + (u - 0.5) * 2.0 * bankTiltY
+        xs.add(px)
+        ys.add(py)
+        if (py < minY) {
+            minY = py
+        }
+        if (py > maxY) {
+            maxY = py
         }
     }
-    p.close()
-    return p
+
+    val rimPath = DashPath()
+    val veilPath = DashPath()
+    rimPath.moveTo(xs[0], ys[0])
+    veilPath.moveTo(xs[0], ys[0])
+
+    for (idx in 0 until segs) {
+        val mx = (xs[idx] + xs[idx + 1]) * 0.5
+        val my = (ys[idx] + ys[idx + 1]) * 0.5
+        if (idx == segs - 1) {
+            rimPath.quadTo(xs[idx], ys[idx], xs[idx + 1], ys[idx + 1])
+            veilPath.quadTo(xs[idx], ys[idx], xs[idx + 1], ys[idx + 1])
+        } else {
+            rimPath.quadTo(xs[idx], ys[idx], mx, my)
+            veilPath.quadTo(xs[idx], ys[idx], mx, my)
+        }
+    }
+
+    val botY = dMin(sp.height, maxY + veilDepth)
+    veilPath.lineTo(sp.width, botY)
+    veilPath.lineTo(0.0, botY)
+    veilPath.close()
+
+    canvas.save()
+    canvas.clipPath(path = veilPath, evenOdd = false)
+    canvas.fillLinearGradient( rect = DashRect(x = 0.0, y = minY - 2.0, width = sp.width, height = dMax(8.0, botY - minY + 4.0)), x1 = sp.width * 0.5, y1 = minY, x2 = sp.width * 0.5, y2 = botY, colors = listOf(withAlpha(color, veilAlpha), withAlpha(color, veilAlpha * 0.30), withAlpha(color, 0.0)), locations = listOf(0.0, 0.45, 1.0) )
+    canvas.restore()
+
+    if (rimAlpha > 0.01) {
+        canvas.strokePath( path = rimPath, color = withAlpha(lightenColor(color, 0.38), rimAlpha), lineWidth = mLine(m, 1.5), cap = DashLineCap.ROUND, join = DashLineJoin.ROUND, dash = null )
+    }
 }
 
-// MARK: - Pass 1: Full-Screen Dynamic Gear Domain Backdrop (0..W x 0..H, Unclipped)
-
-private fun drawSingleDomainBackdrop(canvas: DashCanvas, ctx: DashThemeContext, dom: GearDomainTheme, slowA: Double, slowB: Double, breathRad: Double, edgeBoost: Double) {
+private fun drawSingleDomainBackdrop(canvas: DashCanvas, ctx: DashThemeContext, dom: GearDomainTheme, slowA: Double, slowB: Double, silkA: Double, silkB: Double, breathRad: Double, edgeBoost: Double) {
     val sp = ctx.screen
     val m = ctx.metrics
     val w = sp.width
@@ -237,113 +283,75 @@ private fun drawSingleDomainBackdrop(canvas: DashCanvas, ctx: DashThemeContext, 
     val fullRect = DashRect(x = 0.0, y = 0.0, width = w, height = h)
     val speedFrac = dClamp(ctx.fx.speedFrac, 0.0, 1.0)
     val outFrac = dClamp(ctx.fx.loadOutFrac, 0.0, 1.0)
-    val warpPhase = ctx.fx.warpPhase
-    val starPhase = ctx.fx.starPhase
-    val rollShift = dClamp(ctx.fx.rollOffset / 14.0, -1.0, 1.0) * mWx(m, 22.0)
+    val bankTiltY = dClamp(ctx.fx.rollOffset / 14.0, -1.0, 1.0) * h * 0.025
+    val breath = 0.88 + 0.12 * dSin(breathRad)
 
-    // 1. Deep gear-tinted nocturnal void gradient
-    canvas.fillLinearGradient( rect = fullRect, x1 = w * 0.5, y1 = 0.0, x2 = w * 0.5, y2 = h, colors = listOf(dom.bgTop, dom.bgMid, dom.bgBot), locations = listOf(0.0, 0.56, 1.0) )
+    // 1. Deep luxury smoked-obsidian vertical atmosphere
+    canvas.fillLinearGradient( rect = fullRect, x1 = w * 0.5, y1 = 0.0, x2 = w * 0.5, y2 = h, colors = listOf(dom.bgTop, dom.bgMid, dom.bgBot), locations = listOf(0.0, 0.54, 1.0) )
 
-    // 2. Twin breathing atmospheric plasma domes (spread cleanly across keepouts too)
-    val breath = 0.86 + 0.14 * dSin(breathRad)
-    val dome1X = w * (0.30 + 0.10 * dSin(slowA)) + rollShift * 0.5
-    val dome1Y = h * (0.14 + 0.05 * dCos(slowB))
-    canvas.drawRadialGlow( cx = dome1X, cy = dome1Y, radius = dMax(w, h) * 0.54, innerColor = withAlpha(dom.primary, (0.20 + 0.09 * speedFrac + 0.08 * edgeBoost) * breath), outerColor = withAlpha(dom.primary, 0.0) )
-    val dome2X = w * (0.76 + 0.08 * dCos(slowB)) - rollShift * 0.4
-    val dome2Y = h * (0.82 + 0.05 * dSin(slowA))
-    canvas.drawRadialGlow( cx = dome2X, cy = dome2Y, radius = dMax(w, h) * 0.48, innerColor = withAlpha(dom.secondary, (0.18 + 0.08 * outFrac + 0.08 * edgeBoost) * breath), outerColor = withAlpha(dom.secondary, 0.0) )
+    // 2. Silky diagonal volumetric cabin light washes (spread seamlessly across keepouts too)
+    val dome1X = w * (0.28 + 0.08 * dSin(slowA))
+    val dome1Y = h * (0.12 + 0.04 * dCos(slowB))
+    canvas.drawRadialGlow( cx = dome1X, cy = dome1Y, radius = dMax(w, h) * 0.62, innerColor = withAlpha(dom.primary, (0.22 + 0.08 * speedFrac + 0.10 * edgeBoost) * breath), outerColor = withAlpha(dom.primary, 0.0) )
+    val dome2X = w * (0.78 + 0.07 * dCos(slowB))
+    val dome2Y = h * (0.86 + 0.04 * dSin(slowA))
+    canvas.drawRadialGlow( cx = dome2X, cy = dome2Y, radius = dMax(w, h) * 0.56, innerColor = withAlpha(dom.secondary, (0.19 + 0.07 * outFrac + 0.10 * edgeBoost) * breath), outerColor = withAlpha(dom.secondary, 0.0) )
 
-    // 3. Subtle perspective energy horizon grid along lower cockpit floor (speed-reactive scroll)
-    val horizonY = h * 0.67
-    val floorH = h - horizonY
-    val vpX = w * 0.5 + rollShift
-    val gridAlpha = 0.14 + 0.10 * speedFrac + 0.08 * edgeBoost
+    // 3. Two whisper-smooth aerodynamic silk light-veils across lower horizon (luxury continuous motion)
+    drawAeroSilkRibbon( canvas = canvas, sp = sp, m = m, baseY = h * 0.66, amp = mHy(m, 14.0 + 8.0 * speedFrac), veilDepth = mHy(m, 96.0), phaseRad = silkB, subPhaseRad = slowA, color = dom.secondary, veilAlpha = 0.11 + 0.05 * outFrac + 0.05 * edgeBoost, rimAlpha = 0.14 + 0.08 * speedFrac, bankTiltY = -bankTiltY )
+    drawAeroSilkRibbon( canvas = canvas, sp = sp, m = m, baseY = h * 0.72, amp = mHy(m, 11.0 + 7.0 * speedFrac), veilDepth = mHy(m, 84.0), phaseRad = silkA, subPhaseRad = slowB, color = dom.primary, veilAlpha = 0.13 + 0.06 * speedFrac + 0.06 * edgeBoost, rimAlpha = 0.22 + 0.12 * speedFrac + 0.10 * edgeBoost, bankTiltY = bankTiltY )
 
-    // Soft horizon glow ribbon
-    canvas.fillLinearGradient( rect = DashRect(x = 0.0, y = horizonY - mHy(m, 14.0), width = w, height = mHy(m, 28.0)), x1 = w * 0.5, y1 = horizonY - mHy(m, 14.0), x2 = w * 0.5, y2 = horizonY + mHy(m, 14.0), colors = listOf(withAlpha(dom.primary, 0.0), withAlpha(dom.primary, 0.16 + 0.08 * edgeBoost), withAlpha(dom.primary, 0.0)), locations = listOf(0.0, 0.5, 1.0) )
+    // 4. Precision cabin ambient LED edge filaments along left & right vertical boundaries
+    val glowSpan = mWx(m, 34.0 + 18.0 * edgeBoost)
+    val edgeGlowA = (0.14 + 0.10 * speedFrac + 0.24 * edgeBoost) * breath
+    canvas.fillLinearGradient( rect = DashRect(x = 0.0, y = 0.0, width = glowSpan, height = h), x1 = 0.0, y1 = h * 0.5, x2 = glowSpan, y2 = h * 0.5, colors = listOf(withAlpha(dom.primary, edgeGlowA), withAlpha(dom.primary, 0.0)), locations = listOf(0.0, 1.0) )
+    canvas.fillLinearGradient( rect = DashRect(x = w - glowSpan, y = 0.0, width = glowSpan, height = h), x1 = w, y1 = h * 0.5, x2 = w - glowSpan, y2 = h * 0.5, colors = listOf(withAlpha(dom.secondary, edgeGlowA), withAlpha(dom.secondary, 0.0)), locations = listOf(0.0, 1.0) )
+    val railW = mLine(m, 2.0)
+    canvas.drawLine( x1 = railW * 0.5, y1 = 0.0, x2 = railW * 0.5, y2 = h, color = withAlpha(dom.primary, 0.36 + 0.42 * edgeBoost), width = railW, cap = DashLineCap.BUTT )
+    canvas.drawLine( x1 = w - railW * 0.5, y1 = 0.0, x2 = w - railW * 0.5, y2 = h, color = withAlpha(dom.secondary, 0.36 + 0.42 * edgeBoost), width = railW, cap = DashLineCap.BUTT )
+}
 
-    // Perspective converging rays
-    val rayCount = 10
-    for (i in 0..rayCount) {
-        val u = (toDouble(i) / toDouble(rayCount)) * 2.0 - 1.0
-        val topX = vpX + u * w * 0.24
-        val botX = vpX + u * w * 0.96
-        val distFade = 1.0 - dAbs(u) * 0.42
-        canvas.drawLine( x1 = topX, y1 = horizonY, x2 = botX, y2 = h, color = withAlpha(dom.gridTint, gridAlpha * 0.72 * distFade), width = mLine(m, 1.4), cap = DashLineCap.BUTT )
-    }
-
-    // Scrolling perspective depth lines (exact 1x warpPhase cycle)
-    val depthLines = 5
-    for (i in 0 until depthLines) {
-        val zRaw = dRem(toDouble(i) / toDouble(depthLines) + warpPhase, 1.0)
-        val zDepth = zRaw * zRaw
-        val ly = horizonY + floorH * zDepth
-        val lineAlpha = gridAlpha * (0.28 + 0.72 * zRaw)
-        canvas.drawLine( x1 = 0.0, y1 = ly, x2 = w, y2 = ly, color = withAlpha(dom.gridTint, lineAlpha), width = mLine(m, 1.4 + 0.8 * zRaw), cap = DashLineCap.BUTT )
-    }
-
-    // 4. Full-screen radial kinetic velocity streaks (spreads smoothly through keepouts too!)
-    val streakCount = 28
-    val originX = w * 0.48 + rollShift * 0.6
-    val originY = h * 0.42
-    val maxSpan = dMax(w, h) * 0.76
-    for (i in 0 until streakCount) {
-        val ang = hashUnit(i, 19) * DASH_PI * 2.0
-        val seed = hashUnit(i, 47)
-        val depth = dRem(seed + starPhase, 1.0)
-        val r0 = maxSpan * (0.14 + 0.84 * depth * depth)
-        val len = mPx(m, 12.0 + (26.0 + 38.0 * speedFrac) * depth)
-        val r1 = r0 + len
-        val dx = dCos(ang)
-        val dy = dSin(ang) * 0.72
-        val x0 = originX + dx * r0
-        val y0 = originY + dy * r0
-        val x1 = originX + dx * r1
-        val y1 = originY + dy * r1
-        val streakCol = if ((i % 3 == 0)) dom.secondary else dom.primary
-        val fadeIn = smoothstep(dClamp(depth / 0.20, 0.0, 1.0))
-        val fadeOut = 1.0 - smoothstep(dClamp((depth - 0.80) / 0.20, 0.0, 1.0))
-        val sAlpha = (0.16 + 0.28 * speedFrac + 0.14 * outFrac) * fadeIn * fadeOut
-        if (sAlpha > 0.02) {
-            canvas.drawLine( x1 = x0, y1 = y0, x2 = x1, y2 = y1, color = withAlpha(streakCol, sAlpha), width = mLine(m, 1.4 + 1.2 * depth), cap = DashLineCap.ROUND )
-        }
-    }
-
-    // 5. Ambient full-height twin side plasma edge filaments (steady gentle energy frame)
-    val edgeW = mWx(m, 42.0)
-    val edgeA = (0.15 + 0.12 * speedFrac + 0.14 * edgeBoost) * breath
-    canvas.fillLinearGradient( rect = DashRect(x = 0.0, y = 0.0, width = edgeW, height = h), x1 = 0.0, y1 = h * 0.5, x2 = edgeW, y2 = h * 0.5, colors = listOf(withAlpha(dom.primary, edgeA), withAlpha(dom.primary, 0.0)), locations = listOf(0.0, 1.0) )
-    canvas.fillLinearGradient( rect = DashRect(x = w - edgeW, y = 0.0, width = edgeW, height = h), x1 = w, y1 = h * 0.5, x2 = w - edgeW, y2 = h * 0.5, colors = listOf(withAlpha(dom.secondary, edgeA), withAlpha(dom.secondary, 0.0)), locations = listOf(0.0, 1.0) )
-    val railW = mLine(m, 2.8)
-    canvas.drawLine( x1 = railW * 0.5, y1 = 0.0, x2 = railW * 0.5, y2 = h, color = withAlpha(dom.primary, 0.42 + 0.34 * edgeBoost), width = railW, cap = DashLineCap.BUTT )
-    canvas.drawLine( x1 = w - railW * 0.5, y1 = 0.0, x2 = w - railW * 0.5, y2 = h, color = withAlpha(dom.secondary, 0.42 + 0.34 * edgeBoost), width = railW, cap = DashLineCap.BUTT )
+private fun makeSlantedCorridorPath(cx: Double, halfSpan: Double, slantDx: Double, height: Double): DashPath {
+    // Slanted parallelogram corridor opening symmetrically from center (top leans right, bottom leans left)
+    val p = DashPath()
+    p.moveTo(cx - halfSpan + slantDx, -4.0)
+    p.lineTo(cx + halfSpan + slantDx, -4.0)
+    p.lineTo(cx + halfSpan - slantDx, height + 4.0)
+    p.lineTo(cx - halfSpan - slantDx, height + 4.0)
+    p.close()
+    return p
 }
 
 private fun drawFullScreenGearBackdropPass(canvas: DashCanvas, ctx: DashThemeContext, prevDom: GearDomainTheme, nextDom: GearDomainTheme, anim: GearShiftAnim) {
-    val slowA = gsPeriodicRad(now = ctx.now, periodSec = 15.0)
-    val slowB = gsPeriodicRad(now = ctx.now, periodSec = 21.0)
-    val breathRad = gsPeriodicRad(now = ctx.now, periodSec = 5.0)
+    val sp = ctx.screen
+    val slowA = gsPeriodicRad(now = ctx.now, periodSec = 16.0)
+    val slowB = gsPeriodicRad(now = ctx.now, periodSec = 22.0)
+    val silkA = gsPeriodicRad(now = ctx.now, periodSec = 8.5)
+    val silkB = gsPeriodicRad(now = ctx.now, periodSec = 12.5)
+    val breathRad = gsPeriodicRad(now = ctx.now, periodSec = 5.5)
 
-    if (anim.isShifting && anim.waveFrac < 0.995) {
-        // Outside expanding shockwave circle: still glows in the previous gear's color world
-        drawSingleDomainBackdrop( canvas = canvas, ctx = ctx, dom = prevDom, slowA = slowA, slowB = slowB, breathRad = breathRad, edgeBoost = 0.0 )
+    if (anim.isShifting && anim.curtainFrac < 0.996) {
+        // Outer wings still breathe in the previous gear's color world
+        drawSingleDomainBackdrop( canvas = canvas, ctx = ctx, dom = prevDom, slowA = slowA, slowB = slowB, silkA = silkA, silkB = silkB, breathRad = breathRad, edgeBoost = 0.0 )
 
-        // Inside expanding shockwave circle: morphs live into the new gear's color world!
-        val waveR = dMax(4.0, anim.waveFrac * anim.maxDiagR)
-        val irisPath = makeCirclePath(cx = anim.shiftCx, cy = anim.shiftCy, radius = waveR, segments = 44)
+        // Central slanted (-14°) liquid-light corridor expands symmetrically to unveil the new gear's color world!
+        val slantDx = sp.height * 0.125
+        val maxHalfSpan = sp.width * 0.5 + slantDx + 16.0
+        val halfSpan = dMax(2.0, anim.curtainFrac * maxHalfSpan)
+        val corridor = makeSlantedCorridorPath( cx = anim.shiftCx, halfSpan = halfSpan, slantDx = slantDx, height = sp.height )
         canvas.save()
-        canvas.clipPath(path = irisPath, evenOdd = false)
-        drawSingleDomainBackdrop( canvas = canvas, ctx = ctx, dom = nextDom, slowA = slowA, slowB = slowB, breathRad = breathRad, edgeBoost = 0.65 * anim.waveFade + anim.edgeFlash )
+        canvas.clipPath(path = corridor, evenOdd = false)
+        drawSingleDomainBackdrop( canvas = canvas, ctx = ctx, dom = nextDom, slowA = slowA, slowB = slowB, silkA = silkA, silkB = silkB, breathRad = breathRad, edgeBoost = 0.45 * anim.curtainFade + anim.edgeBloom )
         canvas.restore()
     } else {
-        drawSingleDomainBackdrop( canvas = canvas, ctx = ctx, dom = nextDom, slowA = slowA, slowB = slowB, breathRad = breathRad, edgeBoost = anim.edgeFlash + 0.35 * anim.afterglow )
+        drawSingleDomainBackdrop( canvas = canvas, ctx = ctx, dom = nextDom, slowA = slowA, slowB = slowB, silkA = silkA, silkB = silkB, breathRad = breathRad, edgeBoost = anim.edgeBloom + 0.30 * anim.afterglow )
     }
 }
 
-// MARK: - Pass 2: Clipped Crisp HUD (Hero Speed, Gear Ladder Rail, Power/G Blade, Lower Deck)
+// MARK: - Pass 2: Clipped Precision HUD (Fades Cleanly During Shift Takeover)
 
-private fun drawGearLadderRail(canvas: DashCanvas, cx: Double, y: Double, maxWidth: Double, ctx: DashThemeContext, dom: GearDomainTheme, pal: DashThemePalette, pulseBoost: Double) {
-    val gearMix = dClamp(ctx.fx.gearMix, 0.0, 1.0)
+private fun drawGearLadderRail(canvas: DashCanvas, cx: Double, y: Double, maxWidth: Double, ctx: DashThemeContext, dom: GearDomainTheme, pal: DashThemePalette, hudAlpha: Double) {
+    val gearMix = dClamp(ctx.fx.gearMix, 0.0, 1.0) * hudAlpha
     if (gearMix < 0.01) {
         return
     }
@@ -353,56 +361,46 @@ private fun drawGearLadderRail(canvas: DashCanvas, cx: Double, y: Double, maxWid
     }
     val m = ctx.metrics
 
-    // Determine whether this is a standard Ninebot gear ladder (A/E/D/S/4/X1/X2) or external controller numeric gear
     val isNinebotStyle = (ctx.effectiveGear.source == VehicleGearSource.NINEBOT_BLE || ctx.effectiveGear.source == VehicleGearSource.DEMO) || activeLbl == "A" || activeLbl == "E" || activeLbl == "D" || activeLbl == "S" || activeLbl == "4" || activeLbl == "X1" || activeLbl == "X2"
 
     if (isNinebotStyle) {
-        val ladder = mutableListOf<String>()
-        if (activeLbl == "A") {
-            ladder.add("A")
-        }
-        ladder.add("E")
-        ladder.add("D")
-        ladder.add("S")
+        // Complete fixed Ninebot gear ladder: zero layout jump regardless of which gears the rider enabled/disabled!
+        var ladder: List<String> = listOf("A", "E", "D", "S", "X1", "X2")
         if (activeLbl == "4") {
-            ladder.add("4")
+            ladder = listOf("A", "E", "D", "S", "4", "X1", "X2")
         }
-        ladder.add("X1")
-        ladder.add("X2")
 
         val count = ladder.size
-        val slotW = dMin(mWx(m, 44.0), maxWidth / toDouble(count))
+        val slotW = dMin(mWx(m, 40.0), maxWidth / toDouble(count))
         val totalW = slotW * toDouble(count)
         val startX = cx - totalW * 0.5
+        val baseLineY = y + mHy(m, 13.0)
 
-        // Subtle baseline track under the entire ladder
-        val baseLineY = y + mHy(m, 14.0)
-        canvas.drawLine( x1 = startX + slotW * 0.15, y1 = baseLineY, x2 = startX + totalW - slotW * 0.15, y2 = baseLineY, color = rgba(164.0, 188.0, 218.0, 0.14 * gearMix), width = mLine(m, 1.6), cap = DashLineCap.ROUND )
+        canvas.drawLine( x1 = startX + slotW * 0.14, y1 = baseLineY, x2 = startX + totalW - slotW * 0.14, y2 = baseLineY, color = rgba(164.0, 186.0, 212.0, 0.12 * gearMix), width = mLine(m, 1.4), cap = DashLineCap.ROUND )
 
         for (idx in 0 until count) {
             val item = ladder[idx]
             val ix = startX + (toDouble(idx) + 0.5) * slotW
             val isCur = (item == activeLbl)
             if (isCur) {
-                // Active gear glow + luminous underline bar (frameless!)
-                canvas.drawRadialGlow( cx = ix, cy = y, radius = mPx(m, 26.0 + 10.0 * pulseBoost), innerColor = withAlpha(dom.primary, (0.40 + 0.25 * pulseBoost) * gearMix), outerColor = withAlpha(dom.primary, 0.0) )
-                val activePt = mSp(m, 20.5) * (1.0 + 0.10 * pulseBoost)
-                canvas.drawText( text = item, x = ix, y = y - mHy(m, 1.0), size = activePt, weight = DashFontWeight.HEAVY, color = withAlpha(dom.core, gearMix), align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(dom.primary, 0.85 * gearMix), skew = -0.08 )
-                val barHalf = slotW * 0.36
-                canvas.drawLine( x1 = ix - barHalf, y1 = baseLineY, x2 = ix + barHalf, y2 = baseLineY, color = withAlpha(dom.primary, gearMix), width = mLine(m, 3.2), cap = DashLineCap.ROUND )
+                canvas.drawRadialGlow( cx = ix, cy = y, radius = mPx(m, 22.0), innerColor = withAlpha(dom.primary, 0.34 * gearMix), outerColor = withAlpha(dom.primary, 0.0) )
+                canvas.drawText( text = item, x = ix, y = y - mHy(m, 1.0), size = mSp(m, 19.5), weight = DashFontWeight.HEAVY, color = withAlpha(rgba(255.0, 255.0, 255.0), gearMix), align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(dom.primary, 0.65 * gearMix), skew = -0.06 )
+                val barHalf = slotW * 0.34
+                canvas.drawLine( x1 = ix - barHalf, y1 = baseLineY, x2 = ix + barHalf, y2 = baseLineY, color = withAlpha(dom.primary, gearMix), width = mLine(m, 2.8), cap = DashLineCap.ROUND )
             } else {
-                canvas.drawText( text = item, x = ix, y = y + mHy(m, 1.0), size = mSp(m, 13.5), weight = DashFontWeight.BOLD, color = withAlpha(pal.textMuted, 0.46 * gearMix), align = DashTextAlign.CENTER, monoDigits = true )
+                canvas.drawText( text = item, x = ix, y = y + mHy(m, 0.5), size = mSp(m, 13.0), weight = DashFontWeight.BOLD, color = withAlpha(pal.textMuted, 0.38 * gearMix), align = DashTextAlign.CENTER, monoDigits = true )
             }
         }
     } else {
-        // External controller numeric/R/N gear readout (clean frameless glow badge)
-        val activePt = mSp(m, 20.0) * (1.0 + 0.10 * pulseBoost)
-        canvas.drawRadialGlow( cx = cx, cy = y, radius = mPx(m, 28.0), innerColor = withAlpha(dom.primary, 0.34 * gearMix), outerColor = withAlpha(dom.primary, 0.0) )
-        canvas.drawText( text = "GEAR ${activeLbl}", x = cx, y = y, size = activePt, weight = DashFontWeight.HEAVY, color = withAlpha(dom.core, gearMix), align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(dom.primary, 0.78 * gearMix), skew = -0.08 )
+        canvas.drawRadialGlow( cx = cx, cy = y, radius = mPx(m, 24.0), innerColor = withAlpha(dom.primary, 0.30 * gearMix), outerColor = withAlpha(dom.primary, 0.0) )
+        canvas.drawText( text = "GEAR ${activeLbl}", x = cx, y = y, size = mSp(m, 18.5), weight = DashFontWeight.HEAVY, color = withAlpha(rgba(255.0, 255.0, 255.0), gearMix), align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(dom.primary, 0.60 * gearMix), skew = -0.06 )
     }
 }
 
-private fun drawGearShiftHeroCluster(canvas: DashCanvas, ctx: DashThemeContext, stage: ResponsiveStage, dom: GearDomainTheme, pal: DashThemePalette, anim: GearShiftAnim) {
+private fun drawGearShiftHeroCluster(canvas: DashCanvas, ctx: DashThemeContext, stage: ResponsiveStage, dom: GearDomainTheme, pal: DashThemePalette, anim: GearShiftAnim, hudAlpha: Double) {
+    if (hudAlpha < 0.01) {
+        return
+    }
     val hero = stage.upperHeroSlot.rect
     val m = ctx.metrics
     val s = ctx.s
@@ -412,82 +410,72 @@ private fun drawGearShiftHeroCluster(canvas: DashCanvas, ctx: DashThemeContext, 
     val redline = dClamp(ctx.fx.redlineGlow, 0.0, 1.0)
     val afterBoost = anim.afterglow
 
-    // Subtle atmospheric spotlight behind main speed cluster
-    val arcRadius = dMin(hero.height * 0.46, hero.width * 0.36)
-    val centerY = hero.midY + (if (hasGearRail) mHy(m, 12.0) else mHy(m, 2.0))
-    canvas.drawRadialGlow( cx = cx, cy = centerY, radius = arcRadius * 1.48, innerColor = withAlpha(dom.primary, 0.16 + 0.12 * speedFrac + 0.14 * afterBoost), outerColor = withAlpha(dom.primary, 0.0) )
+    val arcR = dMin(hero.height * 0.43, hero.width * 0.40)
+    val centerY = hero.midY + (if (hasGearRail) mHy(m, 11.0) else mHy(m, 2.0))
 
-    // Twin open sculptural plasma speed arcs flanking the speed digits (left: 146..214 deg, right: 326..394 deg)
-    val arcR = dMin(hero.height * 0.44, hero.width * 0.41)
-    val trackW = mLine(m, 5.5)
-    val activeW = mLine(m, 6.2)
+    // Soft smoked-glass backlight behind speed readout
+    canvas.drawRadialGlow( cx = cx, cy = centerY, radius = arcR * 1.42, innerColor = withAlpha(dom.primary, (0.14 + 0.10 * speedFrac + 0.12 * afterBoost) * hudAlpha), outerColor = withAlpha(dom.primary, 0.0) )
 
-    // Left outer track + speed fill (sweeps bottom-left 146 -> top-left 214)
-    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 144.0, endDeg = 216.0, color = rgba(164.0, 188.0, 218.0, 0.15), lineWidth = trackW, cap = DashLineCap.ROUND )
-    // Right outer track + speed fill (sweeps bottom-right 36 -> top-right -36 i.e. 324..396)
-    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 324.0, endDeg = 396.0, color = rgba(164.0, 188.0, 218.0, 0.15), lineWidth = trackW, cap = DashLineCap.ROUND )
+    // Sleek precision instrument twin wing-arcs (refined automotive gauge strokes)
+    val trackW = mLine(m, 3.6)
+    val activeW = mLine(m, 4.4)
+    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 146.0, endDeg = 214.0, color = rgba(176.0, 196.0, 220.0, 0.14 * hudAlpha), lineWidth = trackW, cap = DashLineCap.ROUND )
+    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 326.0, endDeg = 394.0, color = rgba(176.0, 196.0, 220.0, 0.14 * hudAlpha), lineWidth = trackW, cap = DashLineCap.ROUND )
 
-    // Subtle outer hairline accent arcs
-    val outerR = arcR + mPx(m, 10.0)
-    canvas.drawArc( cx = cx, cy = centerY, radius = outerR, startDeg = 152.0, endDeg = 208.0, color = withAlpha(dom.secondary, 0.24 + 0.22 * afterBoost), lineWidth = mLine(m, 1.5), cap = DashLineCap.ROUND )
-    canvas.drawArc( cx = cx, cy = centerY, radius = outerR, startDeg = 332.0, endDeg = 388.0, color = withAlpha(dom.primary, 0.24 + 0.22 * afterBoost), lineWidth = mLine(m, 1.5), cap = DashLineCap.ROUND )
+    // Fine outer metallic bezel hairlines
+    val outerR = arcR + mPx(m, 9.0)
+    canvas.drawArc( cx = cx, cy = centerY, radius = outerR, startDeg = 154.0, endDeg = 206.0, color = withAlpha(dom.primary, (0.22 + 0.18 * afterBoost) * hudAlpha), lineWidth = mLine(m, 1.4), cap = DashLineCap.ROUND )
+    canvas.drawArc( cx = cx, cy = centerY, radius = outerR, startDeg = 334.0, endDeg = 386.0, color = withAlpha(dom.secondary, (0.22 + 0.18 * afterBoost) * hudAlpha), lineWidth = mLine(m, 1.4), cap = DashLineCap.ROUND )
 
-    // Active speed progress fills on both symmetrical plasma wings
-    val fillSpan = 72.0 * dMax(0.03, speedFrac)
-    val arcAccentL = mixColor(dom.primary, pal.accentDanger, redline * 0.72)
-    val arcAccentR = mixColor(dom.secondary, pal.accentDanger, redline * 0.72)
+    val fillSpan = 68.0 * dMax(0.03, speedFrac)
+    val arcColL = mixColor(dom.primary, pal.accentDanger, redline * 0.72)
+    val arcColR = mixColor(dom.secondary, pal.accentDanger, redline * 0.72)
 
-    // Left wing fills upward: 144 -> 144 + fillSpan
-    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 144.0, endDeg = 144.0 + fillSpan, color = withAlpha(arcAccentL, 0.30), lineWidth = activeW * 2.1, cap = DashLineCap.ROUND )
-    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 144.0, endDeg = 144.0 + fillSpan, color = arcAccentL, lineWidth = activeW, cap = DashLineCap.ROUND )
-    // Right wing fills symmetrically upward: 396 - fillSpan -> 396
-    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 396.0 - fillSpan, endDeg = 396.0, color = withAlpha(arcAccentR, 0.30), lineWidth = activeW * 2.1, cap = DashLineCap.ROUND )
-    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 396.0 - fillSpan, endDeg = 396.0, color = arcAccentR, lineWidth = activeW, cap = DashLineCap.ROUND )
+    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 146.0, endDeg = 146.0 + fillSpan, color = withAlpha(arcColL, 0.24 * hudAlpha), lineWidth = activeW * 2.2, cap = DashLineCap.ROUND )
+    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 146.0, endDeg = 146.0 + fillSpan, color = withAlpha(arcColL, hudAlpha), lineWidth = activeW, cap = DashLineCap.ROUND )
+    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 394.0 - fillSpan, endDeg = 394.0, color = withAlpha(arcColR, 0.24 * hudAlpha), lineWidth = activeW * 2.2, cap = DashLineCap.ROUND )
+    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 394.0 - fillSpan, endDeg = 394.0, color = withAlpha(arcColR, hudAlpha), lineWidth = activeW, cap = DashLineCap.ROUND )
 
-    // Glowing tip sparks at the active speed wing tips
-    val tipAngL = (144.0 + fillSpan) * DASH_PI / 180.0
-    val tipAngR = (396.0 - fillSpan) * DASH_PI / 180.0
-    canvas.fillCircle( cx = cx + dCos(tipAngL) * arcR, cy = centerY + dSin(tipAngL) * arcR, radius = mPx(m, 3.8), color = dom.core )
-    canvas.fillCircle( cx = cx + dCos(tipAngR) * arcR, cy = centerY + dSin(tipAngR) * arcR, radius = mPx(m, 3.8), color = dom.core )
+    val tipAngL = (146.0 + fillSpan) * DASH_PI / 180.0
+    val tipAngR = (394.0 - fillSpan) * DASH_PI / 180.0
+    canvas.fillCircle( cx = cx + dCos(tipAngL) * arcR, cy = centerY + dSin(tipAngL) * arcR, radius = mPx(m, 3.2), color = withAlpha(rgba(255.0, 255.0, 255.0), hudAlpha) )
+    canvas.fillCircle( cx = cx + dCos(tipAngR) * arcR, cy = centerY + dSin(tipAngR) * arcR, radius = mPx(m, 3.2), color = withAlpha(rgba(255.0, 255.0, 255.0), hudAlpha) )
 
-    // Compact live Ninebot gear ladder rail docked cleanly above speed digits (0px when no gear data)
     if (hasGearRail) {
-        val railY = hero.minY + mHy(m, 20.0)
-        drawGearLadderRail( canvas = canvas, cx = cx, y = railY, maxWidth = hero.width * 0.86, ctx = ctx, dom = dom, pal = pal, pulseBoost = ctx.fx.gearShiftPulse )
+        val railY = hero.minY + mHy(m, 19.0)
+        drawGearLadderRail( canvas = canvas, cx = cx, y = railY, maxWidth = hero.width * 0.90, ctx = ctx, dom = dom, pal = pal, hudAlpha = hudAlpha )
     }
 
-    // L1 Giant Sculptural Speed Readout
+    // L1 Monumental Sculptural Speed Readout
     val speedInt = iMax(0, roundInt(s.speedKmh))
     val speedStr = "${speedInt}"
     val isThreeDigits = strLen(speedStr) >= 3
-    val targetBasePt = if (isThreeDigits) 104.0 else 126.0
+    val targetBasePt = if (isThreeDigits) 104.0 else 128.0
     val maxByWidth = hero.width * (if (isThreeDigits) 0.36 else 0.46)
     val maxByHeight = hero.height * (if (hasGearRail) 0.56 else 0.64)
     val speedPt = dMin(mSp(m, targetBasePt), dMin(maxByWidth, maxByHeight))
     val speedY = centerY - mHy(m, 3.0)
 
-    val speedTopCol = rgba(255.0, 255.0, 255.0)
-    val speedBotCol = mixColor(dom.core, pal.accentDanger, redline * 0.55)
-    canvas.drawGradientText( text = speedStr, x = cx, y = speedY, size = speedPt, colors = listOf(speedTopCol, speedTopCol, speedBotCol), glowColor = withAlpha(mixColor(dom.primary, pal.accentDanger, redline * 0.7), 0.52 + 0.25 * afterBoost), skew = -0.08, align = DashTextAlign.CENTER, kern = if (isThreeDigits) -3.0 else -2.0, horizontal = false )
+    val speedTopCol = rgba(255.0, 255.0, 255.0, hudAlpha)
+    val speedBotCol = withAlpha(mixColor(dom.platinumCore, pal.accentDanger, redline * 0.55), hudAlpha)
+    canvas.drawGradientText( text = speedStr, x = cx, y = speedY, size = speedPt, colors = listOf(speedTopCol, speedTopCol, speedBotCol), glowColor = withAlpha(mixColor(dom.primary, pal.accentDanger, redline * 0.7), (0.36 + 0.18 * afterBoost) * hudAlpha), skew = -0.07, align = DashTextAlign.CENTER, kern = if (isThreeDigits) -3.0 else -2.0, horizontal = false )
 
-    // Clean unit + subtle active gear mode whisper right under speed
-    val unitY = speedY + speedPt * 0.47
-    canvas.drawText( text = "km/h", x = cx, y = unitY, size = mSp(m, 14.0), weight = DashFontWeight.BOLD, color = withAlpha(dom.primary, 0.92), align = DashTextAlign.CENTER, skew = -0.06 )
+    val unitY = speedY + speedPt * 0.46
+    canvas.drawText( text = "km/h", x = cx, y = unitY, size = mSp(m, 13.5), weight = DashFontWeight.BOLD, color = withAlpha(dom.primary, 0.88 * hudAlpha), align = DashTextAlign.CENTER, skew = -0.05 )
 }
 
-private fun drawGearShiftLoadBlade(canvas: DashCanvas, ctx: DashThemeContext, stage: ResponsiveStage, dom: GearDomainTheme, pal: DashThemePalette, anim: GearShiftAnim) {
+private fun drawGearShiftLoadBlade(canvas: DashCanvas, ctx: DashThemeContext, stage: ResponsiveStage, dom: GearDomainTheme, pal: DashThemePalette, anim: GearShiftAnim, hudAlpha: Double) {
     val slot = stage.midLoadSlot
-    if (!(slot.isVisible)) { return }
+    if (!(slot.isVisible && hudAlpha >= 0.01)) { return }
     val r = slot.rect
     val m = ctx.metrics
-    val pm = dClamp(ctx.fx.powerMix, 0.0, 1.0)
-    val gm = dClamp(1.0 - ctx.fx.powerMix, 0.0, 1.0)
+    val pm = dClamp(ctx.fx.powerMix, 0.0, 1.0) * hudAlpha
+    val gm = dClamp(1.0 - ctx.fx.powerMix, 0.0, 1.0) * hudAlpha
     val outF = dClamp(ctx.fx.loadOutFrac, 0.0, 1.0)
     val regF = dClamp(ctx.fx.loadRegenFrac, 0.0, 1.0)
     val holdF = dClamp(ctx.fx.loadHoldFrac, 0.0, 1.0)
     val redHot = dClamp((outF - 0.74) / 0.26, 0.0, 1.0)
 
-    // Upper row of midLoadSlot: crisp integer-Watt Power <-> ±G readout
     val readoutY = r.minY + r.height * 0.34
     val subY = readoutY + mHy(m, 4.0)
 
@@ -495,19 +483,18 @@ private fun drawGearShiftLoadBlade(canvas: DashCanvas, ctx: DashThemeContext, st
         val wVal = ctx.s.vehiclePowerWatts ?: ctx.fx.lastValidPowerWatts
         val rw = roundInt(wVal)
         val isRegen = wVal < -40.0
-        val valCol = if (isRegen) lightenColor(pal.accentRegen, 0.20) else mixColor(mixColor(pal.textPrimary, dom.core, 0.35), pal.accentDanger, redHot)
+        val valCol = if (isRegen) lightenColor(pal.accentRegen, 0.20) else mixColor(pal.textPrimary, pal.accentDanger, redHot)
         val glowCol = if (isRegen) pal.accentRegen else mixColor(dom.primary, pal.accentDanger, redHot)
         val valPt = mSp(m, 34.0)
         val unitPt = mSp(m, 16.0)
 
-        // Left-anchored integer watts, right-anchored peak power summary (clean horizontal rhythm!)
-        canvas.drawText( text = "${rw}", x = r.minX, y = readoutY, size = valPt, weight = DashFontWeight.HEAVY, color = withAlpha(valCol, pm), align = DashTextAlign.LEFT, monoDigits = true, glowColor = withAlpha(glowCol, 0.36 * pm), skew = -0.06 )
+        canvas.drawText( text = "${rw}", x = r.minX, y = readoutY, size = valPt, weight = DashFontWeight.HEAVY, color = withAlpha(valCol, pm), align = DashTextAlign.LEFT, monoDigits = true, glowColor = withAlpha(glowCol, 0.28 * pm), skew = -0.06 )
         val digitW = toDouble(strLen("${rw}")) * valPt * 0.64
         canvas.drawText( text = "W", x = r.minX + digitW + mWx(m, 9.0), y = readoutY + valPt * 0.14, size = unitPt, weight = DashFontWeight.BOLD, color = withAlpha(dom.primary, 0.90 * pm), align = DashTextAlign.LEFT )
 
         val peakW = roundInt(dMax(ctx.s.peakPowerWatts, dMax(0.0, wVal)))
         val rightLabel = if (isRegen) "动能回收" else (if (peakW >= 50) "峰值 ${peakW} W" else "实时功率")
-        canvas.drawText( text = rightLabel, x = r.maxX, y = subY, size = mSp(m, 14.0), weight = DashFontWeight.BOLD, color = withAlpha(if (isRegen) pal.accentRegen else pal.textSecondary, 0.92 * pm), align = DashTextAlign.RIGHT, monoDigits = true )
+        canvas.drawText( text = rightLabel, x = r.maxX, y = subY, size = mSp(m, 14.0), weight = DashFontWeight.BOLD, color = withAlpha(if (isRegen) pal.accentRegen else pal.textSecondary, 0.90 * pm), align = DashTextAlign.RIGHT, monoDigits = true )
     }
 
     if (gm > 0.02) {
@@ -519,33 +506,33 @@ private fun drawGearShiftLoadBlade(canvas: DashCanvas, ctx: DashThemeContext, st
         val valPt = mSp(m, 32.0)
         val unitPt = mSp(m, 16.0)
 
-        canvas.drawText( text = gStr, x = r.minX, y = readoutY, size = valPt, weight = DashFontWeight.HEAVY, color = withAlpha(valCol, gm), align = DashTextAlign.LEFT, monoDigits = true, glowColor = withAlpha(glowCol, 0.36 * gm), skew = -0.06 )
+        canvas.drawText( text = gStr, x = r.minX, y = readoutY, size = valPt, weight = DashFontWeight.HEAVY, color = withAlpha(valCol, gm), align = DashTextAlign.LEFT, monoDigits = true, glowColor = withAlpha(glowCol, 0.28 * gm), skew = -0.06 )
         val digitW = toDouble(strLen(gStr)) * valPt * 0.60
         canvas.drawText( text = "G", x = r.minX + digitW + mWx(m, 9.0), y = readoutY + valPt * 0.14, size = unitPt, weight = DashFontWeight.BOLD, color = withAlpha(dom.primary, 0.90 * gm), align = DashTextAlign.LEFT )
 
         val gSub = if (isBrk) "制动 · 峰值 ${fmt2(ctx.fx.gPeak)}G" else (if (ctx.fx.gPeak >= 0.05) "加速 · 峰值 ${fmt2(ctx.fx.gPeak)}G" else "纵向加速度")
-        canvas.drawText( text = gSub, x = r.maxX, y = subY, size = mSp(m, 14.0), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSecondary, 0.92 * gm), align = DashTextAlign.RIGHT, monoDigits = true )
+        canvas.drawText( text = gSub, x = r.maxX, y = subY, size = mSp(m, 14.0), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSecondary, 0.90 * gm), align = DashTextAlign.RIGHT, monoDigits = true )
     }
 
-    // Lower row of midLoadSlot: 26-segment slanted neon plasma blade (left 22% regen/brake + right 78% drive/accel)
-    val bladeY = r.minY + r.height * 0.76
-    val bladeH = dClamp(mHy(m, 13.0), 7.0, r.height * 0.26)
+    // Refined precision 30-slot micro-bladed telemetry bar (sleek automotive instrument feel)
+    val bladeY = r.minY + r.height * 0.77
+    val bladeH = dClamp(mHy(m, 9.5), 5.5, r.height * 0.20)
     val regenZoneW = r.width * 0.22
     val zeroX = r.minX + regenZoneW
     val driveZoneW = r.width - regenZoneW
-    val slant = mWx(m, 4.5)
+    val slant = mWx(m, 3.2)
 
-    // 6 regen segments (growing right-to-left from zeroX)
-    val regenSegs = 6
-    val regenGap = mWx(m, 3.0)
-    val regenSegW = dMax(2.5, (regenZoneW - mWx(m, 6.0) - regenGap * toDouble(regenSegs - 1)) / toDouble(regenSegs))
+    val regenSegs = 7
+    val regenGap = mWx(m, 2.6)
+    val regenSegW = dMax(2.2, (regenZoneW - mWx(m, 6.0) - regenGap * toDouble(regenSegs - 1)) / toDouble(regenSegs))
     for (i in 0 until regenSegs) {
         val fracEnd = toDouble(i + 1) / toDouble(regenSegs)
         val fracStart = toDouble(i) / toDouble(regenSegs)
         val lit = dClamp((regF - fracStart) / dMax(0.01, fracEnd - fracStart), 0.0, 1.0)
         val xRight = zeroX - mWx(m, 4.0) - toDouble(i) * (regenSegW + regenGap)
         val xLeft = xRight - regenSegW
-        val segCol = if (lit > 0.02) mixColor(rgba(164.0, 188.0, 218.0, 0.14), pal.accentRegen, lit) else rgba(164.0, 188.0, 218.0, 0.14)
+        val trackC = rgba(164.0, 186.0, 214.0, 0.13 * hudAlpha)
+        val segCol = if (lit > 0.02) mixColor(trackC, withAlpha(pal.accentRegen, hudAlpha), lit) else trackC
         val segP = DashPath()
         segP.moveTo(xLeft + slant, bladeY - bladeH * 0.5)
         segP.lineTo(xRight + slant, bladeY - bladeH * 0.5)
@@ -555,12 +542,11 @@ private fun drawGearShiftLoadBlade(canvas: DashCanvas, ctx: DashThemeContext, st
         canvas.fillPath(path = segP, color = segCol)
     }
 
-    // 20 drive segments (growing left-to-right from zeroX, colored in active gear gradient -> danger redline)
-    val driveSegs = 20
-    val driveGap = mWx(m, 3.0)
+    val driveSegs = 24
+    val driveGap = mWx(m, 2.6)
     val driveStartX = zeroX + mWx(m, 4.0)
     val driveAvailW = dMax(20.0, driveZoneW - mWx(m, 4.0) - slant)
-    val driveSegW = dMax(2.5, (driveAvailW - driveGap * toDouble(driveSegs - 1)) / toDouble(driveSegs))
+    val driveSegW = dMax(2.2, (driveAvailW - driveGap * toDouble(driveSegs - 1)) / toDouble(driveSegs))
     for (i in 0 until driveSegs) {
         val u = toDouble(i) / toDouble(driveSegs - 1)
         val fracStart = toDouble(i) / toDouble(driveSegs)
@@ -570,15 +556,15 @@ private fun drawGearShiftLoadBlade(canvas: DashCanvas, ctx: DashThemeContext, st
         val xRight = xLeft + driveSegW
 
         val activeCol: DashColor
-        if (u < 0.62) {
-            activeCol = mixColor(dom.primary, dom.secondary, u / 0.62)
-        } else if (u < 0.84) {
-            activeCol = mixColor(dom.secondary, pal.accentWarn, (u - 0.62) / 0.22)
+        if (u < 0.64) {
+            activeCol = mixColor(dom.primary, dom.secondary, u / 0.64)
+        } else if (u < 0.86) {
+            activeCol = mixColor(dom.secondary, pal.accentWarn, (u - 0.64) / 0.22)
         } else {
-            activeCol = mixColor(pal.accentWarn, pal.accentDanger, (u - 0.84) / 0.16)
+            activeCol = mixColor(pal.accentWarn, pal.accentDanger, (u - 0.86) / 0.14)
         }
-        val trackCol = rgba(164.0, 188.0, 218.0, 0.14 + 0.06 * anim.afterglow)
-        val segCol = if (lit > 0.02) mixColor(trackCol, activeCol, lit) else trackCol
+        val trackCol = rgba(164.0, 186.0, 214.0, (0.13 + 0.05 * anim.afterglow) * hudAlpha)
+        val segCol = if (lit > 0.02) mixColor(trackCol, withAlpha(activeCol, hudAlpha), lit) else trackCol
 
         val segP = DashPath()
         segP.moveTo(xLeft + slant, bladeY - bladeH * 0.5)
@@ -589,27 +575,28 @@ private fun drawGearShiftLoadBlade(canvas: DashCanvas, ctx: DashThemeContext, st
         canvas.fillPath(path = segP, color = segCol)
     }
 
-    // Crisp zero-datum divider tick
-    canvas.drawLine( x1 = zeroX + slant * 0.5, y1 = bladeY - bladeH * 0.72, x2 = zeroX, y2 = bladeY + bladeH * 0.72, color = rgba(255.0, 255.0, 255.0, 0.72), width = mLine(m, 2.0), cap = DashLineCap.ROUND )
+    canvas.drawLine( x1 = zeroX + slant * 0.5, y1 = bladeY - bladeH * 0.82, x2 = zeroX, y2 = bladeY + bladeH * 0.82, color = rgba(255.0, 255.0, 255.0, 0.70 * hudAlpha), width = mLine(m, 1.8), cap = DashLineCap.ROUND )
 
-    // Glowing peak-hold marker along the drive blade
     if (holdF > 0.04) {
         val holdX = driveStartX + driveAvailW * holdF
-        canvas.drawRadialGlow( cx = holdX + slant * 0.5, cy = bladeY, radius = mPx(m, 14.0), innerColor = withAlpha(dom.core, 0.55), outerColor = withAlpha(dom.primary, 0.0) )
-        canvas.drawLine( x1 = holdX + slant, y1 = bladeY - bladeH * 0.68, x2 = holdX, y2 = bladeY + bladeH * 0.68, color = rgba(255.0, 255.0, 255.0, 0.95), width = mLine(m, 2.4), cap = DashLineCap.ROUND )
+        canvas.drawRadialGlow( cx = holdX + slant * 0.5, cy = bladeY, radius = mPx(m, 12.0), innerColor = withAlpha(dom.platinumCore, 0.45 * hudAlpha), outerColor = withAlpha(dom.primary, 0.0) )
+        canvas.drawLine( x1 = holdX + slant, y1 = bladeY - bladeH * 0.80, x2 = holdX, y2 = bladeY + bladeH * 0.80, color = rgba(255.0, 255.0, 255.0, 0.92 * hudAlpha), width = mLine(m, 2.2), cap = DashLineCap.ROUND )
     }
 }
 
-private fun drawGearShiftLowerDeck(canvas: DashCanvas, ctx: DashThemeContext, stage: ResponsiveStage, dom: GearDomainTheme, pal: DashThemePalette) {
+private fun drawGearShiftLowerDeck(canvas: DashCanvas, ctx: DashThemeContext, stage: ResponsiveStage, dom: GearDomainTheme, pal: DashThemePalette, hudAlpha: Double) {
+    if (hudAlpha < 0.01) {
+        return
+    }
     val leftR = stage.lowerLeftSlot.rect
     val rightR = stage.lowerRightSlot.rect
     val m = ctx.metrics
     val s = ctx.s
     val bat = ctx.battery
 
-    // Open-cockpit hairline horizon accent dividing mid load from lower deck
+    // Subtle hairline horizon divider
     val divY = dMin(leftR.minY, rightR.minY) - mHy(m, 2.0)
-    canvas.fillLinearGradient( rect = DashRect(x = leftR.minX, y = divY, width = rightR.maxX - leftR.minX, height = mLine(m, 1.5)), x1 = leftR.minX, y1 = divY, x2 = rightR.maxX, y2 = divY, colors = listOf(withAlpha(dom.primary, 0.0), withAlpha(dom.primary, 0.36), withAlpha(dom.secondary, 0.36), withAlpha(dom.secondary, 0.0)), locations = listOf(0.0, 0.22, 0.78, 1.0) )
+    canvas.fillLinearGradient( rect = DashRect(x = leftR.minX, y = divY, width = rightR.maxX - leftR.minX, height = mLine(m, 1.4)), x1 = leftR.minX, y1 = divY, x2 = rightR.maxX, y2 = divY, colors = listOf(withAlpha(dom.primary, 0.0), withAlpha(dom.primary, 0.28 * hudAlpha), withAlpha(dom.secondary, 0.28 * hudAlpha), withAlpha(dom.secondary, 0.0)), locations = listOf(0.0, 0.22, 0.78, 1.0) )
 
     val row1Y = leftR.minY + leftR.height * 0.30
     val row2Y = leftR.minY + leftR.height * 0.76
@@ -619,26 +606,25 @@ private fun drawGearShiftLowerDeck(canvas: DashCanvas, ctx: DashThemeContext, st
     // --- LOWER LEFT: Mandatory Clock + Trip Distance + Priority Frameless TPMS ---
     val clockText = snapshotClockText(s)
     val tripKm = fmt1(dMax(0.0, s.displayedTripDistanceKm))
-    canvas.drawText( text = clockText, x = leftR.minX, y = row1Y, size = mainPt, weight = DashFontWeight.HEAVY, color = pal.textPrimary, align = DashTextAlign.LEFT, monoDigits = true )
+    canvas.drawText( text = clockText, x = leftR.minX, y = row1Y, size = mainPt, weight = DashFontWeight.HEAVY, color = withAlpha(pal.textPrimary, hudAlpha), align = DashTextAlign.LEFT, monoDigits = true )
 
     val tripX = leftR.minX + mainPt * 3.45
-    canvas.drawText( text = "${tripKm} km", x = tripX, y = row1Y, size = mSp(m, 18.0), weight = DashFontWeight.BOLD, color = pal.textSecondary, align = DashTextAlign.LEFT, monoDigits = true )
+    canvas.drawText( text = "${tripKm} km", x = tripX, y = row1Y, size = mSp(m, 18.0), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSecondary, hudAlpha), align = DashTextAlign.LEFT, monoDigits = true )
 
-    // Right edge of left wing: active gear mode tag when BLE gear live, otherwise Max Speed
     if (ctx.fx.gearMix > 0.05 && strLen(dom.key) > 0) {
-        canvas.drawText( text = dom.englishTag, x = leftR.maxX, y = row1Y, size = subPt, weight = DashFontWeight.HEAVY, color = withAlpha(dom.primary, 0.92 * ctx.fx.gearMix), align = DashTextAlign.RIGHT, skew = -0.06 )
+        canvas.drawText( text = dom.englishTag, x = leftR.maxX, y = row1Y, size = subPt, weight = DashFontWeight.HEAVY, color = withAlpha(dom.primary, 0.90 * ctx.fx.gearMix * hudAlpha), align = DashTextAlign.RIGHT, skew = -0.05 )
     } else {
-        canvas.drawText( text = "极速 ${fmt1(dMax(0.0, s.maxSpeedKmh))}", x = leftR.maxX, y = row1Y, size = subPt, weight = DashFontWeight.BOLD, color = pal.textSecondary, align = DashTextAlign.RIGHT, monoDigits = true )
+        canvas.drawText( text = "极速 ${fmt1(dMax(0.0, s.maxSpeedKmh))}", x = leftR.maxX, y = row1Y, size = subPt, weight = DashFontWeight.BOLD, color = withAlpha(pal.textSecondary, hudAlpha), align = DashTextAlign.RIGHT, monoDigits = true )
     }
 
-    if (hasPriorityTirePressure(ctx)) {
+    if (hasPriorityTirePressure(ctx) && hudAlpha > 0.35) {
         val tpH = dMin(mHy(m, 25.0), leftR.height * 0.44)
         val tpRect = DashRect( x = leftR.minX, y = leftR.maxY - tpH, width = leftR.width, height = tpH )
         drawTirePressureWidget(canvas = canvas, rect = tpRect, ctx = ctx, pal = pal, showFrame = false)
-    } else {
+    } else if (!hasPriorityTirePressure(ctx)) {
         val maxStr = fmt1(dMax(0.0, s.maxSpeedKmh))
         val avgStr = fmt1(dMax(0.0, s.avgSpeedKmh))
-        canvas.drawText( text = "极速 ${maxStr}  ·  均速 ${avgStr} km/h", x = leftR.minX, y = row2Y, size = subPt, weight = DashFontWeight.BOLD, color = pal.textMuted, align = DashTextAlign.LEFT, monoDigits = true )
+        canvas.drawText( text = "极速 ${maxStr}  ·  均速 ${avgStr} km/h", x = leftR.minX, y = row2Y, size = subPt, weight = DashFontWeight.BOLD, color = withAlpha(pal.textMuted, hudAlpha), align = DashTextAlign.LEFT, monoDigits = true )
     }
 
     // --- LOWER RIGHT: Vehicle Battery + Mandatory Live Voltage + Range (or GPS Compass + Sparkline) ---
@@ -652,7 +638,6 @@ private fun drawGearShiftLowerDeck(canvas: DashCanvas, ctx: DashThemeContext, st
             batCol = dom.primary
         }
 
-        // Left side of right wing: Battery SOC (or Voltage when only voltage exists)
         val primaryBatText: String
         if (bat.percent != null) {
             primaryBatText = "${bat.tag} ${bat.percentText}"
@@ -665,9 +650,8 @@ private fun drawGearShiftLowerDeck(canvas: DashCanvas, ctx: DashThemeContext, st
                 primaryBatText = "电量 --"
             }
         }
-        canvas.drawText( text = primaryBatText, x = rightR.minX, y = row1Y, size = mSp(m, 18.5), weight = DashFontWeight.HEAVY, color = batCol, align = DashTextAlign.LEFT, monoDigits = true )
+        canvas.drawText( text = primaryBatText, x = rightR.minX, y = row1Y, size = mSp(m, 18.5), weight = DashFontWeight.HEAVY, color = withAlpha(batCol, hudAlpha), align = DashTextAlign.LEFT, monoDigits = true )
 
-        // Right side of right wing: Live Voltage (mandatory when present!) and/or Remaining Range
         val _opt3 = bat.voltageText
         if (_opt3 != null) {
             val vt = _opt3
@@ -680,48 +664,45 @@ private fun drawGearShiftLowerDeck(canvas: DashCanvas, ctx: DashThemeContext, st
                 } else {
                     rightMeta = vt
                 }
-                canvas.drawText( text = rightMeta, x = rightR.maxX, y = row1Y, size = mSp(m, 17.5), weight = DashFontWeight.BOLD, color = dom.core, align = DashTextAlign.RIGHT, monoDigits = true )
+                canvas.drawText( text = rightMeta, x = rightR.maxX, y = row1Y, size = mSp(m, 17.5), weight = DashFontWeight.BOLD, color = withAlpha(dom.platinumCore, hudAlpha), align = DashTextAlign.RIGHT, monoDigits = true )
             } else {
                 val _opt5 = s.vehicleRangeKm
                 if (_opt5 != null) {
                     val rng = _opt5
-                    canvas.drawText( text = "续航 ${fmt1(dMax(0.0, rng))} km", x = rightR.maxX, y = row1Y, size = mSp(m, 16.5), weight = DashFontWeight.BOLD, color = pal.textSecondary, align = DashTextAlign.RIGHT, monoDigits = true )
+                    canvas.drawText( text = "续航 ${fmt1(dMax(0.0, rng))} km", x = rightR.maxX, y = row1Y, size = mSp(m, 16.5), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSecondary, hudAlpha), align = DashTextAlign.RIGHT, monoDigits = true )
                 }
             }
         } else {
             val _opt6 = s.vehicleRangeKm
             if (_opt6 != null) {
                 val rng = _opt6
-                canvas.drawText( text = "续航 ${fmt1(dMax(0.0, rng))} km", x = rightR.maxX, y = row1Y, size = mSp(m, 17.0), weight = DashFontWeight.BOLD, color = pal.textSecondary, align = DashTextAlign.RIGHT, monoDigits = true )
+                canvas.drawText( text = "续航 ${fmt1(dMax(0.0, rng))} km", x = rightR.maxX, y = row1Y, size = mSp(m, 17.0), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSecondary, hudAlpha), align = DashTextAlign.RIGHT, monoDigits = true )
             }
         }
 
-        // Sleek luminous battery energy filament
         val barY = row2Y
         val barW = rightR.width
-        val lineW = mLine(m, 3.8)
-        canvas.drawLine( x1 = rightR.minX, y1 = barY, x2 = rightR.maxX, y2 = barY, color = rgba(164.0, 188.0, 218.0, 0.16), width = lineW, cap = DashLineCap.ROUND )
+        val lineW = mLine(m, 3.2)
+        canvas.drawLine( x1 = rightR.minX, y1 = barY, x2 = rightR.maxX, y2 = barY, color = rgba(164.0, 186.0, 214.0, 0.14 * hudAlpha), width = lineW, cap = DashLineCap.ROUND )
         val fillW = barW * dClamp(ctx.fx.batFrac, 0.0, 1.0)
         if (fillW > 2.0) {
             val tipX = rightR.minX + fillW
-            canvas.drawLine( x1 = rightR.minX, y1 = barY, x2 = tipX, y2 = barY, color = batCol, width = lineW, cap = DashLineCap.ROUND )
-            canvas.fillCircle(cx = tipX, cy = barY, radius = mPx(m, 3.0), color = rgba(255.0, 255.0, 255.0, 0.94))
+            canvas.drawLine( x1 = rightR.minX, y1 = barY, x2 = tipX, y2 = barY, color = withAlpha(batCol, hudAlpha), width = lineW, cap = DashLineCap.ROUND )
+            canvas.fillCircle(cx = tipX, cy = barY, radius = mPx(m, 2.6), color = rgba(255.0, 255.0, 255.0, 0.92 * hudAlpha))
         }
     } else {
-        // Pure GPS-only mode: zero phone battery leak! Clean compass heading + velocity ribbon
         val deg = iMax(0, roundInt(s.headingDegrees)) % 360
-        canvas.drawText( text = "${s.compassLabel} ${fmtDeg3(toDouble(deg))}°", x = rightR.minX, y = row1Y, size = mSp(m, 18.0), weight = DashFontWeight.HEAVY, color = pal.textPrimary, align = DashTextAlign.LEFT, monoDigits = true )
+        canvas.drawText( text = "${s.compassLabel} ${fmtDeg3(toDouble(deg))}°", x = rightR.minX, y = row1Y, size = mSp(m, 18.0), weight = DashFontWeight.HEAVY, color = withAlpha(pal.textPrimary, hudAlpha), align = DashTextAlign.LEFT, monoDigits = true )
         val src = sourceIndicator(s = s, darkStyle = true)
-        canvas.drawText( text = src.label, x = rightR.maxX, y = row1Y, size = subPt, weight = DashFontWeight.BOLD, color = src.color, align = DashTextAlign.RIGHT, monoDigits = true )
+        canvas.drawText( text = src.label, x = rightR.maxX, y = row1Y, size = subPt, weight = DashFontWeight.BOLD, color = withAlpha(src.color, hudAlpha), align = DashTextAlign.RIGHT, monoDigits = true )
 
-        // Subtle live speed history ribbon
         val hist = s.speedHistory
         val hCount = hist.size
         val maxS = dMax(40.0, s.maxScaleKmh)
         val waveTop = row2Y - dMin(mHy(m, 8.0), rightR.height * 0.16)
         val waveBot = row2Y + dMin(mHy(m, 5.0), rightR.height * 0.10)
         val waveH = dMax(6.0, waveBot - waveTop)
-        canvas.drawLine( x1 = rightR.minX, y1 = waveBot, x2 = rightR.maxX, y2 = waveBot, color = rgba(164.0, 188.0, 218.0, 0.16), width = mLine(m, 1.5), cap = DashLineCap.ROUND )
+        canvas.drawLine( x1 = rightR.minX, y1 = waveBot, x2 = rightR.maxX, y2 = waveBot, color = rgba(164.0, 186.0, 214.0, 0.14 * hudAlpha), width = mLine(m, 1.4), cap = DashLineCap.ROUND )
         if (hCount >= 2) {
             val ribbon = DashPath()
             var lastX = rightR.minX
@@ -738,15 +719,64 @@ private fun drawGearShiftLowerDeck(canvas: DashCanvas, ctx: DashThemeContext, st
                 lastX = px
                 lastY = py
             }
-            canvas.strokePath( path = ribbon, color = withAlpha(dom.primary, 0.82), lineWidth = mLine(m, 2.2), cap = DashLineCap.ROUND, join = DashLineJoin.ROUND, dash = null )
-            canvas.fillCircle(cx = lastX, cy = lastY, radius = mPx(m, 2.6), color = dom.core)
+            canvas.strokePath( path = ribbon, color = withAlpha(dom.primary, 0.80 * hudAlpha), lineWidth = mLine(m, 2.0), cap = DashLineCap.ROUND, join = DashLineJoin.ROUND, dash = null )
+            canvas.fillCircle(cx = lastX, cy = lastY, radius = mPx(m, 2.4), color = withAlpha(dom.platinumCore, hudAlpha))
         }
     }
 }
 
-// MARK: - Pass 3a: Unclipped Full-Screen Shift Shockwave & Edge Surge (Pure Vector FX, ZERO Text)
+// MARK: - Pass 3a: Unclipped Architectural Liquid-Light Curtain & Optical Flare (Pure Vector FX, ZERO Text)
 
-private fun drawGearShiftShockwaveUnclipped(canvas: DashCanvas, ctx: DashThemeContext, stage: ResponsiveStage, nextDom: GearDomainTheme, anim: GearShiftAnim) {
+private fun drawSlantedCurtainWavefront(canvas: DashCanvas, edgeCenterX: Double, slantDx: Double, height: Double, isRightSide: Boolean, trailWidth: Double, fade: Double, m: DashScaleMetrics, dom: GearDomainTheme) {
+    val dir = if (isRightSide) 1.0 else -1.0
+    val topEdgeX = edgeCenterX + slantDx
+    val botEdgeX = edgeCenterX - slantDx
+
+    // Exact unit normal perpendicular to slanted edge vector (-0.25*h, +h): (nx=0.97014, ny=0.24254)
+    // Guarantees the volumetric gradient fades cleanly to 0.0 along the entire trailing slanted edge!
+    val perpW = trailWidth * 0.97014
+    val gradX2 = edgeCenterX - dir * perpW * 0.97014
+    val gradY2 = height * 0.5 - dir * perpW * 0.24254
+
+    // Silky volumetric feathered light-sheet trailing inward from the sweeping curtain edge
+    val sheet = DashPath()
+    sheet.moveTo(topEdgeX, -4.0)
+    sheet.lineTo(topEdgeX - dir * trailWidth, -4.0)
+    sheet.lineTo(botEdgeX - dir * trailWidth, height + 4.0)
+    sheet.lineTo(botEdgeX, height + 4.0)
+    sheet.close()
+
+    val minBoxX = dMin(dMin(topEdgeX, botEdgeX), dMin(topEdgeX - dir * trailWidth, botEdgeX - dir * trailWidth))
+    val maxBoxX = dMax(dMax(topEdgeX, botEdgeX), dMax(topEdgeX - dir * trailWidth, botEdgeX - dir * trailWidth))
+
+    canvas.save()
+    canvas.clipPath(path = sheet, evenOdd = false)
+    canvas.fillLinearGradient( rect = DashRect(x = minBoxX - 4.0, y = 0.0, width = dMax(8.0, maxBoxX - minBoxX + 8.0), height = height), x1 = edgeCenterX, y1 = height * 0.5, x2 = gradX2, y2 = gradY2, colors = listOf(withAlpha(dom.primary, 0.42 * fade), withAlpha(dom.secondary, 0.15 * fade), withAlpha(dom.primary, 0.0)), locations = listOf(0.0, 0.40, 1.0) )
+    canvas.restore()
+
+    // Soft outer atmospheric edge bloom (feathers strictly along the normal vector, zero hard outer border!)
+    val leadBloom = DashPath()
+    val leadW = mWx(m, 22.0)
+    val leadPerp = leadW * 0.97014
+    leadBloom.moveTo(topEdgeX, -4.0)
+    leadBloom.lineTo(topEdgeX + dir * leadW, -4.0)
+    leadBloom.lineTo(botEdgeX + dir * leadW, height + 4.0)
+    leadBloom.lineTo(botEdgeX, height + 4.0)
+    leadBloom.close()
+
+    val minLeadX = dMin(dMin(topEdgeX, botEdgeX), dMin(topEdgeX + dir * leadW, botEdgeX + dir * leadW))
+    val maxLeadX = dMax(dMax(topEdgeX, botEdgeX), dMax(topEdgeX + dir * leadW, botEdgeX + dir * leadW))
+    canvas.save()
+    canvas.clipPath(path = leadBloom, evenOdd = false)
+    canvas.fillLinearGradient( rect = DashRect(x = minLeadX - 4.0, y = 0.0, width = dMax(8.0, maxLeadX - minLeadX + 8.0), height = height), x1 = edgeCenterX, y1 = height * 0.5, x2 = edgeCenterX + dir * leadPerp * 0.97014, y2 = height * 0.5 + dir * leadPerp * 0.24254, colors = listOf(withAlpha(dom.primary, 0.26 * fade), withAlpha(dom.primary, 0.0)), locations = listOf(0.0, 1.0) )
+    canvas.restore()
+
+    // Razor-sharp optical specular leading filament
+    canvas.drawLine( x1 = topEdgeX, y1 = -4.0, x2 = botEdgeX, y2 = height + 4.0, color = withAlpha(dom.primary, 0.55 * fade), width = mLine(m, 5.2), cap = DashLineCap.BUTT )
+    canvas.drawLine( x1 = topEdgeX, y1 = -4.0, x2 = botEdgeX, y2 = height + 4.0, color = withAlpha(dom.platinumCore, 0.92 * fade), width = mLine(m, 1.8), cap = DashLineCap.BUTT )
+}
+
+private fun drawGearShiftCinemaBackdropFX(canvas: DashCanvas, ctx: DashThemeContext, nextDom: GearDomainTheme, anim: GearShiftAnim) {
     if (!(anim.isShifting)) { return }
     val sp = ctx.screen
     val m = ctx.metrics
@@ -754,147 +784,98 @@ private fun drawGearShiftShockwaveUnclipped(canvas: DashCanvas, ctx: DashThemeCo
     val h = sp.height
     val cx = anim.shiftCx
     val cy = anim.shiftCy
-    val workH = stage.workRect.height
     val ha = anim.heroAlpha
-    val sc = anim.heroScale
-    val ringR = dMin(workH * 0.33, stage.workRect.width * 0.21) * sc
 
-    // 1. Focused radial dark focus-vignette behind the giant emblem (feathers cleanly to 0 at edges so
-    //    the live prevDom -> nextDom shockwave color wipe remains 100% vivid across the outer canvas!)
-    if (anim.scrimAlpha > 0.01) {
-        val focusR = dMax(ringR * 2.15, mPx(m, 235.0))
-        canvas.drawRadialGradient( cx = cx, cy = cy, radius = focusR, colors = listOf(withAlpha(nextDom.bgMid, anim.scrimAlpha * 0.96), rgba(2.0, 4.0, 10.0, anim.scrimAlpha * 0.86), rgba(2.0, 4.0, 10.0, anim.scrimAlpha * 0.36), rgba(0.0, 0.0, 0.0, 0.0)), locations = listOf(0.0, 0.46, 0.74, 1.0) )
-    }
-
-    // 2. Intense centered neon plasma aura + rotating cyber portal arcs (unclipped = ZERO rectangular keepout cut!)
+    // 1. Deep silky volumetric backlight centered strictly at (W/2, H/2) — unclipped, zero rectangular edges!
     if (ha > 0.01) {
-        val auraR = dMin(stage.workRect.width * 0.32, workH * 0.52) * sc
-        canvas.drawRadialGlow( cx = cx, cy = cy, radius = auraR * 1.38, innerColor = withAlpha(nextDom.primary, 0.52 * ha), outerColor = withAlpha(nextDom.primary, 0.0) )
-        canvas.drawRadialGlow( cx = cx, cy = cy, radius = auraR * 0.74, innerColor = withAlpha(nextDom.secondary, 0.42 * ha), outerColor = withAlpha(nextDom.secondary, 0.0) )
+        val hazeR = dMin(w, h) * 0.68
+        canvas.drawRadialGlow( cx = cx, cy = cy, radius = hazeR, innerColor = withAlpha(nextDom.primary, 0.36 * ha), outerColor = withAlpha(nextDom.primary, 0.0) )
+        canvas.drawRadialGlow( cx = cx, cy = cy, radius = hazeR * 0.44, innerColor = withAlpha(nextDom.secondary, 0.24 * ha), outerColor = withAlpha(nextDom.secondary, 0.0) )
 
-        val spinDeg = anim.elapsed * 95.0
-        canvas.drawArc( cx = cx, cy = cy, radius = ringR, startDeg = 20.0 + spinDeg, endDeg = 145.0 + spinDeg, color = withAlpha(nextDom.primary, 0.86 * ha), lineWidth = mLine(m, 4.2), cap = DashLineCap.ROUND )
-        canvas.drawArc( cx = cx, cy = cy, radius = ringR, startDeg = 200.0 + spinDeg, endDeg = 325.0 + spinDeg, color = withAlpha(nextDom.secondary, 0.86 * ha), lineWidth = mLine(m, 4.2), cap = DashLineCap.ROUND )
-        canvas.drawArc( cx = cx, cy = cy, radius = ringR + mPx(m, 11.0) * sc, startDeg = 110.0 - spinDeg * 0.7, endDeg = 245.0 - spinDeg * 0.7, color = withAlpha(nextDom.core, 0.46 * ha), lineWidth = mLine(m, 1.8), cap = DashLineCap.ROUND )
-        canvas.drawArc( cx = cx, cy = cy, radius = ringR + mPx(m, 11.0) * sc, startDeg = 290.0 - spinDeg * 0.7, endDeg = 425.0 - spinDeg * 0.7, color = withAlpha(nextDom.core, 0.46 * ha), lineWidth = mLine(m, 1.8), cap = DashLineCap.ROUND )
-
-        // Directional shift chevrons (pure vector strokes, unclipped so never sliced near top/bottom!)
-        if (anim.shiftDir != 0) {
-            val chevBaseY = if (anim.shiftDir > 0) (cy - ringR - mPx(m, 12.0)) else (cy + ringR + mPx(m, 14.0))
-            drawShiftDirectionChevrons( canvas = canvas, cx = cx, baseY = chevBaseY, dir = anim.shiftDir, scale = sc, alpha = ha, elapsed = anim.elapsed, m = m, color = nextDom.core )
-        }
-
-        // Expanding luminous accent hairline beneath giant glyph
-        val barY = cy + ringR * 0.68
-        val barHalfW = mWx(m, 112.0) * gsEaseOutCubic(dClamp(anim.elapsed / 0.22, 0.0, 1.0)) * sc
-        if (barHalfW > 4.0) {
-            canvas.fillLinearGradient( rect = DashRect(x = cx - barHalfW, y = barY - mLine(m, 1.3), width = barHalfW * 2.0, height = mLine(m, 2.6)), x1 = cx - barHalfW, y1 = barY, x2 = cx + barHalfW, y2 = barY, colors = listOf(withAlpha(nextDom.primary, 0.0), withAlpha(nextDom.primary, 0.90 * ha), withAlpha(nextDom.core, 0.96 * ha), withAlpha(nextDom.secondary, 0.90 * ha), withAlpha(nextDom.secondary, 0.0)), locations = listOf(0.0, 0.25, 0.50, 0.75, 1.0) )
+        // Precision architectural horizontal datum hairlines symmetrically framing the dead-center composition
+        val datumReveal = gsEaseOutQuart(dClamp(anim.elapsed / 0.24, 0.0, 1.0))
+        val datumHalfW = mWx(m, 138.0) * datumReveal
+        val topDatumY = cy - mHy(m, 100.0)
+        val botDatumY = cy + mHy(m, 100.0)
+        if (datumHalfW > 6.0) {
+            val lineH = mLine(m, 1.4)
+            canvas.fillLinearGradient( rect = DashRect(x = cx - datumHalfW, y = topDatumY - lineH * 0.5, width = datumHalfW * 2.0, height = lineH), x1 = cx - datumHalfW, y1 = topDatumY, x2 = cx + datumHalfW, y2 = topDatumY, colors = listOf(withAlpha(nextDom.primary, 0.0), withAlpha(nextDom.primary, 0.55 * ha), withAlpha(nextDom.platinumCore, 0.72 * ha), withAlpha(nextDom.primary, 0.55 * ha), withAlpha(nextDom.primary, 0.0)), locations = listOf(0.0, 0.24, 0.50, 0.76, 1.0) )
+            canvas.fillLinearGradient( rect = DashRect(x = cx - datumHalfW, y = botDatumY - lineH * 0.5, width = datumHalfW * 2.0, height = lineH), x1 = cx - datumHalfW, y1 = botDatumY, x2 = cx + datumHalfW, y2 = botDatumY, colors = listOf(withAlpha(nextDom.secondary, 0.0), withAlpha(nextDom.secondary, 0.55 * ha), withAlpha(nextDom.platinumCore, 0.72 * ha), withAlpha(nextDom.secondary, 0.55 * ha), withAlpha(nextDom.secondary, 0.0)), locations = listOf(0.0, 0.24, 0.50, 0.76, 1.0) )
         }
     }
 
-    // 3. Crisp ignition full-width horizontal energy light-blade slash (0.00..0.22s)
-    if (anim.slashAlpha > 0.01) {
-        val sa = anim.slashAlpha
-        val bladeHalfH = mHy(m, 28.0) * sa
-        canvas.fillLinearGradient( rect = DashRect(x = 0.0, y = cy - bladeHalfH, width = w, height = dMax(2.0, bladeHalfH * 2.0)), x1 = w * 0.5, y1 = cy - bladeHalfH, x2 = w * 0.5, y2 = cy + bladeHalfH, colors = listOf(withAlpha(nextDom.primary, 0.0), withAlpha(nextDom.primary, 0.62 * sa), withAlpha(nextDom.core, 0.94 * sa), withAlpha(nextDom.primary, 0.62 * sa), withAlpha(nextDom.primary, 0.0)), locations = listOf(0.0, 0.36, 0.50, 0.64, 1.0) )
-        canvas.drawLine( x1 = 0.0, y1 = cy, x2 = w, y2 = cy, color = rgba(255.0, 255.0, 255.0, 0.94 * sa), width = mLine(m, 3.2 * sa), cap = DashLineCap.BUTT )
+    // 2. Silky anamorphic horizontal optical lens flare at shift ignition (ultra-fine cinema aesthetic)
+    if (anim.flareAlpha > 0.01) {
+        val fa = anim.flareAlpha
+        val flareHalfW = w * (0.28 + 0.26 * gsEaseOutCubic(dClamp(anim.elapsed / 0.16, 0.0, 1.0)))
+        val flareHalfH = mHy(m, 18.0) * fa
+        canvas.fillLinearGradient( rect = DashRect(x = cx - flareHalfW, y = cy - flareHalfH, width = flareHalfW * 2.0, height = dMax(2.0, flareHalfH * 2.0)), x1 = cx, y1 = cy - flareHalfH, x2 = cx, y2 = cy + flareHalfH, colors = listOf(withAlpha(nextDom.primary, 0.0), withAlpha(nextDom.primary, 0.36 * fa), withAlpha(nextDom.platinumCore, 0.65 * fa), withAlpha(nextDom.primary, 0.36 * fa), withAlpha(nextDom.primary, 0.0)), locations = listOf(0.0, 0.36, 0.50, 0.64, 1.0) )
+        val coreLineH = mLine(m, 1.8)
+        canvas.fillLinearGradient( rect = DashRect(x = cx - flareHalfW, y = cy - coreLineH * 0.5, width = flareHalfW * 2.0, height = coreLineH), x1 = cx - flareHalfW, y1 = cy, x2 = cx + flareHalfW, y2 = cy, colors = listOf(rgba(255.0, 255.0, 255.0, 0.0), withAlpha(nextDom.platinumCore, 0.85 * fa), rgba(255.0, 255.0, 255.0, 0.96 * fa), withAlpha(nextDom.platinumCore, 0.85 * fa), rgba(255.0, 255.0, 255.0, 0.0)), locations = listOf(0.0, 0.30, 0.50, 0.70, 1.0) )
     }
 
-    // 4. Expanding primary & echo shockwave rings + 24 outward-exploding plasma shards
-    if (anim.waveFade > 0.01) {
-        val wf = anim.waveFade
-        val waveR = dMax(8.0, anim.waveFrac * anim.maxDiagR)
+    // 3. Dual slanted (-14°) volumetric liquid-light curtain wavefronts sweeping symmetrically to both edges!
+    if (anim.curtainFade > 0.01 && anim.curtainFrac < 0.996) {
+        val slantDx = h * 0.125
+        val maxHalfSpan = w * 0.5 + slantDx + 16.0
+        val halfSpan = dMax(2.0, anim.curtainFrac * maxHalfSpan)
+        val trailW = mWx(m, 92.0) * (0.65 + 0.35 * anim.curtainFrac)
 
-        // Wide outer plasma bloom ring
-        canvas.drawArc( cx = cx, cy = cy, radius = waveR, startDeg = 0.0, endDeg = 360.0, color = withAlpha(nextDom.primary, 0.34 * wf), lineWidth = mLine(m, 30.0 * (0.45 + 0.55 * wf)), cap = DashLineCap.BUTT )
-        // Vivid secondary-primary plasma core ring
-        canvas.drawArc( cx = cx, cy = cy, radius = waveR, startDeg = 0.0, endDeg = 360.0, color = withAlpha(nextDom.secondary, 0.88 * wf), lineWidth = mLine(m, 7.8), cap = DashLineCap.BUTT )
-        // White-hot leading razor shock front
-        canvas.drawArc( cx = cx, cy = cy, radius = waveR + mPx(m, 1.5), startDeg = 0.0, endDeg = 360.0, color = withAlpha(nextDom.core, 0.96 * wf), lineWidth = mLine(m, 2.8), cap = DashLineCap.BUTT )
-
-        // Secondary trailing harmonic echo ring
-        val echoR = waveR * 0.78
-        if (echoR > mPx(m, 24.0)) {
-            canvas.drawArc( cx = cx, cy = cy, radius = echoR, startDeg = 0.0, endDeg = 360.0, color = withAlpha(nextDom.primary, 0.48 * wf), lineWidth = mLine(m, 3.4), cap = DashLineCap.BUTT )
-        }
-
-        // 24 kinetic plasma shards erupting right off the expanding wave boundary
-        val shardCount = 24
-        for (i in 0 until shardCount) {
-            val ang = (toDouble(i) / toDouble(shardCount)) * DASH_PI * 2.0 + hashUnit(i, 73) * 0.16
-            val jitter = 0.88 + 0.24 * hashUnit(i, 91)
-            val sr0 = dMax(6.0, waveR * jitter - mPx(m, 16.0))
-            val shardLen = mPx(m, 24.0 + 36.0 * hashUnit(i, 37)) * (0.55 + 0.45 * anim.waveFrac)
-            val sr1 = sr0 + shardLen
-            val dx = dCos(ang)
-            val dy = dSin(ang)
-            val col = if ((i % 2 == 0)) nextDom.core else nextDom.primary
-            canvas.drawLine( x1 = cx + dx * sr0, y1 = cy + dy * sr0, x2 = cx + dx * sr1, y2 = cy + dy * sr1, color = withAlpha(col, 0.86 * wf), width = mLine(m, 2.4 + 1.2 * hashUnit(i, 13)), cap = DashLineCap.ROUND )
-        }
+        drawSlantedCurtainWavefront( canvas = canvas, edgeCenterX = cx - halfSpan, slantDx = slantDx, height = h, isRightSide = false, trailWidth = trailW, fade = anim.curtainFade, m = m, dom = nextDom )
+        drawSlantedCurtainWavefront( canvas = canvas, edgeCenterX = cx + halfSpan, slantDx = slantDx, height = h, isRightSide = true, trailWidth = trailW, fade = anim.curtainFade, m = m, dom = nextDom )
     }
 
-    // 5. Full-bleed 4-edge plasma surge when shockwave locks into the screen perimeter
-    if (anim.edgeFlash > 0.01) {
-        val ef = anim.edgeFlash
-        val sideSpan = mWx(m, 76.0)
-        val vertSpan = mHy(m, 46.0)
-
-        canvas.fillLinearGradient( rect = DashRect(x = 0.0, y = 0.0, width = sideSpan, height = h), x1 = 0.0, y1 = h * 0.5, x2 = sideSpan, y2 = h * 0.5, colors = listOf(withAlpha(nextDom.primary, 0.68 * ef), withAlpha(nextDom.primary, 0.0)), locations = listOf(0.0, 1.0) )
-        canvas.fillLinearGradient( rect = DashRect(x = w - sideSpan, y = 0.0, width = sideSpan, height = h), x1 = w, y1 = h * 0.5, x2 = w - sideSpan, y2 = h * 0.5, colors = listOf(withAlpha(nextDom.secondary, 0.68 * ef), withAlpha(nextDom.secondary, 0.0)), locations = listOf(0.0, 1.0) )
-        canvas.fillLinearGradient( rect = DashRect(x = 0.0, y = 0.0, width = w, height = vertSpan), x1 = w * 0.5, y1 = 0.0, x2 = w * 0.5, y2 = vertSpan, colors = listOf(withAlpha(nextDom.primary, 0.48 * ef), withAlpha(nextDom.primary, 0.0)), locations = listOf(0.0, 1.0) )
-        canvas.fillLinearGradient( rect = DashRect(x = 0.0, y = h - vertSpan, width = w, height = vertSpan), x1 = w * 0.5, y1 = h, x2 = w * 0.5, y2 = h - vertSpan, colors = listOf(withAlpha(nextDom.secondary, 0.48 * ef), withAlpha(nextDom.secondary, 0.0)), locations = listOf(0.0, 1.0) )
+    // 4. Refined cabin ambient edge strip bloom as the new color locks onto the full display
+    if (anim.edgeBloom > 0.01) {
+        val eb = anim.edgeBloom
+        val sideW = mWx(m, 64.0)
+        canvas.fillLinearGradient( rect = DashRect(x = 0.0, y = 0.0, width = sideW, height = h), x1 = 0.0, y1 = h * 0.5, x2 = sideW, y2 = h * 0.5, colors = listOf(withAlpha(nextDom.primary, 0.48 * eb), withAlpha(nextDom.primary, 0.0)), locations = listOf(0.0, 1.0) )
+        canvas.fillLinearGradient( rect = DashRect(x = w - sideW, y = 0.0, width = sideW, height = h), x1 = w, y1 = h * 0.5, x2 = w - sideW, y2 = h * 0.5, colors = listOf(withAlpha(nextDom.secondary, 0.48 * eb), withAlpha(nextDom.secondary, 0.0)), locations = listOf(0.0, 1.0) )
     }
 }
 
-// MARK: - Pass 3b: Clipped Giant Centered Gear Emblem & Mode Callout (Strictly inside clipOutKeepouts)
+// MARK: - Pass 3b: Clipped Optically Centered Monolithic Gear & Typographic Echoes (Inside clipOutKeepouts)
 
-private fun drawShiftDirectionChevrons(canvas: DashCanvas, cx: Double, baseY: Double, dir: Int, scale: Double, alpha: Double, elapsed: Double, m: DashScaleMetrics, color: DashColor) {
-    if (dir == 0 || alpha <= 0.01) {
-        return
-    }
-    val sign = if (dir > 0) -1.0 else 1.0
-    val wHalf = mPx(m, 22.0) * scale
-    val chevH = mPx(m, 10.0) * scale
-    val spacing = mPx(m, 14.0) * scale
-    val drift = dClamp(elapsed * 2.4, 0.0, 1.0) * mPx(m, 14.0)
-
-    for (i in 0 until 2) {
-        val cy = baseY + sign * (toDouble(i) * spacing + drift)
-        val tipY = cy + sign * chevH
-        val p = DashPath()
-        p.moveTo(cx - wHalf, cy)
-        p.lineTo(cx, tipY)
-        p.lineTo(cx + wHalf, cy)
-        val layerAlpha = alpha * (if (i == 0) 0.92 else 0.48)
-        canvas.strokePath( path = p, color = withAlpha(color, layerAlpha), lineWidth = mLine(m, 3.2), cap = DashLineCap.ROUND, join = DashLineJoin.ROUND, dash = null )
-    }
-}
-
-private fun drawGiantCenteredGearEmblem(canvas: DashCanvas, ctx: DashThemeContext, stage: ResponsiveStage, nextDom: GearDomainTheme, anim: GearShiftAnim) {
+private fun drawMonolithicCenteredGearTypography(canvas: DashCanvas, ctx: DashThemeContext, nextDom: GearDomainTheme, anim: GearShiftAnim) {
     if (!(anim.isShifting && anim.heroAlpha > 0.01)) { return }
+    val sp = ctx.screen
     val m = ctx.metrics
     val ha = anim.heroAlpha
     val sc = anim.heroScale
     val cx = anim.shiftCx
     val cy = anim.shiftCy
-    val workH = stage.workRect.height
-    val ringR = dMin(workH * 0.33, stage.workRect.width * 0.21) * sc
 
-    // 1. Compact transition trail right above giant glyph (e.g. "D  ▸  S")
-    if (strLen(anim.prevLabel) > 0 && anim.prevLabel != anim.activeLabel) {
-        val trailY = cy - ringR * 0.72
-        canvas.drawText( text = "${anim.prevLabel}  ▸  ${anim.activeLabel}", x = cx, y = trailY, size = mSp(m, 18.0) * (0.92 + 0.08 * sc), weight = DashFontWeight.HEAVY, color = withAlpha(nextDom.core, 0.90 * ha), align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(nextDom.primary, 0.68 * ha), skew = -0.08 )
+    val isWideGlyph = strLen(anim.activeLabel) >= 2
+    val baseGlyphPt = if (isWideGlyph) 168.0 else 212.0
+    val maxH = sp.height * (if (isWideGlyph) 0.36 else 0.45)
+    val glyphPt = dMin(mSp(m, baseGlyphPt), maxH) * sc
+
+    // 1. Expanding concentric hollow-outline typographic light echoes (upright skew=0 -> 100% concentric!)
+    if (anim.echo2Alpha > 0.01) {
+        val e2Scale = 1.0 + 0.44 * anim.echo2Frac
+        canvas.drawText( text = anim.activeLabel, x = cx, y = cy, size = glyphPt * e2Scale, weight = DashFontWeight.HEAVY, color = rgba(0.0, 0.0, 0.0, 0.0), align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(nextDom.secondary, anim.echo2Alpha * 0.60), skew = 0.0, kern = if (isWideGlyph) -3.0 else 0.0, strokeColor = withAlpha(nextDom.secondary, anim.echo2Alpha), strokeWidthPercent = 0.9 )
+    }
+    if (anim.echo1Alpha > 0.01) {
+        val e1Scale = 1.0 + 0.28 * anim.echo1Frac
+        canvas.drawText( text = anim.activeLabel, x = cx, y = cy, size = glyphPt * e1Scale, weight = DashFontWeight.HEAVY, color = rgba(0.0, 0.0, 0.0, 0.0), align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(nextDom.primary, anim.echo1Alpha * 0.68), skew = 0.0, kern = if (isWideGlyph) -3.0 else 0.0, strokeColor = withAlpha(nextDom.platinumCore, anim.echo1Alpha), strokeWidthPercent = 1.2 )
     }
 
-    // 2. GIANT CENTERED GEAR LETTER (Hero focal explosion!)
-    val isWideGlyph = strLen(anim.activeLabel) >= 2
-    val baseGlyphPt = if (isWideGlyph) 154.0 else 194.0
-    val glyphPt = dMin(mSp(m, baseGlyphPt), workH * (if (isWideGlyph) 0.39 else 0.47)) * sc
-    canvas.drawGradientText( text = anim.activeLabel, x = cx, y = cy - mHy(m, 8.0), size = glyphPt, colors = listOf(rgba(255.0, 255.0, 255.0, ha), withAlpha(nextDom.core, ha), withAlpha(nextDom.primary, ha), withAlpha(nextDom.secondary, ha)), glowColor = withAlpha(nextDom.primary, 0.92 * ha), skew = -0.10, align = DashTextAlign.CENTER, kern = if (isWideGlyph) -4.0 else 0.0, horizontal = false )
+    // 2. MONOLITHIC BACKLIT TITANIUM-WHITE GIANT GEAR LETTER (exact physical center y = H/2!)
+    val tintedMetallic = lightenColor(nextDom.primary, 0.48)
+    canvas.drawGradientText( text = anim.activeLabel, x = cx, y = cy, size = glyphPt, colors = listOf(rgba(255.0, 255.0, 255.0, ha), rgba(250.0, 252.0, 255.0, ha), withAlpha(tintedMetallic, ha)), glowColor = withAlpha(nextDom.primary, 0.68 * ha), skew = 0.0, align = DashTextAlign.CENTER, kern = if (isWideGlyph) -3.0 else 0.0, horizontal = false )
 
-    // 3. Bilingual Mode Callout cleanly tucked beneath accent hairline (stays above lower deck!)
-    val modeTitleY = cy + ringR * 0.68 + mHy(m, 18.0)
-    canvas.drawText( text = "${nextDom.englishTag}  ·  ${nextDom.chineseTag}", x = cx, y = modeTitleY, size = mSp(m, 19.5) * (0.94 + 0.06 * sc), weight = DashFontWeight.HEAVY, color = withAlpha(nextDom.core, 0.96 * ha), align = DashTextAlign.CENTER, glowColor = withAlpha(nextDom.primary, 0.74 * ha), skew = -0.06 )
+    // 3. Symmetric Top Breadcrumb (cy - 122px) — understated luxury shift trail
+    if (strLen(anim.prevLabel) > 0 && anim.prevLabel != anim.activeLabel) {
+        val arrow = if (anim.shiftDir < 0) "▾" else "▸"
+        val trailY = cy - mHy(m, 122.0)
+        canvas.drawText( text = "${anim.prevLabel}   ${arrow}   ${anim.activeLabel}", x = cx, y = trailY, size = mSp(m, 15.5), weight = DashFontWeight.BOLD, color = withAlpha(nextDom.platinumCore, 0.86 * ha), align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(nextDom.primary, 0.40 * ha) )
+    }
+
+    // 4. Symmetric Bottom Mode Title (cy + 122px English wide-tracked + cy + 148px Chinese caption)
+    val engY = cy + mHy(m, 124.0)
+    canvas.drawText( text = nextDom.spacedEnglish, x = cx, y = engY, size = mSp(m, 17.0), weight = DashFontWeight.HEAVY, color = withAlpha(nextDom.primary, 0.96 * ha), align = DashTextAlign.CENTER, glowColor = withAlpha(nextDom.primary, 0.45 * ha) )
+    val cnY = cy + mHy(m, 150.0)
+    canvas.drawText( text = nextDom.chineseTag, x = cx, y = cnY, size = mSp(m, 13.5), weight = DashFontWeight.SEMIBOLD, color = withAlpha(rgba(218.0, 228.0, 240.0), 0.76 * ha), align = DashTextAlign.CENTER )
 }
 
 // MARK: - Registered Theme Entry
@@ -902,7 +883,7 @@ private fun drawGiantCenteredGearEmblem(canvas: DashCanvas, ctx: DashThemeContex
 fun drawGearShiftTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
     val ctx = beginReactiveThemeFrame( themeKey = "gearshift", canvas = canvas, state = reactiveFX, powerFX = powerFX, s = s )
     val stage = resolveResponsiveStage(ctx = ctx, policy = UpperLayoutPolicy.EXPAND_HERO_WHEN_NO_NAV)
-    val anim = buildGearShiftAnim(ctx = ctx, stage = stage)
+    val anim = buildGearShiftAnim(ctx = ctx)
 
     val activeGearLabel = if (ctx.fx.gearMix > 0.01) anim.activeLabel else ""
     val nextDom = resolveGearDomain(label = activeGearLabel)
@@ -910,31 +891,35 @@ fun drawGearShiftTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: Re
     val hudDom = if (anim.isShifting) blendGearDomain(prevDom, nextDom, anim.hudColorMix) else nextDom
     val pal = makeGearShiftPalette(dom = hudDom)
 
-    // Pass 1 (Spec v3.4): Unclipped full-screen dynamic backdrop + radial color-expansion iris (`0..W x 0..H`)
+    // Pass 1 (Spec v3.4): Unclipped full-screen luxury atmosphere + dual slanted liquid-light curtain color wipe
     drawFullScreenGearBackdropPass( canvas = canvas, ctx = ctx, prevDom = prevDom, nextDom = nextDom, anim = anim )
 
-    // Pass 2 (Spec v3.4): Clipped HUD readouts & pluggable navigation viewport
-    canvas.save()
-    canvas.clipOutKeepouts()
-
-    drawNavViewportWidget( canvas = canvas, slot = stage.navSlot, slideOffsetX = stage.navSlideOffsetX, ctx = ctx, pal = pal, frameStyle = NavFrameStyle.SEAMLESS_VIGNETTE )
-
-    drawGearShiftHeroCluster( canvas = canvas, ctx = ctx, stage = stage, dom = hudDom, pal = pal, anim = anim )
-
-    drawGearShiftLoadBlade( canvas = canvas, ctx = ctx, stage = stage, dom = hudDom, pal = pal, anim = anim )
-
-    drawGearShiftLowerDeck( canvas = canvas, ctx = ctx, stage = stage, dom = hudDom, pal = pal )
-
-    canvas.restore()
-
-    // Pass 3a (Unclipped full-screen vector FX only — ZERO text calls): scrim + aura + portal arcs + light-blade + shockwaves + edge surge
-    if (anim.isShifting) {
-        drawGearShiftShockwaveUnclipped( canvas = canvas, ctx = ctx, stage = stage, nextDom = nextDom, anim = anim )
-
-        // Pass 3b (Clipped): Giant centered gear emblem & mode callout strictly inside clipOutKeepouts()
+    // Pass 2 (Spec v3.4): Clipped HUD readouts (cleanly fades out during peak shift takeover so ZERO ghost clutter!)
+    if (anim.hudAlpha > 0.01) {
         canvas.save()
         canvas.clipOutKeepouts()
-        drawGiantCenteredGearEmblem( canvas = canvas, ctx = ctx, stage = stage, nextDom = nextDom, anim = anim )
+
+        if (anim.hudAlpha > 0.20) {
+            drawNavViewportWidget( canvas = canvas, slot = stage.navSlot, slideOffsetX = stage.navSlideOffsetX, ctx = ctx, pal = pal, frameStyle = NavFrameStyle.SEAMLESS_VIGNETTE )
+        }
+
+        drawGearShiftHeroCluster( canvas = canvas, ctx = ctx, stage = stage, dom = hudDom, pal = pal, anim = anim, hudAlpha = anim.hudAlpha )
+
+        drawGearShiftLoadBlade( canvas = canvas, ctx = ctx, stage = stage, dom = hudDom, pal = pal, anim = anim, hudAlpha = anim.hudAlpha )
+
+        drawGearShiftLowerDeck( canvas = canvas, ctx = ctx, stage = stage, dom = hudDom, pal = pal, hudAlpha = anim.hudAlpha )
+
+        canvas.restore()
+    }
+
+    // Pass 3a (Unclipped full-screen pure vector FX — ZERO text): backlight haze + datum lines + optical flare + slanted curtains
+    if (anim.isShifting) {
+        drawGearShiftCinemaBackdropFX( canvas = canvas, ctx = ctx, nextDom = nextDom, anim = anim )
+
+        // Pass 3b (Clipped): Dead-center monolithic titanium gear + expanding hollow-outline typographic echoes
+        canvas.save()
+        canvas.clipOutKeepouts()
+        drawMonolithicCenteredGearTypography( canvas = canvas, ctx = ctx, nextDom = nextDom, anim = anim )
         canvas.restore()
     }
 }

@@ -7512,9 +7512,10 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertNotNil(giantS, "Shift takeover must draw giant centered 'S' emblem")
         if let g = giantS {
             XCTAssertEqual(g.x, 424.0, accuracy: 2.0, "Giant gear emblem must be centered horizontally on 848px screen")
+            XCTAssertEqual(g.y, 240.0, accuracy: 2.0, "Giant gear emblem must be centered vertically on 480px screen")
         }
         XCTAssertTrue(probe.recordedTexts.contains { $0.text.contains("D") && $0.text.contains("S") }, "Should show D ▸ S transition echo")
-        XCTAssertTrue(probe.recordedTexts.contains { $0.text.contains("SPORT") }, "Should show SPORT mode callout")
+        XCTAssertTrue(probe.recordedTexts.contains { $0.text.contains("S P O R T") }, "Should show spaced SPORT mode callout")
 
         // 3. Global color morph pixel verification: steady D (cyan) vs steady S (blazing red-orange) differ markedly in R vs B channel balance
         let renderer = DashboardRenderer()
