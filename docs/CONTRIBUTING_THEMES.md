@@ -121,7 +121,13 @@ NinebotDash 的主题层与数据源完全解耦：你只需从 `TelemetrySnapsh
    - **实车满血态（九号 BLE + TPMS）**：大车速 + 整瓦功率（严禁缩成 `kW`）+ 电量/续航 + 无框胎压（**去掉所有 `bar` 单位**，适度放大至 `16.5–18.5 pt`，上限 `<= 19 pt`）。
    - **仅手机测速态（GPS+IMU，无蓝牙）**：功率组件自动切纵向 `±G`；**严禁泄露手机电量（`99%`）充当车电**；无胎压时 0 像素隐藏（严禁出现 `--` 胎压占位，且全端胎压均不显示 `bar` 单位）。
    - **跨品牌 / 改装车混合态（电压估算 / 蓝牙 BMS / 小哈锂电）**：只要存在有效电压（`ctx.battery.voltageText != nil`），**必须展示实时电压（如 `73.9V`）**；里程统一读取 `s.displayedTripDistanceKm`（或 `MetricKind.tripDistance`）。
-   - **必显与排除项**：必须显示当前时间（`snapshotClockText(s)` / `MetricKind.clock`）；严禁渲染「骑行时长」「海拔」「档位标」与网页式卡片外框（`drawSolidCard` / `drawGlassCard` / 带描边 `drawPill`）。
+   - **必显与排除项**：必须显示当前时间（`snapshotClockText(s)` / `MetricKind.clock`）；严禁渲染「骑行时长」「海拔」、网页式卡片外框（`drawSolidCard` / `drawGlassCard` / 带描边 `drawPill`）以及无真实数据源的硬编码假档位标。
+   - **实车档位与切档动效（可选）**：当 `s.vehicleGear.hasData == true`（`ctx.signals.hasVehicleGear`）时，可直接读取实车档位（`s.vehicleGear.label` 如 `A / D / S / X1 / X2 / 1..4`、`s.vehicleGear.rawValue`、`s.vehicleGear.source`）；`ctx.fx`（`ReactiveThemeState`）已内置跨端 dt 解耦的切档动效总线：
+     - `ctx.fx.gearMix`（`0.0...1.0` 出现/消失淡入淡出）与 `ctx.effectiveGear`（淡出期间保底显示上一有效档位）
+     - `ctx.fx.previousGearLabel` → `ctx.fx.activeGearLabel`（旧档位滑出 / 新档位滑入）
+     - `ctx.fx.gearShiftDirection`（`+1` 升档 / `-1` 降档 / `0` 静止）
+     - `ctx.fx.gearShiftProgress`（切档后 `0.55s` 线性推进 `0.0 → 1.0`）、`ctx.fx.gearShiftPulse`（`1.0 → 0.0` 指数爆发高光脉冲）与 `ctx.fx.gearShiftElapsedSec`（切档后精确经过秒数）
+     - 驻车 `0 km/h` 切档时，`DashboardFrameGate` 会自动维持 `0.90s` 全帧率（无需将主题设为 `continuousDynamic: true`），确保切档动效在等红灯/静止状态下同样丝滑；无档位数据时（`ctx.fx.gearMix < 0.01`）必须 0 像素隐藏。
 
 #### 最小可编译响应式骨架参考
 

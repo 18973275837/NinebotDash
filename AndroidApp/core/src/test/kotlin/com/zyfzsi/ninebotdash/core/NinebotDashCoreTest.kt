@@ -4651,13 +4651,16 @@ class NinebotDashCoreTest {
         assertEquals("4", ctrlWins.snapshot.vehicleGear.label)
         assertEquals(VehicleGearSource.EXTERNAL_CONTROLLER, ctrlWins.snapshot.vehicleGear.source)
 
-        // 5. Frame gate wakes immediately on parked gear transition
+        // 5. Frame gate wakes immediately and holds full FPS for 0.90s on a parked gear transition
         val gate = DashboardFrameGate(0.5)
         val parkedD = TelemetrySnapshot(speedKmh = 0.0, vehicleGear = VehicleGearReading.fromNinebotRaw(2))
         assertTrue(gate.shouldSend(parkedD, DashboardTheme.CYBER_SPORT, 10.0))
         assertFalse(gate.shouldSend(parkedD, DashboardTheme.CYBER_SPORT, 10.1))
         val parkedX1 = parkedD.copy(vehicleGear = VehicleGearReading.fromNinebotRaw(5))
         assertTrue(gate.shouldSend(parkedX1, DashboardTheme.CYBER_SPORT, 10.15))
+        assertTrue(gate.shouldSend(parkedX1, DashboardTheme.CYBER_SPORT, 10.20))
+        assertTrue(gate.shouldSend(parkedX1, DashboardTheme.CYBER_SPORT, 10.95))
+        assertFalse(gate.shouldSend(parkedX1, DashboardTheme.CYBER_SPORT, 11.10))
     }
 
     @Test

@@ -7035,13 +7035,86 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(ctrlWins.snapshot.vehicleGear.label, "4")
         XCTAssertEqual(ctrlWins.snapshot.vehicleGear.source, .externalController)
 
-        // Frame gate must immediately emit a frame when gear changes while parked at 0 km/h
+        // Frame gate must immediately emit AND hold full FPS for 0.90s on a parked gear transition
         let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
         var parked = TelemetrySnapshot(speedKmh: 0, vehicleGear: VehicleGearReading.fromNinebotRaw(2))
         XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.0))
         XCTAssertFalse(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.1))
         parked.vehicleGear = VehicleGearReading.fromNinebotRaw(5)
         XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.15))
+        XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.20), "Parked gear-shift animation must keep full FPS at +50ms")
+        XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.95), "Parked gear-shift animation must keep full FPS at +800ms")
+        XCTAssertFalse(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 11.10), "Frame gate returns to idle throttle once 0.90s gear transition finishes")
+
+        // ReactiveThemeState gear-shift animation bus (upshift +1, progress/pulse decay, downshift -1)
+        let rxState = ReactiveThemeState()
+        let pfx = PowerFXState()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_500.0)
+        let renderer = DashboardRenderer()
+        let snapD = TelemetrySnapshot(speedKmh: 0, timestamp: t0, vehicleGear: VehicleGearReading.fromNinebotRaw(2))
+        XCTAssertNotNil(renderer.renderPixelBuffer(snapshot: snapD, theme: .cyberSport, screenProfile: .fiveInch))
+        // Drive ReactiveThemeState directly through a fake canvas-free frame via a tiny stub? Use beginReactiveThemeFrame via renderer?
+        // Actually we can inspect via a minimal DashCanvas spy or directly render; let's verify ReactiveThemeState via a stub canvas!
+        let stubCanvas = StubGearDashCanvas()
+        let ctx0 = beginReactiveThemeFrame(themeKey: "gear_test", canvas: stubCanvas, state: rxState, powerFX: pfx, s: snapD)
+        XCTAssertTrue(ctx0.signals.hasVehicleGear)
+        XCTAssertEqual(ctx0.effectiveGear.label, "D")
+        XCTAssertEqual(ctx0.fx.gearMix, 1.0, accuracy: 0.001)
+        XCTAssertEqual(ctx0.fx.gearShiftProgress, 1.0, accuracy: 0.001)
+
+        // Shift D(2) -> X1(5) at t0 + 0.05s
+        let snapX1 = TelemetrySnapshot(speedKmh: 0, timestamp: t0.addingTimeInterval(0.05), vehicleGear: VehicleGearReading.fromNinebotRaw(5))
+        let ctx1 = beginReactiveThemeFrame(themeKey: "gear_test", canvas: stubCanvas, state: rxState, powerFX: pfx, s: snapX1)
+        let pulse1 = ctx1.fx.gearShiftPulse
+        XCTAssertEqual(ctx1.fx.previousGearLabel, "D")
+        XCTAssertEqual(ctx1.fx.activeGearLabel, "X1")
+        XCTAssertEqual(ctx1.fx.gearShiftDirection, 1)
+        XCTAssertGreaterThan(pulse1, 0.70)
+        XCTAssertLessThan(ctx1.fx.gearShiftProgress, 0.20)
+
+        // Advance +0.30s -> progress mid-flight, pulse decaying
+        let snapX1Mid = TelemetrySnapshot(speedKmh: 0, timestamp: t0.addingTimeInterval(0.35), vehicleGear: VehicleGearReading.fromNinebotRaw(5))
+        let ctx2 = beginReactiveThemeFrame(themeKey: "gear_test", canvas: stubCanvas, state: rxState, powerFX: pfx, s: snapX1Mid)
+        XCTAssertGreaterThan(ctx2.fx.gearShiftProgress, 0.50)
+        XCTAssertLessThan(ctx2.fx.gearShiftProgress, 0.80)
+        XCTAssertLessThan(ctx2.fx.gearShiftPulse, pulse1)
+
+        // Downshift X1(5) -> A(0) at t0 + 0.45s
+        let snapA = TelemetrySnapshot(speedKmh: 0, timestamp: t0.addingTimeInterval(0.45), vehicleGear: VehicleGearReading.fromNinebotRaw(0))
+        let ctx3 = beginReactiveThemeFrame(themeKey: "gear_test", canvas: stubCanvas, state: rxState, powerFX: pfx, s: snapA)
+        XCTAssertEqual(ctx3.fx.previousGearLabel, "X1")
+        XCTAssertEqual(ctx3.fx.activeGearLabel, "A")
+        XCTAssertEqual(ctx3.fx.gearShiftDirection, -1)
     }
+}
+
+private final class StubGearDashCanvas: DashCanvas {
+    var screen: DashScreenProfile = .fiveInch
+    func save() {}
+    func restore() {}
+    func translate(dx: Double, dy: Double) {}
+    func scale(sx: Double, sy: Double) {}
+    func clipRect(rect: DashRect) {}
+    func clipPath(path: DashPath, evenOdd: Bool) {}
+    func clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
+    func clipOutKeepouts() {}
+    func clipOutNinebotKeepouts() {}
+    func setShadow(blur: Double, color: DashColor) {}
+    func clearShadow() {}
+    func fillRect(rect: DashRect, color: DashColor) {}
+    func fillPath(path: DashPath, color: DashColor) {}
+    func strokePath(path: DashPath, color: DashColor, lineWidth: Double, cap: DashLineCap, join: DashLineJoin, dash: [Double]?) {}
+    func fillCircle(cx: Double, cy: Double, radius: Double, color: DashColor) {}
+    func drawLine(x1: Double, y1: Double, x2: Double, y2: Double, color: DashColor, width: Double, cap: DashLineCap) {}
+    func drawArc(cx: Double, cy: Double, radius: Double, startDeg: Double, endDeg: Double, color: DashColor, lineWidth: Double, cap: DashLineCap) {}
+    func drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+    func drawSolidCard(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+    func drawGlassCard(rect: DashRect) {}
+    func fillLinearGradient(rect: DashRect, x1: Double, y1: Double, x2: Double, y2: Double, colors: [DashColor], locations: [Double]?) {}
+    func drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {}
+    func drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: [DashColor], locations: [Double]) {}
+    func drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Bool, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {}
+    func drawGradientText(text: String, x: Double, y: Double, size: Double, colors: [DashColor], glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Bool) {}
+    func drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Bool) {}
 }
 #endif
