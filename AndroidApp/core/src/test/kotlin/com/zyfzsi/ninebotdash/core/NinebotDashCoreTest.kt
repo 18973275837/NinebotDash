@@ -4561,4 +4561,167 @@ class NinebotDashCoreTest {
         assertTrue(unredacted[0].contains("SN=23DFB2625J0862"))
         assertTrue(unredacted[0].contains("192.168.1.42"))
     }
+
+    @Test
+    fun testVehicleGearProfileDecodeMappingArbiterAndFrameGate() {
+        // 1. Default profile & board override remap
+        assertEquals(NinebotRegisterSpec(0x01, 0x09, 2), NinebotVehicleProfile.DEFAULT_TWO_WHEELER.gearReg)
+        assertEquals(NinebotRegisterSpec(0x01, 0x09, 2), NinebotVehicleProfile.SCOOTER_GT3.gearReg)
+        assertEquals(NinebotRegisterSpec(0x01, 0x09, 2), NinebotVehicleProfile.DEFAULT_TWO_WHEELER.spec(NinebotTelemetryField.GEAR))
+        val remapped = NinebotVehicleProfile.DEFAULT_TWO_WHEELER.withBoardOverrides(0x04, 0x11, 0x09, 0x23)
+        assertEquals(0x11, remapped.gearReg.board)
+        assertEquals(0x09, remapped.gearReg.register)
+
+        // 2. Payload decode, sentinel rejection, and 15s freshness window
+        var tel = VehicleBLETelemetry()
+        assertFalse(tel.gearReading.hasData)
+        val (ok5, t5) = tel.applyDecodedPayload(byteArrayOf(0x05, 0x00), NinebotTelemetryField.GEAR, uptimeSec = 100.0)
+        assertTrue(ok5)
+        tel = t5
+        assertEquals(5, tel.gearRaw)
+        assertEquals("X1", tel.gearReading.label)
+        assertEquals(VehicleGearSource.NINEBOT_BLE, tel.gearReading.source)
+
+        val (ok0, t0) = tel.applyDecodedPayload(byteArrayOf(0x00), NinebotTelemetryField.GEAR, uptimeSec = 101.0)
+        assertTrue(ok0)
+        tel = t0
+        assertEquals(0, tel.gearRaw)
+        assertEquals("A", tel.gearReading.label)
+
+        val (ok6, t6) = tel.applyDecodedPayload(byteArrayOf(0x06, 0x00), NinebotTelemetryField.GEAR, uptimeSec = 104.0)
+        assertTrue(ok6)
+        tel = t6
+        assertEquals("X2", tel.gearReading.label)
+
+        assertFalse(tel.applyDecodedPayload(byteArrayOf(), NinebotTelemetryField.GEAR, uptimeSec = 105.0).first)
+        assertFalse(tel.applyDecodedPayload(byteArrayOf(0xFF.toByte(), 0xFF.toByte()), NinebotTelemetryField.GEAR, uptimeSec = 105.0).first)
+        assertFalse(tel.applyDecodedPayload(byteArrayOf(0x02, 0x01), NinebotTelemetryField.GEAR, uptimeSec = 105.0).first)
+        assertFalse(tel.applyDecodedPayload(byteArrayOf(0x10, 0x00), NinebotTelemetryField.GEAR, uptimeSec = 105.0).first)
+
+        assertEquals(6, tel.freshReadings(118.0).gearRaw)
+        assertNull(tel.freshReadings(119.5).gearRaw)
+        assertNull(tel.clearField(NinebotTelemetryField.GEAR).gearRaw)
+
+        // 3. External controller gear mapping & DemoRideSimulator emission
+        assertEquals("R", VehicleGearReading.fromExternalControllerRaw(-1).label)
+        assertEquals("N", VehicleGearReading.fromExternalControllerRaw(0).label)
+        assertEquals("3", VehicleGearReading.fromExternalControllerRaw(3).label)
+        assertFalse(VehicleGearReading.fromExternalControllerRaw(-2).hasData)
+
+        val demoSnap = DemoRideSimulator().advance(dt = 0.05, dashboardConnected = true)
+        assertTrue(demoSnap.vehicleGear.hasData)
+        assertEquals(VehicleGearSource.DEMO, demoSnap.vehicleGear.source)
+
+        // 4. Arbiter priority: External Controller > Ninebot BLE > empty
+        val nb = VehicleBLETelemetry().applyDecodedPayload(byteArrayOf(0x02, 0x00), NinebotTelemetryField.GEAR, uptimeSec = 50.0).second
+        val hist = mutableListOf<Double>()
+        val nbOnly = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot = TelemetrySnapshot(),
+            nowUptimeSec = 51.0,
+            preferNinebotBLE = true,
+            ninebotConnected = true,
+            ninebotTelemetry = nb,
+            ninebotSpeedHz = 6.0,
+            controllerEnabled = false,
+            useControllerSpeed = false,
+            controllerConnected = false,
+            controllerTelemetry = ExternalControllerTelemetry(),
+            controllerSpeedHz = 0.0,
+            speedHistory = hist,
+            lastHistoryUptimeSec = 0.0
+        )
+        assertEquals("D", nbOnly.snapshot.vehicleGear.label)
+        assertEquals(VehicleGearSource.NINEBOT_BLE, nbOnly.snapshot.vehicleGear.source)
+
+        val ctrlWins = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot = TelemetrySnapshot(),
+            nowUptimeSec = 51.0,
+            preferNinebotBLE = true,
+            ninebotConnected = true,
+            ninebotTelemetry = nb,
+            ninebotSpeedHz = 6.0,
+            controllerEnabled = true,
+            useControllerSpeed = true,
+            controllerConnected = true,
+            controllerTelemetry = ExternalControllerTelemetry(gear = 4),
+            controllerSpeedHz = 10.0,
+            speedHistory = hist,
+            lastHistoryUptimeSec = 0.0
+        )
+        assertEquals("4", ctrlWins.snapshot.vehicleGear.label)
+        assertEquals(VehicleGearSource.EXTERNAL_CONTROLLER, ctrlWins.snapshot.vehicleGear.source)
+
+        // 5. Frame gate wakes immediately on parked gear transition
+        val gate = DashboardFrameGate(0.5)
+        val parkedD = TelemetrySnapshot(speedKmh = 0.0, vehicleGear = VehicleGearReading.fromNinebotRaw(2))
+        assertTrue(gate.shouldSend(parkedD, DashboardTheme.CYBER_SPORT, 10.0))
+        assertFalse(gate.shouldSend(parkedD, DashboardTheme.CYBER_SPORT, 10.1))
+        val parkedX1 = parkedD.copy(vehicleGear = VehicleGearReading.fromNinebotRaw(5))
+        assertTrue(gate.shouldSend(parkedX1, DashboardTheme.CYBER_SPORT, 10.15))
+    }
+
+    @Test
+    fun testVehicleGearBLEClientPollingTransitionLogsAndNitroCoexistence() {
+        val transport = MockBLETransport()
+        val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16).apply {
+            setRegisterUInt16LE(0x01, 0x26, 280)
+            setRegisterInt16LE(0x01, 0xBD, 950)
+            setRegisterUInt16LE(0x01, 0x09, 5) // X1
+            setRegisterUInt16LE(0x01, 0x5E, 80 or (1 shl 8)) // NOS 80% open
+            attach(transport)
+        }
+        val fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0,
+            requestTimeoutSec = 0.08,
+            pollIntervalSec = 0.01,
+            registerCooldownSec = 5.0,
+            maxRegisterCooldownSec = 60.0,
+            maxConsecutiveTimeouts = 4,
+            maxConsecutiveMACErrors = 2,
+            reconnectBaseDelaySec = 0.06,
+            reconnectMaxDelaySec = 0.12
+        )
+        val client = NinebotBLETelemetryClient(transport, fastTiming)
+        val logs = java.util.Collections.synchronizedList(mutableListOf<String>())
+        client.onLog = { logs.add(it) }
+        client.setNitroPollingEnabled(true)
+        client.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+
+        val d1 = System.currentTimeMillis() + 2500L
+        while (System.currentTimeMillis() < d1) {
+            val t = client.telemetry
+            if (t.speedKmh != null && t.nosPercent == 80 && t.nosOpen == true && t.gearRaw == 5) break
+            Thread.sleep(15)
+        }
+        assertEquals(5, client.telemetry.gearRaw)
+        assertEquals("X1", client.telemetry.gearReading.label)
+        assertEquals(80, client.telemetry.nosPercent)
+        assertEquals(true, client.telemetry.nosOpen)
+
+        vehicle.setRegisterUInt16LE(0x01, 0x09, 3)
+        val d2 = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < d2 && client.telemetry.gearRaw != 3) {
+            Thread.sleep(20)
+        }
+        assertEquals(3, client.telemetry.gearRaw)
+        assertEquals("S", client.telemetry.gearReading.label)
+
+        vehicle.setRegisterUInt16LE(0x01, 0x09, 0)
+        val d3 = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < d3 && client.telemetry.gearRaw != 0) {
+            Thread.sleep(20)
+        }
+        assertEquals(0, client.telemetry.gearRaw)
+        assertEquals("A", client.telemetry.gearReading.label)
+
+        val snapshotLogs = synchronized(logs) { logs.toList() }
+        assertTrue(snapshotLogs.any { it.contains("原厂档位 (0x01:0x09) 已识别：raw=5 -> X1") })
+        assertTrue(snapshotLogs.any { it.contains("原厂档位切换 (0x01:0x09)：raw=5(X1) -> raw=3(S)") })
+        assertTrue(snapshotLogs.any { it.contains("原厂档位切换 (0x01:0x09)：raw=3(S) -> raw=0(A)") })
+
+        client.disconnect()
+        client.syncBarrier()
+        assertNull(client.telemetry.gearRaw)
+        client.shutdown()
+    }
 }

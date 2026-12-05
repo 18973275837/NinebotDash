@@ -3012,13 +3012,18 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             val hz = activeDirectSpeedHz
             val ageMs = (bleSpeedAgeSec ?: 0.0) * 1000.0
             val pwrStr = TelemetrySnapshot.formatPower(snap.vehiclePowerWatts, compact = true)
+            val gearSuffix = if (snap.vehicleGear.hasData && snap.vehicleGear.rawValue != null) {
+                " | 档位=${snap.vehicleGear.label}(${snap.vehicleGear.rawValue})"
+            } else {
+                ""
+            }
             if (isCtrlDiag) {
                 val comp = compensatedSpeedForDiag ?: rawBleSpeed
                 appendLog(
                     String.format(
                         Locale.US,
-                        "外控 实时遥测：原始=%.1f -> 补偿=%.1f | 仪表=%.1f km/h | GPS=%.1f aFwd=%+.2fm/s² | 刷新=%.1fHz (%.0fms前) | 功率=%s",
-                        rawBleSpeed, comp, snap.speedKmh, diagRawGpsKmh, diagForwardAccelMps2, hz, ageMs, pwrStr
+                        "外控 实时遥测：原始=%.1f -> 补偿=%.1f | 仪表=%.1f km/h | GPS=%.1f aFwd=%+.2fm/s² | 刷新=%.1fHz (%.0fms前) | 功率=%s%s",
+                        rawBleSpeed, comp, snap.speedKmh, diagRawGpsKmh, diagForwardAccelMps2, hz, ageMs, pwrStr, gearSuffix
                     ),
                     "CTRL"
                 )
@@ -3026,8 +3031,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 appendLog(
                     String.format(
                         Locale.US,
-                        "BLE 实时遥测：原始=%.1f | 仪表=%.1f km/h | 车速刷新=%.1fHz (%.0fms前) | 功率=%s",
-                        rawBleSpeed, snap.speedKmh, hz, ageMs, pwrStr
+                        "BLE 实时遥测：原始=%.1f | 仪表=%.1f km/h | 车速刷新=%.1fHz (%.0fms前) | 功率=%s%s",
+                        rawBleSpeed, snap.speedKmh, hz, ageMs, pwrStr, gearSuffix
                     ),
                     "BLE"
                 )
@@ -3113,6 +3118,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             rearTireBar = snap.tirePressure.rearPressureBar,
             frontTireTempC = snap.tirePressure.frontTemperatureC,
             rearTireTempC = snap.tirePressure.rearTemperatureC,
+            vehicleGearLabel = if (snap.vehicleGear.hasData) snap.vehicleGear.label else null,
+            vehicleGearRaw = snap.vehicleGear.rawValue,
+            vehicleGearSource = snap.vehicleGear.source.rawValue,
             bleConnected = snap.bleConnected,
             telemetrySource = snap.telemetrySource.rawValue,
             ninebotRunning = stats.isRunning,

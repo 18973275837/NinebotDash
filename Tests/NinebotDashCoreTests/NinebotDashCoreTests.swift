@@ -6829,5 +6829,219 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(unredacted[0].contains("SN=23DFB2625J0862"))
         XCTAssertTrue(unredacted[0].contains("192.168.1.42"))
     }
+
+    // MARK: - Vehicle Gear Data Source (`DIS 0x01:0x09` + External Controller Priority + Frame Gate)
+
+    func testVehicleGearProfileDecodeMappingAndFreshness() throws {
+        // 1. Default profile & board override remap
+        var profile = NinebotVehicleProfile.defaultTwoWheeler
+        XCTAssertEqual(profile.gearReg, NinebotRegisterSpec(board: 0x01, register: 0x09, length: 2))
+        XCTAssertEqual(NinebotVehicleProfile.scooterGT3.gearReg, NinebotRegisterSpec(board: 0x01, register: 0x09, length: 2))
+        XCTAssertEqual(profile.spec(for: .gear), NinebotRegisterSpec(board: 0x01, register: 0x09, length: 2))
+
+        profile.applyBoardOverrides(ble: 0x04, dis: 0x11, vcu: 0x09, tft: 0x23)
+        XCTAssertEqual(profile.gearReg.board, 0x11)
+        XCTAssertEqual(profile.gearReg.register, 0x09)
+
+        // Codable backward-compat: legacy JSON without `gearReg` decodes cleanly to DIS:0x09
+        let legacyJSON = """
+        {"preset":"mainstream_2w","bleBoard":4,"disBoard":1,"vcuBoard":9,"tftBoard":35}
+        """.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(NinebotVehicleProfile.self, from: legacyJSON)
+        XCTAssertEqual(decodedLegacy.gearReg, NinebotRegisterSpec(board: 0x01, register: 0x09, length: 2))
+
+        // 2. Payload decode & sentinel rejection
+        var tel = VehicleBLETelemetry()
+        XCTAssertFalse(tel.gearReading.hasData)
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x05, 0x00]), for: .gear, uptime: 100.0))
+        XCTAssertEqual(tel.gearRaw, 5)
+        XCTAssertEqual(tel.gearReading, VehicleGearReading(rawValue: 5, label: "X1", source: .ninebotBLE, isSamplePreview: false))
+
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x00]), for: .gear, uptime: 101.0))
+        XCTAssertEqual(tel.gearRaw, 0)
+        XCTAssertEqual(tel.gearReading.label, "A")
+
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x02, 0x00]), for: .gear, uptime: 102.0))
+        XCTAssertEqual(tel.gearReading.label, "D")
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x03, 0x00]), for: .gear, uptime: 103.0))
+        XCTAssertEqual(tel.gearReading.label, "S")
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x06, 0x00]), for: .gear, uptime: 104.0))
+        XCTAssertEqual(tel.gearReading.label, "X2")
+
+        // Reject invalid payloads (empty, >2B, 0xFFFF, non-zero high byte, >15)
+        XCTAssertFalse(tel.applyDecodedPayload(Data(), for: .gear, uptime: 105.0))
+        XCTAssertFalse(tel.applyDecodedPayload(Data([0x01, 0x00, 0x00]), for: .gear, uptime: 105.0))
+        XCTAssertFalse(tel.applyDecodedPayload(Data([0xFF, 0xFF]), for: .gear, uptime: 105.0))
+        XCTAssertFalse(tel.applyDecodedPayload(Data([0x02, 0x01]), for: .gear, uptime: 105.0))
+        XCTAssertFalse(tel.applyDecodedPayload(Data([0x10, 0x00]), for: .gear, uptime: 105.0))
+
+        // 3. Freshness window (15s) & clear helpers
+        XCTAssertEqual(tel.freshReadings(at: 118.0).gearRaw, 6)
+        XCTAssertNil(tel.freshReadings(at: 119.5).gearRaw)
+
+        tel.clearField(.gear)
+        XCTAssertNil(tel.gearRaw)
+        XCTAssertFalse(tel.gearReading.hasData)
+
+        // 4. External controller labels & DemoRideSimulator emission
+        XCTAssertEqual(VehicleGearReading.fromExternalControllerRaw(-1).label, "R")
+        XCTAssertEqual(VehicleGearReading.fromExternalControllerRaw(0).label, "N")
+        XCTAssertEqual(VehicleGearReading.fromExternalControllerRaw(3).label, "3")
+        XCTAssertFalse(VehicleGearReading.fromExternalControllerRaw(-2).hasData)
+
+        let sim = DemoRideSimulator()
+        let demoSnap = sim.advance(dt: 0.05, dashboardConnected: true)
+        XCTAssertTrue(demoSnap.vehicleGear.hasData)
+        XCTAssertEqual(demoSnap.vehicleGear.source, .demo)
+        XCTAssertTrue(demoSnap.vehicleGear.isSamplePreview)
+    }
+
+    func testVehicleGearBLEClientPollingTransitionLogsAndNitroCoexistence() throws {
+        let transport = MockBLETransport()
+        let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 280) // 28.0 km/h
+        vehicle.setRegister(board: 0x01, register: 0xBD, int16LE: 950)  // 950 W
+        vehicle.setRegister(board: 0x01, register: 0x09, uint16LE: 5)   // raw=5 -> X1
+        vehicle.setRegister(board: 0x01, register: 0x5E, uint16LE: 80 | (1 << 8)) // NOS 80% open
+        vehicle.attach(to: transport)
+
+        let timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.08,
+            pollIntervalSec: 0.01,
+            registerCooldownSec: 5.0,
+            maxRegisterCooldownSec: 60.0,
+            maxConsecutiveTimeouts: 4,
+            maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.06,
+            reconnectMaxDelaySec: 0.12
+        )
+        let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+        let logsLock = NSLock()
+        var logs: [String] = []
+        client.onLog = { msg in
+            logsLock.withLock { logs.append(msg) }
+        }
+        client.setNitroPollingEnabled(true)
+        client.connect(
+            credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16),
+            profile: .defaultTwoWheeler
+        )
+
+        // Wait until speed, NOS (0x5E), and initial gear (0x09 = 5) all arrive together
+        let deadline1 = Date().addingTimeInterval(2.5)
+        while Date() < deadline1 {
+            let t = client.telemetry
+            if t.speedKmh != nil && t.nosPercent == 80 && t.nosOpen == true && t.gearRaw == 5 {
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        XCTAssertEqual(client.telemetry.gearRaw, 5)
+        XCTAssertEqual(client.telemetry.gearReading.label, "X1")
+        XCTAssertEqual(client.telemetry.nosPercent, 80)
+        XCTAssertEqual(client.telemetry.nosOpen, true)
+
+        // Simulate handlebar gear shift 5 -> 3 -> 0 (matching real Mz330 capture!)
+        vehicle.setRegister(board: 0x01, register: 0x09, uint16LE: 3)
+        let deadline2 = Date().addingTimeInterval(2.0)
+        while Date() < deadline2 && client.telemetry.gearRaw != 3 {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertEqual(client.telemetry.gearRaw, 3)
+        XCTAssertEqual(client.telemetry.gearReading.label, "S")
+
+        vehicle.setRegister(board: 0x01, register: 0x09, uint16LE: 0)
+        let deadline3 = Date().addingTimeInterval(2.0)
+        while Date() < deadline3 && client.telemetry.gearRaw != 0 {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertEqual(client.telemetry.gearRaw, 0)
+        XCTAssertEqual(client.telemetry.gearReading.label, "A")
+
+        let capturedLogs = logsLock.withLock { logs }
+        XCTAssertTrue(capturedLogs.contains { $0.contains("原厂档位 (0x01:0x09) 已识别：raw=5 -> X1") })
+        XCTAssertTrue(capturedLogs.contains { $0.contains("原厂档位切换 (0x01:0x09)：raw=5(X1) -> raw=3(S)") })
+        XCTAssertTrue(capturedLogs.contains { $0.contains("原厂档位切换 (0x01:0x09)：raw=3(S) -> raw=0(A)") })
+
+        client.disconnect()
+        client.syncBarrier()
+        XCTAssertNil(client.telemetry.gearRaw)
+    }
+
+    func testVehicleGearArbiterPriorityAndParkedFrameGate() {
+        var nb = VehicleBLETelemetry()
+        XCTAssertTrue(nb.applyDecodedPayload(Data([0x02, 0x00]), for: .gear, uptime: 50.0))
+
+        var history: [Double] = []
+        var lastHistory = 0.0
+        let nbOnly = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: TelemetrySnapshot(),
+            nowUptime: 51.0,
+            preferNinebotBLE: true,
+            ninebotConnected: true,
+            ninebotTelemetry: nb,
+            ninebotSpeedHz: 6.0,
+            controllerEnabled: false,
+            useControllerSpeed: false,
+            controllerConnected: false,
+            controllerTelemetry: ExternalControllerTelemetry(),
+            controllerSpeedHz: 0,
+            speedHistory: &history,
+            lastHistoryUptime: &lastHistory
+        )
+        XCTAssertEqual(nbOnly.snapshot.vehicleGear.rawValue, 2)
+        XCTAssertEqual(nbOnly.snapshot.vehicleGear.label, "D")
+        XCTAssertEqual(nbOnly.snapshot.vehicleGear.source, .ninebotBLE)
+
+        // External controller online WITHOUT gear falls back to Ninebot BLE gear
+        let ctrlNoGear = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: TelemetrySnapshot(),
+            nowUptime: 51.0,
+            preferNinebotBLE: true,
+            ninebotConnected: true,
+            ninebotTelemetry: nb,
+            ninebotSpeedHz: 6.0,
+            controllerEnabled: true,
+            useControllerSpeed: true,
+            controllerConnected: true,
+            controllerTelemetry: ExternalControllerTelemetry(),
+            controllerSpeedHz: 10.0,
+            speedHistory: &history,
+            lastHistoryUptime: &lastHistory
+        )
+        XCTAssertEqual(ctrlNoGear.snapshot.vehicleGear.label, "D")
+        XCTAssertEqual(ctrlNoGear.snapshot.vehicleGear.source, .ninebotBLE)
+
+        // External controller online WITH valid gear takes priority
+        var ext = ExternalControllerTelemetry()
+        ext.gear = 4
+        let ctrlWins = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: TelemetrySnapshot(),
+            nowUptime: 51.0,
+            preferNinebotBLE: true,
+            ninebotConnected: true,
+            ninebotTelemetry: nb,
+            ninebotSpeedHz: 6.0,
+            controllerEnabled: true,
+            useControllerSpeed: true,
+            controllerConnected: true,
+            controllerTelemetry: ext,
+            controllerSpeedHz: 10.0,
+            speedHistory: &history,
+            lastHistoryUptime: &lastHistory
+        )
+        XCTAssertEqual(ctrlWins.snapshot.vehicleGear.rawValue, 4)
+        XCTAssertEqual(ctrlWins.snapshot.vehicleGear.label, "4")
+        XCTAssertEqual(ctrlWins.snapshot.vehicleGear.source, .externalController)
+
+        // Frame gate must immediately emit a frame when gear changes while parked at 0 km/h
+        let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        var parked = TelemetrySnapshot(speedKmh: 0, vehicleGear: VehicleGearReading.fromNinebotRaw(2))
+        XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.0))
+        XCTAssertFalse(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.1))
+        parked.vehicleGear = VehicleGearReading.fromNinebotRaw(5)
+        XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.15))
+    }
 }
 #endif

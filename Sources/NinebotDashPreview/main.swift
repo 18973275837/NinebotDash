@@ -422,6 +422,9 @@ final class PreviewRunner {
                 rearTireBar: snap.tirePressure.rearPressureBar,
                 frontTireTempC: snap.tirePressure.frontTemperatureC,
                 rearTireTempC: snap.tirePressure.rearTemperatureC,
+                vehicleGearLabel: snap.vehicleGear.hasData ? snap.vehicleGear.label : nil,
+                vehicleGearRaw: snap.vehicleGear.rawValue,
+                vehicleGearSource: snap.vehicleGear.source.rawValue,
                 bleConnected: snap.bleConnected,
                 telemetrySource: snap.telemetrySource.rawValue,
                 ninebotRunning: stats.isRunning,
@@ -1384,10 +1387,71 @@ if CommandLine.arguments.contains("--self-test") {
                     }
                 }
                 check(themeDiff == 0, "Pure Nitro takeover replaces underlying theme 100% (diff=\(themeDiff))")
-                print("[PASS] 20/20 Nitro Boost (2s explosive strobe -> warp -> steady pure Nitro + urban algorithm)")
+                print("[PASS] 20/21 Nitro Boost (2s explosive strobe -> warp -> steady pure Nitro + urban algorithm)")
             }
 
-            print("ALL 20 SELF-TESTS PASSED!")
+            // 21. Vehicle gear data source (`DIS 0x01:0x09` + External Controller priority + parked frame gate)
+            do {
+                check(NinebotVehicleProfile.defaultTwoWheeler.gearReg == NinebotRegisterSpec(board: 0x01, register: 0x09, length: 2), "Default gearReg is DIS 0x01:0x09")
+                var gTel = VehicleBLETelemetry()
+                check(gTel.applyDecodedPayload(Data([0x05, 0x00]), for: .gear, uptime: 10.0), "Decode 2B LE 0x01:0x09 [05, 00]")
+                check(gTel.gearRaw == 5 && gTel.gearReading.label == "X1" && gTel.gearReading.source == .ninebotBLE, "raw=5 maps to X1")
+                check(gTel.applyDecodedPayload(Data([0x00]), for: .gear, uptime: 11.0), "Decode 1B 0x01:0x09 [00]")
+                check(gTel.gearRaw == 0 && gTel.gearReading.label == "A", "raw=0 maps to A")
+                check(!gTel.applyDecodedPayload(Data([0xFF, 0xFF]), for: .gear, uptime: 12.0), "Reject 0xFFFF gear sentinel")
+                check(!gTel.applyDecodedPayload(Data([0x02, 0x01]), for: .gear, uptime: 12.0), "Reject non-zero high byte gear payload")
+                check(gTel.freshReadings(at: 26.5).gearRaw == nil, "Stale gear expires after 15s")
+
+                var nbForArb = VehicleBLETelemetry()
+                _ = nbForArb.applyDecodedPayload(Data([0x03, 0x00]), for: .gear, uptime: 30.0)
+                var hist: [Double] = []
+                var lastHist = 0.0
+                let nbOnly = TelemetrySourceArbiter.merge(
+                    baseGpsSnapshot: TelemetrySnapshot(),
+                    nowUptime: 31.0,
+                    preferNinebotBLE: true,
+                    ninebotConnected: true,
+                    ninebotTelemetry: nbForArb,
+                    ninebotSpeedHz: 6.0,
+                    controllerEnabled: false,
+                    useControllerSpeed: false,
+                    controllerConnected: false,
+                    controllerTelemetry: ExternalControllerTelemetry(),
+                    controllerSpeedHz: 0,
+                    speedHistory: &hist,
+                    lastHistoryUptime: &lastHist
+                )
+                check(nbOnly.snapshot.vehicleGear.label == "S" && nbOnly.snapshot.vehicleGear.source == .ninebotBLE, "Arbiter surfaces Ninebot DIS:0x09 gear S")
+
+                var extTel = ExternalControllerTelemetry()
+                extTel.gear = 3
+                let extWins = TelemetrySourceArbiter.merge(
+                    baseGpsSnapshot: TelemetrySnapshot(),
+                    nowUptime: 31.0,
+                    preferNinebotBLE: true,
+                    ninebotConnected: true,
+                    ninebotTelemetry: nbForArb,
+                    ninebotSpeedHz: 6.0,
+                    controllerEnabled: true,
+                    useControllerSpeed: true,
+                    controllerConnected: true,
+                    controllerTelemetry: extTel,
+                    controllerSpeedHz: 10.0,
+                    speedHistory: &hist,
+                    lastHistoryUptime: &lastHist
+                )
+                check(extWins.snapshot.vehicleGear.label == "3" && extWins.snapshot.vehicleGear.source == .externalController, "Arbiter prefers external controller gear when connected")
+
+                let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+                var parked = TelemetrySnapshot(speedKmh: 0, vehicleGear: VehicleGearReading.fromNinebotRaw(2))
+                check(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.0), "Initial parked frame sends")
+                check(!gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.1), "Unchanged parked frame throttles")
+                parked.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
+                check(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.15), "Parked gear change wakes frame gate immediately")
+                print("[PASS] 21/21 Vehicle Gear Data Source (DIS 0x01:0x09 + arbiter + parked frame gate)")
+            }
+
+            print("ALL 21 SELF-TESTS PASSED!")
             exit(0)
         } catch {
             fputs("FAIL: \(error)\n", stderr)

@@ -216,7 +216,8 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         val navSimpleMode: Boolean,
         val weatherKey: String,
         val nitroActive: Boolean,
-        val nitroBucket: Int
+        val nitroBucket: Int,
+        val gearKey: String
     )
 
     private var lastSentState: VisualState? = null
@@ -312,7 +313,8 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
             navSimpleMode = if (navSessionActive) (snapshot.navigation?.simpleMode ?: false) else false,
             weatherKey = "${snapshot.weather.rainAlert}|${snapshot.weather.alertText}",
             nitroActive = nitroActiveNow,
-            nitroBucket = if (snapshot.nitro.isEnabled) snapshot.nitro.levelPercent.roundToInt() else -1
+            nitroBucket = if (snapshot.nitro.isEnabled) snapshot.nitro.levelPercent.roundToInt() else -1,
+            gearKey = "${snapshot.vehicleGear.source.rawValue}|${snapshot.vehicleGear.rawValue ?: -99}|${snapshot.vehicleGear.label}"
         )
         // Rain banner fade-in / hold / fade-out must not be throttled to 2 FPS at a standstill.
         val weatherBannerActive = snapshot.weather.bannerActive(snapshot.timestampMs / 1000.0)

@@ -230,6 +230,7 @@ public final class DashboardFrameGate {
         var weatherKey: String
         var nitroActive: Bool
         var nitroBucket: Int
+        var gearKey: String
     }
 
     private var lastSentState: VisualState?
@@ -324,7 +325,8 @@ public final class DashboardFrameGate {
             navSimpleMode: navSessionActive ? (s.navigation?.simpleMode ?? false) : false,
             weatherKey: "\(s.weather.rainAlert)|\(s.weather.alertText)",
             nitroActive: nitroActiveNow,
-            nitroBucket: s.nitro.isEnabled ? Int(s.nitro.levelPercent.rounded()) : -1
+            nitroBucket: s.nitro.isEnabled ? Int(s.nitro.levelPercent.rounded()) : -1,
+            gearKey: "\(s.vehicleGear.source.rawValue)|\(s.vehicleGear.rawValue ?? -99)|\(s.vehicleGear.label)"
         )
         // Rain banner fade-in / hold / fade-out must not be throttled to 2 FPS at a standstill.
         let weatherBannerActive = s.weather.bannerActive(clockSec: s.timestamp.timeIntervalSinceReferenceDate)

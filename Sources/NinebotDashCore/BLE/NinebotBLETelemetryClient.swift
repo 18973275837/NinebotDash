@@ -215,6 +215,8 @@ public final class NinebotBLETelemetryClient {
     private var lastNosPollUptime: TimeInterval = 0
     private var consecutiveZeroNosReads: Int = 0
     private var loggedFactoryNosDetected = false
+    private var lastGearPollUptime: TimeInterval = 0
+    private var lastLoggedGearRaw: Int?
 
     /// Enables or disables read-only polling of factory NOS (`DIS 0x01:0x5E`).
     /// When disabled, `.nos` consumes zero BLE radio airtime.
@@ -400,6 +402,8 @@ public final class NinebotBLETelemetryClient {
             self.everSucceededFields.removeAll()
             self.voltageProbeIndex = 0
             self.lockedVoltageCandidateIndex = nil
+            self.lastGearPollUptime = 0
+            self.lastLoggedGearRaw = nil
             if powerModeChanged {
                 let updated = self.stateLock.withLock { () -> VehicleBLETelemetry in
                     self._telemetry.clearPowerReadings()
@@ -497,6 +501,8 @@ public final class NinebotBLETelemetryClient {
             self.lastNosPollUptime = 0
             self.consecutiveZeroNosReads = 0
             self.loggedFactoryNosDetected = false
+            self.lastGearPollUptime = 0
+            self.lastLoggedGearRaw = nil
             let cleared = self.stateLock.withLock { () -> VehicleBLETelemetry in
                 self._telemetry.clearLiveReadings()
                 self._measuredSpeedHz = 0
@@ -589,6 +595,8 @@ public final class NinebotBLETelemetryClient {
             self.lastNosPollUptime = 0
             self.consecutiveZeroNosReads = 0
             self.loggedFactoryNosDetected = false
+            self.lastGearPollUptime = 0
+            self.lastLoggedGearRaw = nil
             let cleared = self.stateLock.withLock { () -> VehicleBLETelemetry in
                 self._telemetry.clearLiveReadings()
                 self._measuredSpeedHz = 0
@@ -823,6 +831,8 @@ public final class NinebotBLETelemetryClient {
         lastSpeedSuccessUptime = 0
         speedWindowStart = 0
         speedWindowCount = 0
+        lastGearPollUptime = 0
+        lastLoggedGearRaw = nil
 
         do {
             if session.kind == .shortFrameAuth {
@@ -869,6 +879,8 @@ public final class NinebotBLETelemetryClient {
         lastSpeedSuccessUptime = 0
         speedWindowStart = 0
         speedWindowCount = 0
+        lastGearPollUptime = 0
+        lastLoggedGearRaw = nil
         let cleared = stateLock.withLock { () -> VehicleBLETelemetry in
             _telemetry.clearLiveReadings()
             _measuredSpeedHz = 0
@@ -1259,6 +1271,25 @@ public final class NinebotBLETelemetryClient {
                         }
                     } else {
                         consecutiveZeroNosReads = min(consecutiveZeroNosReads + 1, 100)
+                    }
+                } else if current.field == .gear {
+                    if let raw = stateLock.withLock({ _telemetry.gearRaw }) {
+                        let label = VehicleGearReading.ninebotLabel(forRaw: raw) ?? "G\(raw)"
+                        if let prev = lastLoggedGearRaw {
+                            if prev != raw {
+                                let prevLabel = VehicleGearReading.ninebotLabel(forRaw: prev) ?? "G\(prev)"
+                                emitLog(String(
+                                    format: "原厂档位切换 (0x%02X:0x%02X)：raw=%d(%@) -> raw=%d(%@)",
+                                    current.spec.board, current.spec.register, prev, prevLabel, raw, label
+                                ))
+                            }
+                        } else {
+                            emitLog(String(
+                                format: "原厂档位 (0x%02X:0x%02X) 已识别：raw=%d -> %@",
+                                current.spec.board, current.spec.register, raw, label
+                            ))
+                        }
+                        lastLoggedGearRaw = raw
                     }
                 }
             } else if current.field == .voltage {
@@ -1818,10 +1849,14 @@ public final class NinebotBLETelemetryClient {
         if externalControllerYieldMode {
             // Yield BLE radio airtime to the external motor controller: skip high-frequency
             // speed/power reads and only cycle low-frequency vehicle metadata (battery, voltage,
-            // range, DIS lock/power state, main power, and optional factory NOS).
+            // range, DIS lock/power state, main power, gear, and optional factory NOS).
             if nitroPollingEnabled && isReady(.nos) && (lastNosPollUptime == 0 || now - lastNosPollUptime >= 1.2) {
                 lastNosPollUptime = now
                 return .nos
+            }
+            if isReady(.gear) && (lastGearPollUptime == 0 || now - lastGearPollUptime >= 2.4) {
+                lastGearPollUptime = now
+                return .gear
             }
             for offset in 0..<lowFreqOrder.count {
                 let idx = (lowFreqIndex + offset) % lowFreqOrder.count
@@ -1854,6 +1889,17 @@ public final class NinebotBLETelemetryClient {
                 pollsSinceLastLowFreq += 1
                 return .nos
             }
+        }
+
+        // Responsive gear polling (`DIS 0x01:0x09` at ~1.25 Hz / 0.8s) after initial speed+power reads
+        // so handlebar gear shifts surface promptly without delaying first-frame speed/power;
+        // unsupported scooters automatically enter exponential cooldown (15s..300s).
+        if isReady(.gear),
+           (everSucceededFields.contains(.gear) || pollsSinceLastLowFreq >= 3),
+           (lastGearPollUptime == 0 || (now - lastGearPollUptime) >= 0.80) {
+            lastGearPollUptime = now
+            pollsSinceLastLowFreq += 1
+            return .gear
         }
 
         // Interleave 1 low-frequency register after every 8 high-frequency reads to keep
@@ -2091,6 +2137,8 @@ public final class NinebotBLETelemetryClient {
         lastSpeedSuccessUptime = 0
         speedWindowStart = 0
         speedWindowCount = 0
+        lastGearPollUptime = 0
+        lastLoggedGearRaw = nil
         let cleared = stateLock.withLock { () -> VehicleBLETelemetry in
             _telemetry.clearLiveReadings()
             _measuredSpeedHz = 0
