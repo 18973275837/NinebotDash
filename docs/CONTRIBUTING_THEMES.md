@@ -103,6 +103,7 @@ import Foundation
 | `reactive` | 是 | 声明 `brands: all`、`screens: all`、多尺寸或跨品牌时**强制为 `true`** |
 | `navigation` / `mapBackdrop` | 是 | 社区主题强制 `true`，支持高德无框导航热插拔 |
 | `continuousDynamic` | 否 | 默认 `false`（停车降频 2 FPS 省电，遮挡区保持纯净底色）；有连续/扩散动效时设为 `true`，且**背景动态效果应无视原生遮挡区做到扩散全屏**（在 `clipOutKeepouts()` 之前绘制动效层，之后再裁剪绘制读数） |
+| `requiresNinebotBLE` | 否 | 默认 `false`；当主题强依赖九号原厂蓝牙凭证（例如实时实车档位驱动的核心特效）时设为 `true`，此时 `brands:` 必须仅为 `ninebot`（由 `sync_themes.py` 强制校验，明确排除极核并在双端画廊标注提示） |
 
 ---
 
@@ -127,6 +128,7 @@ NinebotDash 的主题层与数据源完全解耦：你只需从 `TelemetrySnapsh
      - `ctx.fx.previousGearLabel` → `ctx.fx.activeGearLabel`（旧档位滑出 / 新档位滑入）
      - `ctx.fx.gearShiftDirection`（`+1` 升档 / `-1` 降档 / `0` 静止）
      - `ctx.fx.gearShiftProgress`（切档后 `0.55s` 线性推进 `0.0 → 1.0`）、`ctx.fx.gearShiftPulse`（`1.0 → 0.0` 指数爆发高光脉冲）与 `ctx.fx.gearShiftElapsedSec`（切档后精确经过秒数）
+     - **重要：默认拿不到全车可用档位清单，渲染未选中档位时须全部渲染**：九号 `DIS 0x01:0x09` 仅上报**当前激活档位**，无法预先读出车主在九号 App 中自定义开启/关闭了哪些档位。若主题只显示当前档位可直接展示 `ctx.effectiveGear.label`；**若主题需要同时渲染「未选中档位」列表/档位条，必须完整渲染全部九号标准档位（`A / E / D / S / X1 / X2`，兼容保留位 `4`）**，避免某车型缺失或自定义了特定档位导致高亮错位或跳动，未启用的档位保持未选中暗态即可。
      - 驻车 `0 km/h` 切档时，`DashboardFrameGate` 会自动维持 `0.90s` 全帧率（无需将主题设为 `continuousDynamic: true`），确保切档动效在等红灯/静止状态下同样丝滑；无实车档位数据时（`ctx.fx.gearMix < 0.01`）建议 0 像素平滑收起隐藏（若主题基于实时功率设计虚拟挡位玩法，如 `ctx.fx.virtualPowerGear`，建议在视觉上区分于原车物理档位）。
 
 #### 最小可编译响应式骨架参考

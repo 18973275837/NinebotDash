@@ -1087,14 +1087,19 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(DashboardTheme.pureMap.isContinuousDynamic)
         XCTAssertTrue(DashboardTheme.pureMap.isLightAppearance)
         XCTAssertTrue(DashboardTheme.pureMap.capabilities.usesFullScreenMap)
+        XCTAssertTrue(DashboardTheme.gearShift.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.gearShift.capabilities.requiresNinebotBLE)
+        XCTAssertFalse(DashboardTheme.gearShift.compatibility.supports(brand: .zeeho))
+        XCTAssertTrue(DashboardTheme.gearShift.compatibility.supports(brand: .ninebot))
         XCTAssertFalse(DashboardTheme.navHud.capabilities.usesFullScreenMap)
         XCTAssertFalse(DashboardTheme.hyperdrive.isContinuousDynamic)
         XCTAssertFalse(DashboardTheme.apexDial.isContinuousDynamic)
         XCTAssertEqual(DashboardTheme.fromSaved("firefly"), .firefly)
         XCTAssertEqual(DashboardTheme.fromSaved("aurorachord"), .auroraChord)
         XCTAssertEqual(DashboardTheme.fromSaved("puremap"), .pureMap)
+        XCTAssertEqual(DashboardTheme.fromSaved("gearshift"), .gearShift)
         XCTAssertNil(DashboardTheme.fromSaved(""))
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 14)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 15)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -4305,7 +4310,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(stageMirrored.workRect.maxY, 540.0 - 34.0, accuracy: 0.01, "Bottom dock inset must lift lower slots automatically")
 
         // 3. Auto-Registry & Full Matrix Pixel Audit: All Registered Themes x Declared Screen Topologies x (Cruise + GPS-Only + Nav+TPMS)
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 14)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 15)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -4324,7 +4329,7 @@ final class NinebotDashCoreTests: XCTestCase {
             XCTAssertTrue(theme.capabilities.supportsNavigation, "\(theme.rawValue) must support pluggable navigation")
             XCTAssertTrue(theme.capabilities.usesMapBackdrop, "\(theme.rawValue) must advertise map backdrop support")
             if theme.tier == .official {
-                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel || theme == .firefly || theme == .auroraChord || theme == .pureMap)
+                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel || theme == .firefly || theme == .auroraChord || theme == .pureMap || theme == .gearShift)
             }
             XCTAssertLessThanOrEqual(theme.styleTags.count, 3, "\(theme.rawValue) may declare at most 3 style tags")
             XCTAssertEqual(Set(theme.styleTags).count, theme.styleTags.count, "\(theme.rawValue) styleTags must be unique")
@@ -7417,6 +7422,136 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(canvas.recordedTexts.contains("TIME"))
         XCTAssertTrue(canvas.recordedTexts.contains("2"))
         XCTAssertFalse(canvas.recordedTexts.contains("—"))
+    }
+    func testGearShiftThemeNinebotBLEExclusiveFullScreenShockwaveAndColorMorph() throws {
+        // 1. Explicit Ninebot-BLE-exclusive compatibility contract (strictly excludes ZEEHO!)
+        XCTAssertTrue(DashboardTheme.gearShift.capabilities.requiresNinebotBLE)
+        XCTAssertTrue(DashboardTheme.gearShift.capabilities.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.gearShift.capabilities.isReactiveLayout)
+        XCTAssertTrue(DashboardTheme.gearShift.compatibility.supports(brand: .ninebot))
+        XCTAssertFalse(DashboardTheme.gearShift.compatibility.supports(brand: .zeeho))
+        XCTAssertFalse(DashboardTheme.gearShift.compatibility.supportsAllBrands)
+        XCTAssertTrue(DashboardTheme.gearShift.compatibility.supports(model: .fourThreeInch))
+        XCTAssertTrue(DashboardTheme.gearShift.compatibility.supports(model: .fiveInch))
+        XCTAssertTrue(DashboardTheme.gearShift.compatibility.supports(model: .sevenInch))
+        XCTAssertFalse(DashboardTheme.gearShift.compatibility.supports(model: .zeehoSixTwoInch))
+        XCTAssertFalse(DashboardTheme.gearShift.compatibility.supports(model: .zeehoAE3FiveInch))
+
+        // 2. Live D -> S shift emits giant centered glyph + shift trail + mode banner strictly inside clipOutKeepouts()
+        final class ShiftProbeCanvas: DashCanvas {
+            var screen: DashScreenProfile = .fiveInch
+            var clipStack: [Bool] = [false]
+            var unclippedTexts: [String] = []
+            var recordedTexts: [(text: String, size: Double, x: Double, y: Double)] = []
+            var recordedGradients: [(text: String, size: Double, x: Double, y: Double)] = []
+
+            func reset() {
+                clipStack = [false]
+                unclippedTexts.removeAll()
+                recordedTexts.removeAll()
+                recordedGradients.removeAll()
+            }
+            func save() { clipStack.append(clipStack.last ?? false) }
+            func restore() { if clipStack.count > 1 { clipStack.removeLast() } }
+            func translate(dx: Double, dy: Double) {}
+            func scale(sx: Double, sy: Double) {}
+            func clipRect(rect: DashRect) {}
+            func clipPath(path: DashPath, evenOdd: Bool) {}
+            func clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
+            func clipOutKeepouts() { clipStack[clipStack.count - 1] = true }
+            func clipOutNinebotKeepouts() { clipOutKeepouts() }
+            func setShadow(blur: Double, color: DashColor) {}
+            func clearShadow() {}
+            func fillRect(rect: DashRect, color: DashColor) {}
+            func fillPath(path: DashPath, color: DashColor) {}
+            func strokePath(path: DashPath, color: DashColor, lineWidth: Double, cap: DashLineCap, join: DashLineJoin, dash: [Double]?) {}
+            func fillCircle(cx: Double, cy: Double, radius: Double, color: DashColor) {}
+            func drawLine(x1: Double, y1: Double, x2: Double, y2: Double, color: DashColor, width: Double, cap: DashLineCap) {}
+            func drawArc(cx: Double, cy: Double, radius: Double, startDeg: Double, endDeg: Double, color: DashColor, lineWidth: Double, cap: DashLineCap) {}
+            func drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            func drawSolidCard(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            func drawGlassCard(rect: DashRect) {}
+            func fillLinearGradient(rect: DashRect, x1: Double, y1: Double, x2: Double, y2: Double, colors: [DashColor], locations: [Double]?) {}
+            func drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {}
+            func drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: [DashColor], locations: [Double]) {}
+            func drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Bool, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {
+                recordedTexts.append((text, size, x, y))
+                if !(clipStack.last ?? false) { unclippedTexts.append(text) }
+            }
+            func drawGradientText(text: String, x: Double, y: Double, size: Double, colors: [DashColor], glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Bool) {
+                recordedGradients.append((text, size, x, y))
+                if !(clipStack.last ?? false) { unclippedTexts.append(text) }
+            }
+            func drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Bool) {}
+        }
+
+        let probe = ShiftProbeCanvas()
+        let pfx = PowerFXState()
+        let rfx = ReactiveThemeState()
+        let t0 = Date(timeIntervalSince1970: 1_700_005_000.0)
+        var snap = TelemetrySnapshot(
+            speedKmh: 48.0, maxSpeedKmh: 62.0, avgSpeedKmh: 35.0, tripDistanceKm: 10.2,
+            telemetrySource: .vehicleBLE, vehiclePowerWatts: 1500, peakPowerWatts: 2800,
+            vehicleBatteryPercent: 84, vehicleBatteryVoltage: 78.6, vehicleRangeKm: 52.0,
+            bleConnected: true, timestamp: t0, tirePressure: .samplePreview,
+            vehicleGear: VehicleGearReading.fromNinebotRaw(2)
+        )
+        drawGearShiftTheme(canvas: probe, powerFX: pfx, reactiveFX: rfx, s: snap)
+        XCTAssertTrue(probe.unclippedTexts.isEmpty)
+        XCTAssertFalse(probe.recordedGradients.contains { $0.text == "D" && $0.size >= 140.0 }, "Steady state must not show giant shift takeover")
+
+        // Shift D (2) -> S (3) and step forward 0.25s into peak centered hero + radial expansion
+        snap.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
+        for step in 1...8 {
+            snap.timestamp = t0.addingTimeInterval(Double(step) * 0.033)
+            probe.reset()
+            drawGearShiftTheme(canvas: probe, powerFX: pfx, reactiveFX: rfx, s: snap)
+        }
+        XCTAssertTrue(probe.unclippedTexts.isEmpty, "Shift takeover text must stay clipped out of keepouts: \(probe.unclippedTexts)")
+        let giantS = probe.recordedGradients.first { $0.text == "S" && $0.size >= 150.0 }
+        XCTAssertNotNil(giantS, "Shift takeover must draw giant centered 'S' emblem")
+        if let g = giantS {
+            XCTAssertEqual(g.x, 424.0, accuracy: 2.0, "Giant gear emblem must be centered horizontally on 848px screen")
+            XCTAssertEqual(g.y, 240.0, accuracy: 2.0, "Giant gear emblem must be centered vertically on 480px screen")
+        }
+        XCTAssertTrue(probe.recordedTexts.contains { $0.text.contains("D") && $0.text.contains("S") }, "Should show D ▸ S transition echo")
+        XCTAssertTrue(probe.recordedTexts.contains { $0.text.contains("S P O R T") }, "Should show spaced SPORT mode callout")
+
+        // 3. Global color morph pixel verification: steady D (cyan) vs steady S (blazing red-orange) differ markedly in R vs B channel balance
+        let renderer = DashboardRenderer()
+        func avgRB(_ pb: CVPixelBuffer) throws -> (r: Double, b: Double) {
+            CVPixelBufferLockBaseAddress(pb, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+            let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
+            let bpr = CVPixelBufferGetBytesPerRow(pb)
+            var sumR = 0.0
+            var sumB = 0.0
+            var n = 0.0
+            for y in stride(from: 0, to: 480, by: 4) {
+                for x in stride(from: 0, to: 848, by: 4) {
+                    let off = y * bpr + x * 4
+                    sumB += Double(base[off])
+                    sumR += Double(base[off + 2])
+                    n += 1.0
+                }
+            }
+            return (sumR / n, sumB / n)
+        }
+
+        var dSnap = snap
+        dSnap.vehicleGear = VehicleGearReading.fromNinebotRaw(2)
+        dSnap.timestamp = t0.addingTimeInterval(20.0) // snap
+        let pbD = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: dSnap, theme: .gearShift))
+        let rbD = try avgRB(pbD)
+
+        var sSnap = snap
+        sSnap.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
+        sSnap.timestamp = t0.addingTimeInterval(30.0) // snap
+        let pbS = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: sSnap, theme: .gearShift))
+        let rbS = try avgRB(pbS)
+
+        XCTAssertGreaterThan(rbD.b, rbD.r, "Drive (D) domain must be cyan/blue dominant")
+        XCTAssertGreaterThan(rbS.r, rbS.b, "Sport (S) domain must be fiery red/orange dominant")
     }
 }
 
