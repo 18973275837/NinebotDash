@@ -204,6 +204,14 @@ public struct NavigationRoute: Equatable, Codable, Sendable {
     public let steps: [NavigationRouteStep]
     /// True when an e-bike/bicycle route exceeded Amap's two-wheeler range limit and transparently fell back to no-highway driving routing.
     public let usedLongDistanceFallback: Bool
+    /// Optional human-readable strategy label returned by Amap (e.g. "躲避拥堵", "不走高速"); empty when absent or numeric.
+    public let strategyLabel: String
+    /// Optional traffic-light count along the route (returned by Amap `cost.traffic_lights` when available).
+    public let trafficLightsCount: Int?
+    /// Optional highway/bridge toll estimate in CNY (returned by Amap `cost.tolls` when available).
+    public let tollsYuan: Double?
+    /// Top major named roads traversed along this route in traversal order (for multi-route comparison cards).
+    public let viaRoads: [String]
 
     public init(
         travelMode: NavigationTravelMode,
@@ -213,7 +221,11 @@ public struct NavigationRoute: Equatable, Codable, Sendable {
         totalDistanceMeters: Double,
         totalDurationSeconds: Double,
         steps: [NavigationRouteStep],
-        usedLongDistanceFallback: Bool = false
+        usedLongDistanceFallback: Bool = false,
+        strategyLabel: String = "",
+        trafficLightsCount: Int? = nil,
+        tollsYuan: Double? = nil,
+        viaRoads: [String] = []
     ) {
         self.travelMode = travelMode
         self.origin = origin
@@ -223,6 +235,112 @@ public struct NavigationRoute: Equatable, Codable, Sendable {
         self.totalDurationSeconds = totalDurationSeconds
         self.steps = steps
         self.usedLongDistanceFallback = usedLongDistanceFallback
+        self.strategyLabel = strategyLabel
+        self.trafficLightsCount = trafficLightsCount
+        self.tollsYuan = tollsYuan
+        self.viaRoads = viaRoads.isEmpty ? Self.extractMajorViaRoads(from: steps) : viaRoads
+    }
+
+    public var viaRoadsSummary: String {
+        viaRoads.joined(separator: " → ")
+    }
+
+    /// Downsamples all step polylines into a compact overview polyline (preserving endpoints) for route-picker map previews.
+    public func sampledOverviewPoints(maxPoints: Int = 140) -> [NavigationGeoPoint] {
+        let cap = max(8, maxPoints)
+        var all: [NavigationGeoPoint] = []
+        for step in steps {
+            for pt in step.polyline {
+                if let last = all.last,
+                   abs(last.latitude - pt.latitude) < 1e-6 && abs(last.longitude - pt.longitude) < 1e-6 {
+                    continue
+                }
+                all.append(pt)
+            }
+        }
+        guard all.count > cap else { return all }
+        var out: [NavigationGeoPoint] = []
+        out.reserveCapacity(cap)
+        let denom = Double(cap - 1)
+        let maxIdx = Double(all.count - 1)
+        for i in 0..<cap {
+            let idx = min(all.count - 1, Int((Double(i) / denom * maxIdx).rounded()))
+            out.append(all[idx])
+        }
+        return out
+    }
+
+    /// Extracts the top `limit` longest distinct named roads along the route, ordered by first appearance.
+    public static func extractMajorViaRoads(from steps: [NavigationRouteStep], limit: Int = 3) -> [String] {
+        guard limit > 0, !steps.isEmpty else { return [] }
+        var totals: [String: Double] = [:]
+        var firstOrder: [String: Int] = [:]
+        for (idx, step) in steps.enumerated() {
+            let name = step.roadName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty,
+                  name != "无名道路",
+                  name != "内部道路",
+                  name != "无名路" else {
+                continue
+            }
+            totals[name, default: 0.0] += max(0.0, step.distanceMeters)
+            if firstOrder[name] == nil {
+                firstOrder[name] = idx
+            }
+        }
+        let ranked = totals.sorted { lhs, rhs in
+            if abs(lhs.value - rhs.value) > 1.0 {
+                return lhs.value > rhs.value
+            }
+            return (firstOrder[lhs.key] ?? 0) < (firstOrder[rhs.key] ?? 0)
+        }
+        return ranked.prefix(limit)
+            .sorted { (firstOrder[$0.key] ?? 0) < (firstOrder[$1.key] ?? 0) }
+            .map(\.key)
+    }
+
+    /// Assigns concise, distinct Chinese comparison tags for 1..3 candidate routes.
+    public static func assignCandidateLabels(for routes: [NavigationRoute]) -> [String] {
+        guard !routes.isEmpty else { return [] }
+        let minDuration = routes.map(\.totalDurationSeconds).min() ?? 0.0
+        let minDistance = routes.map(\.totalDistanceMeters).min() ?? 0.0
+        let lightValues = routes.compactMap(\.trafficLightsCount)
+        let minLights = lightValues.count >= 2 ? lightValues.min() : nil
+
+        var labels: [String] = []
+        labels.reserveCapacity(routes.count)
+        var usedTags: Set<String> = []
+
+        for (idx, route) in routes.enumerated() {
+            let rawStrat = route.strategyLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let candidate: String
+            if idx == 0 {
+                candidate = rawStrat.isEmpty ? "推荐路线" : rawStrat
+            } else if !rawStrat.isEmpty && !usedTags.contains(rawStrat) {
+                candidate = rawStrat
+            } else if routes.count > 1,
+                      route.totalDistanceMeters <= minDistance + 5.0,
+                      routes.contains(where: { $0.totalDistanceMeters > minDistance + 80.0 }),
+                      !usedTags.contains("距离最短") {
+                candidate = "距离最短"
+            } else if let ml = minLights,
+                      let lights = route.trafficLightsCount,
+                      lights == ml,
+                      routes.contains(where: { ($0.trafficLightsCount ?? ml) > ml }),
+                      !usedTags.contains("红绿灯最少") {
+                candidate = "红绿灯最少"
+            } else if routes.count > 1,
+                      route.totalDurationSeconds <= minDuration + 5.0,
+                      routes.contains(where: { $0.totalDurationSeconds > minDuration + 30.0 }),
+                      !usedTags.contains("耗时最短") {
+                candidate = "耗时最短"
+            } else {
+                candidate = "备选方案 \(idx + 1)"
+            }
+            usedTags.insert(candidate)
+            labels.append(candidate)
+        }
+        return labels
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -234,6 +352,10 @@ public struct NavigationRoute: Equatable, Codable, Sendable {
         case totalDurationSeconds
         case steps
         case usedLongDistanceFallback
+        case strategyLabel
+        case trafficLightsCount
+        case tollsYuan
+        case viaRoads
     }
 
     public init(from decoder: Decoder) throws {
@@ -244,8 +366,14 @@ public struct NavigationRoute: Equatable, Codable, Sendable {
         self.destinationName = try c.decode(String.self, forKey: .destinationName)
         self.totalDistanceMeters = try c.decode(Double.self, forKey: .totalDistanceMeters)
         self.totalDurationSeconds = try c.decode(Double.self, forKey: .totalDurationSeconds)
-        self.steps = try c.decode([NavigationRouteStep].self, forKey: .steps)
+        let decodedSteps = try c.decode([NavigationRouteStep].self, forKey: .steps)
+        self.steps = decodedSteps
         self.usedLongDistanceFallback = try c.decodeIfPresent(Bool.self, forKey: .usedLongDistanceFallback) ?? false
+        self.strategyLabel = try c.decodeIfPresent(String.self, forKey: .strategyLabel) ?? ""
+        self.trafficLightsCount = try c.decodeIfPresent(Int.self, forKey: .trafficLightsCount)
+        self.tollsYuan = try c.decodeIfPresent(Double.self, forKey: .tollsYuan)
+        let decodedVia = try c.decodeIfPresent([String].self, forKey: .viaRoads) ?? []
+        self.viaRoads = decodedVia.isEmpty ? Self.extractMajorViaRoads(from: decodedSteps) : decodedVia
     }
 }
 

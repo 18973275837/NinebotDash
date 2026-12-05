@@ -68,6 +68,7 @@ import com.zyfzsi.ninebotdash.core.navigation.GeoCoordMath
 import com.zyfzsi.ninebotdash.core.navigation.NavigationGeoPoint
 import com.zyfzsi.ninebotdash.core.navigation.NavigationHUDState
 import com.zyfzsi.ninebotdash.core.navigation.NavigationPOI
+import com.zyfzsi.ninebotdash.core.navigation.NavigationRoute
 import com.zyfzsi.ninebotdash.core.navigation.NavigationStatus
 import com.zyfzsi.ninebotdash.core.navigation.NavigationTileAlignment
 import com.zyfzsi.ninebotdash.core.navigation.NavigationTravelMode
@@ -223,6 +224,10 @@ data class DashboardUiState(
     val navHudState: NavigationHUDState = NavigationHUDState(),
     val navSearchResults: List<NavigationPOI> = emptyList(),
     val navRecentDestinations: List<NavigationPOI> = emptyList(),
+    val navCandidateDestination: NavigationPOI? = null,
+    val navCandidateRoutes: List<NavigationRoute> = emptyList(),
+    val navSelectedCandidateIndex: Int = 0,
+    val isLoadingCandidateRoutes: Boolean = false,
     val isSearchingNavPoi: Boolean = false,
     val isValidatingAmapKey: Boolean = false,
     val isPlanningNavRoute: Boolean = false,
@@ -543,10 +548,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     private var activeDestinationPoi: NavigationPOI? = null
     private val navSessionId = AtomicLong(0L)
     private val navRouteRequestId = AtomicLong(0L)
+    private val navCandidateRequestId = AtomicLong(0L)
     private val navSearchRequestId = AtomicLong(0L)
     private val amapKeyMutationId = AtomicLong(0L)
     @Volatile
     private var activeRouteFuture: Future<*>? = null
+    @Volatile
+    private var activeCandidateFuture: Future<*>? = null
     @Volatile
     private var activeSearchFuture: Future<*>? = null
     @Volatile
@@ -4459,6 +4467,11 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         navEngine.setTravelMode(mode)
         _uiState.update { it.copy(navTravelMode = mode) }
         if (prevMode == mode) return
+        val candPoi = _uiState.value.navCandidateDestination
+        if (candPoi != null) {
+            previewNavigationRoutes(candPoi)
+            return
+        }
         val destPoi = activeDestinationPoi
         if (destPoi != null && _uiState.value.isNavigationActive) {
             startNavigation(destPoi, autoSwitchTheme = false)
@@ -4470,8 +4483,14 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         prefs.edit().putBoolean("nd_nav_moto_avoid_highway", avoidHighway).apply()
         _uiState.update { it.copy(navMotorcycleAvoidHighway = avoidHighway) }
         if (prev == avoidHighway) return
+        if (_uiState.value.navTravelMode != NavigationTravelMode.MOTORCYCLE) return
+        val candPoi = _uiState.value.navCandidateDestination
+        if (candPoi != null) {
+            previewNavigationRoutes(candPoi)
+            return
+        }
         val destPoi = activeDestinationPoi
-        if (_uiState.value.navTravelMode == NavigationTravelMode.MOTORCYCLE && destPoi != null && _uiState.value.isNavigationActive) {
+        if (destPoi != null && _uiState.value.isNavigationActive) {
             startNavigation(destPoi, autoSwitchTheme = false)
         }
     }
@@ -4579,6 +4598,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         activeKeyValidationFuture?.cancel(true)
         activeKeyValidationFuture = null
         cancelNavigationSearch(clearResults = true)
+        clearNavigationCandidates()
         stopNavigation()
 
         val deleted = runCatching { credentialStore.deleteAmapKey() }.getOrDefault(false)
@@ -4672,6 +4692,165 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 appendLog("高德地点搜索失败（code=${diagnosticCategoryForNavError(t)}）", "NAV")
             }
         }
+    }
+
+    fun clearNavigationCandidates() {
+        navCandidateRequestId.incrementAndGet()
+        activeCandidateFuture?.cancel(true)
+        activeCandidateFuture = null
+        _uiState.update {
+            it.copy(
+                isLoadingCandidateRoutes = false,
+                navCandidateDestination = null,
+                navCandidateRoutes = emptyList(),
+                navSelectedCandidateIndex = 0
+            )
+        }
+    }
+
+    fun selectCandidateRoute(index: Int) {
+        _uiState.update { st ->
+            if (st.navCandidateRoutes.isEmpty()) st
+            else st.copy(navSelectedCandidateIndex = index.coerceIn(0, st.navCandidateRoutes.lastIndex))
+        }
+    }
+
+    /** Fetches up to 3 alternative Amap routes for user selection without disturbing any active navigation session. */
+    fun previewNavigationRoutes(poi: NavigationPOI) {
+        val key = storedAmapKey
+        if (key.isEmpty()) {
+            _uiState.update { it.copy(navErrorMessage = "请先配置高德地图 Key") }
+            return
+        }
+        val originGcj = currentRiderGcj02()
+        if (originGcj == null) {
+            _uiState.update { it.copy(navErrorMessage = "暂未获取到当前位置，请确认已开启定位权限并等待定位成功") }
+            appendLog("规划可选路线失败：尚无有效 GPS 坐标", "NAV")
+            return
+        }
+
+        cancelNavigationSearch(clearResults = false)
+        activeCandidateFuture?.cancel(true)
+        val reqId = navCandidateRequestId.incrementAndGet()
+        val mode = _uiState.value.navTravelMode
+        val avoidHighway = _uiState.value.navMotorcycleAvoidHighway
+
+        _uiState.update {
+            it.copy(
+                navCandidateDestination = poi,
+                navCandidateRoutes = emptyList(),
+                navSelectedCandidateIndex = 0,
+                isLoadingCandidateRoutes = true,
+                navSearchResults = emptyList(),
+                navErrorMessage = null,
+                navInfoMessage = null
+            )
+        }
+
+        activeCandidateFuture = navRouteExecutor.submit {
+            try {
+                val routes = amapClient.planRouteOptions(
+                    rawKey = key,
+                    originGcj02 = originGcj,
+                    destinationGcj02 = poi.coordinate,
+                    destinationName = poi.name,
+                    mode = mode,
+                    avoidHighwayForMotorcycle = avoidHighway,
+                    maxAlternatives = 3
+                )
+                if (Thread.currentThread().isInterrupted ||
+                    navCandidateRequestId.get() != reqId ||
+                    storedAmapKey.isEmpty()
+                ) {
+                    return@submit
+                }
+                _uiState.update {
+                    it.copy(
+                        isLoadingCandidateRoutes = false,
+                        navCandidateRoutes = routes,
+                        navSelectedCandidateIndex = 0
+                    )
+                }
+                appendLog("高德${mode.displayName}备选路线已获取：${poi.name} | 共 ${routes.size} 条方案", "NAV")
+            } catch (t: Throwable) {
+                if (t is InterruptedException || Thread.currentThread().isInterrupted) {
+                    if (navCandidateRequestId.get() == reqId) {
+                        _uiState.update { it.copy(isLoadingCandidateRoutes = false) }
+                    }
+                    return@submit
+                }
+                if (navCandidateRequestId.get() != reqId) return@submit
+                val msg = uiMessageForNavError(t, "路线规划失败，请稍后重试")
+                _uiState.update {
+                    it.copy(
+                        isLoadingCandidateRoutes = false,
+                        navCandidateDestination = null,
+                        navCandidateRoutes = emptyList(),
+                        navSelectedCandidateIndex = 0,
+                        navErrorMessage = msg
+                    )
+                }
+                appendLog("高德${mode.displayName}多路线算路失败（code=${diagnosticCategoryForNavError(t)}）", "NAV")
+            }
+        }
+    }
+
+    fun confirmCandidateRouteSelection(autoSwitchTheme: Boolean = true): Boolean {
+        val st = _uiState.value
+        val poi = st.navCandidateDestination ?: return false
+        if (st.navCandidateRoutes.isEmpty()) return false
+        val idx = st.navSelectedCandidateIndex.coerceIn(0, st.navCandidateRoutes.lastIndex)
+        val route = st.navCandidateRoutes[idx]
+
+        cancelNavigationSearch(clearResults = true)
+        activeRouteFuture?.cancel(true)
+        activeRouteFuture = null
+        navSessionId.incrementAndGet()
+        navRouteRequestId.incrementAndGet()
+        activeDestinationPoi = poi
+        isReroutingInFlight = false
+
+        navEngine.startRoute(route, uptimeSec(), isReroute = false)
+        recordRecentDestination(poi)
+        clearNavigationCandidates()
+
+        if (autoSwitchTheme) {
+            if (!_uiState.value.selectedTheme.capabilities.supportsNavigation) {
+                selectTheme(DashboardTheme.NAV_HUD)
+            }
+            if (_uiState.value.isDemoMode) {
+                setDemoMode(false)
+            }
+        }
+
+        val readyMsg = if (route.usedLongDistanceFallback) {
+            "路线已就绪：${poi.name}（超出${route.travelMode.shortLabel}单次距离上限，已自动切换不走高速远距离路线，请注意限行标志）"
+        } else {
+            "路线已就绪：${poi.name}"
+        }
+        _uiState.update {
+            it.copy(
+                isPlanningNavRoute = false,
+                navSearchResults = emptyList(),
+                navErrorMessage = null,
+                navInfoMessage = readyMsg
+            )
+        }
+        appendLog(
+            String.format(
+                Locale.US,
+                "已确认高德%s方案 %d：%s%s | 总距=%.0fm | 耗时=%.0fs | 分段=%d",
+                route.travelMode.displayName,
+                idx + 1,
+                poi.name,
+                if (route.usedLongDistanceFallback) "(远距离不走高速回退)" else "",
+                route.totalDistanceMeters,
+                route.totalDurationSeconds,
+                route.steps.size
+            ),
+            "NAV"
+        )
+        return true
     }
 
     fun startNavigation(poi: NavigationPOI, autoSwitchTheme: Boolean = true) {

@@ -2573,6 +2573,106 @@ class NinebotDashCoreTest {
     }
 
     @Test
+    fun testAmapMultiRouteSelectionParsingFallbackAndLabels() {
+        val bj = NavigationGeoPoint(39.989643, 116.481028)
+        val dest = NavigationGeoPoint(39.937492, 116.455294)
+
+        // 1. buildDirectionRequest includes alternative_route=3 only when > 1
+        val ebikeMulti = AmapWebServiceClient.buildDirectionRequest("testkey1234567890", bj, dest, NavigationTravelMode.ELECTROBIKE, alternativeRouteCount = 3)
+        assertEquals("3", ebikeMulti.params["alternative_route"])
+        val ebikeSingle = AmapWebServiceClient.buildDirectionRequest("testkey1234567890", bj, dest, NavigationTravelMode.ELECTROBIKE, alternativeRouteCount = 1)
+        assertNull(ebikeSingle.params["alternative_route"])
+        val motoMulti = AmapWebServiceClient.buildDirectionRequest("testkey1234567890", bj, dest, NavigationTravelMode.MOTORCYCLE, avoidHighwayForMotorcycle = true, alternativeRouteCount = 3)
+        assertEquals("/v5/direction/driving", motoMulti.path)
+        assertEquals("35", motoMulti.params["strategy"])
+        assertEquals("3", motoMulti.params["alternative_route"])
+
+        // 2. parseDirectionV5Routes returns up to 3 distinct routes, deduplicating exact duplicates & filtering numeric strategy
+        val multiJson = """
+        {"status":"1","info":"OK","infocode":"10000","count":"4","route":{
+          "origin":"116.481028,39.989643","destination":"116.455294,39.937492",
+          "paths":[
+            {"distance":"7800","strategy":"0","cost":{"duration":"1320","traffic_lights":"14","tolls":"0"},"steps":[
+              {"instruction":"沿望京街行驶","road_name":"望京街","step_distance":"2600","cost":{"duration":"440"},"navi":{"action":"直行"},"polyline":"116.481028,39.989643;116.475000,39.970000"},
+              {"instruction":"沿无名道路行驶","road_name":"无名道路","step_distance":"1200","cost":{"duration":"200"},"navi":{"action":"左转"},"polyline":"116.475000,39.970000;116.468000,39.955000"},
+              {"instruction":"沿三里屯路行驶","road_name":"三里屯路","step_distance":"4000","cost":{"duration":"680"},"navi":{"action":"到达目的地"},"polyline":"116.468000,39.955000;116.455294,39.937492"}
+            ]},
+            {"distance":"7800","strategy":"0","cost":{"duration":"1320","traffic_lights":"14","tolls":"0"},"steps":[
+              {"instruction":"沿望京街行驶","road_name":"望京街","step_distance":"2600","cost":{"duration":"440"},"navi":{"action":"直行"},"polyline":"116.481028,39.989643;116.475000,39.970000"},
+              {"instruction":"沿无名道路行驶","road_name":"无名道路","step_distance":"1200","cost":{"duration":"200"},"navi":{"action":"左转"},"polyline":"116.475000,39.970000;116.468000,39.955000"},
+              {"instruction":"沿三里屯路行驶","road_name":"三里屯路","step_distance":"4000","cost":{"duration":"680"},"navi":{"action":"到达目的地"},"polyline":"116.468000,39.955000;116.455294,39.937492"}
+            ]},
+            {"distance":"7100","strategy":"","cost":{"duration":"1440","traffic_lights":"16","tolls":"0"},"steps":[
+              {"instruction":"沿酒仙桥路行驶","road_name":"酒仙桥路","step_distance":"7100","cost":{"duration":"1440"},"navi":{"action":"到达目的地"},"polyline":"116.481028,39.989643;116.485000,39.960000;116.455294,39.937492"}
+            ]},
+            {"distance":"8300","strategy":"","cost":{"duration":"1380","traffic_lights":"8","tolls":"12"},"steps":[
+              {"instruction":"沿东四环辅路行驶","road_name":"东四环辅路","step_distance":"8300","cost":{"duration":"1380"},"navi":{"action":"到达目的地"},"polyline":"116.481028,39.989643;116.492000,39.960000;116.455294,39.937492"}
+            ]},
+            {"distance":"9500","strategy":"备选四","cost":{"duration":"1700","traffic_lights":"20"},"steps":[
+              {"instruction":"沿东五环行驶","road_name":"东五环","step_distance":"9500","cost":{"duration":"1700"},"navi":{"action":"到达目的地"},"polyline":"116.481028,39.989643;116.510000,39.960000;116.455294,39.937492"}
+            ]}
+          ]
+        }}
+        """.trimIndent()
+
+        val parsed = AmapWebServiceClient.parseDirectionV5Routes(
+            multiJson, NavigationTravelMode.ELECTROBIKE, bj, dest, "三里屯", maxRoutes = 3
+        )
+        assertEquals(3, parsed.size)
+        assertEquals("", parsed[0].strategyLabel)
+        assertEquals(listOf("望京街", "三里屯路"), parsed[0].viaRoads)
+        assertEquals(14, parsed[0].trafficLightsCount)
+        assertEquals(8, parsed[2].trafficLightsCount)
+        assertEquals(12.0, parsed[2].tollsYuan!!, 0.01)
+
+        // 3. Candidate labels differentiate recommended, shortest distance, fewest traffic lights
+        val labels = NavigationRoute.assignCandidateLabels(parsed)
+        assertEquals(listOf("推荐路线", "距离最短", "红绿灯最少"), labels)
+
+        // 4. Overview downsampling preserves endpoints
+        val densePts = (0..400).map { i -> NavigationGeoPoint(39.9 + i * 0.0005, 116.4) }
+        val denseRoute = NavigationRoute(
+            travelMode = NavigationTravelMode.MOTORCYCLE, origin = densePts.first(), destination = densePts.last(), destinationName = "终点",
+            totalDistanceMeters = 22_000.0, totalDurationSeconds = 1800.0,
+            steps = listOf(NavigationRouteStep("直行", "京密路", "北", 22_000.0, 1800.0, NavigationManeuver.ARRIVE, "到达", densePts))
+        )
+        val sampled = denseRoute.sampledOverviewPoints(maxPoints = 60)
+        assertEquals(60, sampled.size)
+        assertEquals(densePts.first(), sampled.first())
+        assertEquals(densePts.last(), sampled.last())
+
+        // 5. Defensive retry on 20000 when alternative_route=3 is rejected + long-distance 20803 fallback returning 3 routes
+        val retryCalls = ArrayList<Pair<String, Map<String, String>>>()
+        val invalidParamJson = """{"status":"0","info":"INVALID_PARAMS","infocode":"20000"}"""
+        val retryClient = AmapWebServiceClient(customTextLoader = { path, params ->
+            retryCalls.add(path to LinkedHashMap(params))
+            if (params["alternative_route"] == "3") invalidParamJson else multiJson
+        })
+        val recovered = retryClient.planRouteOptions(
+            "testkey1234567890", bj, dest, "三里屯", NavigationTravelMode.MOTORCYCLE, maxAlternatives = 3
+        )
+        assertEquals(3, recovered.size)
+        assertEquals(2, retryCalls.size)
+        assertEquals("3", retryCalls[0].second["alternative_route"])
+        assertNull(retryCalls[1].second["alternative_route"])
+
+        val fbCalls = ArrayList<Pair<String, Map<String, String>>>()
+        val overRangeJson = """{"status":"0","info":"OVER_DIRECTION_RANGE","infocode":"20803"}"""
+        val fbClient = AmapWebServiceClient(customTextLoader = { path, params ->
+            fbCalls.add(path to LinkedHashMap(params))
+            if (path == "/v5/direction/electrobike") overRangeJson else multiJson
+        })
+        val fbRoutes = fbClient.planRouteOptions(
+            "testkey1234567890", bj, NavigationGeoPoint(39.1256, 117.1909),
+            "天津站", NavigationTravelMode.ELECTROBIKE, maxAlternatives = 3
+        )
+        assertEquals(3, fbRoutes.size)
+        assertTrue(fbRoutes.all { it.usedLongDistanceFallback && it.travelMode == NavigationTravelMode.ELECTROBIKE })
+        assertEquals(listOf("/v5/direction/electrobike", "/v5/direction/driving"), fbCalls.map { it.first })
+        assertEquals("3", fbCalls[1].second["alternative_route"])
+    }
+
+    @Test
     fun testPowerDecodingModeStandardVsUnsignedTenthWattAndLiveSwitch() {
         assertEquals(NinebotPowerDecodingMode.STANDARD, NinebotVehicleProfile.DEFAULT_TWO_WHEELER.powerDecodingMode)
         assertEquals(NinebotPowerDecodingMode.STANDARD, NinebotVehicleProfile.SCOOTER_GT3.powerDecodingMode)

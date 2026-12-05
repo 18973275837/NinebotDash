@@ -584,6 +584,16 @@ fun MainScreen(
             onSearchSuggestions = { runtime.searchNavigationSuggestions(it) },
             onSearchPlaces = { runtime.searchNavigationPlaces(it) },
             onClearSearch = { clearResults -> runtime.cancelNavigationSearch(clearResults) },
+            onPreviewRoutes = { poi ->
+                onRequestLocationPermissions()
+                runtime.previewNavigationRoutes(poi)
+            },
+            onSelectCandidateRoute = { idx -> runtime.selectCandidateRoute(idx) },
+            onClearCandidateRoutes = { runtime.clearNavigationCandidates() },
+            onConfirmCandidateRoute = {
+                onRequestLocationPermissions()
+                runtime.confirmCandidateRouteSelection(autoSwitchTheme = true)
+            },
             onStartNavigation = { poi, autoSwitch ->
                 onRequestLocationPermissions()
                 runtime.startNavigation(poi, autoSwitch)
