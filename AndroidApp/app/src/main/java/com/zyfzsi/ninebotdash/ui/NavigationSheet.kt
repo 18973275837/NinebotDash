@@ -76,6 +76,7 @@ fun NavigationSheet(
     onSaveAndValidateKey: (String, (Boolean) -> Unit) -> Unit,
     onClearKey: () -> Unit,
     onTravelModeChange: (NavigationTravelMode) -> Unit,
+    onMotorcycleAvoidHighwayChange: (Boolean) -> Unit = {},
     onSimpleModeChange: (Boolean) -> Unit,
     onDarkMapBackdropChange: (Boolean) -> Unit,
     onDemoNavigationChange: (Boolean) -> Unit = {},
@@ -149,7 +150,7 @@ fun NavigationSheet(
 
             if (state.isNavigationActive) {
                 DashCard {
-                    Text("当前骑行导航", color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("当前导航", color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         state.navHudState.destinationName.ifEmpty { "目的地" },
@@ -239,14 +240,14 @@ fun NavigationSheet(
                         Spacer(Modifier.width(8.dp))
                     }
                     Text(
-                        if (state.isPlanningNavRoute) "正在规划骑行路线…" else "搜索地点",
+                        if (state.isPlanningNavRoute) "正在规划${state.navTravelMode.displayName}路线…" else "搜索地点",
                         fontWeight = FontWeight.Bold
                     )
                 }
 
                 if (!state.amapKeyConfigured) {
                     Spacer(Modifier.height(6.dp))
-                    Text("请先在下方配置您自己的高德地图 Key，即可搜索地点并开始骑行导航。", color = DashColors.Amber, fontSize = 12.sp)
+                    Text("请先在下方配置您自己的高德地图 Key，即可搜索地点并开始导航。", color = DashColors.Amber, fontSize = 12.sp)
                 }
                 state.navErrorMessage?.let { err ->
                     Spacer(Modifier.height(6.dp))
@@ -294,16 +295,41 @@ fun NavigationSheet(
             DashCard {
                 Text("路线与显示偏好", color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
-                Text("骑行路线类型", color = Color.White, fontSize = 13.sp)
+                Text("导航路线档位", color = Color.White, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 ChipRow(
                     options = listOf(
-                        NavigationTravelMode.ELECTROBIKE to "电动车骑行★",
-                        NavigationTravelMode.BICYCLING to "自行车骑行"
+                        NavigationTravelMode.ELECTROBIKE to "电动车★",
+                        NavigationTravelMode.MOTORCYCLE to "摩托车",
+                        NavigationTravelMode.BICYCLING to "自行车"
                     ),
                     selected = state.navTravelMode,
                     onSelect = onTravelModeChange
                 )
+                if (state.navTravelMode == NavigationTravelMode.MOTORCYCLE) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("摩托车避开高速", color = Color.White, fontSize = 13.5.sp)
+                            Text(
+                                "默认不走高速公路、优先国道/省道并支持长途跨城算路；使用高德机动车道规划，请注意当地禁摩与限行标志",
+                                color = DashColors.TextSecondary,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                        Switch(
+                            checked = state.navMotorcycleAvoidHighway,
+                            onCheckedChange = onMotorcycleAvoidHighwayChange
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "电动车/自行车档位若遇超远距离超出高德单次骑行上限，将自动切换为不走高速远距离路线",
+                        color = DashColors.TextSecondary,
+                        fontSize = 11.5.sp
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.weight(1f)) {

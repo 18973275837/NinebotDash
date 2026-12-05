@@ -85,7 +85,7 @@ struct NavigationSheetView: View {
     // MARK: - Active Navigation Banner
 
     private var activeNavigationSection: some View {
-        Section("当前骑行导航") {
+        Section("当前导航") {
             let nav = controller.navHUDState
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -171,7 +171,7 @@ struct NavigationSheetView: View {
                     } else {
                         Image(systemName: "magnifyingglass.circle.fill")
                     }
-                    Text(controller.isPlanningNavRoute ? "正在规划骑行路线…" : "搜索地点")
+                    Text(controller.isPlanningNavRoute ? "正在规划\(controller.navTravelMode.displayName)路线…" : "搜索地点")
                         .fontWeight(.semibold)
                 }
                 .frame(maxWidth: .infinity)
@@ -184,7 +184,7 @@ struct NavigationSheetView: View {
             )
 
             if !controller.amapKeyConfigured {
-                Text("请先在下方配置您自己的高德地图 Key，即可搜索地点并规划骑行路线。")
+                Text("请先在下方配置您自己的高德地图 Key，即可搜索地点并规划导航路线。")
                     .font(.caption)
                     .foregroundStyle(DS.amber)
             }
@@ -279,9 +279,25 @@ struct NavigationSheetView: View {
 
     private var travelPreferencesSection: some View {
         Section("路线与显示偏好") {
-            Picker("骑行路线类型", selection: $controller.navTravelMode) {
+            Picker("导航路线档位", selection: $controller.navTravelMode) {
                 Text("电动车骑行（推荐）").tag(NavigationTravelMode.electrobike)
+                Text("摩托车导航").tag(NavigationTravelMode.motorcycle)
                 Text("自行车骑行").tag(NavigationTravelMode.bicycling)
+            }
+
+            if controller.navTravelMode == .motorcycle {
+                Toggle(isOn: $controller.navMotorcycleAvoidHighway) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("摩托车避开高速")
+                        Text("默认不走高速公路、优先国道/省道并支持长途跨城算路；使用高德机动车道规划，请注意当地禁摩与限行标志")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                Text("电动车/自行车档位若遇超远距离超出高德单次骑行上限，将自动切换为不走高速远距离路线")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
 
             Toggle(isOn: $controller.navSimpleModeEnabled) {

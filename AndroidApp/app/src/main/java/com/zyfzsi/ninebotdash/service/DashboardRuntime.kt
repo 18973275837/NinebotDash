@@ -217,6 +217,7 @@ data class DashboardUiState(
     val amapKeyConfigured: Boolean = false,
     val amapKeyMasked: String = "(未配置)",
     val navTravelMode: NavigationTravelMode = NavigationTravelMode.ELECTROBIKE,
+    val navMotorcycleAvoidHighway: Boolean = true,
     val navDarkMapBackdropEnabled: Boolean = true,
     val navSimpleModeEnabled: Boolean = false,
     val navHudState: NavigationHUDState = NavigationHUDState(),
@@ -278,14 +279,21 @@ data class DashboardUiState(
                     "${max(10, (safeRemDist / 10.0).roundToInt() * 10)} 米"
                 }
                 val remMin = max(1, ceil(safeRemDur / 60.0).toInt())
+                val remTime = if (remMin >= 60) {
+                    val h = remMin / 60
+                    val m = remMin % 60
+                    if (m == 0) "约 $h 小时" else "约 $h 小时 $m 分钟"
+                } else {
+                    "约 $remMin 分钟"
+                }
                 val turnDist = if (safeTurnDist >= 1000.0) {
                     String.format(Locale.US, "%.1f 公里", safeTurnDist / 1000.0)
                 } else {
                     "${max(5, (safeTurnDist / 5.0).roundToInt() * 5)} 米"
                 }
-                "剩余 $remDist · 约 $remMin 分钟 · ${turnDist}后${navHudState.maneuver.shortChineseAction}"
+                "剩余 $remDist · $remTime · ${turnDist}后${navHudState.maneuver.shortChineseAction}"
             }
-            else -> if (amapKeyConfigured) "已就绪 · 点击搜索目的地开始骑行导航" else "请先配置您自己的高德地图 Key"
+            else -> if (amapKeyConfigured) "已就绪 · 点击搜索目的地开始导航" else "请先配置您自己的高德地图 Key"
         }
 }
 
@@ -637,6 +645,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val keepout = prefs.getBoolean("nd_keepout_guides", false)
         val batteryCfg = loadStoredBatterySettings()
         val navMode = NavigationTravelMode.fromRaw(prefs.getString("nd_nav_travel_mode", NavigationTravelMode.ELECTROBIKE.rawValue))
+        val navMotoAvoidHighway = prefs.getBoolean("nd_nav_moto_avoid_highway", true)
         val navDarkMap = prefs.getBoolean("nd_nav_dark_map", true)
         val navSimpleMode = prefs.getBoolean("nd_nav_simple_mode", false)
         val extCtrlCfg = loadStoredExternalControllerConfig()
@@ -679,6 +688,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             bmsConfig = bmsCfg,
             batterySettings = batteryCfg,
             navTravelMode = navMode,
+            navMotorcycleAvoidHighway = navMotoAvoidHighway,
             navDarkMapBackdropEnabled = navDarkMap,
             navSimpleModeEnabled = navSimpleMode,
             showWelcomeNotice = showWelcome,
@@ -4455,6 +4465,17 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
     }
 
+    fun setNavMotorcycleAvoidHighway(avoidHighway: Boolean) {
+        val prev = _uiState.value.navMotorcycleAvoidHighway
+        prefs.edit().putBoolean("nd_nav_moto_avoid_highway", avoidHighway).apply()
+        _uiState.update { it.copy(navMotorcycleAvoidHighway = avoidHighway) }
+        if (prev == avoidHighway) return
+        val destPoi = activeDestinationPoi
+        if (_uiState.value.navTravelMode == NavigationTravelMode.MOTORCYCLE && destPoi != null && _uiState.value.isNavigationActive) {
+            startNavigation(destPoi, autoSwitchTheme = false)
+        }
+    }
+
     fun setNavDarkMapBackdropEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("nd_nav_dark_map", enabled).apply()
         _uiState.update { it.copy(navDarkMapBackdropEnabled = enabled) }
@@ -4671,6 +4692,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val sessionId = navSessionId.incrementAndGet()
         val reqId = navRouteRequestId.incrementAndGet()
         val mode = _uiState.value.navTravelMode
+        val avoidHighway = _uiState.value.navMotorcycleAvoidHighway
 
         activeDestinationPoi = poi
         isReroutingInFlight = false
@@ -4693,7 +4715,14 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
         activeRouteFuture = navRouteExecutor.submit {
             try {
-                val route = amapClient.planCyclingRoute(key, originGcj, poi.coordinate, poi.name, mode)
+                val route = amapClient.planCyclingRoute(
+                    rawKey = key,
+                    originGcj02 = originGcj,
+                    destinationGcj02 = poi.coordinate,
+                    destinationName = poi.name,
+                    mode = mode,
+                    avoidHighwayForMotorcycle = avoidHighway
+                )
                 if (Thread.currentThread().isInterrupted ||
                     navSessionId.get() != sessionId ||
                     navRouteRequestId.get() != reqId ||
@@ -4704,18 +4733,28 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 }
                 navEngine.startRoute(route, uptimeSec(), isReroute = false)
                 recordRecentDestination(poi)
+                val readyMsg = if (route.usedLongDistanceFallback) {
+                    "路线已就绪：${poi.name}（超出${mode.shortLabel}单次距离上限，已自动切换不走高速远距离路线，请注意限行标志）"
+                } else {
+                    "路线已就绪：${poi.name}"
+                }
                 _uiState.update {
                     it.copy(
                         isPlanningNavRoute = false,
                         navSearchResults = emptyList(),
-                        navInfoMessage = "路线已就绪：${poi.name}"
+                        navInfoMessage = readyMsg
                     )
                 }
                 appendLog(
                     String.format(
                         Locale.US,
-                        "高德%s规划成功：%s | 总距=%.0fm | 耗时=%.0fs | 分段=%d",
-                        mode.displayName, poi.name, route.totalDistanceMeters, route.totalDurationSeconds, route.steps.size
+                        "高德%s规划成功%s：%s | 总距=%.0fm | 耗时=%.0fs | 分段=%d",
+                        mode.displayName,
+                        if (route.usedLongDistanceFallback) "(远距离不走高速回退)" else "",
+                        poi.name,
+                        route.totalDistanceMeters,
+                        route.totalDurationSeconds,
+                        route.steps.size
                     ),
                     "NAV"
                 )
@@ -4731,7 +4770,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 if (navEngine.currentRoute == null) {
                     activeDestinationPoi = null
                 }
-                val msg = uiMessageForNavError(t, "骑行路线规划失败，请稍后重试")
+                val msg = uiMessageForNavError(t, "路线规划失败，请稍后重试")
                 _uiState.update {
                     it.copy(
                         isPlanningNavRoute = false,
@@ -4739,7 +4778,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                         navErrorMessage = msg
                     )
                 }
-                appendLog("高德骑行算路失败（code=${diagnosticCategoryForNavError(t)}）", "NAV")
+                appendLog("高德${mode.displayName}算路失败（code=${diagnosticCategoryForNavError(t)}）", "NAV")
             }
         }
     }
@@ -4808,11 +4847,17 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val reqId = navRouteRequestId.incrementAndGet()
         isReroutingInFlight = true
         appendLog("检测到偏航，自动重新规划至「${current.destinationName}」", "NAV")
+        val avoidHighway = _uiState.value.navMotorcycleAvoidHighway
         activeRouteFuture?.cancel(true)
         activeRouteFuture = navRouteExecutor.submit {
             try {
                 val route = amapClient.planCyclingRoute(
-                    key, originGcj, current.destination, current.destinationName, current.travelMode
+                    rawKey = key,
+                    originGcj02 = originGcj,
+                    destinationGcj02 = current.destination,
+                    destinationName = current.destinationName,
+                    mode = current.travelMode,
+                    avoidHighwayForMotorcycle = avoidHighway
                 )
                 if (Thread.currentThread().isInterrupted ||
                     navSessionId.get() != sessionId ||

@@ -133,6 +133,7 @@ ENUM_CASE_MAP = {
     },
     "NavigationTravelMode": {
         "electrobike": "ELECTROBIKE",
+        "motorcycle": "MOTORCYCLE",
         "bicycling": "BICYCLING",
     },
     "NavigationManeuver": {

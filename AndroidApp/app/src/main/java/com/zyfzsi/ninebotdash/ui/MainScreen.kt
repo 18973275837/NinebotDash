@@ -577,6 +577,7 @@ fun MainScreen(
             onSaveAndValidateKey = { key, done -> runtime.saveAndValidateAmapKey(key, done) },
             onClearKey = { runtime.clearAmapKey() },
             onTravelModeChange = { runtime.setNavTravelMode(it) },
+            onMotorcycleAvoidHighwayChange = { runtime.setNavMotorcycleAvoidHighway(it) },
             onSimpleModeChange = { runtime.setNavSimpleModeEnabled(it) },
             onDarkMapBackdropChange = { runtime.setNavDarkMapBackdropEnabled(it) },
             onDemoNavigationChange = { runtime.setDemoNavigationEnabled(it) },

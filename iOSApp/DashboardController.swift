@@ -1422,6 +1422,15 @@ final class DashboardController: ObservableObject {
             }
         }
     }
+    @Published var navMotorcycleAvoidHighway: Bool = true {
+        didSet {
+            UserDefaults.standard.set(navMotorcycleAvoidHighway, forKey: "nd_nav_moto_avoid_highway")
+            guard oldValue != navMotorcycleAvoidHighway else { return }
+            if navTravelMode == .motorcycle, let destPoi = activeDestinationPOI, isNavigationActive {
+                startNavigation(to: destPoi, autoSwitchTheme: false)
+            }
+        }
+    }
     @Published var navDarkMapBackdropEnabled: Bool = true {
         didSet {
             UserDefaults.standard.set(navDarkMapBackdropEnabled, forKey: "nd_nav_dark_map")
@@ -3555,13 +3564,21 @@ final class DashboardController: ObservableObject {
                 ? String(format: "%.1f 公里", safeRemDist / 1000.0)
                 : "\(max(10, Int((safeRemDist / 10.0).rounded()) * 10)) 米"
             let remMin = max(1, Int(ceil(safeRemDur / 60.0)))
+            let remTime: String
+            if remMin >= 60 {
+                let h = remMin / 60
+                let m = remMin % 60
+                remTime = m == 0 ? "约 \(h) 小时" : "约 \(h) 小时 \(m) 分钟"
+            } else {
+                remTime = "约 \(remMin) 分钟"
+            }
             let nextAction = navHUDState.maneuver.shortChineseAction
             let turnDist = safeTurnDist >= 1000.0
                 ? String(format: "%.1f 公里", safeTurnDist / 1000.0)
                 : "\(max(5, Int((safeTurnDist / 5.0).rounded()) * 5)) 米"
-            return "剩余 \(remDist) · 约 \(remMin) 分钟 · \(turnDist)后\(nextAction)"
+            return "剩余 \(remDist) · \(remTime) · \(turnDist)后\(nextAction)"
         default:
-            return amapKeyConfigured ? "已就绪 · 点击搜索目的地开始骑行导航" : "请先配置您自己的高德地图 Key"
+            return amapKeyConfigured ? "已就绪 · 点击搜索目的地开始导航" : "请先配置您自己的高德地图 Key"
         }
     }
 
@@ -3586,6 +3603,9 @@ final class DashboardController: ObservableObject {
            let mode = NavigationTravelMode(rawValue: savedMode) {
             navTravelMode = mode
             navEngine.setTravelMode(mode)
+        }
+        if d.object(forKey: "nd_nav_moto_avoid_highway") != nil {
+            navMotorcycleAvoidHighway = d.bool(forKey: "nd_nav_moto_avoid_highway")
         }
         if d.object(forKey: "nd_nav_dark_map") != nil {
             navDarkMapBackdropEnabled = d.bool(forKey: "nd_nav_dark_map")
@@ -3800,6 +3820,7 @@ final class DashboardController: ObservableObject {
         let sessionID = navSessionID
         let reqID = navRouteRequestID
         let mode = navTravelMode
+        let avoidHighway = navMotorcycleAvoidHighway
 
         activeDestinationPOI = poi
         navErrorMessage = nil
@@ -3825,7 +3846,8 @@ final class DashboardController: ObservableObject {
                     originGcj02: originGcj,
                     destinationGcj02: poi.coordinate,
                     destinationName: poi.name,
-                    mode: mode
+                    mode: mode,
+                    avoidHighwayForMotorcycle: avoidHighway
                 )
                 guard !Task.isCancelled,
                       self.navSessionID == sessionID,
@@ -3836,11 +3858,20 @@ final class DashboardController: ObservableObject {
                 recordRecentDestination(poi)
                 isPlanningNavRoute = false
                 navSearchResults = []
-                navInfoMessage = "路线已就绪：\(poi.name)"
+                if route.usedLongDistanceFallback {
+                    navInfoMessage = "路线已就绪：\(poi.name)（超出\(mode.shortLabel)单次距离上限，已自动切换不走高速远距离路线，请注意限行标志）"
+                } else {
+                    navInfoMessage = "路线已就绪：\(poi.name)"
+                }
                 appendLog(
                     String(
-                        format: "高德%@规划成功：%@ | 总距=%.0fm | 耗时=%.0fs | 分段=%d",
-                        mode.displayName, poi.name, route.totalDistanceMeters, route.totalDurationSeconds, route.steps.count
+                        format: "高德%@规划成功%@：%@ | 总距=%.0fm | 耗时=%.0fs | 分段=%d",
+                        mode.displayName,
+                        route.usedLongDistanceFallback ? "(远距离不走高速回退)" : "",
+                        poi.name,
+                        route.totalDistanceMeters,
+                        route.totalDurationSeconds,
+                        route.steps.count
                     ),
                     category: "NAV"
                 )
@@ -3855,8 +3886,8 @@ final class DashboardController: ObservableObject {
                     navHUDState = NavigationHUDState(status: .error, travelMode: mode)
                 }
                 isPlanningNavRoute = false
-                navErrorMessage = uiMessageForNavError(error, fallback: "骑行路线规划失败，请稍后重试")
-                appendLog("高德骑行算路失败（code=\(diagnosticCategoryForNavError(error))）", category: "NAV")
+                navErrorMessage = uiMessageForNavError(error, fallback: "路线规划失败，请稍后重试")
+                appendLog("高德\(mode.displayName)算路失败（code=\(diagnosticCategoryForNavError(error))）", category: "NAV")
             }
         }
     }
@@ -3916,6 +3947,7 @@ final class DashboardController: ObservableObject {
         isReroutingInFlight = true
         appendLog("检测到偏航，自动重新规划至「\(current.destinationName)」", category: "NAV")
 
+        let avoidHighway = navMotorcycleAvoidHighway
         activeRouteTask?.cancel()
         activeRouteTask = Task { [weak self] in
             guard let self else { return }
@@ -3925,7 +3957,8 @@ final class DashboardController: ObservableObject {
                     originGcj02: originGcj,
                     destinationGcj02: current.destination,
                     destinationName: current.destinationName,
-                    mode: current.travelMode
+                    mode: current.travelMode,
+                    avoidHighwayForMotorcycle: avoidHighway
                 )
                 guard !Task.isCancelled,
                       self.navSessionID == sessionID,

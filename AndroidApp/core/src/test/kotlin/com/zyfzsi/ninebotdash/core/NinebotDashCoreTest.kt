@@ -2431,6 +2431,148 @@ class NinebotDashCoreTest {
     }
 
     @Test
+    fun testAmapLongDistanceFallbackAndMotorcycleRouting() {
+        // 1. Corrected Amap infocode messages (20800 = OUT_OF_SERVICE, 20803 = OVER_DIRECTION_RANGE, 30001 = engine timeout)
+        assertTrue(AmapWebServiceClient.friendlyErrorMessage("20800").contains("中国大陆"))
+        assertTrue(AmapWebServiceClient.friendlyErrorMessage("20803").contains("距离过远"))
+        assertFalse(AmapWebServiceClient.friendlyErrorMessage("20803").contains("过近"))
+        assertTrue(AmapWebServiceClient.friendlyErrorMessage("30001").contains("超时"))
+
+        // 2. Motorcycle mode metadata & v5 direction request builder
+        assertEquals("motorcycle", NavigationTravelMode.MOTORCYCLE.rawValue)
+        assertEquals("摩托车", NavigationTravelMode.MOTORCYCLE.shortLabel)
+        assertEquals("摩托车导航", NavigationTravelMode.MOTORCYCLE.displayName)
+        assertEquals(NavigationTravelMode.MOTORCYCLE, NavigationTravelMode.fromRaw("motorcycle"))
+
+        val bj = NavigationGeoPoint(39.9042, 116.4074)
+        val tj = NavigationGeoPoint(39.1256, 117.1909) // ~110 km SE
+        val nearBj = NavigationGeoPoint(39.9300, 116.4074) // ~2.9 km N
+
+        val motoNoHwy = AmapWebServiceClient.buildDirectionRequest("testkey1234567890", bj, tj, NavigationTravelMode.MOTORCYCLE, avoidHighwayForMotorcycle = true)
+        assertEquals("/v5/direction/driving", motoNoHwy.path)
+        assertEquals("35", motoNoHwy.params["strategy"])
+        assertEquals("cost,navi,polyline", motoNoHwy.params["show_fields"])
+
+        val motoAllowHwy = AmapWebServiceClient.buildDirectionRequest("testkey1234567890", bj, tj, NavigationTravelMode.MOTORCYCLE, avoidHighwayForMotorcycle = false)
+        assertEquals("/v5/direction/driving", motoAllowHwy.path)
+        assertEquals("32", motoAllowHwy.params["strategy"])
+
+        // 3. Driving v5 parser handles nested path.cost.duration, step.cost.navi, and instruction fallback
+        val drivingJson = """
+        {"status":"1","info":"OK","infocode":"10000","route":{
+          "origin":"116.407400,39.904200","destination":"117.190900,39.125600",
+          "paths":[{"distance":"125000","cost":{"duration":"9600"},"steps":[
+            {"instruction":"沿京津公路向东南行驶50000米右转进入主路","orientation":"东南","road_name":"京津公路","step_distance":"50000",
+             "cost":{"duration":"3800","navi":{"action":"","assistant_action":"进入主路"}},
+             "polyline":"116.407400,39.904200;116.800000,39.500000"},
+            {"instruction":"沿津京线行驶75000米左转到达天津站","orientation":"东南","road_name":"津京线","step_distance":"75000",
+             "cost":{"duration":"5800"},"navi":{"action":"2","assistant_action":""},
+             "polyline":"116.800000,39.500000;117.190900,39.125600"}
+          ]}]
+        }}
+        """.trimIndent()
+        val parsedMoto = AmapWebServiceClient.parseDirectionV5Response(
+            drivingJson, NavigationTravelMode.MOTORCYCLE, bj, tj, "天津站"
+        )
+        assertEquals(NavigationTravelMode.MOTORCYCLE, parsedMoto.travelMode)
+        assertEquals(125_000.0, parsedMoto.totalDistanceMeters, 0.1)
+        assertEquals(9_600.0, parsedMoto.totalDurationSeconds, 0.1)
+        assertEquals(2, parsedMoto.steps.size)
+        assertEquals(NavigationManeuver.RIGHT, parsedMoto.steps[0].maneuver)
+        assertEquals(NavigationManeuver.ARRIVE, parsedMoto.steps[1].maneuver)
+        assertFalse(parsedMoto.usedLongDistanceFallback)
+
+        // 4. End-to-end long-distance fallback: electrobike 20803 -> /v5/direction/driving?strategy=35
+        val calledRequests = ArrayList<Pair<String, Map<String, String>>>()
+        val overRangeJson = """{"status":"0","info":"OVER_DIRECTION_RANGE","infocode":"20803"}"""
+        val fallbackClient = AmapWebServiceClient(customTextLoader = { path, params ->
+            calledRequests.add(path to LinkedHashMap(params))
+            if (path == "/v5/direction/electrobike") overRangeJson else drivingJson
+        })
+        val fallbackRoute = fallbackClient.planCyclingRoute(
+            "testkey1234567890", bj, tj, "天津站", NavigationTravelMode.ELECTROBIKE
+        )
+        assertTrue(fallbackRoute.usedLongDistanceFallback)
+        assertEquals(NavigationTravelMode.ELECTROBIKE, fallbackRoute.travelMode)
+        assertEquals(125_000.0, fallbackRoute.totalDistanceMeters, 0.1)
+        assertEquals(listOf("/v5/direction/electrobike", "/v5/direction/driving"), calledRequests.map { it.first })
+        assertEquals("35", calledRequests[1].second["strategy"])
+
+        // 5. Short-distance 20802 does NOT fall back; long-distance (>30 km) 20802 DOES fall back
+        val routeFailJson = """{"status":"0","info":"ROUTE_FAIL","infocode":"20802"}"""
+        val strictClient = AmapWebServiceClient(customTextLoader = { path, _ ->
+            if (path == "/v5/direction/electrobike") routeFailJson else drivingJson
+        })
+        val shortErr = assertThrows(AmapNavigationException::class.java) {
+            strictClient.planCyclingRoute("testkey1234567890", bj, nearBj, "近处测试", NavigationTravelMode.ELECTROBIKE)
+        }
+        assertEquals("infocode_20802", shortErr.diagnosticCategory)
+
+        val long20802Route = strictClient.planCyclingRoute("testkey1234567890", bj, tj, "天津站", NavigationTravelMode.ELECTROBIKE)
+        assertTrue(long20802Route.usedLongDistanceFallback)
+
+        // Direct motorcycle mode hits /v5/direction/driving once without fallback
+        val motoRequests = ArrayList<Pair<String, Map<String, String>>>()
+        val motoClient = AmapWebServiceClient(customTextLoader = { path, params ->
+            motoRequests.add(path to LinkedHashMap(params))
+            drivingJson
+        })
+        val directMoto = motoClient.planCyclingRoute(
+            "testkey1234567890", bj, tj, "天津站", NavigationTravelMode.MOTORCYCLE, avoidHighwayForMotorcycle = false
+        )
+        assertFalse(directMoto.usedLongDistanceFallback)
+        assertEquals(NavigationTravelMode.MOTORCYCLE, directMoto.travelMode)
+        assertEquals(1, motoRequests.size)
+        assertEquals("/v5/direction/driving", motoRequests[0].first)
+        assertEquals("32", motoRequests[0].second["strategy"])
+
+        // 6. CyclingNavigationEngine handles a 200 km / 2,000-vertex motorcycle route cleanly
+        val longPts = (0..2000).map { i -> NavigationGeoPoint(35.0 + i * 0.0009, 139.0) }
+        val longRoute = NavigationRoute(
+            travelMode = NavigationTravelMode.MOTORCYCLE,
+            origin = longPts.first(),
+            destination = longPts.last(),
+            destinationName = "长途摩旅终点",
+            totalDistanceMeters = 200_000.0,
+            totalDurationSeconds = 10_000.0,
+            steps = listOf(
+                NavigationRouteStep(
+                    instruction = "沿国道向北行驶200公里到达终点",
+                    roadName = "G108国道",
+                    orientation = "北",
+                    distanceMeters = 200_000.0,
+                    durationSeconds = 10_000.0,
+                    maneuver = NavigationManeuver.ARRIVE,
+                    rawAction = "到达目的地",
+                    polyline = longPts
+                )
+            )
+        )
+        val motoEngine = CyclingNavigationEngine()
+        motoEngine.startRoute(longRoute, uptime = 10.0)
+        val midPt = longPts[1000]
+        val midOut = motoEngine.update(midPt, 5.0, 0.0, 90.0, 12.0, fixUptime = 12.0)
+        assertEquals(NavigationStatus.NAVIGATING, midOut.hudState.status)
+        assertEquals(NavigationTravelMode.MOTORCYCLE, midOut.hudState.travelMode)
+        assertEquals(0.5, midOut.hudState.routeProgress, 0.02)
+        assertTrue(midOut.hudState.mapScaleMetersPerPx > 2.3)
+
+        // 50 m East of road stays on-route for motorcycle (effective threshold = 45 * 1.25 = 56.25 m)
+        val slightlyWide = NavigationGeoPoint(midPt.latitude, midPt.longitude + 0.00055)
+        val wideOut = motoEngine.update(slightlyWide, 5.0, 0.0, 85.0, 14.0, fixUptime = 14.0)
+        assertFalse(wideOut.shouldRequestReroute)
+        assertEquals(NavigationStatus.NAVIGATING, wideOut.hudState.status)
+
+        // 150 m East sustained 4.5s triggers reroute once
+        val farOff = NavigationGeoPoint(midPt.latitude, midPt.longitude + 0.00165)
+        assertFalse(motoEngine.update(farOff, 5.0, 90.0, 60.0, 20.0, fixUptime = 20.0).shouldRequestReroute)
+        assertFalse(motoEngine.update(farOff, 5.0, 90.0, 60.0, 22.0, fixUptime = 22.0).shouldRequestReroute)
+        val offC = motoEngine.update(farOff, 5.0, 90.0, 60.0, 24.5, fixUptime = 24.5)
+        assertTrue(offC.shouldRequestReroute)
+        assertEquals(NavigationStatus.REROUTING, offC.hudState.status)
+    }
+
+    @Test
     fun testPowerDecodingModeStandardVsUnsignedTenthWattAndLiveSwitch() {
         assertEquals(NinebotPowerDecodingMode.STANDARD, NinebotVehicleProfile.DEFAULT_TWO_WHEELER.powerDecodingMode)
         assertEquals(NinebotPowerDecodingMode.STANDARD, NinebotVehicleProfile.SCOOTER_GT3.powerDecodingMode)
