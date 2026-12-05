@@ -7449,6 +7449,7 @@ final class NinebotDashCoreTests: XCTestCase {
             logsLock.withLock { logs.append(msg) }
         }
         client.setNitroPollingEnabled(true)
+        client.setGearPollingMode(.fast)
         client.connect(
             credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16),
             profile: .defaultTwoWheeler
@@ -7468,22 +7469,29 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(client.telemetry.nosPercent, 80)
         XCTAssertEqual(client.telemetry.nosOpen, true)
 
-        // Simulate handlebar gear shift 5 -> 3 -> 0 (matching real Mz330 capture!)
+        // Simulate handlebar gear shift 5 -> 3 -> 0 (matching real Mz330 capture!) under fast gear polling
+        let shiftStart = Date()
         vehicle.setRegister(board: 0x01, register: 0x09, uint16LE: 3)
-        let deadline2 = Date().addingTimeInterval(2.0)
+        let deadline2 = Date().addingTimeInterval(1.2)
         while Date() < deadline2 && client.telemetry.gearRaw != 3 {
-            Thread.sleep(forTimeInterval: 0.02)
+            Thread.sleep(forTimeInterval: 0.015)
         }
         XCTAssertEqual(client.telemetry.gearRaw, 3)
         XCTAssertEqual(client.telemetry.gearReading.label, "S")
 
         vehicle.setRegister(board: 0x01, register: 0x09, uint16LE: 0)
-        let deadline3 = Date().addingTimeInterval(2.0)
+        let deadline3 = Date().addingTimeInterval(1.2)
         while Date() < deadline3 && client.telemetry.gearRaw != 0 {
-            Thread.sleep(forTimeInterval: 0.02)
+            Thread.sleep(forTimeInterval: 0.015)
         }
+        let twoShiftsSec = Date().timeIntervalSince(shiftStart)
         XCTAssertEqual(client.telemetry.gearRaw, 0)
         XCTAssertEqual(client.telemetry.gearReading.label, "A")
+        XCTAssertLessThan(twoShiftsSec, 1.0, "Fast gear polling should surface two consecutive shifts well under 1.0s, took \(twoShiftsSec)s")
+        let speedPolls = vehicle.auditedRequests.filter { !$0.isHandshake && $0.board == 0x01 && $0.register == 0x26 }.count
+        let gearPolls = vehicle.auditedRequests.filter { !$0.isHandshake && $0.board == 0x01 && $0.register == 0x09 }.count
+        XCTAssertGreaterThanOrEqual(gearPolls, 3)
+        XCTAssertGreaterThan(speedPolls, gearPolls, "Fast gear polling must never starve live speed polls (\(speedPolls) vs \(gearPolls))")
 
         let capturedLogs = logsLock.withLock { logs }
         XCTAssertTrue(capturedLogs.contains { $0.contains("原厂档位 (0x01:0x09) 已识别：raw=5 -> X1") })
@@ -7493,6 +7501,86 @@ final class NinebotDashCoreTests: XCTestCase {
         client.disconnect()
         client.syncBarrier()
         XCTAssertNil(client.telemetry.gearRaw)
+    }
+
+    func testDemandDrivenGearPollingPolicyZeroReadsWhenOffAndDynamicToggle() throws {
+        // 1. Declarative `usesGear` theme capability contract: only gear-aware themes opt into DIS 0x01:0x09 polling
+        XCTAssertTrue(DashboardTheme.gearShift.capabilities.usesGear)
+        XCTAssertTrue(DashboardTheme.gearShift.capabilities.requiresNinebotBLE)
+        for theme in DashboardTheme.allCases where theme != .gearShift {
+            XCTAssertFalse(theme.capabilities.usesGear, "\(theme.rawValue) does not render gear and must stay usesGear=false")
+        }
+
+        // 2. Policy truth table: non-gear themes & external-controller gear -> .off; BLE advanced diagnostics -> .standard; gearShift -> .fast
+        let nonGearCaps = DashboardTheme.cyberSport.capabilities
+        let gearBadgeCaps = ThemeCapabilities(isReactiveLayout: true, requiresNinebotBLE: false, usesGear: true)
+        let gearCinemaCaps = DashboardTheme.gearShift.capabilities
+
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: nonGearCaps, diagnosticProbeActive: false, externalControllerSuppliesGear: false), .off)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: nonGearCaps, diagnosticProbeActive: true, externalControllerSuppliesGear: false), .standard)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearBadgeCaps, diagnosticProbeActive: false, externalControllerSuppliesGear: false), .standard)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearCinemaCaps, diagnosticProbeActive: false, externalControllerSuppliesGear: false), .fast)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearCinemaCaps, diagnosticProbeActive: false, externalControllerSuppliesGear: true), .off)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearCinemaCaps, diagnosticProbeActive: true, externalControllerSuppliesGear: true), .standard)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearCinemaCaps, diagnosticProbeActive: true, externalControllerSuppliesGear: false), .fast)
+
+        // 3. Default `.off` mode MUST send ZERO `0x01:0x09` reads even on a scooter that supports gear
+        let transport = MockBLETransport()
+        let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 220) // 22.0 km/h
+        vehicle.setRegister(board: 0x01, register: 0xBD, int16LE: 650)  // 650 W
+        vehicle.setRegister(board: 0x01, register: 0xB5, uint16LE: 88)  // 88%
+        vehicle.setRegister(board: 0x01, register: 0x09, uint16LE: 3)   // S
+        vehicle.attach(to: transport)
+
+        let timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.08,
+            pollIntervalSec: 0.008,
+            registerCooldownSec: 5.0,
+            maxRegisterCooldownSec: 60.0,
+            maxConsecutiveTimeouts: 4,
+            maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.06,
+            reconnectMaxDelaySec: 0.12
+        )
+        let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+        client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+
+        let dOff = Date().addingTimeInterval(2.0)
+        while Date() < dOff && client.readStats.ok < 20 {
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        XCTAssertGreaterThanOrEqual(client.readStats.ok, 20)
+        let gearPollsWhileOff = vehicle.auditedRequests.filter { !$0.isHandshake && $0.board == 0x01 && $0.register == 0x09 }.count
+        XCTAssertEqual(gearPollsWhileOff, 0, "Default `.off` mode must emit ZERO 0x01:0x09 gear reads, got \(gearPollsWhileOff)")
+        XCTAssertNil(client.telemetry.gearRaw)
+
+        // 4. Mid-session switch `.off -> .fast` immediately reads gear within ~100ms
+        client.setGearPollingMode(.fast)
+        let dFast = Date().addingTimeInterval(1.0)
+        while Date() < dFast && client.telemetry.gearRaw != 3 {
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        XCTAssertEqual(client.telemetry.gearRaw, 3)
+        XCTAssertEqual(client.telemetry.gearReading.label, "S")
+
+        // 5. Switching back `.fast -> .off` immediately clears cached gear AND stops future `0x01:0x09` reads
+        client.setGearPollingMode(.off)
+        client.syncBarrier()
+        XCTAssertNil(client.telemetry.gearRaw, "Switching gear polling `.off` must clear stale gear telemetry")
+        let countRightAfterOff = vehicle.auditedRequests.filter { !$0.isHandshake && $0.board == 0x01 && $0.register == 0x09 }.count
+        let readsBefore = client.readStats.ok
+        let dQuiet = Date().addingTimeInterval(1.5)
+        while Date() < dQuiet && (client.readStats.ok - readsBefore) < 16 {
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        let countLaterAfterOff = vehicle.auditedRequests.filter { !$0.isHandshake && $0.board == 0x01 && $0.register == 0x09 }.count
+        XCTAssertLessThanOrEqual(countLaterAfterOff - countRightAfterOff, 0, "No new 0x01:0x09 reads should be issued after turning `.off`")
+        XCTAssertNil(client.telemetry.gearRaw)
+
+        client.disconnect()
+        client.syncBarrier()
     }
 
     func testVehicleGearArbiterPriorityAndParkedFrameGate() {
@@ -7571,6 +7659,16 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.20), "Parked gear-shift animation must keep full FPS at +50ms")
         XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.95), "Parked gear-shift animation must keep full FPS at +800ms")
         XCTAssertFalse(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 11.10), "Frame gate returns to idle throttle once 0.90s gear transition finishes")
+
+        // Gear-cinema themes (`requiresNinebotBLE`, e.g. `gearShift`) hold full FPS across their full 1.18s shift animation (1.25s gate)
+        let gearGate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        var parkedGS = TelemetrySnapshot(speedKmh: 0, vehicleGear: VehicleGearReading.fromNinebotRaw(2))
+        XCTAssertTrue(gearGate.shouldSend(snapshot: parkedGS, theme: .gearShift, uptime: 20.0))
+        parkedGS.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
+        XCTAssertTrue(gearGate.shouldSend(snapshot: parkedGS, theme: .gearShift, uptime: 20.10))
+        XCTAssertTrue(gearGate.shouldSend(snapshot: parkedGS, theme: .gearShift, uptime: 21.20), "GearShift 1.18s cinema shift must hold full FPS at +1.10s")
+        XCTAssertTrue(gearGate.shouldSend(snapshot: parkedGS, theme: .gearShift, uptime: 21.33), "GearShift continues smoothly at +1.23s (< 1.25s)")
+        XCTAssertFalse(gearGate.shouldSend(snapshot: parkedGS, theme: .gearShift, uptime: 21.38), "After 1.25s shift completes (+1.28s), continuousDynamic returns to its 0.08s idle cadence")
 
         // ReactiveThemeState gear-shift animation bus (upshift +1, progress/pulse decay, downshift -1)
         let rxState = ReactiveThemeState()

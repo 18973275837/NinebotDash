@@ -1026,8 +1026,35 @@ final class DashboardController: ObservableObject {
         didSet {
             UserDefaults.standard.set(selectedTheme.rawValue, forKey: "nd_theme")
             pipeline.update(theme: selectedTheme)
+            syncGearPollingModeToBLEClient()
             syncTFTNaviThemeToBLEClient(forceSend: false)
         }
+    }
+
+    private var bleGearDiagnosticProbeActive: Bool = false
+    private var lastAppliedGearPollingMode: NinebotGearPollingMode?
+
+    /// Temporarily enables standard gear polling while the user expands "高级车型参数" in BLE settings.
+    func setBLEGearDiagnosticProbeActive(_ active: Bool) {
+        guard bleGearDiagnosticProbeActive != active else { return }
+        bleGearDiagnosticProbeActive = active
+        syncGearPollingModeToBLEClient()
+    }
+
+    /// Resolves and applies demand-driven `DIS 0x01:0x09` polling mode (`.off` for non-gear themes
+    /// or whenever an external controller already supplies live gear).
+    private func syncGearPollingModeToBLEClient() {
+        let ctrlSuppliesGear = externalControllerConfig.enabled
+            && controllerState.isConnected
+            && (controllerTelemetry.gear.map { VehicleGearReading.fromExternalControllerRaw($0).hasData } ?? false)
+        let mode = NinebotBLETelemetryClient.resolveGearPollingMode(
+            themeCapabilities: selectedTheme.capabilities,
+            diagnosticProbeActive: bleGearDiagnosticProbeActive,
+            externalControllerSuppliesGear: ctrlSuppliesGear
+        )
+        guard mode != lastAppliedGearPollingMode else { return }
+        lastAppliedGearPollingMode = mode
+        bleClient.setGearPollingMode(mode)
     }
 
     /// User-starred themes (pinned to the front of the home strip, filterable in the gallery).
@@ -1710,6 +1737,7 @@ final class DashboardController: ObservableObject {
         bleClient.configureTFTProjection(enabled: hasEverConnectedBLE && bleProjectionTriggerEnabled, mode: bleProjectionMode)
         syncTFTNaviThemeToBLEClient(forceSend: false)
         bleClient.setNitroPollingEnabled(nitroEnabled && nitroMode != .algorithmOnly)
+        syncGearPollingModeToBLEClient()
         applyXiaohaScannerConfig()
         startDashboardWiFiMonitor()
         logEnvironmentSnapshot(reason: "应用启动")
@@ -2406,6 +2434,7 @@ final class DashboardController: ObservableObject {
         persistExternalControllerConfig(normalized)
         pipeline.update(controllerConfig: normalized)
         externalControllerClient.updateConfig(normalized)
+        syncGearPollingModeToBLEClient()
         if prev.enabled && !normalized.enabled {
             appendLog("已关闭外接控制器连接并断开链路", category: "CTRL")
         }
@@ -3285,6 +3314,7 @@ final class DashboardController: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.controllerState = newState
+                self.syncGearPollingModeToBLEClient()
                 if newState.isConnected && self.disableDemoOnceControllerConnects {
                     self.disableDemoOnceControllerConnects = false
                     if self.isDemoMode {
@@ -3298,7 +3328,9 @@ final class DashboardController: ObservableObject {
         }
         externalControllerClient.onTelemetryUpdated = { [weak self] data in
             Task { @MainActor [weak self] in
-                self?.controllerTelemetry = data
+                guard let self else { return }
+                self.controllerTelemetry = data
+                self.syncGearPollingModeToBLEClient()
             }
         }
         externalControllerClient.onConnectedDeviceUpdated = { [weak self] devName, devID in

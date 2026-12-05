@@ -5006,6 +5006,16 @@ class NinebotDashCoreTest {
         assertTrue(gate.shouldSend(parkedX1, DashboardTheme.CYBER_SPORT, 10.20))
         assertTrue(gate.shouldSend(parkedX1, DashboardTheme.CYBER_SPORT, 10.95))
         assertFalse(gate.shouldSend(parkedX1, DashboardTheme.CYBER_SPORT, 11.10))
+
+        // Gear-cinema themes (`requiresNinebotBLE`, e.g. `GEAR_SHIFT`) hold full FPS across their full 1.18s shift animation (1.25s gate)
+        val gearGate = DashboardFrameGate(0.5)
+        val parkedGsD = TelemetrySnapshot(speedKmh = 0.0, vehicleGear = VehicleGearReading.fromNinebotRaw(2))
+        assertTrue(gearGate.shouldSend(parkedGsD, DashboardTheme.GEAR_SHIFT, 20.0))
+        val parkedGsS = parkedGsD.copy(vehicleGear = VehicleGearReading.fromNinebotRaw(3))
+        assertTrue(gearGate.shouldSend(parkedGsS, DashboardTheme.GEAR_SHIFT, 20.10))
+        assertTrue(gearGate.shouldSend(parkedGsS, DashboardTheme.GEAR_SHIFT, 21.20))
+        assertTrue(gearGate.shouldSend(parkedGsS, DashboardTheme.GEAR_SHIFT, 21.33))
+        assertFalse(gearGate.shouldSend(parkedGsS, DashboardTheme.GEAR_SHIFT, 21.38))
     }
 
     @Test
@@ -5033,6 +5043,7 @@ class NinebotDashCoreTest {
         val logs = java.util.Collections.synchronizedList(mutableListOf<String>())
         client.onLog = { logs.add(it) }
         client.setNitroPollingEnabled(true)
+        client.setGearPollingMode(NinebotGearPollingMode.FAST)
         client.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
 
         val d1 = System.currentTimeMillis() + 2500L
@@ -5046,21 +5057,28 @@ class NinebotDashCoreTest {
         assertEquals(80, client.telemetry.nosPercent)
         assertEquals(true, client.telemetry.nosOpen)
 
+        val shiftStartMs = System.currentTimeMillis()
         vehicle.setRegisterUInt16LE(0x01, 0x09, 3)
-        val d2 = System.currentTimeMillis() + 2000L
+        val d2 = System.currentTimeMillis() + 1200L
         while (System.currentTimeMillis() < d2 && client.telemetry.gearRaw != 3) {
-            Thread.sleep(20)
+            Thread.sleep(15)
         }
         assertEquals(3, client.telemetry.gearRaw)
         assertEquals("S", client.telemetry.gearReading.label)
 
         vehicle.setRegisterUInt16LE(0x01, 0x09, 0)
-        val d3 = System.currentTimeMillis() + 2000L
+        val d3 = System.currentTimeMillis() + 1200L
         while (System.currentTimeMillis() < d3 && client.telemetry.gearRaw != 0) {
-            Thread.sleep(20)
+            Thread.sleep(15)
         }
+        val twoShiftsMs = System.currentTimeMillis() - shiftStartMs
         assertEquals(0, client.telemetry.gearRaw)
         assertEquals("A", client.telemetry.gearReading.label)
+        assertTrue("Fast gear polling should surface two shifts well under 1000ms, took ${twoShiftsMs}ms", twoShiftsMs < 1000L)
+        val speedPolls = vehicle.auditedRequests.count { !it.isHandshake && it.board == 0x01 && it.register == 0x26 }
+        val gearPolls = vehicle.auditedRequests.count { !it.isHandshake && it.board == 0x01 && it.register == 0x09 }
+        assertTrue(gearPolls >= 3)
+        assertTrue("Fast gear polling must never starve live speed polls ($speedPolls vs $gearPolls)", speedPolls > gearPolls)
 
         val snapshotLogs = synchronized(logs) { logs.toList() }
         assertTrue(snapshotLogs.any { it.contains("原厂档位 (0x01:0x09) 已识别：raw=5 -> X1") })
@@ -5070,6 +5088,90 @@ class NinebotDashCoreTest {
         client.disconnect()
         client.syncBarrier()
         assertNull(client.telemetry.gearRaw)
+        client.shutdown()
+    }
+
+    @Test
+    fun testDemandDrivenGearPollingPolicyZeroReadsWhenOffAndDynamicToggle() {
+        // 1. Declarative `usesGear` theme capability contract: only gear-aware themes opt into DIS 0x01:0x09 polling
+        assertTrue(DashboardTheme.GEAR_SHIFT.capabilities.usesGear)
+        assertTrue(DashboardTheme.GEAR_SHIFT.capabilities.requiresNinebotBLE)
+        for (theme in DashboardTheme.entries) {
+            if (theme != DashboardTheme.GEAR_SHIFT) {
+                assertFalse("${theme.rawValue} does not render gear and must stay usesGear=false", theme.capabilities.usesGear)
+            }
+        }
+
+        // 2. Policy truth table
+        val nonGearCaps = DashboardTheme.CYBER_SPORT.capabilities
+        val gearBadgeCaps = ThemeCapabilities(isReactiveLayout = true, requiresNinebotBLE = false, usesGear = true)
+        val gearCinemaCaps = DashboardTheme.GEAR_SHIFT.capabilities
+
+        assertEquals(NinebotGearPollingMode.OFF, NinebotBLETelemetryClient.resolveGearPollingMode(nonGearCaps, false, false))
+        assertEquals(NinebotGearPollingMode.STANDARD, NinebotBLETelemetryClient.resolveGearPollingMode(nonGearCaps, true, false))
+        assertEquals(NinebotGearPollingMode.STANDARD, NinebotBLETelemetryClient.resolveGearPollingMode(gearBadgeCaps, false, false))
+        assertEquals(NinebotGearPollingMode.FAST, NinebotBLETelemetryClient.resolveGearPollingMode(gearCinemaCaps, false, false))
+        assertEquals(NinebotGearPollingMode.OFF, NinebotBLETelemetryClient.resolveGearPollingMode(gearCinemaCaps, false, true))
+        assertEquals(NinebotGearPollingMode.STANDARD, NinebotBLETelemetryClient.resolveGearPollingMode(gearCinemaCaps, true, true))
+        assertEquals(NinebotGearPollingMode.FAST, NinebotBLETelemetryClient.resolveGearPollingMode(gearCinemaCaps, true, false))
+
+        // 3. Default OFF mode MUST send ZERO `0x01:0x09` reads even on a scooter that supports gear
+        val transport = MockBLETransport()
+        val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16).apply {
+            setRegisterUInt16LE(0x01, 0x26, 220)
+            setRegisterInt16LE(0x01, 0xBD, 650)
+            setRegisterUInt16LE(0x01, 0xB5, 88)
+            setRegisterUInt16LE(0x01, 0x09, 3) // S
+            attach(transport)
+        }
+        val fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0,
+            requestTimeoutSec = 0.08,
+            pollIntervalSec = 0.008,
+            registerCooldownSec = 5.0,
+            maxRegisterCooldownSec = 60.0,
+            maxConsecutiveTimeouts = 4,
+            maxConsecutiveMACErrors = 2,
+            reconnectBaseDelaySec = 0.06,
+            reconnectMaxDelaySec = 0.12
+        )
+        val client = NinebotBLETelemetryClient(transport, fastTiming)
+        client.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+
+        val dOff = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < dOff && client.readStats.first < 20) {
+            Thread.sleep(15)
+        }
+        assertTrue(client.readStats.first >= 20)
+        val gearPollsWhileOff = vehicle.auditedRequests.count { !it.isHandshake && it.board == 0x01 && it.register == 0x09 }
+        assertEquals("Default OFF mode must emit ZERO 0x01:0x09 gear reads", 0, gearPollsWhileOff)
+        assertNull(client.telemetry.gearRaw)
+
+        // 4. Mid-session switch OFF -> FAST immediately reads gear
+        client.setGearPollingMode(NinebotGearPollingMode.FAST)
+        val dFast = System.currentTimeMillis() + 1000L
+        while (System.currentTimeMillis() < dFast && client.telemetry.gearRaw != 3) {
+            Thread.sleep(15)
+        }
+        assertEquals(3, client.telemetry.gearRaw)
+        assertEquals("S", client.telemetry.gearReading.label)
+
+        // 5. Switching back FAST -> OFF immediately clears cached gear AND stops future `0x01:0x09` reads
+        client.setGearPollingMode(NinebotGearPollingMode.OFF)
+        client.syncBarrier()
+        assertNull(client.telemetry.gearRaw)
+        val countRightAfterOff = vehicle.auditedRequests.count { !it.isHandshake && it.board == 0x01 && it.register == 0x09 }
+        val readsBefore = client.readStats.first
+        val dQuiet = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < dQuiet && (client.readStats.first - readsBefore) < 16) {
+            Thread.sleep(15)
+        }
+        val countLaterAfterOff = vehicle.auditedRequests.count { !it.isHandshake && it.board == 0x01 && it.register == 0x09 }
+        assertEquals(0, countLaterAfterOff - countRightAfterOff)
+        assertNull(client.telemetry.gearRaw)
+
+        client.disconnect()
+        client.syncBarrier()
         client.shutdown()
     }
 }

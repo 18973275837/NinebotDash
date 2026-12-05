@@ -612,6 +612,7 @@ fun MainScreen(
             onDismiss = {
                 runtime.stopBleScan()
                 runtime.cancelBlePairing()
+                runtime.setBleGearDiagnosticProbeActive(false)
                 openBlePairingDirectly = false
                 showBleSettings = false
             },
@@ -655,7 +656,8 @@ fun MainScreen(
                     runtime.startBleScan()
                 }
             },
-            onStopScan = { runtime.stopBleScan() }
+            onStopScan = { runtime.stopBleScan() },
+            onGearDiagnosticProbeChange = { runtime.setBleGearDiagnosticProbeActive(it) }
         )
     }
 

@@ -108,7 +108,8 @@ data class ThemeCapabilities(
     val usesMapBackdrop: Boolean = false,
     val isContinuousDynamic: Boolean = false,
     val usesFullScreenMap: Boolean = false,
-    val requiresNinebotBLE: Boolean = false
+    val requiresNinebotBLE: Boolean = false,
+    val usesGear: Boolean = false
 )
 
 // NOTE: `DashboardTheme` is auto-generated in `GeneratedThemeRegistry.kt` by `Tools/sync_themes.py`.
