@@ -448,10 +448,14 @@ private final class RenderPipeline {
                 levelPercent: 82.0,
                 intensity: 1.0,
                 isFactorySource: false,
-                colorId: curNitroCfg.colorPreset.rawValue
+                colorId: curNitroCfg.colorPreset.rawValue,
+                strobeDelaySec: curNitroCfg.strobeDelaySec
             )
         } else if curDemo && curDemoNitroState == "off" {
-            snap.nitro = NitroReading(colorId: curNitroCfg.colorPreset.rawValue)
+            snap.nitro = NitroReading(
+                colorId: curNitroCfg.colorPreset.rawValue,
+                strobeDelaySec: curNitroCfg.strobeDelaySec
+            )
         } else {
             snap.nitro = nitroReading
         }
@@ -1153,7 +1157,7 @@ final class DashboardController: ObservableObject {
             guard oldValue != nitroAlgorithmCooldownEnabled else { return }
             UserDefaults.standard.set(nitroAlgorithmCooldownEnabled, forKey: "nd_nitro_cooldown")
             syncNitroConfigToPipeline()
-            appendLog("算法氮气蓄力冷却已\(nitroAlgorithmCooldownEnabled ? "开启（爆闪2s+10s纯氮气/静置3s回充）" : "关闭（无限爆发模式）")", category: "NOS")
+            appendLog("算法氮气蓄力冷却已\(nitroAlgorithmCooldownEnabled ? "开启（蓄力满格爆发/静置3s回充）" : "关闭（无限爆发模式）")", category: "NOS")
         }
     }
 
@@ -1166,6 +1170,29 @@ final class DashboardController: ObservableObject {
         }
     }
 
+    @Published var nitroStrobeDelaySec: Double = NitroBoostConfig.defaultStrobeDelaySec {
+        didSet {
+            let snapped = min(
+                max((nitroStrobeDelaySec * 10.0).rounded() / 10.0, NitroBoostConfig.minStrobeDelaySec),
+                NitroBoostConfig.maxStrobeDelaySec
+            )
+            if abs(snapped - nitroStrobeDelaySec) > 1e-6 {
+                nitroStrobeDelaySec = snapped
+                return
+            }
+            guard abs(oldValue - nitroStrobeDelaySec) > 1e-6 else { return }
+            UserDefaults.standard.set(nitroStrobeDelaySec, forKey: "nd_nitro_strobe_delay_sec")
+            syncNitroConfigToPipeline()
+        }
+    }
+
+    func logNitroStrobeDelayChange() {
+        let label = nitroStrobeDelaySec <= 0.01
+            ? "立即进入（0.0秒）"
+            : String(format: "%.1f 秒", nitroStrobeDelaySec)
+        appendLog("氮气爆闪延迟调整为：\(label)", category: "NOS")
+    }
+
     private var demoNitroPreviewState: String = "auto"
 
     private func currentNitroConfig() -> NitroBoostConfig {
@@ -1174,7 +1201,8 @@ final class DashboardController: ObservableObject {
             mode: nitroMode,
             sensitivity: nitroSensitivity,
             algorithmCooldownEnabled: nitroAlgorithmCooldownEnabled,
-            colorPreset: nitroColorPreset
+            colorPreset: nitroColorPreset,
+            strobeDelaySec: nitroStrobeDelaySec
         )
     }
 
@@ -1574,6 +1602,13 @@ final class DashboardController: ObservableObject {
         }
         if let savedNitroColor = d.string(forKey: "nd_nitro_color") {
             nitroColorPreset = NitroColorPreset.fromRaw(savedNitroColor)
+        }
+        if d.object(forKey: "nd_nitro_strobe_delay_sec") != nil {
+            let rawDelay = d.double(forKey: "nd_nitro_strobe_delay_sec")
+            nitroStrobeDelaySec = min(
+                max((rawDelay * 10.0).rounded() / 10.0, NitroBoostConfig.minStrobeDelaySec),
+                NitroBoostConfig.maxStrobeDelaySec
+            )
         }
         if d.object(forKey: "nd_gps_lag_comp") != nil {
             gpsLagCompensationSec = min(max(d.double(forKey: "nd_gps_lag_comp"), 0.4), 2.4)

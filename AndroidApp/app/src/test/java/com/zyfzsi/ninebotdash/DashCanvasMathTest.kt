@@ -8,6 +8,7 @@ import com.zyfzsi.ninebotdash.core.battery.BatterySourceKind
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardScreenSize
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
+import com.zyfzsi.ninebotdash.core.telemetry.NitroReading
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.ThemeCompatibility
@@ -366,5 +367,102 @@ class DashCanvasMathTest {
         assertFalse(stageIdle.navDockedLeft)
         assertTrue(stageIdle.navSlot.rect.minX > 680.0)
         assertEquals(540.0 - 34.0, stageIdle.workRect.maxY, 0.01)
+    }
+
+    @Test
+    fun nitroStrobeDelayAndImmediateEntryStateMachine() {
+        // 0.0s delay -> immediate Pure Nitro takeover on first active frame (zero strobe, zero NaN)
+        val fxImm = NitroOverlayFXState()
+        val baseMs = 1_700_001_000_000L
+        stepNitroOverlayFX(
+            fxImm,
+            TelemetrySnapshot(
+                speedKmh = 56.0,
+                vehiclePowerWatts = 2000.0,
+                timestampMs = baseMs,
+                nitro = NitroReading(strobeDelaySec = 0.0)
+            ),
+            "cyber"
+        )
+        assertEquals(0.0, fxImm.takeoverMix, 1e-6)
+
+        stepNitroOverlayFX(
+            fxImm,
+            TelemetrySnapshot(
+                speedKmh = 58.0,
+                vehiclePowerWatts = 2100.0,
+                timestampMs = baseMs + 67L,
+                nitro = NitroReading(
+                    isEnabled = true, hasTank = true, isOpen = true, isActive = true,
+                    levelPercent = 95.0, intensity = 1.0, strobeDelaySec = 0.0
+                )
+            ),
+            "cyber"
+        )
+        assertEquals(0.0, fxImm.strobeMix, 1e-6)
+        assertEquals(1.0, fxImm.edgeSteadyMix, 1e-6)
+        assertEquals(1.0, fxImm.shuttleMix, 1e-6)
+        assertEquals(1.0, fxImm.takeoverMix, 1e-6)
+        assertFalse(fxImm.strobePhase.isNaN())
+
+        // 0.8s custom delay -> Stage 1 strobe at 0.5s, Stage 2 dissolve at 1.25s
+        val fxShort = NitroOverlayFXState()
+        val shortBase = 1_700_002_000_000L
+        stepNitroOverlayFX(
+            fxShort,
+            TelemetrySnapshot(speedKmh = 52.0, timestampMs = shortBase, nitro = NitroReading(strobeDelaySec = 0.8)),
+            "cyber"
+        )
+        val activeShort = NitroReading(
+            isEnabled = true, hasTank = true, isOpen = true, isActive = true,
+            levelPercent = 90.0, intensity = 1.0, strobeDelaySec = 0.8
+        )
+        for (i in 1..10) {
+            stepNitroOverlayFX(
+                fxShort,
+                TelemetrySnapshot(speedKmh = 52.0, timestampMs = shortBase + i * 50L, nitro = activeShort),
+                "cyber"
+            )
+        }
+        assertEquals(1.0, fxShort.strobeMix, 1e-6)
+        assertEquals(0.0, fxShort.takeoverMix, 1e-6)
+
+        for (i in 11..25) {
+            stepNitroOverlayFX(
+                fxShort,
+                TelemetrySnapshot(speedKmh = 52.0, timestampMs = shortBase + i * 50L, nitro = activeShort),
+                "cyber"
+            )
+        }
+        assertTrue(fxShort.takeoverMix > 0.4)
+
+        // 3.0s max delay -> Stage 1 strobe at 2.5s, locked Stage 3 at 4.0s
+        val fxLong = NitroOverlayFXState()
+        val longBase = 1_700_003_000_000L
+        stepNitroOverlayFX(
+            fxLong,
+            TelemetrySnapshot(speedKmh = 52.0, timestampMs = longBase, nitro = NitroReading(strobeDelaySec = 3.0)),
+            "cyber"
+        )
+        val activeLong = activeShort.copy(strobeDelaySec = 3.0)
+        for (i in 1..50) {
+            stepNitroOverlayFX(
+                fxLong,
+                TelemetrySnapshot(speedKmh = 52.0, timestampMs = longBase + i * 50L, nitro = activeLong),
+                "cyber"
+            )
+        }
+        assertEquals(1.0, fxLong.strobeMix, 1e-6)
+        assertEquals(0.0, fxLong.takeoverMix, 1e-6)
+
+        for (i in 51..80) {
+            stepNitroOverlayFX(
+                fxLong,
+                TelemetrySnapshot(speedKmh = 52.0, timestampMs = longBase + i * 50L, nitro = activeLong),
+                "cyber"
+            )
+        }
+        assertEquals(1.0, fxLong.takeoverMix, 1e-6)
+        assertEquals(0.0, fxLong.strobeMix, 1e-6)
     }
 }

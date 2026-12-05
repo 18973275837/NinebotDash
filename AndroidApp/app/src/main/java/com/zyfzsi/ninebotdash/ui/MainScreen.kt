@@ -530,6 +530,7 @@ fun MainScreen(
             onNitroSensitivityChange = { runtime.setNitroSensitivity(it) },
             onNitroCooldownChange = { runtime.setNitroAlgorithmCooldownEnabled(it) },
             onNitroColorChange = { runtime.setNitroColorPreset(it) },
+            onNitroStrobeDelayChange = { runtime.setNitroStrobeDelaySec(it) },
             onToggleHttpPreview = { runtime.setPreviewServerEnabled(it) },
             onCopyHttpPreviewUrl = { onCopyText("预览地址", state.httpPreviewUrl) },
             onOpenHttpPreviewLocal = { onOpenUrl("http://127.0.0.1:${state.activeHttpPort}") },

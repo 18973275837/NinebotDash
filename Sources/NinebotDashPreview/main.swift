@@ -1384,7 +1384,29 @@ if CommandLine.arguments.contains("--self-test") {
                     }
                 }
                 check(themeDiff == 0, "Pure Nitro takeover replaces underlying theme 100% (diff=\(themeDiff))")
-                print("[PASS] 20/20 Nitro Boost (2s explosive strobe -> warp -> steady pure Nitro + urban algorithm)")
+
+                // Realtime sensitivity & 0.0s immediate entry verification
+                let rtEngine = NitroBoostEngine()
+                var rtOut = NitroReading()
+                for i in 0..<8 {
+                    rtOut = rtEngine.step(
+                        config: NitroBoostConfig(enabled: true, mode: .algorithmOnly, sensitivity: .realtime, algorithmCooldownEnabled: false, strobeDelaySec: 0.0),
+                        dt: 0.05, speedKmh: 6.0 + Double(i) * 0.4, vehiclePowerWatts: 340.0 + Double(i) * 20.0, longitudinalG: 0.07,
+                        batteryNominalVoltage: 72, batteryVoltageVolts: 75.8, bleConnected: true,
+                        factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+                    )
+                }
+                check(rtOut.isActive && rtOut.strobeDelaySec == 0.0, "Realtime sensitivity ignites on gentle acceleration and preserves 0.0s strobe delay")
+                let immFX = NitroOverlayFXState()
+                var immSnap = snap
+                immSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_500.0)
+                immSnap.nitro = NitroReading(strobeDelaySec: 0.0)
+                stepNitroOverlayFX(fx: immFX, s: immSnap, themeKey: "cyber")
+                immSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_500.0 + 1.0 / 15.0)
+                immSnap.nitro = NitroReading(isEnabled: true, hasTank: true, isOpen: true, isActive: true, levelPercent: 95.0, intensity: 1.0, isFactorySource: false, strobeDelaySec: 0.0)
+                stepNitroOverlayFX(fx: immFX, s: immSnap, themeKey: "cyber")
+                check(immFX.strobeMix == 0.0 && immFX.takeoverMix == 1.0, "0.0s strobe delay skips flashing and enters Pure Nitro on frame 1")
+                print("[PASS] 20/20 Nitro Boost (0..3s strobe delay, immediate entry, realtime sensitivity & urban algorithm)")
             }
 
             print("ALL 20 SELF-TESTS PASSED!")

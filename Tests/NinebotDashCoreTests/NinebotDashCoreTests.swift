@@ -5527,6 +5527,214 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(paletteSignatures.count, 8, "All 8 Nitro color presets must render distinct visual palettes")
     }
 
+    func testNitroStrobeDelaySliderAndRealtimeSensitivity() throws {
+        // 1. Strobe delay config defaults, bounds, and propagation into NitroReading
+        XCTAssertEqual(NitroBoostConfig.default.strobeDelaySec, 2.0, accuracy: 1e-6)
+        XCTAssertEqual(NitroBoostConfig.minStrobeDelaySec, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(NitroBoostConfig.maxStrobeDelaySec, 3.0, accuracy: 1e-6)
+        XCTAssertEqual(NitroSensitivity.allCases.count, 4)
+        XCTAssertEqual(NitroSensitivity.fromRaw("realtime"), .realtime)
+        XCTAssertEqual(NitroSensitivity.fromRaw("REALTIME"), .realtime)
+
+        let clampEngine = NitroBoostEngine()
+        let lowOut = clampEngine.step(
+            config: NitroBoostConfig(enabled: true, strobeDelaySec: -1.5),
+            dt: 0.05, speedKmh: 0, vehiclePowerWatts: 0, longitudinalG: 0,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 76, bleConnected: false,
+            factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+        )
+        XCTAssertEqual(lowOut.strobeDelaySec, 0.0, accuracy: 1e-6)
+        let highOut = clampEngine.step(
+            config: NitroBoostConfig(enabled: true, strobeDelaySec: 8.0),
+            dt: 0.05, speedKmh: 0, vehiclePowerWatts: 0, longitudinalG: 0,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 76, bleConnected: false,
+            factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+        )
+        XCTAssertEqual(highOut.strobeDelaySec, 3.0, accuracy: 1e-6)
+
+        // 2. Realtime sensitivity with BLE power: triggers on gentle acceleration (far below 72V 1800W floor)
+        //    with zero debounce, stays off at standstill, exits on steady cruise & braking, and re-ignites cleanly.
+        let rtBle = NitroBoostEngine()
+        let rtCfgUnlimited = NitroBoostConfig(
+            enabled: true,
+            mode: .algorithmOnly,
+            sensitivity: .realtime,
+            algorithmCooldownEnabled: false,
+            strobeDelaySec: 0.0
+        )
+        let idleRead = rtBle.step(
+            config: rtCfgUnlimited, dt: 0.05, speedKmh: 1.5, vehiclePowerWatts: 180, longitudinalG: 0.08,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 76.0, bleConnected: true,
+            factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+        )
+        XCTAssertFalse(idleRead.isActive, "Realtime mode must not false-trigger below 3 km/h standstill threshold")
+
+        rtBle.reset()
+        var rtRead = NitroReading()
+        for i in 0..<8 {
+            rtRead = rtBle.step(
+                config: rtCfgUnlimited, dt: 0.05, speedKmh: 6.0 + Double(i) * 0.4,
+                vehiclePowerWatts: 340.0 + Double(i) * 20.0, longitudinalG: 0.07,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 75.8, bleConnected: true,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertTrue(rtRead.isActive, "Realtime mode must trigger promptly on gentle 340W acceleration on a 72V bike")
+        XCTAssertEqual(rtRead.strobeDelaySec, 0.0, accuracy: 1e-6)
+
+        // Steady cruise (zero accel, flat watts) exits promptly within ~1.2s
+        for _ in 0..<24 {
+            rtRead = rtBle.step(
+                config: rtCfgUnlimited, dt: 0.05, speedKmh: 8.8,
+                vehiclePowerWatts: 220.0, longitudinalG: 0.0,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 75.8, bleConnected: true,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertFalse(rtRead.isActive, "Realtime mode must exit cleanly once the rider settles into steady cruise")
+
+        // Immediate re-ignition on next gentle acceleration in unlimited mode (zero refractory wait)
+        for i in 1...4 {
+            rtRead = rtBle.step(
+                config: rtCfgUnlimited, dt: 0.05, speedKmh: 8.8 + Double(i) * 0.5,
+                vehiclePowerWatts: 420.0 + Double(i) * 35.0, longitudinalG: 0.09,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 75.5, bleConnected: true,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertTrue(rtRead.isActive, "Realtime unlimited mode must re-ignite immediately on renewed acceleration")
+
+        // Immediate cutoff on regen braking
+        let brakeRead = rtBle.step(
+            config: rtCfgUnlimited, dt: 0.05, speedKmh: 11.0,
+            vehiclePowerWatts: -120.0, longitudinalG: -0.18,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 76.2, bleConnected: true,
+            factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+        )
+        XCTAssertFalse(brakeRead.isActive, "Realtime mode must cut off immediately on regen braking")
+
+        // 3. Realtime sensitivity on pure GPS+IMU (no BLE power)
+        let rtGps = NitroBoostEngine()
+        var gpsRead = NitroReading()
+        for i in 0..<10 {
+            gpsRead = rtGps.step(
+                config: rtCfgUnlimited, dt: 0.05, speedKmh: 8.0 + Double(i) * 0.35,
+                vehiclePowerWatts: nil, longitudinalG: 0.09,
+                batteryNominalVoltage: nil, batteryVoltageVolts: nil, bleConnected: false,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertTrue(gpsRead.isActive, "Realtime GPS+IMU fallback must trigger on gentle acceleration")
+
+        // 4. Overlay state machine: 0.0s = immediate entry into Pure Nitro on frame 1 (zero strobe, zero NaN)
+        let fxImmediate = NitroOverlayFXState()
+        var immSnap = TelemetrySnapshot(
+            speedKmh: 58.0, longitudinalG: 0.20, vehiclePowerWatts: 2100.0,
+            timestamp: Date(timeIntervalSince1970: 1_700_001_000.0), isSimulated: false
+        )
+        immSnap.nitro = NitroReading(strobeDelaySec: 0.0)
+        stepNitroOverlayFX(fx: fxImmediate, s: immSnap, themeKey: "cyber")
+        XCTAssertEqual(fxImmediate.takeoverMix, 0.0, accuracy: 1e-6)
+
+        immSnap.timestamp = Date(timeIntervalSince1970: 1_700_001_000.0 + 1.0 / 15.0)
+        immSnap.nitro = NitroReading(
+            isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+            levelPercent: 95.0, intensity: 1.0, isFactorySource: false,
+            colorId: "purple", strobeDelaySec: 0.0
+        )
+        stepNitroOverlayFX(fx: fxImmediate, s: immSnap, themeKey: "cyber")
+        XCTAssertEqual(fxImmediate.strobeMix, 0.0, accuracy: 1e-6, "0.0s delay must skip pre-strobe flashing")
+        XCTAssertEqual(fxImmediate.edgeSteadyMix, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(fxImmediate.shuttleMix, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(fxImmediate.takeoverMix, 1.0, accuracy: 1e-6, "0.0s delay must enter Pure Nitro on frame 1")
+        XCTAssertFalse(fxImmediate.strobePhase.isNaN)
+
+        // Pixel-level check: on a live renderer primed with inactive frame, 0.0s delay takes over 100% on frame 1
+        let immRendA = DashboardRenderer()
+        let immRendB = DashboardRenderer()
+        var liveSnap = immSnap
+        liveSnap.timestamp = Date(timeIntervalSince1970: 1_700_001_100.0)
+        liveSnap.nitro = NitroReading(strobeDelaySec: 0.0)
+        _ = immRendA.renderPixelBuffer(snapshot: liveSnap, theme: .cyberSport, screenProfile: .fiveInch, drawKeepoutGuides: false)
+        _ = immRendB.renderPixelBuffer(snapshot: liveSnap, theme: .daylightClean, screenProfile: .fiveInch, drawKeepoutGuides: false)
+
+        liveSnap.timestamp = Date(timeIntervalSince1970: 1_700_001_100.0 + 1.0 / 15.0)
+        liveSnap.nitro = NitroReading(
+            isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+            levelPercent: 95.0, intensity: 1.0, isFactorySource: false,
+            colorId: "purple", strobeDelaySec: 0.0
+        )
+        let pbA = try XCTUnwrap(immRendA.renderPixelBuffer(snapshot: liveSnap, theme: .cyberSport, screenProfile: .fiveInch, drawKeepoutGuides: false))
+        let pbB = try XCTUnwrap(immRendB.renderPixelBuffer(snapshot: liveSnap, theme: .daylightClean, screenProfile: .fiveInch, drawKeepoutGuides: false))
+        CVPixelBufferLockBaseAddress(pbA, .readOnly)
+        CVPixelBufferLockBaseAddress(pbB, .readOnly)
+        defer {
+            CVPixelBufferUnlockBaseAddress(pbB, .readOnly)
+            CVPixelBufferUnlockBaseAddress(pbA, .readOnly)
+        }
+        let ptrA = CVPixelBufferGetBaseAddress(pbA)!.assumingMemoryBound(to: UInt8.self)
+        let ptrB = CVPixelBufferGetBaseAddress(pbB)!.assumingMemoryBound(to: UInt8.self)
+        let bprImm = CVPixelBufferGetBytesPerRow(pbA)
+        var immDiff = 0
+        for y in stride(from: 0, to: 480, by: 8) {
+            for x in stride(from: 0, to: 848, by: 8) {
+                let o = y * bprImm + x * 4
+                if ptrA[o] != ptrB[o] || ptrA[o + 1] != ptrB[o + 1] || ptrA[o + 2] != ptrB[o + 2] {
+                    immDiff += 1
+                }
+            }
+        }
+        XCTAssertEqual(immDiff, 0, "0.0s strobe delay must render 100% theme-independent Pure Nitro on the first active frame")
+
+        // 5. Custom delays (0.8s and 3.0s) honor configured pre-strobe hold before entering Stage 2 dissolve
+        let fxShort = NitroOverlayFXState()
+        var delaySnap = TelemetrySnapshot(
+            speedKmh: 52.0, longitudinalG: 0.22, vehiclePowerWatts: 1800.0,
+            timestamp: Date(timeIntervalSince1970: 1_700_002_000.0), isSimulated: false
+        )
+        delaySnap.nitro = NitroReading(strobeDelaySec: 0.8)
+        stepNitroOverlayFX(fx: fxShort, s: delaySnap, themeKey: "cyber")
+
+        delaySnap.nitro = NitroReading(
+            isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+            levelPercent: 90.0, intensity: 1.0, isFactorySource: false, strobeDelaySec: 0.8
+        )
+        for step in 1...10 { // +0.50s < 0.8s -> still Stage 1 strobe
+            delaySnap.timestamp = Date(timeIntervalSince1970: 1_700_002_000.0 + Double(step) * 0.05)
+            stepNitroOverlayFX(fx: fxShort, s: delaySnap, themeKey: "cyber")
+        }
+        XCTAssertEqual(fxShort.strobeMix, 1.0, accuracy: 1e-6, "At 0.5s with 0.8s delay, must still be in Stage 1 strobe")
+        XCTAssertEqual(fxShort.takeoverMix, 0.0, accuracy: 1e-6)
+
+        for step in 11...25 { // +1.25s -> inside Stage 2 dissolve (0.45s past 0.8s)
+            delaySnap.timestamp = Date(timeIntervalSince1970: 1_700_002_000.0 + Double(step) * 0.05)
+            stepNitroOverlayFX(fx: fxShort, s: delaySnap, themeKey: "cyber")
+        }
+        XCTAssertGreaterThan(fxShort.takeoverMix, 0.4, "Past 0.8s delay, must dissolve into Pure Nitro")
+
+        let fxLong = NitroOverlayFXState()
+        delaySnap.timestamp = Date(timeIntervalSince1970: 1_700_003_000.0)
+        delaySnap.nitro = NitroReading(strobeDelaySec: 3.0)
+        stepNitroOverlayFX(fx: fxLong, s: delaySnap, themeKey: "cyber")
+        delaySnap.nitro = NitroReading(
+            isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+            levelPercent: 90.0, intensity: 1.0, isFactorySource: false, strobeDelaySec: 3.0
+        )
+        for step in 1...50 { // +2.50s < 3.0s -> still Stage 1 strobe
+            delaySnap.timestamp = Date(timeIntervalSince1970: 1_700_003_000.0 + Double(step) * 0.05)
+            stepNitroOverlayFX(fx: fxLong, s: delaySnap, themeKey: "cyber")
+        }
+        XCTAssertEqual(fxLong.strobeMix, 1.0, accuracy: 1e-6, "At 2.5s with 3.0s delay, must still be in Stage 1 strobe")
+        XCTAssertEqual(fxLong.takeoverMix, 0.0, accuracy: 1e-6)
+
+        for step in 51...80 { // +4.00s > 3.72s -> Stage 3 steady Pure Nitro
+            delaySnap.timestamp = Date(timeIntervalSince1970: 1_700_003_000.0 + Double(step) * 0.05)
+            stepNitroOverlayFX(fx: fxLong, s: delaySnap, themeKey: "cyber")
+        }
+        XCTAssertEqual(fxLong.takeoverMix, 1.0, accuracy: 1e-6, "Past 3.0s + 0.72s dissolve, must lock at 100% Pure Nitro")
+        XCTAssertEqual(fxLong.strobeMix, 0.0, accuracy: 1e-6)
+    }
+
     func testLingBoControllerProtocolBondingAdaptivePollAndReverseSpeed() throws {
         // 1. Checksum & request frame byte-exact verification
         XCTAssertTrue(LingBoChecksum.isValidFrame(Array(LingBoBLEConstants.readParamSlotPacket)))

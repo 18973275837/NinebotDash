@@ -171,6 +171,7 @@ data class DashboardUiState(
     val nitroSensitivity: NitroSensitivity = NitroSensitivity.STANDARD,
     val nitroAlgorithmCooldownEnabled: Boolean = true,
     val nitroColorPreset: NitroColorPreset = NitroColorPreset.PURPLE,
+    val nitroStrobeDelaySec: Double = NitroBoostConfig.DEFAULT_STROBE_DELAY_SEC,
     val gpsLagCompensationSec: Double = 1.4,
     val maxScaleKmh: Double = 80.0,
     val keepAliveEnabled: Boolean = true,
@@ -602,6 +603,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val nitroSens = NitroSensitivity.fromRaw(prefs.getString("nd_nitro_sensitivity", NitroSensitivity.STANDARD.rawValue))
         val nitroCooldown = prefs.getBoolean("nd_nitro_cooldown", true)
         val nitroColor = NitroColorPreset.fromRaw(prefs.getString("nd_nitro_color", NitroColorPreset.PURPLE.rawValue))
+        val nitroStrobeDelay = ((prefs.getFloat(
+            "nd_nitro_strobe_delay_sec",
+            NitroBoostConfig.DEFAULT_STROBE_DELAY_SEC.toFloat()
+        ).toDouble() * 10.0).roundToInt() / 10.0).coerceIn(
+            NitroBoostConfig.MIN_STROBE_DELAY_SEC,
+            NitroBoostConfig.MAX_STROBE_DELAY_SEC
+        )
         val gpsLag = prefs.getFloat("nd_gps_lag_comp", 1.4f).toDouble().coerceIn(0.4, 2.4)
         val maxScale = prefs.getFloat("nd_max_scale", 80f).toDouble().coerceIn(40.0, 160.0)
         val keepAlive = prefs.getBoolean("nd_keep_alive", true)
@@ -650,6 +658,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             nitroSensitivity = nitroSens,
             nitroAlgorithmCooldownEnabled = nitroCooldown,
             nitroColorPreset = nitroColor,
+            nitroStrobeDelaySec = nitroStrobeDelay,
             gpsLagCompensationSec = gpsLag,
             maxScaleKmh = maxScale,
             keepAliveEnabled = keepAlive,
@@ -1295,13 +1304,26 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     fun setNitroAlgorithmCooldownEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("nd_nitro_cooldown", enabled).apply()
         _uiState.update { it.copy(nitroAlgorithmCooldownEnabled = enabled) }
-        appendLog("算法氮气蓄力冷却已${if (enabled) "开启（爆闪2s+10s纯氮气/静置3s回充）" else "关闭（无限爆发模式）"}", "NOS")
+        appendLog("算法氮气蓄力冷却已${if (enabled) "开启（蓄力满格爆发/静置3s回充）" else "关闭（无限爆发模式）"}", "NOS")
     }
 
     fun setNitroColorPreset(preset: NitroColorPreset) {
         prefs.edit().putString("nd_nitro_color", preset.rawValue).apply()
         _uiState.update { it.copy(nitroColorPreset = preset) }
         appendLog("氮气特效配色切换为：${preset.displayName}", "NOS")
+    }
+
+    fun setNitroStrobeDelaySec(sec: Double) {
+        val snapped = (sec * 10.0).roundToInt() / 10.0
+        val clamped = snapped.coerceIn(
+            NitroBoostConfig.MIN_STROBE_DELAY_SEC,
+            NitroBoostConfig.MAX_STROBE_DELAY_SEC
+        )
+        if (kotlin.math.abs(clamped - _uiState.value.nitroStrobeDelaySec) < 1e-6) return
+        prefs.edit().putFloat("nd_nitro_strobe_delay_sec", clamped.toFloat()).apply()
+        _uiState.update { it.copy(nitroStrobeDelaySec = clamped) }
+        val label = if (clamped <= 0.01) "立即进入（0.0秒）" else String.format(Locale.US, "%.1f 秒", clamped)
+        appendLog("氮气爆闪延迟调整为：$label", "NOS")
     }
 
     fun setGpsLagCompensation(sec: Double) {
@@ -2816,7 +2838,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             mode = state.nitroMode,
             sensitivity = state.nitroSensitivity,
             algorithmCooldownEnabled = state.nitroAlgorithmCooldownEnabled,
-            colorPreset = state.nitroColorPreset
+            colorPreset = state.nitroColorPreset,
+            strobeDelaySec = state.nitroStrobeDelaySec
         )
         val nitroReading = nitroEngine.step(
             config = nitroCfg,
@@ -2841,10 +2864,14 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 levelPercent = 82.0,
                 intensity = 1.0,
                 isFactorySource = false,
-                colorId = state.nitroColorPreset.rawValue
+                colorId = state.nitroColorPreset.rawValue,
+                strobeDelaySec = state.nitroStrobeDelaySec
             )
         } else if (state.isDemoMode && state.demoNitroState == "off") {
-            NitroReading(colorId = state.nitroColorPreset.rawValue)
+            NitroReading(
+                colorId = state.nitroColorPreset.rawValue,
+                strobeDelaySec = state.nitroStrobeDelaySec
+            )
         } else {
             nitroReading
         }

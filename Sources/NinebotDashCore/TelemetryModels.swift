@@ -339,6 +339,8 @@ public struct NitroReading: Equatable, Sendable {
     public var intensity: Double
     public var isFactorySource: Bool
     public var colorId: String
+    /// Strobe pre-entry hold duration in seconds (`0.0...3.0`; `0.0` skips strobe and enters Pure Nitro immediately).
+    public var strobeDelaySec: Double
 
     public init(
         isEnabled: Bool = false,
@@ -348,7 +350,8 @@ public struct NitroReading: Equatable, Sendable {
         levelPercent: Double = 0,
         intensity: Double = 0,
         isFactorySource: Bool = false,
-        colorId: String = "purple"
+        colorId: String = "purple",
+        strobeDelaySec: Double = 2.0
     ) {
         self.isEnabled = isEnabled
         self.hasTank = hasTank
@@ -358,6 +361,7 @@ public struct NitroReading: Equatable, Sendable {
         self.intensity = intensity
         self.isFactorySource = isFactorySource
         self.colorId = colorId
+        self.strobeDelaySec = strobeDelaySec
     }
 }
 

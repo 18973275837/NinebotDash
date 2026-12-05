@@ -3513,6 +3513,104 @@ class NinebotDashCoreTest {
     }
 
     @Test
+    fun testNitroStrobeDelayConfigAndRealtimeSensitivityParity() {
+        assertEquals(2.0, NitroBoostConfig.DEFAULT.strobeDelaySec, 1e-6)
+        assertEquals(0.0, NitroBoostConfig.MIN_STROBE_DELAY_SEC, 1e-6)
+        assertEquals(3.0, NitroBoostConfig.MAX_STROBE_DELAY_SEC, 1e-6)
+        assertEquals(4, NitroSensitivity.entries.size)
+        assertEquals(NitroSensitivity.REALTIME, NitroSensitivity.fromRaw("realtime"))
+        assertEquals(NitroSensitivity.REALTIME, NitroSensitivity.fromRaw("REALTIME"))
+
+        val clampEngine = NitroBoostEngine()
+        val lowOut = clampEngine.step(
+            config = NitroBoostConfig(enabled = true, strobeDelaySec = -1.5),
+            dt = 0.05, speedKmh = 0.0, vehiclePowerWatts = 0.0, longitudinalG = 0.0,
+            batteryNominalVoltage = 72, batteryVoltageVolts = 76.0, bleConnected = false,
+            factoryNosPercent = null, factoryNosOpen = null, factoryNosUpdatedUptime = null, isSimulated = false
+        )
+        assertEquals(0.0, lowOut.strobeDelaySec, 1e-6)
+        val highOut = clampEngine.step(
+            config = NitroBoostConfig(enabled = true, strobeDelaySec = 8.0),
+            dt = 0.05, speedKmh = 0.0, vehiclePowerWatts = 0.0, longitudinalG = 0.0,
+            batteryNominalVoltage = 72, batteryVoltageVolts = 76.0, bleConnected = false,
+            factoryNosPercent = null, factoryNosOpen = null, factoryNosUpdatedUptime = null, isSimulated = false
+        )
+        assertEquals(3.0, highOut.strobeDelaySec, 1e-6)
+
+        val rtBle = NitroBoostEngine()
+        val rtCfg = NitroBoostConfig(
+            enabled = true,
+            mode = NitroTriggerMode.ALGORITHM_ONLY,
+            sensitivity = NitroSensitivity.REALTIME,
+            algorithmCooldownEnabled = false,
+            strobeDelaySec = 0.0
+        )
+        val idleRead = rtBle.step(
+            config = rtCfg, dt = 0.05, speedKmh = 1.5, vehiclePowerWatts = 180.0, longitudinalG = 0.08,
+            batteryNominalVoltage = 72, batteryVoltageVolts = 76.0, bleConnected = true,
+            factoryNosPercent = null, factoryNosOpen = null, factoryNosUpdatedUptime = null, isSimulated = false
+        )
+        assertFalse(idleRead.isActive)
+
+        rtBle.reset()
+        var rtRead = NitroReading()
+        for (i in 0 until 8) {
+            rtRead = rtBle.step(
+                config = rtCfg, dt = 0.05, speedKmh = 6.0 + i * 0.4,
+                vehiclePowerWatts = 340.0 + i * 20.0, longitudinalG = 0.07,
+                batteryNominalVoltage = 72, batteryVoltageVolts = 75.8, bleConnected = true,
+                factoryNosPercent = null, factoryNosOpen = null, factoryNosUpdatedUptime = null, isSimulated = false
+            )
+        }
+        assertTrue(rtRead.isActive)
+        assertEquals(0.0, rtRead.strobeDelaySec, 1e-6)
+
+        // Steady cruise exits promptly within ~1.2s
+        for (i in 0 until 24) {
+            rtRead = rtBle.step(
+                config = rtCfg, dt = 0.05, speedKmh = 8.8,
+                vehiclePowerWatts = 220.0, longitudinalG = 0.0,
+                batteryNominalVoltage = 72, batteryVoltageVolts = 75.8, bleConnected = true,
+                factoryNosPercent = null, factoryNosOpen = null, factoryNosUpdatedUptime = null, isSimulated = false
+            )
+        }
+        assertFalse(rtRead.isActive)
+
+        // Renewed gentle acceleration re-ignites immediately with zero refractory wait
+        for (i in 1..4) {
+            rtRead = rtBle.step(
+                config = rtCfg, dt = 0.05, speedKmh = 8.8 + i * 0.5,
+                vehiclePowerWatts = 420.0 + i * 35.0, longitudinalG = 0.09,
+                batteryNominalVoltage = 72, batteryVoltageVolts = 75.5, bleConnected = true,
+                factoryNosPercent = null, factoryNosOpen = null, factoryNosUpdatedUptime = null, isSimulated = false
+            )
+        }
+        assertTrue(rtRead.isActive)
+
+        // Regen braking cuts off immediately
+        val brakeRead = rtBle.step(
+            config = rtCfg, dt = 0.05, speedKmh = 11.0,
+            vehiclePowerWatts = -120.0, longitudinalG = -0.18,
+            batteryNominalVoltage = 72, batteryVoltageVolts = 76.2, bleConnected = true,
+            factoryNosPercent = null, factoryNosOpen = null, factoryNosUpdatedUptime = null, isSimulated = false
+        )
+        assertFalse(brakeRead.isActive)
+
+        // Pure GPS+IMU fallback triggers on gentle acceleration
+        val rtGps = NitroBoostEngine()
+        var gpsRead = NitroReading()
+        for (i in 0 until 10) {
+            gpsRead = rtGps.step(
+                config = rtCfg, dt = 0.05, speedKmh = 8.0 + i * 0.35,
+                vehiclePowerWatts = null, longitudinalG = 0.09,
+                batteryNominalVoltage = null, batteryVoltageVolts = null, bleConnected = false,
+                factoryNosPercent = null, factoryNosOpen = null, factoryNosUpdatedUptime = null, isSimulated = false
+            )
+        }
+        assertTrue(gpsRead.isActive)
+    }
+
+    @Test
     fun testLingBoControllerProtocolBondingAdaptivePollAndReverseSpeed() {
         assertTrue(LingBoChecksum.isValidFrame(LingBoBLEConstants.READ_PARAM_SLOT_PACKET))
         assertTrue(LingBoChecksum.isValidFrame(LingBoBLEConstants.READ_MOTOR_COEFF_PACKET))
