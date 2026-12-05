@@ -171,6 +171,11 @@ public final class ReactiveThemeState {
     // Dedicated Live2D animation bus for FireflyTheme
     public var fireflyFX: FireflyFXState = FireflyFXState()
 
+    // Per-renderer damped power/G dial & virtual power gear hysteresis bus
+    public var powerDialWattsSmooth: Double = 0.0
+    public var powerDialGSmooth: Double = 0.0
+    public var virtualPowerGear: Int = 1
+
     public init() {}
 }
 
@@ -339,6 +344,10 @@ public func beginReactiveThemeFrame(
         state.rollOffset = 0.0
         state.lastHeading = headingNorm
         state.warpSurge = targetSurge
+        state.powerDialWattsSmooth = s.vehiclePowerWatts ?? 0.0
+        state.powerDialGSmooth = gRaw
+        let snapDriveWatts = dMax(0.0, s.vehiclePowerWatts ?? 0.0)
+        state.virtualPowerGear = iMax(1, floorInt(snapDriveWatts / 1000.0) + 1)
     } else {
         state.navMix = reactiveExpEase(state.navMix, targetNav, dt, 0.20)
         state.powerMix = reactiveExpEase(state.powerMix, targetPower, dt, 0.18)
@@ -427,6 +436,36 @@ public func beginReactiveThemeFrame(
         }
         state.lastHeading = headingNorm
         state.ambientPhase = dRem(state.ambientPhase + dt * (0.65 + targetOut * 1.85), 1.0)
+        state.powerDialGSmooth = reactiveExpEase(state.powerDialGSmooth, gRaw, dt, 0.10)
+        if let liveWatts = s.vehiclePowerWatts {
+            if state.powerMix < 0.05 {
+                state.powerDialWattsSmooth = liveWatts
+                state.virtualPowerGear = iMax(1, floorInt(dMax(0.0, liveWatts) / 1000.0) + 1)
+            } else {
+                let wattsTau = liveWatts >= state.powerDialWattsSmooth ? 0.085 : 0.14
+                state.powerDialWattsSmooth = reactiveExpEase(state.powerDialWattsSmooth, liveWatts, dt, wattsTau)
+                if state.powerDialWattsSmooth < -15.0 {
+                    state.virtualPowerGear = 1
+                } else {
+                    let wattsStep = 1000.0
+                    let hystWatts = 35.0
+                    let smoothDriveW = dMax(0.0, state.powerDialWattsSmooth)
+                    let prevGear = iMax(1, state.virtualPowerGear)
+                    let rawGear = iMax(1, floorInt(smoothDriveW / wattsStep) + 1)
+                    if rawGear > prevGear + 1 || rawGear < prevGear - 1 {
+                        state.virtualPowerGear = rawGear
+                    } else if rawGear == prevGear + 1 {
+                        if smoothDriveW >= toDouble(prevGear) * wattsStep + hystWatts {
+                            state.virtualPowerGear = prevGear + 1
+                        }
+                    } else if rawGear == prevGear - 1 {
+                        if smoothDriveW < toDouble(prevGear - 1) * wattsStep - hystWatts {
+                            state.virtualPowerGear = iMax(1, prevGear - 1)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     let effectiveNav = sig.isNavActive ? liveNav : state.lastActiveNav

@@ -7294,10 +7294,95 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(ctx3.fx.activeGearLabel, "A")
         XCTAssertEqual(ctx3.fx.gearShiftDirection, -1)
     }
+
+    func testGialloThemeVirtualGearHysteresisRegenGpsAndClockFallbacks() throws {
+        let canvas = StubGearDashCanvas()
+        let t0 = Date(timeIntervalSinceReferenceDate: 50_000.0)
+
+        // 1. Snap at 650 W (stock Ninebot BLE without pack voltage): gear 1, ×100 W, TIME fallback, zero "—"
+        let rx1 = ReactiveThemeState()
+        let pfx1 = PowerFXState()
+        canvas.recordedTexts.removeAll()
+        drawStudio4580012345Theme(
+            canvas: canvas, powerFX: pfx1, reactiveFX: rx1,
+            s: TelemetrySnapshot(speedKmh: 48.0, tripDistanceKm: 5.2, telemetrySource: .vehicleBLE, vehiclePowerWatts: 650.0, vehicleBatteryPercent: 84, bleConnected: true, timestamp: t0)
+        )
+        XCTAssertTrue(canvas.recordedTexts.contains("×100 W"))
+        XCTAssertTrue(canvas.recordedTexts.contains("1"))
+        XCTAssertTrue(canvas.recordedTexts.contains("BATTERY"))
+        XCTAssertTrue(canvas.recordedTexts.contains("TIME"))
+        XCTAssertFalse(canvas.recordedTexts.contains("—"))
+
+        // 2. Hysteresis around 1000 W boundary: 990 W -> 1015 W stays in gear 1; 1150 W shifts to 2; 985 W stays in 2
+        let rxHyst = ReactiveThemeState()
+        let pfxHyst = PowerFXState()
+        drawStudio4580012345Theme(
+            canvas: canvas, powerFX: pfxHyst, reactiveFX: rxHyst,
+            s: TelemetrySnapshot(speedKmh: 45.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 990.0, vehicleBatteryPercent: 80, bleConnected: true, timestamp: t0)
+        )
+        XCTAssertEqual(rxHyst.virtualPowerGear, 1)
+        for step in 1...12 {
+            canvas.recordedTexts.removeAll()
+            drawStudio4580012345Theme(
+                canvas: canvas, powerFX: pfxHyst, reactiveFX: rxHyst,
+                s: TelemetrySnapshot(speedKmh: 46.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 1015.0, vehicleBatteryPercent: 80, bleConnected: true, timestamp: t0.addingTimeInterval(Double(step) * 0.05))
+            )
+        }
+        XCTAssertEqual(rxHyst.virtualPowerGear, 1, "1015 W is within +35 W upshift hysteresis band and must stay in gear 1")
+        for step in 13...26 {
+            drawStudio4580012345Theme(
+                canvas: canvas, powerFX: pfxHyst, reactiveFX: rxHyst,
+                s: TelemetrySnapshot(speedKmh: 50.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 1150.0, vehicleBatteryPercent: 80, bleConnected: true, timestamp: t0.addingTimeInterval(Double(step) * 0.05))
+            )
+        }
+        XCTAssertEqual(rxHyst.virtualPowerGear, 2)
+        for step in 27...38 {
+            drawStudio4580012345Theme(
+                canvas: canvas, powerFX: pfxHyst, reactiveFX: rxHyst,
+                s: TelemetrySnapshot(speedKmh: 48.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 985.0, vehicleBatteryPercent: 80, bleConnected: true, timestamp: t0.addingTimeInterval(Double(step) * 0.05))
+            )
+        }
+        XCTAssertEqual(rxHyst.virtualPowerGear, 2, "985 W is within -35 W downshift hysteresis band and must remain in gear 2")
+
+        // 3. Regenerative braking (-420 W): renders REG indicator
+        canvas.recordedTexts.removeAll()
+        drawStudio4580012345Theme(
+            canvas: canvas, powerFX: PowerFXState(), reactiveFX: ReactiveThemeState(),
+            s: TelemetrySnapshot(speedKmh: 36.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: -420.0, vehicleBatteryPercent: 79, bleConnected: true, timestamp: t0)
+        )
+        XCTAssertTrue(canvas.recordedTexts.contains("REG"))
+        XCTAssertFalse(canvas.recordedTexts.contains("—"))
+
+        // 4. Phone-only GPS+IMU mode: switches dial to ×0.1 G, sub-window to +0.28G, left top to MAX, right to TIME
+        canvas.recordedTexts.removeAll()
+        drawStudio4580012345Theme(
+            canvas: canvas, powerFX: PowerFXState(), reactiveFX: ReactiveThemeState(),
+            s: TelemetrySnapshot(speedKmh: 44.0, maxSpeedKmh: 58.0, tripDistanceKm: 6.2, longitudinalG: 0.28, telemetrySource: .gpsIMU, vehiclePowerWatts: nil, bleConnected: false, timestamp: t0)
+        )
+        XCTAssertTrue(canvas.recordedTexts.contains("×0.1 G"))
+        XCTAssertTrue(canvas.recordedTexts.contains("+0.28G"))
+        XCTAssertTrue(canvas.recordedTexts.contains("MAX"))
+        XCTAssertTrue(canvas.recordedTexts.contains("58 km/h"))
+        XCTAssertTrue(canvas.recordedTexts.contains("TIME"))
+        XCTAssertFalse(canvas.recordedTexts.contains("—"))
+
+        // 5. Smart BMS / Voltage mode: shows both VOLTAGE and TIME side by side
+        canvas.recordedTexts.removeAll()
+        drawStudio4580012345Theme(
+            canvas: canvas, powerFX: PowerFXState(), reactiveFX: ReactiveThemeState(),
+            s: TelemetrySnapshot(speedKmh: 42.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 1350.0, vehicleBatteryPercent: 75, vehicleBatteryVoltage: 73.9, batterySourceKind: .smartBMS, bleConnected: true, timestamp: t0)
+        )
+        XCTAssertTrue(canvas.recordedTexts.contains("VOLTAGE"))
+        XCTAssertTrue(canvas.recordedTexts.contains("73.9V"))
+        XCTAssertTrue(canvas.recordedTexts.contains("TIME"))
+        XCTAssertTrue(canvas.recordedTexts.contains("2"))
+        XCTAssertFalse(canvas.recordedTexts.contains("—"))
+    }
 }
 
 private final class StubGearDashCanvas: DashCanvas {
     var screen: DashScreenProfile = .fiveInch
+    var recordedTexts: [String] = []
     func save() {}
     func restore() {}
     func translate(dx: Double, dy: Double) {}
@@ -7321,7 +7406,9 @@ private final class StubGearDashCanvas: DashCanvas {
     func fillLinearGradient(rect: DashRect, x1: Double, y1: Double, x2: Double, y2: Double, colors: [DashColor], locations: [Double]?) {}
     func drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {}
     func drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: [DashColor], locations: [Double]) {}
-    func drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Bool, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {}
+    func drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Bool, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {
+        recordedTexts.append(text)
+    }
     func drawGradientText(text: String, x: Double, y: Double, size: Double, colors: [DashColor], glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Bool) {}
     func drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Bool) {}
 }

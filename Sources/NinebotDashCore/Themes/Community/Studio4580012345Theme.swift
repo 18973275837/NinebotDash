@@ -13,13 +13,13 @@
 // name: Ferrari Giallo
 // shortTag: Ferrari Giallo
 // subtitle: Adaptive instrument cluster
-// description: Live drive power sweeps a gold dial in 20 W marks. The virtual gear below the speed advances every 200 W.
+// description: Live drive power sweeps a gold dial in 100 W marks with damped virtual gears every 1000 W, switching to longitudinal G in phone-only mode.
 // author: @chang797
 // authorUrl: https://github.com/chang797
 // appearance: dark
 // brands: all
 // screens: all
-// tags: minimal
+// tags: racing, mechanical
 // entry: drawStudio4580012345Theme
 // reactive: true
 // navigation: true
@@ -32,18 +32,45 @@ public func drawStudio4580012345Theme(canvas: DashCanvas, powerFX: PowerFXState,
     let ctx = beginReactiveThemeFrame(themeKey: "studio4580012345", canvas: canvas, state: reactiveFX, powerFX: powerFX, s: s)
     let pal = DashThemePalette(isDark: true, bgPrimary: rgba(24.0, 23.0, 27.0), surfaceFill: rgba(24.0, 23.0, 27.0), surfaceStroke: rgba(48.0, 64.0, 57.0), trackFill: rgba(48.0, 64.0, 57.0), textPrimary: rgba(248.0, 241.0, 222.0), textSecondary: rgba(166.0, 180.0, 169.0), textMuted: rgba(166.0, 180.0, 169.0), accentPrimary: rgba(243.0, 193.0, 5.0), accentSecondary: rgba(243.0, 193.0, 5.0), accentWarn: rgba(255.0, 192.0, 115.0), accentDanger: rgba(255.0, 119.0, 94.0), accentRegen: rgba(153.0, 206.0, 171.0))
     let stage = resolveResponsiveStage(ctx: ctx, policy: UpperLayoutPolicy.expandHeroWhenNoNav)
-    var batteryValue = "—"
+    var leftTopLabel = "MAX"
+    var leftTopValue = "\(iMax(0, roundInt(s.maxSpeedKmh))) km/h"
     if let percent = ctx.battery.percent {
-        batteryValue = "\(percent)%"
+        leftTopLabel = "BATTERY"
+        leftTopValue = "\(percent)%"
     }
-    let wattsPerGear = 200.0
-    let driveWatts = dMax(0.0, s.vehiclePowerWatts ?? 0.0)
-    let wattsInGear = dRem(driveWatts, wattsPerGear)
-    let gialloFraction = wattsInGear / wattsPerGear
-    let gearValue = s.vehiclePowerWatts == nil ? "—" : fmt0((driveWatts - wattsInGear) / wattsPerGear + 1.0)
+    let wattsPerGear = 1000.0
+    var dialUnitText = "×100 W"
+    var gialloFraction = 0.0
+    var gearValue = "1"
+    var needleColor = rgba(242.0, 12.0, 4.0)
+    var gearTextColor = rgba(249.0, 248.0, 238.0)
+    if s.vehiclePowerWatts != nil {
+        let smoothWatts = ctx.fx.powerDialWattsSmooth
+        if smoothWatts < -15.0 {
+            gialloFraction = dClamp(dAbs(smoothWatts) / wattsPerGear, 0.0, 1.0)
+            gearValue = "REG"
+            needleColor = rgba(72.0, 226.0, 152.0)
+            gearTextColor = rgba(182.0, 248.0, 212.0)
+        } else {
+            let activeGear = iMax(1, ctx.fx.virtualPowerGear)
+            let gearFloor = toDouble(activeGear - 1) * wattsPerGear
+            gialloFraction = dClamp((dMax(0.0, smoothWatts) - gearFloor) / wattsPerGear, 0.0, 1.0)
+            gearValue = "\(activeGear)"
+        }
+    } else {
+        dialUnitText = "×0.1 G"
+        let gSmooth = ctx.fx.powerDialGSmooth
+        let cleanG = dAbs(gSmooth) < 0.005 ? 0.0 : gSmooth
+        gialloFraction = dClamp(dAbs(cleanG), 0.0, 1.0)
+        gearValue = fmtSigned2(cleanG) + "G"
+        if cleanG < -0.03 {
+            needleColor = rgba(72.0, 226.0, 152.0)
+            gearTextColor = rgba(182.0, 248.0, 212.0)
+        }
+    }
     let speedValue = "\(iMax(0, roundInt(s.speedKmh)))"
     let tripValue = fmt1(dMax(0.0, s.displayedTripDistanceKm)) + " km"
-    let voltageValue = ctx.battery.voltageText ?? "—"
+    let clockValue = snapshotClockText(s)
     let screen = DashRect(x: 0.0, y: 0.0, width: ctx.screen.width, height: ctx.screen.height)
     canvas.fillRect(rect: screen, color: rgba(0.0, 0.0, 0.0))
     canvas.save()
@@ -57,11 +84,13 @@ public func drawStudio4580012345Theme(canvas: DashCanvas, powerFX: PowerFXState,
     var mainRight = work.minX + work.width * 348.0 / 480.0
     var leftCard = false
     var topCard = false
+    var hasBottomCard = false
     var sideTop = work.minY + 3.0 * unit
     var sideBottom = work.maxY - 3.0 * unit
     if let card = ctx.screen.floatingKeepout {
         leftCard = card.midX < work.midX
         topCard = card.midY < work.midY
+        hasBottomCard = !topCard
         mainLeft = leftCard ? card.maxX : work.minX
         mainRight = leftCard ? work.maxX : card.minX
         if topCard {
@@ -92,7 +121,7 @@ public func drawStudio4580012345Theme(canvas: DashCanvas, powerFX: PowerFXState,
     let sideRight = leftCard ? mainLeft - gap : work.maxX - 8.0 * unit
     let sideArea = DashRect(x: sideX, y: sideTop, width: sideRight - sideX, height: sideBottom - sideTop)
     let sideAlignX = leftCard ? 0.0 : 1.0
-    let sideAlignY = topCard ? 1.0 : 0.5
+    let sideAlignY = hasBottomCard ? 0.5 : 1.0
     let sideFrame = drawStudio4580012345ThemeFit(sideSource, sideArea, unit, sideAlignX, sideAlignY)
 
     // Accent block
@@ -472,11 +501,9 @@ public func drawStudio4580012345Theme(canvas: DashCanvas, powerFX: PowerFXState,
     canvas.translate(dx: 0.0, dy: 0.0)
     canvas.strokePath(path: numeral68, color: rgba(242.0, 27.0, 20.0), lineWidth: 2.778, cap: DashLineCap.round, join: DashLineJoin.round, dash: nil)
     canvas.restore()
-    canvas.drawText(text: "×20 W", x: 208.18, y: 175.511, size: 9.76, weight: DashFontWeight.bold, color: rgba(249.0, 237.0, 204.0), align: DashTextAlign.center, monoDigits: false)
-    if s.vehiclePowerWatts != nil {
-        let theta = (90.0 + 225.0 * gialloFraction) * DASH_PI / 180.0
-        canvas.drawLine(x1: 189.0, y1: 148.5, x2: 189.0 + dCos(theta) * 104.524, y2: 148.5 + dSin(theta) * 104.524, color: rgba(242.0, 12.0, 4.0), width: 5.435, cap: DashLineCap.round)
-    }
+    canvas.drawText(text: dialUnitText, x: 204.5, y: 175.0, size: 9.5, weight: DashFontWeight.bold, color: rgba(249.0, 237.0, 204.0), align: DashTextAlign.center, monoDigits: true)
+    let theta = (90.0 + 225.0 * gialloFraction) * DASH_PI / 180.0
+    canvas.drawLine(x1: 189.0, y1: 148.5, x2: 189.0 + dCos(theta) * 104.524, y2: 148.5 + dSin(theta) * 104.524, color: needleColor, width: 5.435, cap: DashLineCap.round)
     canvas.drawRadialGradient(cx: 189.0, cy: 148.5, radius: 13.165, colors: [rgba(99.0, 84.0, 64.0), rgba(41.0, 35.0, 27.0), rgba(56.0, 44.0, 30.0), rgba(191.0, 154.0, 76.0)], locations: [0.0, 0.63, 0.9, 1.0])
     canvas.restore()
 
@@ -486,36 +513,36 @@ public func drawStudio4580012345Theme(canvas: DashCanvas, powerFX: PowerFXState,
     canvas.translate(dx: heroFrame.x, dy: heroFrame.y)
     canvas.scale(sx: widgetScale72, sy: widgetScale72)
     canvas.translate(dx: -heroSource.x, dy: -heroSource.y)
-    canvas.clipRect(rect: DashRect(x: 190.0, y: 118.0, width: 111.0, height: 40.0))
+    canvas.clipRect(rect: DashRect(x: 185.0, y: 114.0, width: 117.0, height: 44.0))
     let outline72 = DashPath()
-    outline72.addRoundedRect(DashRect(x: 190.0, y: 118.0, width: 111.0, height: 40.0), 5.6)
-    outline72.addRoundedRect(DashRect(x: 191.0, y: 119.0, width: 109.0, height: 38.0), 4.6)
+    outline72.addRoundedRect(DashRect(x: 185.0, y: 114.0, width: 117.0, height: 44.0), 5.6)
+    outline72.addRoundedRect(DashRect(x: 186.0, y: 115.0, width: 115.0, height: 42.0), 4.6)
     canvas.save()
     canvas.clipPath(path: outline72, evenOdd: true)
-    canvas.fillLinearGradient(rect: DashRect(x: 190.0, y: 118.0, width: 111.0, height: 40.0), x1: 190.0, y1: 118.0, x2: 301.0, y2: 158.0, colors: [rgba(247.0, 239.0, 220.0), rgba(170.0, 162.0, 141.0), rgba(81.0, 76.0, 67.0), rgba(212.0, 203.0, 187.0)], locations: [0.0, 0.18, 0.74, 1.0])
+    canvas.fillLinearGradient(rect: DashRect(x: 185.0, y: 114.0, width: 117.0, height: 44.0), x1: 185.0, y1: 114.0, x2: 302.0, y2: 158.0, colors: [rgba(247.0, 239.0, 220.0), rgba(170.0, 162.0, 141.0), rgba(81.0, 76.0, 67.0), rgba(212.0, 203.0, 187.0)], locations: [0.0, 0.18, 0.74, 1.0])
     canvas.restore()
     let outline73 = DashPath()
-    outline73.addRoundedRect(DashRect(x: 191.0, y: 119.0, width: 109.0, height: 38.0), 4.8)
+    outline73.addRoundedRect(DashRect(x: 186.0, y: 115.0, width: 115.0, height: 42.0), 4.8)
     canvas.save()
     canvas.clipPath(path: outline73, evenOdd: false)
-    canvas.fillLinearGradient(rect: DashRect(x: 191.0, y: 119.0, width: 109.0, height: 38.0), x1: 191.0, y1: 119.0, x2: 300.0, y2: 157.0, colors: [rgba(146.0, 145.0, 138.0, 0.953), rgba(98.0, 99.0, 97.0, 0.929), rgba(60.0, 62.0, 60.0, 0.929), rgba(135.0, 131.0, 112.0, 0.922)], locations: [0.0, 0.25, 0.58, 1.0])
+    canvas.fillLinearGradient(rect: DashRect(x: 186.0, y: 115.0, width: 115.0, height: 42.0), x1: 186.0, y1: 115.0, x2: 301.0, y2: 157.0, colors: [rgba(146.0, 145.0, 138.0, 0.953), rgba(98.0, 99.0, 97.0, 0.929), rgba(60.0, 62.0, 60.0, 0.929), rgba(135.0, 131.0, 112.0, 0.922)], locations: [0.0, 0.25, 0.58, 1.0])
     canvas.restore()
-    canvas.drawLine(x1: 195.6, y1: 119.4, x2: 295.4, y2: 119.4, color: rgba(252.0, 244.0, 215.0, 0.341), width: 0.6, cap: DashLineCap.butt)
-    drawStudio4580012345ThemeDigits(canvas: canvas, value: speedValue, x: 194.995, y: 137.2, width: 70.485, height: 20.4, ratio: 1.36, color: rgba(249.0, 248.0, 238.0))
-    canvas.drawText(text: "km/h", x: 295.894, y: 142.8, size: 9.8, weight: DashFontWeight.bold, color: rgba(249.0, 248.0, 238.0), align: DashTextAlign.right, monoDigits: false)
+    canvas.drawLine(x1: 190.6, y1: 115.4, x2: 296.4, y2: 115.4, color: rgba(252.0, 244.0, 215.0, 0.341), width: 0.6, cap: DashLineCap.butt)
+    drawStudio4580012345ThemeDigits(canvas: canvas, value: speedValue, x: 189.5, y: 136.0, width: 81.5, height: 27.6, ratio: 1.22, color: rgba(249.0, 248.0, 238.0))
+    canvas.drawText(text: "km/h", x: 297.5, y: 144.2, size: 9.6, weight: DashFontWeight.bold, color: rgba(249.0, 248.0, 238.0), align: DashTextAlign.right, monoDigits: false)
     canvas.restore()
 
-    // Battery level
+    // Battery level / GPS max speed fallback
     canvas.save()
     let widgetScale77 = railFrame.width / railSource.width
     canvas.translate(dx: railFrame.x, dy: railFrame.y)
     canvas.scale(sx: widgetScale77, sy: widgetScale77)
     canvas.translate(dx: -railSource.x, dy: -railSource.y)
-    canvas.clipRect(rect: DashRect(x: 8.0, y: 91.0, width: 62.0, height: 44.0))
-    canvas.drawLine(x1: 8.0, y1: 92.0, x2: 68.0, y2: 92.0, color: rgba(48.0, 64.0, 57.0), width: 1.2, cap: DashLineCap.butt)
-    canvas.drawLine(x1: 8.0, y1: 92.0, x2: 17.3, y2: 92.0, color: rgba(243.0, 193.0, 5.0), width: 2.0, cap: DashLineCap.butt)
-    canvas.drawText(text: "BATTERY", x: 9.0, y: 103.76, size: 8.68, weight: DashFontWeight.bold, color: rgba(166.0, 180.0, 169.0), align: DashTextAlign.left, monoDigits: false)
-    canvas.drawText(text: batteryValue, x: 9.0, y: 122.68, size: dMin(17.98, 59.0 / (toDouble(iMax(1, strLen(batteryValue))) * 0.70)), weight: DashFontWeight.bold, color: rgba(248.0, 241.0, 222.0), align: DashTextAlign.left, monoDigits: true)
+    canvas.clipRect(rect: DashRect(x: 8.0, y: 91.0, width: 72.0, height: 44.0))
+    canvas.drawLine(x1: 8.0, y1: 92.0, x2: 78.0, y2: 92.0, color: rgba(48.0, 64.0, 57.0), width: 1.2, cap: DashLineCap.butt)
+    canvas.drawLine(x1: 8.0, y1: 92.0, x2: 18.8, y2: 92.0, color: rgba(243.0, 193.0, 5.0), width: 2.0, cap: DashLineCap.butt)
+    canvas.drawText(text: leftTopLabel, x: 9.0, y: 103.76, size: 8.68, weight: DashFontWeight.bold, color: rgba(166.0, 180.0, 169.0), align: DashTextAlign.left, monoDigits: false)
+    canvas.drawText(text: leftTopValue, x: 9.0, y: 122.68, size: dMin(18.5, 69.0 / (toDouble(iMax(1, strLen(leftTopValue))) * 0.68)), weight: DashFontWeight.bold, color: rgba(248.0, 241.0, 222.0), align: DashTextAlign.left, monoDigits: true)
     canvas.restore()
 
     // Trip distance
@@ -531,17 +558,28 @@ public func drawStudio4580012345Theme(canvas: DashCanvas, powerFX: PowerFXState,
     canvas.drawText(text: tripValue, x: 9.0, y: 208.4, size: dMin(20.25, 69.0 / (toDouble(iMax(1, strLen(tripValue))) * 0.70)), weight: DashFontWeight.bold, color: rgba(248.0, 241.0, 222.0), align: DashTextAlign.left, monoDigits: true)
     canvas.restore()
 
-    // Pack voltage
+    // Pack voltage & mandatory clock
     canvas.save()
     let widgetScale85 = sideFrame.width / sideSource.width
     canvas.translate(dx: sideFrame.x, dy: sideFrame.y)
     canvas.scale(sx: widgetScale85, sy: widgetScale85)
     canvas.translate(dx: -sideSource.x, dy: -sideSource.y)
-    canvas.clipRect(rect: DashRect(x: 332.0, y: 164.0, width: 136.0, height: 44.0))
-    canvas.drawLine(x1: 332.0, y1: 165.0, x2: 466.0, y2: 165.0, color: rgba(48.0, 64.0, 57.0), width: 1.2, cap: DashLineCap.butt)
-    canvas.drawLine(x1: 332.0, y1: 165.0, x2: 349.0, y2: 165.0, color: rgba(243.0, 193.0, 5.0), width: 2.0, cap: DashLineCap.butt)
-    canvas.drawText(text: "VOLTAGE", x: 333.0, y: 176.76, size: 10.0, weight: DashFontWeight.bold, color: rgba(166.0, 180.0, 169.0), align: DashTextAlign.left, monoDigits: false)
-    canvas.drawText(text: voltageValue, x: 333.0, y: 195.68, size: dMin(19.8, 133.0 / (toDouble(iMax(1, strLen(voltageValue))) * 0.70)), weight: DashFontWeight.bold, color: rgba(248.0, 241.0, 222.0), align: DashTextAlign.left, monoDigits: true)
+    canvas.clipRect(rect: DashRect(x: 312.0, y: 164.0, width: 158.0, height: 44.0))
+    if let voltageText = ctx.battery.voltageText {
+        canvas.drawLine(x1: 314.0, y1: 165.0, x2: 390.0, y2: 165.0, color: rgba(48.0, 64.0, 57.0), width: 1.2, cap: DashLineCap.butt)
+        canvas.drawLine(x1: 314.0, y1: 165.0, x2: 328.0, y2: 165.0, color: rgba(243.0, 193.0, 5.0), width: 2.0, cap: DashLineCap.butt)
+        canvas.drawText(text: "VOLTAGE", x: 315.0, y: 176.76, size: 9.2, weight: DashFontWeight.bold, color: rgba(166.0, 180.0, 169.0), align: DashTextAlign.left, monoDigits: false)
+        canvas.drawText(text: voltageText, x: 315.0, y: 195.68, size: dMin(19.0, 74.0 / (toDouble(iMax(1, strLen(voltageText))) * 0.68)), weight: DashFontWeight.bold, color: rgba(248.0, 241.0, 222.0), align: DashTextAlign.left, monoDigits: true)
+        canvas.drawLine(x1: 400.0, y1: 165.0, x2: 468.0, y2: 165.0, color: rgba(48.0, 64.0, 57.0), width: 1.2, cap: DashLineCap.butt)
+        canvas.drawLine(x1: 400.0, y1: 165.0, x2: 413.0, y2: 165.0, color: rgba(243.0, 193.0, 5.0), width: 2.0, cap: DashLineCap.butt)
+        canvas.drawText(text: "TIME", x: 401.0, y: 176.76, size: 9.2, weight: DashFontWeight.bold, color: rgba(166.0, 180.0, 169.0), align: DashTextAlign.left, monoDigits: false)
+        canvas.drawText(text: clockValue, x: 401.0, y: 195.68, size: dMin(19.0, 66.0 / (toDouble(iMax(1, strLen(clockValue))) * 0.68)), weight: DashFontWeight.bold, color: rgba(248.0, 241.0, 222.0), align: DashTextAlign.left, monoDigits: true)
+    } else {
+        canvas.drawLine(x1: 332.0, y1: 165.0, x2: 466.0, y2: 165.0, color: rgba(48.0, 64.0, 57.0), width: 1.2, cap: DashLineCap.butt)
+        canvas.drawLine(x1: 332.0, y1: 165.0, x2: 349.0, y2: 165.0, color: rgba(243.0, 193.0, 5.0), width: 2.0, cap: DashLineCap.butt)
+        canvas.drawText(text: "TIME", x: 333.0, y: 176.76, size: 10.0, weight: DashFontWeight.bold, color: rgba(166.0, 180.0, 169.0), align: DashTextAlign.left, monoDigits: false)
+        canvas.drawText(text: clockValue, x: 333.0, y: 195.68, size: dMin(19.8, 133.0 / (toDouble(iMax(1, strLen(clockValue))) * 0.70)), weight: DashFontWeight.bold, color: rgba(248.0, 241.0, 222.0), align: DashTextAlign.left, monoDigits: true)
+    }
     canvas.restore()
 
     // Tire pressure
@@ -569,28 +607,28 @@ public func drawStudio4580012345Theme(canvas: DashCanvas, powerFX: PowerFXState,
     }
     canvas.restore()
 
-    // Virtual gear
+    // Virtual gear / longitudinal G readout
     canvas.save()
     let widgetScale90 = heroFrame.width / heroSource.width
     canvas.translate(dx: heroFrame.x, dy: heroFrame.y)
     canvas.scale(sx: widgetScale90, sy: widgetScale90)
     canvas.translate(dx: -heroSource.x, dy: -heroSource.y)
-    canvas.clipRect(rect: DashRect(x: 241.0, y: 160.0, width: 60.0, height: 27.0))
+    canvas.clipRect(rect: DashRect(x: 233.0, y: 160.0, width: 69.0, height: 27.0))
     let outline90 = DashPath()
-    outline90.addRoundedRect(DashRect(x: 241.0, y: 160.0, width: 60.0, height: 27.0), 3.78)
-    outline90.addRoundedRect(DashRect(x: 242.0, y: 161.0, width: 58.0, height: 25.0), 2.78)
+    outline90.addRoundedRect(DashRect(x: 233.0, y: 160.0, width: 69.0, height: 27.0), 3.78)
+    outline90.addRoundedRect(DashRect(x: 234.0, y: 161.0, width: 67.0, height: 25.0), 2.78)
     canvas.save()
     canvas.clipPath(path: outline90, evenOdd: true)
-    canvas.fillLinearGradient(rect: DashRect(x: 241.0, y: 160.0, width: 60.0, height: 27.0), x1: 241.0, y1: 160.0, x2: 301.0, y2: 187.0, colors: [rgba(247.0, 239.0, 220.0), rgba(170.0, 162.0, 141.0), rgba(81.0, 76.0, 67.0), rgba(212.0, 203.0, 187.0)], locations: [0.0, 0.18, 0.74, 1.0])
+    canvas.fillLinearGradient(rect: DashRect(x: 233.0, y: 160.0, width: 69.0, height: 27.0), x1: 233.0, y1: 160.0, x2: 302.0, y2: 187.0, colors: [rgba(247.0, 239.0, 220.0), rgba(170.0, 162.0, 141.0), rgba(81.0, 76.0, 67.0), rgba(212.0, 203.0, 187.0)], locations: [0.0, 0.18, 0.74, 1.0])
     canvas.restore()
     let outline91 = DashPath()
-    outline91.addRoundedRect(DashRect(x: 242.0, y: 161.0, width: 58.0, height: 25.0), 2.98)
+    outline91.addRoundedRect(DashRect(x: 234.0, y: 161.0, width: 67.0, height: 25.0), 2.98)
     canvas.save()
     canvas.clipPath(path: outline91, evenOdd: false)
-    canvas.fillLinearGradient(rect: DashRect(x: 242.0, y: 161.0, width: 58.0, height: 25.0), x1: 242.0, y1: 161.0, x2: 300.0, y2: 186.0, colors: [rgba(165.0, 164.0, 154.0, 0.937), rgba(131.0, 131.0, 123.0, 0.949), rgba(112.0, 110.0, 103.0, 0.949), rgba(130.0, 124.0, 102.0, 0.89)], locations: [0.0, 0.25, 0.58, 1.0])
+    canvas.fillLinearGradient(rect: DashRect(x: 234.0, y: 161.0, width: 67.0, height: 25.0), x1: 234.0, y1: 161.0, x2: 301.0, y2: 186.0, colors: [rgba(165.0, 164.0, 154.0, 0.937), rgba(131.0, 131.0, 123.0, 0.949), rgba(112.0, 110.0, 103.0, 0.949), rgba(130.0, 124.0, 102.0, 0.89)], locations: [0.0, 0.25, 0.58, 1.0])
     canvas.restore()
-    canvas.drawLine(x1: 244.78, y1: 161.4, x2: 297.22, y2: 161.4, color: rgba(252.0, 244.0, 215.0, 0.341), width: 0.6, cap: DashLineCap.butt)
-    canvas.drawText(text: gearValue, x: 271.0, y: 174.04, size: dMin(18.63, 51.6 / (toDouble(iMax(1, strLen(gearValue))) * 0.70)), weight: DashFontWeight.bold, color: rgba(249.0, 248.0, 238.0), align: DashTextAlign.center, monoDigits: true)
+    canvas.drawLine(x1: 236.78, y1: 161.4, x2: 298.22, y2: 161.4, color: rgba(252.0, 244.0, 215.0, 0.341), width: 0.6, cap: DashLineCap.butt)
+    canvas.drawText(text: gearValue, x: 267.5, y: 174.04, size: dMin(18.63, 60.0 / (toDouble(iMax(1, strLen(gearValue))) * 0.65)), weight: DashFontWeight.bold, color: gearTextColor, align: DashTextAlign.center, monoDigits: true)
     canvas.restore()
     canvas.restore()
     drawNavViewportWidget(canvas: canvas, slot: stage.navSlot, slideOffsetX: stage.navSlideOffsetX, ctx: ctx, pal: pal, frameStyle: NavFrameStyle.seamlessVignette)
@@ -609,15 +647,30 @@ private func drawStudio4580012345ThemeIdle(_ frame: DashRect, _ source: DashRect
     return DashRect(x: frame.x + source.x * scale, y: frame.y + (source.y - 28.0) * scale, width: source.width * scale, height: source.height * scale)
 }
 
+private func drawStudio4580012345ThemeDigitAdvance(_ character: String) -> Double {
+    if character == "1" {
+        return 0.36
+    }
+    return 1.0
+}
+
 private func drawStudio4580012345ThemeDigits(canvas: DashCanvas, value: String, x: Double, y: Double, width: Double, height: Double, ratio: Double, color: DashColor) {
-    let count = toDouble(strLen(value))
-    if count < 1.0 {
+    var units = 0.0
+    var charCount = 0
+    for ch in value {
+        let character = "\(ch)"
+        if charCount > 0 {
+            units += 0.20
+        }
+        units += drawStudio4580012345ThemeDigitAdvance(character)
+        charCount += 1
+    }
+    if charCount < 1 {
         return
     }
-    let units = count + (count - 1.0) * 0.26
-    let glyphHeight = dMin(height, width / (units * ratio + 0.21))
+    let glyphHeight = dMin(height, width / (units * ratio + 0.18))
     let glyphWidth = glyphHeight * ratio
-    var left = x + width - units * glyphWidth - glyphHeight * 0.11
+    var left = x + width - units * glyphWidth - glyphHeight * 0.09
     for ch in value {
         canvas.save()
         canvas.translate(dx: left, dy: y - glyphHeight * 0.5)
@@ -635,8 +688,8 @@ private func drawStudio4580012345ThemeDigits(canvas: DashCanvas, value: String, 
             glyph.lineTo(0.03, 0.16)
             glyph.lineTo(0.13, 0.03)
         } else if character == "1" {
-            glyph.moveTo(0.55, 0.04)
-            glyph.lineTo(0.55, 0.96)
+            glyph.moveTo(0.18, 0.04)
+            glyph.lineTo(0.18, 0.96)
         } else if character == "2" {
             glyph.moveTo(0.05, 0.14)
             glyph.lineTo(0.17, 0.04)
@@ -730,6 +783,6 @@ private func drawStudio4580012345ThemeDigits(canvas: DashCanvas, value: String, 
         }
         canvas.strokePath(path: glyph, color: color, lineWidth: 0.16, cap: DashLineCap.round, join: DashLineJoin.round, dash: nil)
         canvas.restore()
-        left += glyphWidth * 1.26
+        left += glyphWidth * (drawStudio4580012345ThemeDigitAdvance(character) + 0.20)
     }
 }
