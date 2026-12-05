@@ -13,6 +13,7 @@ enum class NavigationTravelMode(
     val shortLabel: String
 ) {
     ELECTROBIKE("electrobike", "电动车骑行", "电动车"),
+    MOTORCYCLE("motorcycle", "摩托车导航", "摩托车"),
     BICYCLING("bicycling", "自行车骑行", "自行车");
 
     companion object {
@@ -41,24 +42,30 @@ enum class NavigationManeuver(val rawValue: String, val shortChineseAction: Stri
     U_TURN("u_turn", "掉头"),
     ROUNDABOUT("roundabout", "环岛"),
     ARRIVE("arrive", "到达"),
-    UNKNOWN("unknown", "沿路骑行");
+    UNKNOWN("unknown", "沿路前行");
 
     companion object {
         fun fromAmapAction(action: String, assistantAction: String = "", instruction: String = ""): NavigationManeuver {
             val combined = "$action $assistantAction".trim()
-            val source = combined.ifEmpty { instruction }
+            matchKeyword(combined)?.let { return it }
+            matchKeyword(instruction)?.let { return it }
+            return STRAIGHT
+        }
+
+        private fun matchKeyword(source: String): NavigationManeuver? {
+            if (source.isEmpty()) return null
             return when {
                 source.contains("到达") || source.contains("目的地") -> ARRIVE
                 source.contains("掉头") || source.contains("调头") -> U_TURN
                 source.contains("环岛") -> ROUNDABOUT
                 source.contains("左后") -> SHARP_LEFT
                 source.contains("右后") -> SHARP_RIGHT
-                source.contains("向左前方") || source.contains("左前方") || source.contains("靠左") || source.contains("微左") -> SLIGHT_LEFT
-                source.contains("向右前方") || source.contains("右前方") || source.contains("靠右") || source.contains("微右") -> SLIGHT_RIGHT
+                source.contains("向左前方") || source.contains("左前方") || source.contains("靠左") || source.contains("靠最左") || source.contains("微左") -> SLIGHT_LEFT
+                source.contains("向右前方") || source.contains("右前方") || source.contains("靠右") || source.contains("靠最右") || source.contains("微右") -> SLIGHT_RIGHT
                 source.contains("左转") -> LEFT
                 source.contains("右转") -> RIGHT
-                source.contains("直行") || source.contains("骑行") -> STRAIGHT
-                else -> STRAIGHT
+                source.contains("直行") -> STRAIGHT
+                else -> null
             }
         }
     }
@@ -116,7 +123,8 @@ data class NavigationRoute(
     val destinationName: String,
     val totalDistanceMeters: Double,
     val totalDurationSeconds: Double,
-    val steps: List<NavigationRouteStep>
+    val steps: List<NavigationRouteStep>,
+    val usedLongDistanceFallback: Boolean = false
 )
 
 data class NavigationMapPoint(

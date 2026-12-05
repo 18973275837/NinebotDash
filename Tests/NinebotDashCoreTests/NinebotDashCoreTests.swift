@@ -3565,6 +3565,204 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertLessThan(firstUpcoming.x, -10.0, "Off-route polyline must split on the projected road, not at raw rider (0,0)")
     }
 
+    func testAmapLongDistanceFallbackAndMotorcycleRouting() async throws {
+        // 1. Corrected Amap infocode messages (20800 = OUT_OF_SERVICE, 20803 = OVER_DIRECTION_RANGE, 30001 = engine timeout)
+        XCTAssertTrue(AmapWebServiceClient.friendlyErrorMessage(infocode: "20800").contains("中国大陆"))
+        XCTAssertTrue(AmapWebServiceClient.friendlyErrorMessage(infocode: "20803").contains("距离过远"))
+        XCTAssertFalse(AmapWebServiceClient.friendlyErrorMessage(infocode: "20803").contains("过近"))
+        XCTAssertTrue(AmapWebServiceClient.friendlyErrorMessage(infocode: "30001").contains("超时"))
+
+        // 2. Motorcycle mode metadata & v5 direction request builder (avoid highway = 35, allow highway = 32)
+        XCTAssertEqual(NavigationTravelMode.motorcycle.rawValue, "motorcycle")
+        XCTAssertEqual(NavigationTravelMode.motorcycle.shortLabel, "摩托车")
+        XCTAssertEqual(NavigationTravelMode.motorcycle.displayName, "摩托车导航")
+
+        let bj = NavigationGeoPoint(latitude: 39.9042, longitude: 116.4074)
+        let tj = NavigationGeoPoint(latitude: 39.1256, longitude: 117.1909) // ~110 km SE
+        let nearBj = NavigationGeoPoint(latitude: 39.9300, longitude: 116.4074) // ~2.9 km N
+
+        let motoNoHwy = AmapWebServiceClient.buildDirectionRequest(
+            key: "testkey1234567890", originGcj02: bj, destinationGcj02: tj, mode: .motorcycle, avoidHighwayForMotorcycle: true
+        )
+        XCTAssertEqual(motoNoHwy.path, "/v5/direction/driving")
+        XCTAssertTrue(motoNoHwy.params.contains(where: { $0.0 == "strategy" && $0.1 == "35" }))
+        XCTAssertTrue(motoNoHwy.params.contains(where: { $0.0 == "show_fields" && $0.1 == "cost,navi,polyline" }))
+
+        let motoAllowHwy = AmapWebServiceClient.buildDirectionRequest(
+            key: "testkey1234567890", originGcj02: bj, destinationGcj02: tj, mode: .motorcycle, avoidHighwayForMotorcycle: false
+        )
+        XCTAssertEqual(motoAllowHwy.path, "/v5/direction/driving")
+        XCTAssertTrue(motoAllowHwy.params.contains(where: { $0.0 == "strategy" && $0.1 == "32" }))
+
+        // 3. Driving v5 parser handles nested path.cost.duration, step.cost.navi, and instruction fallback when assistant_action is non-turn text
+        let drivingJSON = """
+        {"status":"1","info":"OK","infocode":"10000","route":{
+          "origin":"116.407400,39.904200","destination":"117.190900,39.125600",
+          "paths":[{"distance":"125000","cost":{"duration":"9600"},"steps":[
+            {"instruction":"沿京津公路向东南行驶50000米右转进入主路","orientation":"东南","road_name":"京津公路","step_distance":"50000",
+             "cost":{"duration":"3800","navi":{"action":"","assistant_action":"进入主路"}},
+             "polyline":"116.407400,39.904200;116.800000,39.500000"},
+            {"instruction":"沿津京线行驶75000米左转到达天津站","orientation":"东南","road_name":"津京线","step_distance":"75000",
+             "cost":{"duration":"5800"},"navi":{"action":"2","assistant_action":""},
+             "polyline":"116.800000,39.500000;117.190900,39.125600"}
+          ]}]
+        }}
+        """.data(using: .utf8)!
+        let parsedMoto = try AmapWebServiceClient.parseDirectionV5Response(
+            drivingJSON,
+            mode: .motorcycle,
+            fallbackOrigin: bj,
+            fallbackDestination: tj,
+            destinationName: "天津站"
+        )
+        XCTAssertEqual(parsedMoto.travelMode, .motorcycle)
+        XCTAssertEqual(parsedMoto.totalDistanceMeters, 125_000.0, accuracy: 0.1)
+        XCTAssertEqual(parsedMoto.totalDurationSeconds, 9_600.0, accuracy: 0.1)
+        XCTAssertEqual(parsedMoto.steps.count, 2)
+        XCTAssertEqual(parsedMoto.steps[0].maneuver, .right)
+        XCTAssertEqual(parsedMoto.steps[1].maneuver, .arrive)
+        XCTAssertFalse(parsedMoto.usedLongDistanceFallback)
+
+        // 4. End-to-end long-distance fallback: electrobike 20803 -> transparent retry via /v5/direction/driving?strategy=35
+        final class URLRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var urls: [URL] = []
+            func append(_ u: URL) { lock.withLock { urls.append(u) } }
+            func snapshot() -> [URL] { lock.withLock { urls } }
+        }
+        let recorder = URLRecorder()
+        let overRangeJSON = #"{"status":"0","info":"OVER_DIRECTION_RANGE","infocode":"20803"}"#.data(using: .utf8)!
+        let fallbackClient = AmapWebServiceClient(customDataLoader: { url in
+            recorder.append(url)
+            if url.path == "/v5/direction/electrobike" {
+                return overRangeJSON
+            }
+            return drivingJSON
+        })
+        let fallbackRoute = try await fallbackClient.planCyclingRoute(
+            key: "testkey1234567890",
+            originGcj02: bj,
+            destinationGcj02: tj,
+            destinationName: "天津站",
+            mode: .electrobike
+        )
+        XCTAssertTrue(fallbackRoute.usedLongDistanceFallback)
+        XCTAssertEqual(fallbackRoute.travelMode, .electrobike)
+        XCTAssertEqual(fallbackRoute.totalDistanceMeters, 125_000.0, accuracy: 0.1)
+        let calledPaths = recorder.snapshot().map(\.path)
+        XCTAssertEqual(calledPaths, ["/v5/direction/electrobike", "/v5/direction/driving"])
+        XCTAssertTrue(recorder.snapshot()[1].absoluteString.contains("strategy=35"))
+
+        // 5. Short-distance 20802 / 20801 or disabled fallback must NOT silently switch endpoints
+        let routeFailJSON = #"{"status":"0","info":"ROUTE_FAIL","infocode":"20802"}"#.data(using: .utf8)!
+        let strictClient = AmapWebServiceClient(customDataLoader: { url in
+            if url.path == "/v5/direction/electrobike" { return routeFailJSON }
+            return drivingJSON
+        })
+        do {
+            _ = try await strictClient.planCyclingRoute(
+                key: "testkey1234567890",
+                originGcj02: bj,
+                destinationGcj02: nearBj,
+                destinationName: "近处测试",
+                mode: .electrobike
+            )
+            XCTFail("Short-distance 20802 should throw instead of falling back")
+        } catch let err as AmapNavigationError {
+            XCTAssertEqual(err.diagnosticCategory, "infocode_20802")
+        }
+
+        // Long-distance (>30 km) 20802 DOES fall back cleanly
+        let long20802Route = try await strictClient.planCyclingRoute(
+            key: "testkey1234567890",
+            originGcj02: bj,
+            destinationGcj02: tj,
+            destinationName: "天津站",
+            mode: .electrobike
+        )
+        XCTAssertTrue(long20802Route.usedLongDistanceFallback)
+
+        // Direct motorcycle mode hits /v5/direction/driving once without fallback
+        let motoRecorder = URLRecorder()
+        let motoClient = AmapWebServiceClient(customDataLoader: { url in
+            motoRecorder.append(url)
+            return drivingJSON
+        })
+        let directMoto = try await motoClient.planCyclingRoute(
+            key: "testkey1234567890",
+            originGcj02: bj,
+            destinationGcj02: tj,
+            destinationName: "天津站",
+            mode: .motorcycle,
+            avoidHighwayForMotorcycle: false
+        )
+        XCTAssertFalse(directMoto.usedLongDistanceFallback)
+        XCTAssertEqual(directMoto.travelMode, .motorcycle)
+        XCTAssertEqual(motoRecorder.snapshot().count, 1)
+        XCTAssertEqual(motoRecorder.snapshot()[0].path, "/v5/direction/driving")
+        XCTAssertTrue(motoRecorder.snapshot()[0].absoluteString.contains("strategy=32"))
+
+        // 6. Legacy NavigationRoute JSON missing usedLongDistanceFallback decodes cleanly to false
+        var routeDict = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(parsedMoto)) as? [String: Any]
+        )
+        routeDict.removeValue(forKey: "usedLongDistanceFallback")
+        let legacyDecoded = try JSONDecoder().decode(NavigationRoute.self, from: JSONSerialization.data(withJSONObject: routeDict))
+        XCTAssertFalse(legacyDecoded.usedLongDistanceFallback)
+
+        // 7. CyclingNavigationEngine handles a 200 km / 2,000-vertex motorcycle route cleanly (recovery + wider off-route threshold + high-speed zoom)
+        var longPts: [NavigationGeoPoint] = []
+        longPts.reserveCapacity(2001)
+        for i in 0...2000 {
+            longPts.append(NavigationGeoPoint(latitude: 35.0 + Double(i) * 0.0009, longitude: 139.0))
+        }
+        let longRoute = NavigationRoute(
+            travelMode: .motorcycle,
+            origin: longPts.first!,
+            destination: longPts.last!,
+            destinationName: "长途摩旅终点",
+            totalDistanceMeters: 200_000.0,
+            totalDurationSeconds: 10_000.0,
+            steps: [
+                NavigationRouteStep(
+                    instruction: "沿国道向北行驶200公里到达终点",
+                    roadName: "G108国道",
+                    orientation: "北",
+                    distanceMeters: 200_000.0,
+                    durationSeconds: 10_000.0,
+                    maneuver: .arrive,
+                    rawAction: "到达目的地",
+                    polyline: longPts
+                )
+            ]
+        )
+        let motoEngine = CyclingNavigationEngine()
+        motoEngine.startRoute(longRoute, at: 10.0)
+        // Jump to midpoint (~100 km North) -> AABB-pruned full-route recovery snaps immediately
+        let midPt = longPts[1000]
+        let midOut = motoEngine.update(wgs84Point: midPt, gpsAccuracyMeters: 5.0, headingDegrees: 0.0, speedKmh: 90.0, uptime: 12.0, fixUptime: 12.0)
+        XCTAssertEqual(midOut.hudState.status, .navigating)
+        XCTAssertEqual(midOut.hudState.travelMode, .motorcycle)
+        XCTAssertEqual(midOut.hudState.routeProgress, 0.5, accuracy: 0.02)
+        XCTAssertGreaterThan(midOut.hudState.mapScaleMetersPerPx, 2.3)
+
+        // 50 m East of road stays on-route for motorcycle (effective threshold = 45 * 1.25 = 56.25 m)
+        let slightlyWide = NavigationGeoPoint(latitude: midPt.latitude, longitude: midPt.longitude + 0.00055) // ~50 m
+        let wideOut = motoEngine.update(wgs84Point: slightlyWide, gpsAccuracyMeters: 5.0, headingDegrees: 0.0, speedKmh: 85.0, uptime: 14.0, fixUptime: 14.0)
+        XCTAssertFalse(wideOut.shouldRequestReroute)
+        XCTAssertEqual(wideOut.hudState.status, .navigating)
+
+        // 150 m East sustained 4.5s triggers reroute once (and repeated frames at same coord reuse cache)
+        let farOff = NavigationGeoPoint(latitude: midPt.latitude, longitude: midPt.longitude + 0.00165)
+        let offA = motoEngine.update(wgs84Point: farOff, gpsAccuracyMeters: 5.0, headingDegrees: 90.0, speedKmh: 60.0, uptime: 20.0, fixUptime: 20.0)
+        XCTAssertFalse(offA.shouldRequestReroute)
+        let offB = motoEngine.update(wgs84Point: farOff, gpsAccuracyMeters: 5.0, headingDegrees: 90.0, speedKmh: 60.0, uptime: 22.0, fixUptime: 22.0)
+        XCTAssertFalse(offB.shouldRequestReroute)
+        let offC = motoEngine.update(wgs84Point: farOff, gpsAccuracyMeters: 5.0, headingDegrees: 90.0, speedKmh: 60.0, uptime: 24.5, fixUptime: 24.5)
+        XCTAssertTrue(offC.shouldRequestReroute)
+        XCTAssertEqual(offC.hudState.status, .rerouting)
+    }
+
     func testPowerDecodingModeStandardVsUnsignedTenthWattAndBackwardCompat() throws {
         // Default factory profile must remain .standard (signed Int16 * 1 W, zero change for stock users)
         XCTAssertEqual(NinebotVehicleProfile.defaultTwoWheeler.powerDecodingMode, .standard)

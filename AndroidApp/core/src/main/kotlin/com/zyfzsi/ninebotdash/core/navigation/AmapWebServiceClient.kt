@@ -26,15 +26,27 @@ class AmapNavigationException(
 }
 
 /**
- * Pure Kotlin JVM client for Amap Web Service cycling & e-bike navigation.
+ * Pure Kotlin JVM client for Amap Web Service e-bike, motorcycle & bicycle navigation.
  * Zero third-party dependencies (includes strict built-in RFC 8259 JSON parser so `:core` stays Android-free).
  */
 class AmapWebServiceClient(
     private val timeoutMs: Int = 10_000,
-    private val connectionOpener: ((URL) -> HttpURLConnection)? = null
+    private val routeTimeoutMs: Int = 25_000,
+    private val connectionOpener: ((URL) -> HttpURLConnection)? = null,
+    private val customTextLoader: ((String, Map<String, String>) -> String)? = null
 ) {
+    data class DirectionRequest(
+        val path: String,
+        val params: LinkedHashMap<String, String>
+    )
+
     companion object {
         const val BASE_URL = "https://restapi.amap.com"
+        /** Straight-line threshold (30 km) above which two-wheeler `20802`/`20003`/empty failures fall back to no-highway driving. */
+        const val LONG_DISTANCE_FALLBACK_MIN_STRAIGHT_METERS = 30_000.0
+        /** Amap v5 `/v5/direction/driving` strategies: `35` = no highway (default for motorcycles & long-distance fallback), `32` = Amap recommended. */
+        const val DRIVING_STRATEGY_AVOID_HIGHWAY = "35"
+        const val DRIVING_STRATEGY_ALLOW_HIGHWAY = "32"
 
         fun normalizedKey(raw: String): String = raw.trim()
 
@@ -56,12 +68,70 @@ class AmapWebServiceClient(
                 "10009" -> "Key 类型不匹配：请在高德控制台新建服务平台为「Web服务」的 Key"
                 "10010", "10011", "10012" -> "高德 Key 访问受限，请检查控制台白名单或权限设置"
                 "10020", "10021" -> "高德 Key 账号额度受限，请检查控制台实名认证状态"
-                "20800" -> "起终点距离过远，超出骑行规划范围"
-                "20801" -> "起点或终点附近未找到可骑行道路，请微调地点重试"
-                "20802" -> "骑行路线规划失败，请换个目的地重试"
-                "20803" -> "起终点距离过近，无需规划骑行路线"
+                "20000" -> "导航请求参数无效，请检查定位和目的地后重试"
+                "20003" -> "地图算路服务返回未知错误，请稍后重试"
+                "20800" -> "起终点不在中国大陆服务范围内，请检查定位或目的地"
+                "20801" -> "起点或终点附近未找到可通行道路，请微调地点重试"
+                "20802" -> "路线规划失败，请微调起终点或换个目的地重试"
+                "20803" -> "起终点距离过远，超出当前模式的单次规划范围"
+                "30000", "30001", "30002", "30003" -> "地图算路引擎响应超时或异常，请稍后重试"
                 else -> "高德地图服务暂不可用，请稍后重试"
             }
+        }
+
+        /**
+         * Builds the Amap v5 direction endpoint path and query parameters for a given travel mode.
+         * Note: Amap `/v5/direction/motor` is a paid business-contract API unavailable to personal Web Service keys,
+         * so `MOTORCYCLE` uses the free `/v5/direction/driving` endpoint (defaulting to `strategy=35` no-highway).
+         */
+        fun buildDirectionRequest(
+            key: String,
+            originGcj02: NavigationGeoPoint,
+            destinationGcj02: NavigationGeoPoint,
+            mode: NavigationTravelMode,
+            avoidHighwayForMotorcycle: Boolean = true
+        ): DirectionRequest {
+            val params = LinkedHashMap<String, String>()
+            params["key"] = key
+            params["origin"] = originGcj02.amapLngLatString
+            params["destination"] = destinationGcj02.amapLngLatString
+            val path = when (mode) {
+                NavigationTravelMode.ELECTROBIKE -> "/v5/direction/electrobike"
+                NavigationTravelMode.BICYCLING -> "/v5/direction/bicycling"
+                NavigationTravelMode.MOTORCYCLE -> {
+                    params["strategy"] = if (avoidHighwayForMotorcycle) {
+                        DRIVING_STRATEGY_AVOID_HIGHWAY
+                    } else {
+                        DRIVING_STRATEGY_ALLOW_HIGHWAY
+                    }
+                    "/v5/direction/driving"
+                }
+            }
+            params["show_fields"] = "cost,navi,polyline"
+            return DirectionRequest(path = path, params = params)
+        }
+
+        /**
+         * Decides whether a two-wheeler (`ELECTROBIKE`/`BICYCLING`) routing error should transparently fall back
+         * to no-highway `/v5/direction/driving` so long-distance navigation succeeds instead of failing with `20803`.
+         */
+        fun shouldFallbackToLongDistanceDriving(
+            error: AmapNavigationException,
+            mode: NavigationTravelMode,
+            straightDistanceMeters: Double
+        ): Boolean {
+            if (mode != NavigationTravelMode.ELECTROBIKE && mode != NavigationTravelMode.BICYCLING) {
+                return false
+            }
+            if (error.code == "infocode_20803") {
+                return true
+            }
+            if (straightDistanceMeters >= LONG_DISTANCE_FALLBACK_MIN_STRAIGHT_METERS) {
+                if (error.code == "infocode_20802" || error.code == "infocode_20003" || error.code == "EMPTY_ROUTE") {
+                    return true
+                }
+            }
+            return false
         }
 
         fun buildStaticMapUrl(
@@ -140,15 +210,16 @@ class AmapWebServiceClient(
             mode: NavigationTravelMode,
             fallbackOrigin: NavigationGeoPoint,
             fallbackDestination: NavigationGeoPoint,
-            destinationName: String
+            destinationName: String,
+            usedLongDistanceFallback: Boolean = false
         ): NavigationRoute {
             val root = parseJsonObject(jsonText)
             checkStatus(root)
             val routeObj = root["route"] as? Map<*, *>
-                ?: throw AmapNavigationException("EMPTY_ROUTE", "未找到可用骑行路线，请换个目的地重试")
+                ?: throw AmapNavigationException("EMPTY_ROUTE", "未找到可用路线，请换个目的地重试")
             val paths = routeObj["paths"] as? List<*>
             val bestPath = paths?.firstOrNull() as? Map<*, *>
-                ?: throw AmapNavigationException("EMPTY_ROUTE", "未找到可用骑行路线，请换个目的地重试")
+                ?: throw AmapNavigationException("EMPTY_ROUTE", "未找到可用路线，请换个目的地重试")
 
             val origin = NavigationGeoPoint.parseAmapLngLat(stringVal(routeObj["origin"])) ?: fallbackOrigin
             val dest = NavigationGeoPoint.parseAmapLngLat(stringVal(routeObj["destination"])) ?: fallbackDestination
@@ -177,10 +248,15 @@ class AmapWebServiceClient(
                     ?: 0.0
                 val stepDist = if (parsedDist > 0.0) parsedDist else geoLen
                 val stepCost = stepObj["cost"] as? Map<*, *>
+                val fallbackSpeedMps = when (mode) {
+                    NavigationTravelMode.MOTORCYCLE -> 13.9
+                    NavigationTravelMode.ELECTROBIKE -> if (usedLongDistanceFallback) 8.5 else 5.5
+                    NavigationTravelMode.BICYCLING -> 3.8
+                }
                 val stepDur = finiteNonNegativeDouble(stepCost?.get("duration"))
                     ?: finiteNonNegativeDouble(stepObj["duration"])
-                    ?: max(1.0, stepDist / if (mode == NavigationTravelMode.ELECTROBIKE) 5.5 else 3.8)
-                val naviObj = stepObj["navi"] as? Map<*, *>
+                    ?: max(1.0, stepDist / fallbackSpeedMps)
+                val naviObj = (stepObj["navi"] as? Map<*, *>) ?: (stepCost?.get("navi") as? Map<*, *>)
                 val rawAction = stringVal(naviObj?.get("action")).ifEmpty { stringVal(stepObj["action"]) }
                 val assistAction = stringVal(naviObj?.get("assistant_action")).ifEmpty { stringVal(stepObj["assistant_action"]) }
                 val maneuver = NavigationManeuver.fromAmapAction(rawAction, assistAction, instruction)
@@ -201,7 +277,7 @@ class AmapWebServiceClient(
             }
 
             if (steps.isEmpty()) {
-                throw AmapNavigationException("EMPTY_ROUTE", "未找到可用骑行路线，请换个目的地重试")
+                throw AmapNavigationException("EMPTY_ROUTE", "未找到可用路线，请换个目的地重试")
             }
 
             return NavigationRoute(
@@ -211,7 +287,8 @@ class AmapWebServiceClient(
                 destinationName = destinationName.ifEmpty { "目的地" },
                 totalDistanceMeters = if (pathDist > 0.0) pathDist else sumDist,
                 totalDurationSeconds = if (pathDur > 0.0) pathDur else sumDur,
-                steps = steps
+                steps = steps,
+                usedLongDistanceFallback = usedLongDistanceFallback
             )
         }
 
@@ -283,7 +360,14 @@ class AmapWebServiceClient(
         searchInputTips(key, "天安门", null)
         val probeOrigin = NavigationGeoPoint(39.9977, 116.4806)
         val probeDest = NavigationGeoPoint(39.9997, 116.4806)
-        planCyclingRoute(key, probeOrigin, probeDest, "验证路线", NavigationTravelMode.ELECTROBIKE)
+        planCyclingRoute(
+            rawKey = key,
+            originGcj02 = probeOrigin,
+            destinationGcj02 = probeDest,
+            destinationName = "验证路线",
+            mode = NavigationTravelMode.ELECTROBIKE,
+            allowLongDistanceFallback = false
+        )
     }
 
     fun searchInputTips(
@@ -350,24 +434,52 @@ class AmapWebServiceClient(
         originGcj02: NavigationGeoPoint,
         destinationGcj02: NavigationGeoPoint,
         destinationName: String,
-        mode: NavigationTravelMode
+        mode: NavigationTravelMode,
+        avoidHighwayForMotorcycle: Boolean = true,
+        allowLongDistanceFallback: Boolean = true
     ): NavigationRoute {
         val key = normalizedKey(rawKey)
         if (key.isEmpty()) throw AmapNavigationException("MISSING_KEY", "请先配置您自己的高德地图 Key")
 
-        val path = if (mode == NavigationTravelMode.ELECTROBIKE) {
-            "/v5/direction/electrobike"
-        } else {
-            "/v5/direction/bicycling"
+        val req = buildDirectionRequest(
+            key = key,
+            originGcj02 = originGcj02,
+            destinationGcj02 = destinationGcj02,
+            mode = mode,
+            avoidHighwayForMotorcycle = avoidHighwayForMotorcycle
+        )
+        return try {
+            val body = httpGetText(req.path, req.params, useRouteTimeout = true)
+            parseDirectionV5Response(
+                jsonText = body,
+                mode = mode,
+                fallbackOrigin = originGcj02,
+                fallbackDestination = destinationGcj02,
+                destinationName = destinationName,
+                usedLongDistanceFallback = false
+            )
+        } catch (ex: AmapNavigationException) {
+            val straightDist = GeoCoordMath.haversineMeters(originGcj02, destinationGcj02)
+            if (!allowLongDistanceFallback || !shouldFallbackToLongDistanceDriving(ex, mode, straightDist)) {
+                throw ex
+            }
+            val fallbackReq = buildDirectionRequest(
+                key = key,
+                originGcj02 = originGcj02,
+                destinationGcj02 = destinationGcj02,
+                mode = NavigationTravelMode.MOTORCYCLE,
+                avoidHighwayForMotorcycle = true
+            )
+            val fallbackBody = httpGetText(fallbackReq.path, fallbackReq.params, useRouteTimeout = true)
+            parseDirectionV5Response(
+                jsonText = fallbackBody,
+                mode = mode,
+                fallbackOrigin = originGcj02,
+                fallbackDestination = destinationGcj02,
+                destinationName = destinationName,
+                usedLongDistanceFallback = true
+            )
         }
-        val params = LinkedHashMap<String, String>()
-        params["key"] = key
-        params["origin"] = originGcj02.amapLngLatString
-        params["destination"] = destinationGcj02.amapLngLatString
-        params["show_fields"] = "cost,navi,polyline"
-
-        val body = httpGetText(path, params)
-        return parseDirectionV5Response(body, mode, originGcj02, destinationGcj02, destinationName)
     }
 
     fun fetchStaticMapBytes(
@@ -403,16 +515,19 @@ class AmapWebServiceClient(
     }
 
     /** Shared HTTPS GET used by navigation and the weather data source (`core.weather`). */
-    fun httpGetText(path: String, params: Map<String, String>): String {
+    fun httpGetText(path: String, params: Map<String, String>, useRouteTimeout: Boolean = false): String {
+        customTextLoader?.let { return it(path, params) }
         val query = params.entries.joinToString("&") { (k, v) ->
             "${encodeQueryComponent(k)}=${encodeQueryComponent(v)}"
         }
-        val bytes = httpGetBytes(URL("$BASE_URL$path?$query"))
+        val effectiveTimeoutMs = if (useRouteTimeout) max(timeoutMs, routeTimeoutMs) else timeoutMs
+        val bytes = httpGetBytes(URL("$BASE_URL$path?$query"), requestTimeoutMs = effectiveTimeoutMs)
         return String(bytes, StandardCharsets.UTF_8)
     }
 
-    private fun httpGetBytes(url: URL): ByteArray {
-        val deadlineNanos = System.nanoTime() + (timeoutMs.toLong() + 4_000L) * 1_000_000L
+    private fun httpGetBytes(url: URL, requestTimeoutMs: Int = timeoutMs): ByteArray {
+        val extraMarginMs = if (requestTimeoutMs > timeoutMs) 6_000L else 4_000L
+        val deadlineNanos = System.nanoTime() + (requestTimeoutMs.toLong() + extraMarginMs) * 1_000_000L
         var lastEx: AmapNavigationException = AmapNavigationException("NETWORK", "网络连接失败，请检查手机网络后重试")
         for (attempt in 0 until 2) {
             if (Thread.currentThread().isInterrupted) {
@@ -431,7 +546,7 @@ class AmapWebServiceClient(
             }
             try {
                 conn.requestMethod = "GET"
-                val stepTimeout = min(timeoutMs, max(500, remainingMs))
+                val stepTimeout = min(requestTimeoutMs, max(500, remainingMs))
                 conn.connectTimeout = stepTimeout
                 conn.readTimeout = stepTimeout
                 conn.useCaches = false

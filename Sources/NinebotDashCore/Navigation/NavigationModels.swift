@@ -4,9 +4,10 @@
 
 import Foundation
 
-/// Cycling route preference matching Amap v5 `electrobike` vs `bicycling` endpoints.
+/// Route preference matching Amap v5 `electrobike`, `driving` (motorcycle), and `bicycling` endpoints.
 public enum NavigationTravelMode: String, CaseIterable, Codable, Sendable, Identifiable {
     case electrobike = "electrobike"
+    case motorcycle = "motorcycle"
     case bicycling = "bicycling"
 
     public var id: String { rawValue }
@@ -14,6 +15,7 @@ public enum NavigationTravelMode: String, CaseIterable, Codable, Sendable, Ident
     public var displayName: String {
         switch self {
         case .electrobike: return "电动车骑行"
+        case .motorcycle: return "摩托车导航"
         case .bicycling: return "自行车骑行"
         }
     }
@@ -21,6 +23,7 @@ public enum NavigationTravelMode: String, CaseIterable, Codable, Sendable, Ident
     public var shortLabel: String {
         switch self {
         case .electrobike: return "电动车"
+        case .motorcycle: return "摩托车"
         case .bicycling: return "自行车"
         }
     }
@@ -62,29 +65,39 @@ public enum NavigationManeuver: String, Codable, Sendable {
         case .uTurn: return "掉头"
         case .roundabout: return "环岛"
         case .arrive: return "到达"
-        case .unknown: return "沿路骑行"
+        case .unknown: return "沿路前行"
         }
     }
 
     /// Parses Amap `navi.action` / `assistant_action` / `instruction` text into a canonical maneuver icon.
     public static func fromAmapAction(_ action: String, assistantAction: String = "", instruction: String = "") -> NavigationManeuver {
         let combined = "\(action) \(assistantAction)".trimmingCharacters(in: .whitespacesAndNewlines)
-        let source = combined.isEmpty ? instruction : combined
+        if let matched = matchKeyword(combined) {
+            return matched
+        }
+        if let fallback = matchKeyword(instruction) {
+            return fallback
+        }
+        return .straight
+    }
+
+    private static func matchKeyword(_ source: String) -> NavigationManeuver? {
+        guard !source.isEmpty else { return nil }
         if source.contains("到达") || source.contains("目的地") { return .arrive }
         if source.contains("掉头") || source.contains("调头") { return .uTurn }
         if source.contains("环岛") { return .roundabout }
         if source.contains("左后") { return .sharpLeft }
         if source.contains("右后") { return .sharpRight }
-        if source.contains("向左前方") || source.contains("左前方") || source.contains("靠左") || source.contains("微左") {
+        if source.contains("向左前方") || source.contains("左前方") || source.contains("靠左") || source.contains("靠最左") || source.contains("微左") {
             return .slightLeft
         }
-        if source.contains("向右前方") || source.contains("右前方") || source.contains("靠右") || source.contains("微右") {
+        if source.contains("向右前方") || source.contains("右前方") || source.contains("靠右") || source.contains("靠最右") || source.contains("微右") {
             return .slightRight
         }
         if source.contains("左转") { return .left }
         if source.contains("右转") { return .right }
-        if source.contains("直行") || source.contains("骑行") { return .straight }
-        return .straight
+        if source.contains("直行") { return .straight }
+        return nil
     }
 }
 
@@ -180,7 +193,7 @@ public struct NavigationRouteStep: Equatable, Codable, Sendable {
     }
 }
 
-/// Complete planned cycling route returned by Amap Web Service v5.
+/// Complete planned navigation route returned by Amap Web Service v5.
 public struct NavigationRoute: Equatable, Codable, Sendable {
     public let travelMode: NavigationTravelMode
     public let origin: NavigationGeoPoint
@@ -189,6 +202,8 @@ public struct NavigationRoute: Equatable, Codable, Sendable {
     public let totalDistanceMeters: Double
     public let totalDurationSeconds: Double
     public let steps: [NavigationRouteStep]
+    /// True when an e-bike/bicycle route exceeded Amap's two-wheeler range limit and transparently fell back to no-highway driving routing.
+    public let usedLongDistanceFallback: Bool
 
     public init(
         travelMode: NavigationTravelMode,
@@ -197,7 +212,8 @@ public struct NavigationRoute: Equatable, Codable, Sendable {
         destinationName: String,
         totalDistanceMeters: Double,
         totalDurationSeconds: Double,
-        steps: [NavigationRouteStep]
+        steps: [NavigationRouteStep],
+        usedLongDistanceFallback: Bool = false
     ) {
         self.travelMode = travelMode
         self.origin = origin
@@ -206,6 +222,30 @@ public struct NavigationRoute: Equatable, Codable, Sendable {
         self.totalDistanceMeters = totalDistanceMeters
         self.totalDurationSeconds = totalDurationSeconds
         self.steps = steps
+        self.usedLongDistanceFallback = usedLongDistanceFallback
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case travelMode
+        case origin
+        case destination
+        case destinationName
+        case totalDistanceMeters
+        case totalDurationSeconds
+        case steps
+        case usedLongDistanceFallback
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.travelMode = try c.decode(NavigationTravelMode.self, forKey: .travelMode)
+        self.origin = try c.decode(NavigationGeoPoint.self, forKey: .origin)
+        self.destination = try c.decode(NavigationGeoPoint.self, forKey: .destination)
+        self.destinationName = try c.decode(String.self, forKey: .destinationName)
+        self.totalDistanceMeters = try c.decode(Double.self, forKey: .totalDistanceMeters)
+        self.totalDurationSeconds = try c.decode(Double.self, forKey: .totalDurationSeconds)
+        self.steps = try c.decode([NavigationRouteStep].self, forKey: .steps)
+        self.usedLongDistanceFallback = try c.decodeIfPresent(Bool.self, forKey: .usedLongDistanceFallback) ?? false
     }
 }
 
