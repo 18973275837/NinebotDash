@@ -374,7 +374,7 @@ private fun drawGearLadderRail(canvas: DashCanvas, cx: Double, y: Double, maxWid
         val slotW = dMin(mWx(m, 40.0), maxWidth / toDouble(count))
         val totalW = slotW * toDouble(count)
         val startX = cx - totalW * 0.5
-        val baseLineY = y + mHy(m, 13.0)
+        val baseLineY = y + mHy(m, 11.5)
 
         canvas.drawLine( x1 = startX + slotW * 0.14, y1 = baseLineY, x2 = startX + totalW - slotW * 0.14, y2 = baseLineY, color = rgba(164.0, 186.0, 212.0, 0.12 * gearMix), width = mLine(m, 1.4), cap = DashLineCap.ROUND )
 
@@ -384,7 +384,7 @@ private fun drawGearLadderRail(canvas: DashCanvas, cx: Double, y: Double, maxWid
             val isCur = (item == activeLbl)
             if (isCur) {
                 canvas.drawRadialGlow( cx = ix, cy = y, radius = mPx(m, 22.0), innerColor = withAlpha(dom.primary, 0.34 * gearMix), outerColor = withAlpha(dom.primary, 0.0) )
-                canvas.drawText( text = item, x = ix, y = y - mHy(m, 1.0), size = mSp(m, 19.5), weight = DashFontWeight.HEAVY, color = withAlpha(rgba(255.0, 255.0, 255.0), gearMix), align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(dom.primary, 0.65 * gearMix), skew = -0.06 )
+                canvas.drawText( text = item, x = ix, y = y - mHy(m, 1.0), size = mSp(m, 19.0), weight = DashFontWeight.HEAVY, color = withAlpha(rgba(255.0, 255.0, 255.0), gearMix), align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(dom.primary, 0.65 * gearMix) )
                 val barHalf = slotW * 0.34
                 canvas.drawLine( x1 = ix - barHalf, y1 = baseLineY, x2 = ix + barHalf, y2 = baseLineY, color = withAlpha(dom.primary, gearMix), width = mLine(m, 2.8), cap = DashLineCap.ROUND )
             } else {
@@ -393,7 +393,7 @@ private fun drawGearLadderRail(canvas: DashCanvas, cx: Double, y: Double, maxWid
         }
     } else {
         canvas.drawRadialGlow( cx = cx, cy = y, radius = mPx(m, 24.0), innerColor = withAlpha(dom.primary, 0.30 * gearMix), outerColor = withAlpha(dom.primary, 0.0) )
-        canvas.drawText( text = "GEAR ${activeLbl}", x = cx, y = y, size = mSp(m, 18.5), weight = DashFontWeight.HEAVY, color = withAlpha(rgba(255.0, 255.0, 255.0), gearMix), align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(dom.primary, 0.60 * gearMix), skew = -0.06 )
+        canvas.drawText( text = "GEAR ${activeLbl}", x = cx, y = y, size = mSp(m, 18.5), weight = DashFontWeight.HEAVY, color = withAlpha(rgba(255.0, 255.0, 255.0), gearMix), align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(dom.primary, 0.60 * gearMix) )
     }
 }
 
@@ -410,58 +410,73 @@ private fun drawGearShiftHeroCluster(canvas: DashCanvas, ctx: DashThemeContext, 
     val redline = dClamp(ctx.fx.redlineGlow, 0.0, 1.0)
     val afterBoost = anim.afterglow
 
-    val arcR = dMin(hero.height * 0.43, hero.width * 0.40)
-    val centerY = hero.midY + (if (hasGearRail) mHy(m, 11.0) else mHy(m, 2.0))
+    // L1 Monumental Upright Speed Readout — sized to generously fill vertical space between gear rail and km/h
+    val speedInt = iMax(0, roundInt(s.speedKmh))
+    val speedStr = "${speedInt}"
+    val digitCount = strLen(speedStr)
+    val isThreeDigits = digitCount >= 3
+
+    val railY = hero.minY + mHy(m, 13.0)
+    val topContentY = if (hasGearRail) (railY + mHy(m, 13.5)) else (hero.minY + mHy(m, 2.0))
+    val unitY = hero.maxY - mHy(m, 4.0)
+    val botContentY = unitY - mHy(m, 11.0)
+    val availBandH = dMax(48.0, botContentY - topContentY)
+
+    // Cap-height of upright heavy digits is ~0.72 * pt; scale boldly to fill the vertical band without clipping
+    val targetBasePt = if (isThreeDigits) (if (hasGearRail) 162.0 else 178.0) else (if (hasGearRail) 204.0 else 224.0)
+    val maxByWidth = hero.width * (if (isThreeDigits) 0.38 else 0.52)
+    val maxByHeight = availBandH / 0.80
+    val speedPt = dMin(mSp(m, targetBasePt), dMin(maxByWidth, maxByHeight))
+    val centerY = (topContentY + botContentY) * 0.5
+    val speedY = centerY + mHy(m, 1.0)
+
+    // Split-center twin wing-arcs hug the left & right flanks of the enlarged upright digits with guaranteed clearance
+    val arcR = dMin(availBandH * 0.62, hero.height * 0.46)
+    val estDigitW = toDouble(digitCount) * speedPt * 0.68 + (if (isThreeDigits) -6.0 else -2.0)
+    val outerMaxHalf = dMax(arcR, hero.width * 0.47 - mPx(m, 9.0))
+    val desiredWingHalf = dMax(arcR, estDigitW * 0.5 + mWx(m, 20.0))
+    val wingHalf = dMin(outerMaxHalf, desiredWingHalf)
+    val wingSplit = dMax(0.0, wingHalf - arcR)
+    val cxL = cx - wingSplit
+    val cxR = cx + wingSplit
 
     // Soft smoked-glass backlight behind speed readout
-    canvas.drawRadialGlow( cx = cx, cy = centerY, radius = arcR * 1.42, innerColor = withAlpha(dom.primary, (0.14 + 0.10 * speedFrac + 0.12 * afterBoost) * hudAlpha), outerColor = withAlpha(dom.primary, 0.0) )
+    canvas.drawRadialGlow( cx = cx, cy = centerY, radius = dMax(arcR, wingHalf) * 1.28, innerColor = withAlpha(dom.primary, (0.14 + 0.10 * speedFrac + 0.12 * afterBoost) * hudAlpha), outerColor = withAlpha(dom.primary, 0.0) )
 
     // Sleek precision instrument twin wing-arcs (refined automotive gauge strokes)
     val trackW = mLine(m, 3.6)
     val activeW = mLine(m, 4.4)
-    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 146.0, endDeg = 214.0, color = rgba(176.0, 196.0, 220.0, 0.14 * hudAlpha), lineWidth = trackW, cap = DashLineCap.ROUND )
-    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 326.0, endDeg = 394.0, color = rgba(176.0, 196.0, 220.0, 0.14 * hudAlpha), lineWidth = trackW, cap = DashLineCap.ROUND )
+    canvas.drawArc( cx = cxL, cy = centerY, radius = arcR, startDeg = 146.0, endDeg = 214.0, color = rgba(176.0, 196.0, 220.0, 0.14 * hudAlpha), lineWidth = trackW, cap = DashLineCap.ROUND )
+    canvas.drawArc( cx = cxR, cy = centerY, radius = arcR, startDeg = 326.0, endDeg = 394.0, color = rgba(176.0, 196.0, 220.0, 0.14 * hudAlpha), lineWidth = trackW, cap = DashLineCap.ROUND )
 
     // Fine outer metallic bezel hairlines
     val outerR = arcR + mPx(m, 9.0)
-    canvas.drawArc( cx = cx, cy = centerY, radius = outerR, startDeg = 154.0, endDeg = 206.0, color = withAlpha(dom.primary, (0.22 + 0.18 * afterBoost) * hudAlpha), lineWidth = mLine(m, 1.4), cap = DashLineCap.ROUND )
-    canvas.drawArc( cx = cx, cy = centerY, radius = outerR, startDeg = 334.0, endDeg = 386.0, color = withAlpha(dom.secondary, (0.22 + 0.18 * afterBoost) * hudAlpha), lineWidth = mLine(m, 1.4), cap = DashLineCap.ROUND )
+    canvas.drawArc( cx = cxL, cy = centerY, radius = outerR, startDeg = 154.0, endDeg = 206.0, color = withAlpha(dom.primary, (0.22 + 0.18 * afterBoost) * hudAlpha), lineWidth = mLine(m, 1.4), cap = DashLineCap.ROUND )
+    canvas.drawArc( cx = cxR, cy = centerY, radius = outerR, startDeg = 334.0, endDeg = 386.0, color = withAlpha(dom.secondary, (0.22 + 0.18 * afterBoost) * hudAlpha), lineWidth = mLine(m, 1.4), cap = DashLineCap.ROUND )
 
     val fillSpan = 68.0 * dMax(0.03, speedFrac)
     val arcColL = mixColor(dom.primary, pal.accentDanger, redline * 0.72)
     val arcColR = mixColor(dom.secondary, pal.accentDanger, redline * 0.72)
 
-    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 146.0, endDeg = 146.0 + fillSpan, color = withAlpha(arcColL, 0.24 * hudAlpha), lineWidth = activeW * 2.2, cap = DashLineCap.ROUND )
-    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 146.0, endDeg = 146.0 + fillSpan, color = withAlpha(arcColL, hudAlpha), lineWidth = activeW, cap = DashLineCap.ROUND )
-    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 394.0 - fillSpan, endDeg = 394.0, color = withAlpha(arcColR, 0.24 * hudAlpha), lineWidth = activeW * 2.2, cap = DashLineCap.ROUND )
-    canvas.drawArc( cx = cx, cy = centerY, radius = arcR, startDeg = 394.0 - fillSpan, endDeg = 394.0, color = withAlpha(arcColR, hudAlpha), lineWidth = activeW, cap = DashLineCap.ROUND )
+    canvas.drawArc( cx = cxL, cy = centerY, radius = arcR, startDeg = 146.0, endDeg = 146.0 + fillSpan, color = withAlpha(arcColL, 0.24 * hudAlpha), lineWidth = activeW * 2.2, cap = DashLineCap.ROUND )
+    canvas.drawArc( cx = cxL, cy = centerY, radius = arcR, startDeg = 146.0, endDeg = 146.0 + fillSpan, color = withAlpha(arcColL, hudAlpha), lineWidth = activeW, cap = DashLineCap.ROUND )
+    canvas.drawArc( cx = cxR, cy = centerY, radius = arcR, startDeg = 394.0 - fillSpan, endDeg = 394.0, color = withAlpha(arcColR, 0.24 * hudAlpha), lineWidth = activeW * 2.2, cap = DashLineCap.ROUND )
+    canvas.drawArc( cx = cxR, cy = centerY, radius = arcR, startDeg = 394.0 - fillSpan, endDeg = 394.0, color = withAlpha(arcColR, hudAlpha), lineWidth = activeW, cap = DashLineCap.ROUND )
 
     val tipAngL = (146.0 + fillSpan) * DASH_PI / 180.0
     val tipAngR = (394.0 - fillSpan) * DASH_PI / 180.0
-    canvas.fillCircle( cx = cx + dCos(tipAngL) * arcR, cy = centerY + dSin(tipAngL) * arcR, radius = mPx(m, 3.2), color = withAlpha(rgba(255.0, 255.0, 255.0), hudAlpha) )
-    canvas.fillCircle( cx = cx + dCos(tipAngR) * arcR, cy = centerY + dSin(tipAngR) * arcR, radius = mPx(m, 3.2), color = withAlpha(rgba(255.0, 255.0, 255.0), hudAlpha) )
+    canvas.fillCircle( cx = cxL + dCos(tipAngL) * arcR, cy = centerY + dSin(tipAngL) * arcR, radius = mPx(m, 3.2), color = withAlpha(rgba(255.0, 255.0, 255.0), hudAlpha) )
+    canvas.fillCircle( cx = cxR + dCos(tipAngR) * arcR, cy = centerY + dSin(tipAngR) * arcR, radius = mPx(m, 3.2), color = withAlpha(rgba(255.0, 255.0, 255.0), hudAlpha) )
 
     if (hasGearRail) {
-        val railY = hero.minY + mHy(m, 19.0)
         drawGearLadderRail( canvas = canvas, cx = cx, y = railY, maxWidth = hero.width * 0.90, ctx = ctx, dom = dom, pal = pal, hudAlpha = hudAlpha )
     }
 
-    // L1 Monumental Sculptural Speed Readout
-    val speedInt = iMax(0, roundInt(s.speedKmh))
-    val speedStr = "${speedInt}"
-    val isThreeDigits = strLen(speedStr) >= 3
-    val targetBasePt = if (isThreeDigits) 104.0 else 128.0
-    val maxByWidth = hero.width * (if (isThreeDigits) 0.36 else 0.46)
-    val maxByHeight = hero.height * (if (hasGearRail) 0.56 else 0.64)
-    val speedPt = dMin(mSp(m, targetBasePt), dMin(maxByWidth, maxByHeight))
-    val speedY = centerY - mHy(m, 3.0)
-
     val speedTopCol = rgba(255.0, 255.0, 255.0, hudAlpha)
     val speedBotCol = withAlpha(mixColor(dom.platinumCore, pal.accentDanger, redline * 0.55), hudAlpha)
-    canvas.drawGradientText( text = speedStr, x = cx, y = speedY, size = speedPt, colors = listOf(speedTopCol, speedTopCol, speedBotCol), glowColor = withAlpha(mixColor(dom.primary, pal.accentDanger, redline * 0.7), (0.36 + 0.18 * afterBoost) * hudAlpha), skew = -0.07, align = DashTextAlign.CENTER, kern = if (isThreeDigits) -3.0 else -2.0, horizontal = false )
+    canvas.drawGradientText( text = speedStr, x = cx, y = speedY, size = speedPt, colors = listOf(speedTopCol, speedTopCol, speedBotCol), glowColor = withAlpha(mixColor(dom.primary, pal.accentDanger, redline * 0.7), (0.36 + 0.18 * afterBoost) * hudAlpha), skew = 0.0, align = DashTextAlign.CENTER, kern = if (isThreeDigits) -3.0 else -2.0, horizontal = false )
 
-    val unitY = speedY + speedPt * 0.46
-    canvas.drawText( text = "km/h", x = cx, y = unitY, size = mSp(m, 13.5), weight = DashFontWeight.BOLD, color = withAlpha(dom.primary, 0.88 * hudAlpha), align = DashTextAlign.CENTER, skew = -0.05 )
+    canvas.drawText( text = "km/h", x = cx, y = unitY, size = mSp(m, 14.0), weight = DashFontWeight.BOLD, color = withAlpha(dom.primary, 0.90 * hudAlpha), align = DashTextAlign.CENTER )
 }
 
 private fun drawGearShiftLoadBlade(canvas: DashCanvas, ctx: DashThemeContext, stage: ResponsiveStage, dom: GearDomainTheme, pal: DashThemePalette, anim: GearShiftAnim, hudAlpha: Double) {
@@ -476,7 +491,7 @@ private fun drawGearShiftLoadBlade(canvas: DashCanvas, ctx: DashThemeContext, st
     val holdF = dClamp(ctx.fx.loadHoldFrac, 0.0, 1.0)
     val redHot = dClamp((outF - 0.74) / 0.26, 0.0, 1.0)
 
-    val readoutY = r.minY + r.height * 0.34
+    val readoutY = r.minY + r.height * 0.32
     val subY = readoutY + mHy(m, 4.0)
 
     if (pm > 0.02) {
@@ -485,12 +500,12 @@ private fun drawGearShiftLoadBlade(canvas: DashCanvas, ctx: DashThemeContext, st
         val isRegen = wVal < -40.0
         val valCol = if (isRegen) lightenColor(pal.accentRegen, 0.20) else mixColor(pal.textPrimary, pal.accentDanger, redHot)
         val glowCol = if (isRegen) pal.accentRegen else mixColor(dom.primary, pal.accentDanger, redHot)
-        val valPt = mSp(m, 34.0)
-        val unitPt = mSp(m, 16.0)
+        val valPt = mSp(m, 38.0)
+        val unitPt = mSp(m, 16.5)
 
-        canvas.drawText( text = "${rw}", x = r.minX, y = readoutY, size = valPt, weight = DashFontWeight.HEAVY, color = withAlpha(valCol, pm), align = DashTextAlign.LEFT, monoDigits = true, glowColor = withAlpha(glowCol, 0.28 * pm), skew = -0.06 )
-        val digitW = toDouble(strLen("${rw}")) * valPt * 0.64
-        canvas.drawText( text = "W", x = r.minX + digitW + mWx(m, 9.0), y = readoutY + valPt * 0.14, size = unitPt, weight = DashFontWeight.BOLD, color = withAlpha(dom.primary, 0.90 * pm), align = DashTextAlign.LEFT )
+        canvas.drawText( text = "${rw}", x = r.minX, y = readoutY, size = valPt, weight = DashFontWeight.HEAVY, color = withAlpha(valCol, pm), align = DashTextAlign.LEFT, monoDigits = true, glowColor = withAlpha(glowCol, 0.28 * pm) )
+        val digitW = toDouble(strLen("${rw}")) * valPt * 0.68
+        canvas.drawText( text = "W", x = r.minX + digitW + mWx(m, 10.0), y = readoutY + valPt * 0.14, size = unitPt, weight = DashFontWeight.BOLD, color = withAlpha(dom.primary, 0.90 * pm), align = DashTextAlign.LEFT )
 
         val peakW = roundInt(dMax(ctx.s.peakPowerWatts, dMax(0.0, wVal)))
         val rightLabel = if (isRegen) "动能回收" else (if (peakW >= 50) "峰值 ${peakW} W" else "实时功率")
@@ -503,12 +518,12 @@ private fun drawGearShiftLoadBlade(canvas: DashCanvas, ctx: DashThemeContext, st
         val isBrk = gVal < -0.04
         val valCol = if (isBrk) lightenColor(pal.accentDanger, 0.22) else pal.textPrimary
         val glowCol = if (isBrk) pal.accentDanger else dom.primary
-        val valPt = mSp(m, 32.0)
-        val unitPt = mSp(m, 16.0)
+        val valPt = mSp(m, 36.0)
+        val unitPt = mSp(m, 16.5)
 
-        canvas.drawText( text = gStr, x = r.minX, y = readoutY, size = valPt, weight = DashFontWeight.HEAVY, color = withAlpha(valCol, gm), align = DashTextAlign.LEFT, monoDigits = true, glowColor = withAlpha(glowCol, 0.28 * gm), skew = -0.06 )
-        val digitW = toDouble(strLen(gStr)) * valPt * 0.60
-        canvas.drawText( text = "G", x = r.minX + digitW + mWx(m, 9.0), y = readoutY + valPt * 0.14, size = unitPt, weight = DashFontWeight.BOLD, color = withAlpha(dom.primary, 0.90 * gm), align = DashTextAlign.LEFT )
+        canvas.drawText( text = gStr, x = r.minX, y = readoutY, size = valPt, weight = DashFontWeight.HEAVY, color = withAlpha(valCol, gm), align = DashTextAlign.LEFT, monoDigits = true, glowColor = withAlpha(glowCol, 0.28 * gm) )
+        val digitW = toDouble(strLen(gStr)) * valPt * 0.64
+        canvas.drawText( text = "G", x = r.minX + digitW + mWx(m, 10.0), y = readoutY + valPt * 0.14, size = unitPt, weight = DashFontWeight.BOLD, color = withAlpha(dom.primary, 0.90 * gm), align = DashTextAlign.LEFT )
 
         val gSub = if (isBrk) "制动 · 峰值 ${fmt2(ctx.fx.gPeak)}G" else (if (ctx.fx.gPeak >= 0.05) "加速 · 峰值 ${fmt2(ctx.fx.gPeak)}G" else "纵向加速度")
         canvas.drawText( text = gSub, x = r.maxX, y = subY, size = mSp(m, 14.0), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSecondary, 0.90 * gm), align = DashTextAlign.RIGHT, monoDigits = true )
@@ -612,7 +627,7 @@ private fun drawGearShiftLowerDeck(canvas: DashCanvas, ctx: DashThemeContext, st
     canvas.drawText( text = "${tripKm} km", x = tripX, y = row1Y, size = mSp(m, 18.0), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSecondary, hudAlpha), align = DashTextAlign.LEFT, monoDigits = true )
 
     if (ctx.fx.gearMix > 0.05 && strLen(dom.key) > 0) {
-        canvas.drawText( text = dom.englishTag, x = leftR.maxX, y = row1Y, size = subPt, weight = DashFontWeight.HEAVY, color = withAlpha(dom.primary, 0.90 * ctx.fx.gearMix * hudAlpha), align = DashTextAlign.RIGHT, skew = -0.05 )
+        canvas.drawText( text = dom.englishTag, x = leftR.maxX, y = row1Y, size = subPt, weight = DashFontWeight.HEAVY, color = withAlpha(dom.primary, 0.90 * ctx.fx.gearMix * hudAlpha), align = DashTextAlign.RIGHT )
     } else {
         canvas.drawText( text = "极速 ${fmt1(dMax(0.0, s.maxSpeedKmh))}", x = leftR.maxX, y = row1Y, size = subPt, weight = DashFontWeight.BOLD, color = withAlpha(pal.textSecondary, hudAlpha), align = DashTextAlign.RIGHT, monoDigits = true )
     }
@@ -794,9 +809,9 @@ private fun drawGearShiftCinemaBackdropFX(canvas: DashCanvas, ctx: DashThemeCont
 
         // Precision architectural horizontal datum hairlines symmetrically framing the dead-center composition
         val datumReveal = gsEaseOutQuart(dClamp(anim.elapsed / 0.24, 0.0, 1.0))
-        val datumHalfW = mWx(m, 138.0) * datumReveal
-        val topDatumY = cy - mHy(m, 100.0)
-        val botDatumY = cy + mHy(m, 100.0)
+        val datumHalfW = mWx(m, 148.0) * datumReveal
+        val topDatumY = cy - mHy(m, 108.0)
+        val botDatumY = cy + mHy(m, 108.0)
         if (datumHalfW > 6.0) {
             val lineH = mLine(m, 1.4)
             canvas.fillLinearGradient( rect = DashRect(x = cx - datumHalfW, y = topDatumY - lineH * 0.5, width = datumHalfW * 2.0, height = lineH), x1 = cx - datumHalfW, y1 = topDatumY, x2 = cx + datumHalfW, y2 = topDatumY, colors = listOf(withAlpha(nextDom.primary, 0.0), withAlpha(nextDom.primary, 0.55 * ha), withAlpha(nextDom.platinumCore, 0.72 * ha), withAlpha(nextDom.primary, 0.55 * ha), withAlpha(nextDom.primary, 0.0)), locations = listOf(0.0, 0.24, 0.50, 0.76, 1.0) )
@@ -846,8 +861,8 @@ private fun drawMonolithicCenteredGearTypography(canvas: DashCanvas, ctx: DashTh
     val cy = anim.shiftCy
 
     val isWideGlyph = strLen(anim.activeLabel) >= 2
-    val baseGlyphPt = if (isWideGlyph) 168.0 else 212.0
-    val maxH = sp.height * (if (isWideGlyph) 0.36 else 0.45)
+    val baseGlyphPt = if (isWideGlyph) 182.0 else 228.0
+    val maxH = sp.height * (if (isWideGlyph) 0.40 else 0.49)
     val glyphPt = dMin(mSp(m, baseGlyphPt), maxH) * sc
 
     // 1. Expanding concentric hollow-outline typographic light echoes (upright skew=0 -> 100% concentric!)
@@ -864,17 +879,17 @@ private fun drawMonolithicCenteredGearTypography(canvas: DashCanvas, ctx: DashTh
     val tintedMetallic = lightenColor(nextDom.primary, 0.48)
     canvas.drawGradientText( text = anim.activeLabel, x = cx, y = cy, size = glyphPt, colors = listOf(rgba(255.0, 255.0, 255.0, ha), rgba(250.0, 252.0, 255.0, ha), withAlpha(tintedMetallic, ha)), glowColor = withAlpha(nextDom.primary, 0.68 * ha), skew = 0.0, align = DashTextAlign.CENTER, kern = if (isWideGlyph) -3.0 else 0.0, horizontal = false )
 
-    // 3. Symmetric Top Breadcrumb (cy - 122px) — understated luxury shift trail
+    // 3. Symmetric Top Breadcrumb (cy - 130px) — understated luxury shift trail
     if (strLen(anim.prevLabel) > 0 && anim.prevLabel != anim.activeLabel) {
         val arrow = if (anim.shiftDir < 0) "▾" else "▸"
-        val trailY = cy - mHy(m, 122.0)
-        canvas.drawText( text = "${anim.prevLabel}   ${arrow}   ${anim.activeLabel}", x = cx, y = trailY, size = mSp(m, 15.5), weight = DashFontWeight.BOLD, color = withAlpha(nextDom.platinumCore, 0.86 * ha), align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(nextDom.primary, 0.40 * ha) )
+        val trailY = cy - mHy(m, 130.0)
+        canvas.drawText( text = "${anim.prevLabel}   ${arrow}   ${anim.activeLabel}", x = cx, y = trailY, size = mSp(m, 16.0), weight = DashFontWeight.BOLD, color = withAlpha(nextDom.platinumCore, 0.86 * ha), align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(nextDom.primary, 0.40 * ha) )
     }
 
-    // 4. Symmetric Bottom Mode Title (cy + 122px English wide-tracked + cy + 148px Chinese caption)
-    val engY = cy + mHy(m, 124.0)
-    canvas.drawText( text = nextDom.spacedEnglish, x = cx, y = engY, size = mSp(m, 17.0), weight = DashFontWeight.HEAVY, color = withAlpha(nextDom.primary, 0.96 * ha), align = DashTextAlign.CENTER, glowColor = withAlpha(nextDom.primary, 0.45 * ha) )
-    val cnY = cy + mHy(m, 150.0)
+    // 4. Symmetric Bottom Mode Title (cy + 132px English wide-tracked + cy + 158px Chinese caption)
+    val engY = cy + mHy(m, 132.0)
+    canvas.drawText( text = nextDom.spacedEnglish, x = cx, y = engY, size = mSp(m, 17.5), weight = DashFontWeight.HEAVY, color = withAlpha(nextDom.primary, 0.96 * ha), align = DashTextAlign.CENTER, glowColor = withAlpha(nextDom.primary, 0.45 * ha) )
+    val cnY = cy + mHy(m, 158.0)
     canvas.drawText( text = nextDom.chineseTag, x = cx, y = cnY, size = mSp(m, 13.5), weight = DashFontWeight.SEMIBOLD, color = withAlpha(rgba(218.0, 228.0, 240.0), 0.76 * ha), align = DashTextAlign.CENTER )
 }
 

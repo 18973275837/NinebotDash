@@ -722,7 +722,7 @@ private func drawGearLadderRail(
         let slotW = dMin(mWx(m, 40.0), maxWidth / toDouble(count))
         let totalW = slotW * toDouble(count)
         let startX = cx - totalW * 0.5
-        let baseLineY = y + mHy(m, 13.0)
+        let baseLineY = y + mHy(m, 11.5)
 
         canvas.drawLine(
             x1: startX + slotW * 0.14,
@@ -750,13 +750,12 @@ private func drawGearLadderRail(
                     text: item,
                     x: ix,
                     y: y - mHy(m, 1.0),
-                    size: mSp(m, 19.5),
+                    size: mSp(m, 19.0),
                     weight: DashFontWeight.heavy,
                     color: withAlpha(rgba(255.0, 255.0, 255.0), gearMix),
                     align: DashTextAlign.center,
                     monoDigits: true,
-                    glowColor: withAlpha(dom.primary, 0.65 * gearMix),
-                    skew: -0.06
+                    glowColor: withAlpha(dom.primary, 0.65 * gearMix)
                 )
                 let barHalf = slotW * 0.34
                 canvas.drawLine(
@@ -798,8 +797,7 @@ private func drawGearLadderRail(
             color: withAlpha(rgba(255.0, 255.0, 255.0), gearMix),
             align: DashTextAlign.center,
             monoDigits: true,
-            glowColor: withAlpha(dom.primary, 0.60 * gearMix),
-            skew: -0.06
+            glowColor: withAlpha(dom.primary, 0.60 * gearMix)
         )
     }
 }
@@ -825,14 +823,43 @@ private func drawGearShiftHeroCluster(
     let redline = dClamp(ctx.fx.redlineGlow, 0.0, 1.0)
     let afterBoost = anim.afterglow
 
-    let arcR = dMin(hero.height * 0.43, hero.width * 0.40)
-    let centerY = hero.midY + (hasGearRail ? mHy(m, 11.0) : mHy(m, 2.0))
+    // L1 Monumental Upright Speed Readout — sized to generously fill vertical space between gear rail and km/h
+    let speedInt = iMax(0, roundInt(s.speedKmh))
+    let speedStr = "\(speedInt)"
+    let digitCount = strLen(speedStr)
+    let isThreeDigits = digitCount >= 3
+
+    let railY = hero.minY + mHy(m, 13.0)
+    let topContentY = hasGearRail ? (railY + mHy(m, 13.5)) : (hero.minY + mHy(m, 2.0))
+    let unitY = hero.maxY - mHy(m, 4.0)
+    let botContentY = unitY - mHy(m, 11.0)
+    let availBandH = dMax(48.0, botContentY - topContentY)
+
+    // Cap-height of upright heavy digits is ~0.72 * pt; scale boldly to fill the vertical band without clipping
+    let targetBasePt = isThreeDigits
+        ? (hasGearRail ? 162.0 : 178.0)
+        : (hasGearRail ? 204.0 : 224.0)
+    let maxByWidth = hero.width * (isThreeDigits ? 0.38 : 0.52)
+    let maxByHeight = availBandH / 0.80
+    let speedPt = dMin(mSp(m, targetBasePt), dMin(maxByWidth, maxByHeight))
+    let centerY = (topContentY + botContentY) * 0.5
+    let speedY = centerY + mHy(m, 1.0)
+
+    // Split-center twin wing-arcs hug the left & right flanks of the enlarged upright digits with guaranteed clearance
+    let arcR = dMin(availBandH * 0.62, hero.height * 0.46)
+    let estDigitW = toDouble(digitCount) * speedPt * 0.68 + (isThreeDigits ? -6.0 : -2.0)
+    let outerMaxHalf = dMax(arcR, hero.width * 0.47 - mPx(m, 9.0))
+    let desiredWingHalf = dMax(arcR, estDigitW * 0.5 + mWx(m, 20.0))
+    let wingHalf = dMin(outerMaxHalf, desiredWingHalf)
+    let wingSplit = dMax(0.0, wingHalf - arcR)
+    let cxL = cx - wingSplit
+    let cxR = cx + wingSplit
 
     // Soft smoked-glass backlight behind speed readout
     canvas.drawRadialGlow(
         cx: cx,
         cy: centerY,
-        radius: arcR * 1.42,
+        radius: dMax(arcR, wingHalf) * 1.28,
         innerColor: withAlpha(dom.primary, (0.14 + 0.10 * speedFrac + 0.12 * afterBoost) * hudAlpha),
         outerColor: withAlpha(dom.primary, 0.0)
     )
@@ -841,14 +868,14 @@ private func drawGearShiftHeroCluster(
     let trackW = mLine(m, 3.6)
     let activeW = mLine(m, 4.4)
     canvas.drawArc(
-        cx: cx, cy: centerY, radius: arcR,
+        cx: cxL, cy: centerY, radius: arcR,
         startDeg: 146.0, endDeg: 214.0,
         color: rgba(176.0, 196.0, 220.0, 0.14 * hudAlpha),
         lineWidth: trackW,
         cap: DashLineCap.round
     )
     canvas.drawArc(
-        cx: cx, cy: centerY, radius: arcR,
+        cx: cxR, cy: centerY, radius: arcR,
         startDeg: 326.0, endDeg: 394.0,
         color: rgba(176.0, 196.0, 220.0, 0.14 * hudAlpha),
         lineWidth: trackW,
@@ -858,14 +885,14 @@ private func drawGearShiftHeroCluster(
     // Fine outer metallic bezel hairlines
     let outerR = arcR + mPx(m, 9.0)
     canvas.drawArc(
-        cx: cx, cy: centerY, radius: outerR,
+        cx: cxL, cy: centerY, radius: outerR,
         startDeg: 154.0, endDeg: 206.0,
         color: withAlpha(dom.primary, (0.22 + 0.18 * afterBoost) * hudAlpha),
         lineWidth: mLine(m, 1.4),
         cap: DashLineCap.round
     )
     canvas.drawArc(
-        cx: cx, cy: centerY, radius: outerR,
+        cx: cxR, cy: centerY, radius: outerR,
         startDeg: 334.0, endDeg: 386.0,
         color: withAlpha(dom.secondary, (0.22 + 0.18 * afterBoost) * hudAlpha),
         lineWidth: mLine(m, 1.4),
@@ -877,28 +904,28 @@ private func drawGearShiftHeroCluster(
     let arcColR = mixColor(dom.secondary, pal.accentDanger, redline * 0.72)
 
     canvas.drawArc(
-        cx: cx, cy: centerY, radius: arcR,
+        cx: cxL, cy: centerY, radius: arcR,
         startDeg: 146.0, endDeg: 146.0 + fillSpan,
         color: withAlpha(arcColL, 0.24 * hudAlpha),
         lineWidth: activeW * 2.2,
         cap: DashLineCap.round
     )
     canvas.drawArc(
-        cx: cx, cy: centerY, radius: arcR,
+        cx: cxL, cy: centerY, radius: arcR,
         startDeg: 146.0, endDeg: 146.0 + fillSpan,
         color: withAlpha(arcColL, hudAlpha),
         lineWidth: activeW,
         cap: DashLineCap.round
     )
     canvas.drawArc(
-        cx: cx, cy: centerY, radius: arcR,
+        cx: cxR, cy: centerY, radius: arcR,
         startDeg: 394.0 - fillSpan, endDeg: 394.0,
         color: withAlpha(arcColR, 0.24 * hudAlpha),
         lineWidth: activeW * 2.2,
         cap: DashLineCap.round
     )
     canvas.drawArc(
-        cx: cx, cy: centerY, radius: arcR,
+        cx: cxR, cy: centerY, radius: arcR,
         startDeg: 394.0 - fillSpan, endDeg: 394.0,
         color: withAlpha(arcColR, hudAlpha),
         lineWidth: activeW,
@@ -908,20 +935,19 @@ private func drawGearShiftHeroCluster(
     let tipAngL = (146.0 + fillSpan) * DASH_PI / 180.0
     let tipAngR = (394.0 - fillSpan) * DASH_PI / 180.0
     canvas.fillCircle(
-        cx: cx + dCos(tipAngL) * arcR,
+        cx: cxL + dCos(tipAngL) * arcR,
         cy: centerY + dSin(tipAngL) * arcR,
         radius: mPx(m, 3.2),
         color: withAlpha(rgba(255.0, 255.0, 255.0), hudAlpha)
     )
     canvas.fillCircle(
-        cx: cx + dCos(tipAngR) * arcR,
+        cx: cxR + dCos(tipAngR) * arcR,
         cy: centerY + dSin(tipAngR) * arcR,
         radius: mPx(m, 3.2),
         color: withAlpha(rgba(255.0, 255.0, 255.0), hudAlpha)
     )
 
     if hasGearRail {
-        let railY = hero.minY + mHy(m, 19.0)
         drawGearLadderRail(
             canvas: canvas,
             cx: cx,
@@ -934,16 +960,6 @@ private func drawGearShiftHeroCluster(
         )
     }
 
-    // L1 Monumental Sculptural Speed Readout
-    let speedInt = iMax(0, roundInt(s.speedKmh))
-    let speedStr = "\(speedInt)"
-    let isThreeDigits = strLen(speedStr) >= 3
-    let targetBasePt = isThreeDigits ? 104.0 : 128.0
-    let maxByWidth = hero.width * (isThreeDigits ? 0.36 : 0.46)
-    let maxByHeight = hero.height * (hasGearRail ? 0.56 : 0.64)
-    let speedPt = dMin(mSp(m, targetBasePt), dMin(maxByWidth, maxByHeight))
-    let speedY = centerY - mHy(m, 3.0)
-
     let speedTopCol = rgba(255.0, 255.0, 255.0, hudAlpha)
     let speedBotCol = withAlpha(mixColor(dom.platinumCore, pal.accentDanger, redline * 0.55), hudAlpha)
     canvas.drawGradientText(
@@ -953,22 +969,20 @@ private func drawGearShiftHeroCluster(
         size: speedPt,
         colors: [speedTopCol, speedTopCol, speedBotCol],
         glowColor: withAlpha(mixColor(dom.primary, pal.accentDanger, redline * 0.7), (0.36 + 0.18 * afterBoost) * hudAlpha),
-        skew: -0.07,
+        skew: 0.0,
         align: DashTextAlign.center,
         kern: isThreeDigits ? -3.0 : -2.0,
         horizontal: false
     )
 
-    let unitY = speedY + speedPt * 0.46
     canvas.drawText(
         text: "km/h",
         x: cx,
         y: unitY,
-        size: mSp(m, 13.5),
+        size: mSp(m, 14.0),
         weight: DashFontWeight.bold,
-        color: withAlpha(dom.primary, 0.88 * hudAlpha),
-        align: DashTextAlign.center,
-        skew: -0.05
+        color: withAlpha(dom.primary, 0.90 * hudAlpha),
+        align: DashTextAlign.center
     )
 }
 
@@ -992,7 +1006,7 @@ private func drawGearShiftLoadBlade(
     let holdF = dClamp(ctx.fx.loadHoldFrac, 0.0, 1.0)
     let redHot = dClamp((outF - 0.74) / 0.26, 0.0, 1.0)
 
-    let readoutY = r.minY + r.height * 0.34
+    let readoutY = r.minY + r.height * 0.32
     let subY = readoutY + mHy(m, 4.0)
 
     if pm > 0.02 {
@@ -1003,8 +1017,8 @@ private func drawGearShiftLoadBlade(
             ? lightenColor(pal.accentRegen, 0.20)
             : mixColor(pal.textPrimary, pal.accentDanger, redHot)
         let glowCol = isRegen ? pal.accentRegen : mixColor(dom.primary, pal.accentDanger, redHot)
-        let valPt = mSp(m, 34.0)
-        let unitPt = mSp(m, 16.0)
+        let valPt = mSp(m, 38.0)
+        let unitPt = mSp(m, 16.5)
 
         canvas.drawText(
             text: "\(rw)",
@@ -1015,13 +1029,12 @@ private func drawGearShiftLoadBlade(
             color: withAlpha(valCol, pm),
             align: DashTextAlign.left,
             monoDigits: true,
-            glowColor: withAlpha(glowCol, 0.28 * pm),
-            skew: -0.06
+            glowColor: withAlpha(glowCol, 0.28 * pm)
         )
-        let digitW = toDouble(strLen("\(rw)")) * valPt * 0.64
+        let digitW = toDouble(strLen("\(rw)")) * valPt * 0.68
         canvas.drawText(
             text: "W",
-            x: r.minX + digitW + mWx(m, 9.0),
+            x: r.minX + digitW + mWx(m, 10.0),
             y: readoutY + valPt * 0.14,
             size: unitPt,
             weight: DashFontWeight.bold,
@@ -1049,8 +1062,8 @@ private func drawGearShiftLoadBlade(
         let isBrk = gVal < -0.04
         let valCol = isBrk ? lightenColor(pal.accentDanger, 0.22) : pal.textPrimary
         let glowCol = isBrk ? pal.accentDanger : dom.primary
-        let valPt = mSp(m, 32.0)
-        let unitPt = mSp(m, 16.0)
+        let valPt = mSp(m, 36.0)
+        let unitPt = mSp(m, 16.5)
 
         canvas.drawText(
             text: gStr,
@@ -1061,13 +1074,12 @@ private func drawGearShiftLoadBlade(
             color: withAlpha(valCol, gm),
             align: DashTextAlign.left,
             monoDigits: true,
-            glowColor: withAlpha(glowCol, 0.28 * gm),
-            skew: -0.06
+            glowColor: withAlpha(glowCol, 0.28 * gm)
         )
-        let digitW = toDouble(strLen(gStr)) * valPt * 0.60
+        let digitW = toDouble(strLen(gStr)) * valPt * 0.64
         canvas.drawText(
             text: "G",
-            x: r.minX + digitW + mWx(m, 9.0),
+            x: r.minX + digitW + mWx(m, 10.0),
             y: readoutY + valPt * 0.14,
             size: unitPt,
             weight: DashFontWeight.bold,
@@ -1252,8 +1264,7 @@ private func drawGearShiftLowerDeck(
             size: subPt,
             weight: DashFontWeight.heavy,
             color: withAlpha(dom.primary, 0.90 * ctx.fx.gearMix * hudAlpha),
-            align: DashTextAlign.right,
-            skew: -0.05
+            align: DashTextAlign.right
         )
     } else {
         canvas.drawText(
@@ -1584,9 +1595,9 @@ private func drawGearShiftCinemaBackdropFX(
 
         // Precision architectural horizontal datum hairlines symmetrically framing the dead-center composition
         let datumReveal = gsEaseOutQuart(dClamp(anim.elapsed / 0.24, 0.0, 1.0))
-        let datumHalfW = mWx(m, 138.0) * datumReveal
-        let topDatumY = cy - mHy(m, 100.0)
-        let botDatumY = cy + mHy(m, 100.0)
+        let datumHalfW = mWx(m, 148.0) * datumReveal
+        let topDatumY = cy - mHy(m, 108.0)
+        let botDatumY = cy + mHy(m, 108.0)
         if datumHalfW > 6.0 {
             let lineH = mLine(m, 1.4)
             canvas.fillLinearGradient(
@@ -1715,8 +1726,8 @@ private func drawMonolithicCenteredGearTypography(
     let cy = anim.shiftCy
 
     let isWideGlyph = strLen(anim.activeLabel) >= 2
-    let baseGlyphPt = isWideGlyph ? 168.0 : 212.0
-    let maxH = sp.height * (isWideGlyph ? 0.36 : 0.45)
+    let baseGlyphPt = isWideGlyph ? 182.0 : 228.0
+    let maxH = sp.height * (isWideGlyph ? 0.40 : 0.49)
     let glyphPt = dMin(mSp(m, baseGlyphPt), maxH) * sc
 
     // 1. Expanding concentric hollow-outline typographic light echoes (upright skew=0 -> 100% concentric!)
@@ -1776,15 +1787,15 @@ private func drawMonolithicCenteredGearTypography(
         horizontal: false
     )
 
-    // 3. Symmetric Top Breadcrumb (cy - 122px) — understated luxury shift trail
+    // 3. Symmetric Top Breadcrumb (cy - 130px) — understated luxury shift trail
     if strLen(anim.prevLabel) > 0 && anim.prevLabel != anim.activeLabel {
         let arrow = anim.shiftDir < 0 ? "▾" : "▸"
-        let trailY = cy - mHy(m, 122.0)
+        let trailY = cy - mHy(m, 130.0)
         canvas.drawText(
             text: "\(anim.prevLabel)   \(arrow)   \(anim.activeLabel)",
             x: cx,
             y: trailY,
-            size: mSp(m, 15.5),
+            size: mSp(m, 16.0),
             weight: DashFontWeight.bold,
             color: withAlpha(nextDom.platinumCore, 0.86 * ha),
             align: DashTextAlign.center,
@@ -1793,19 +1804,19 @@ private func drawMonolithicCenteredGearTypography(
         )
     }
 
-    // 4. Symmetric Bottom Mode Title (cy + 122px English wide-tracked + cy + 148px Chinese caption)
-    let engY = cy + mHy(m, 124.0)
+    // 4. Symmetric Bottom Mode Title (cy + 132px English wide-tracked + cy + 158px Chinese caption)
+    let engY = cy + mHy(m, 132.0)
     canvas.drawText(
         text: nextDom.spacedEnglish,
         x: cx,
         y: engY,
-        size: mSp(m, 17.0),
+        size: mSp(m, 17.5),
         weight: DashFontWeight.heavy,
         color: withAlpha(nextDom.primary, 0.96 * ha),
         align: DashTextAlign.center,
         glowColor: withAlpha(nextDom.primary, 0.45 * ha)
     )
-    let cnY = cy + mHy(m, 150.0)
+    let cnY = cy + mHy(m, 158.0)
     canvas.drawText(
         text: nextDom.chineseTag,
         x: cx,

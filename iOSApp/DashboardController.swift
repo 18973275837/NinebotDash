@@ -1026,6 +1026,7 @@ final class DashboardController: ObservableObject {
         didSet {
             UserDefaults.standard.set(selectedTheme.rawValue, forKey: "nd_theme")
             pipeline.update(theme: selectedTheme)
+            bleClient.setFastGearPollingEnabled(selectedTheme.capabilities.requiresNinebotBLE)
             syncTFTNaviThemeToBLEClient(forceSend: false)
         }
     }
@@ -1689,6 +1690,7 @@ final class DashboardController: ObservableObject {
         bleClient.configureTFTProjection(enabled: hasEverConnectedBLE && bleProjectionTriggerEnabled, mode: bleProjectionMode)
         syncTFTNaviThemeToBLEClient(forceSend: false)
         bleClient.setNitroPollingEnabled(nitroEnabled && nitroMode != .algorithmOnly)
+        bleClient.setFastGearPollingEnabled(selectedTheme.capabilities.requiresNinebotBLE)
         applyXiaohaScannerConfig()
         startDashboardWiFiMonitor()
         logEnvironmentSnapshot(reason: "应用启动")

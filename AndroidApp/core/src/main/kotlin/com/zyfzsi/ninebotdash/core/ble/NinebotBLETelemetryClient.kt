@@ -188,7 +188,26 @@ class NinebotBLETelemetryClient(
     private var consecutiveZeroNosReads = 0
     private var loggedFactoryNosDetected = false
     private var lastGearPollUptime = 0.0
+    private var lastGearChangeUptime = 0.0
+    private var lastKnownSpeedKmh = 0.0
+    private var fastGearPollingEnabled = false
     private var lastLoggedGearRaw: Int? = null
+
+    /**
+     * Enables or disables adaptive fast read-only polling of factory gear (`DIS 0x01:0x09`).
+     * Used automatically by gear-centric dynamic themes (e.g. `gearshift`) so handlebar gear
+     * shifts surface in ~150–250 ms while keeping live speed/power unstarved; unsupported
+     * scooters still enter exponential cooldown (15s..300s) with zero wasted airtime.
+     */
+    fun setFastGearPollingEnabled(enabled: Boolean) {
+        executor.execute {
+            if (fastGearPollingEnabled == enabled) return@execute
+            fastGearPollingEnabled = enabled
+            if (enabled) {
+                lastGearPollUptime = 0.0
+            }
+        }
+    }
 
     /** Enables or disables read-only polling of factory NOS (`DIS 0x01:0x5E`). */
     fun setNitroPollingEnabled(enabled: Boolean) {
@@ -322,6 +341,8 @@ class NinebotBLETelemetryClient(
             voltageProbeIndex = 0
             lockedVoltageCandidateIndex = null
             lastGearPollUptime = 0.0
+            lastGearChangeUptime = 0.0
+            lastKnownSpeedKmh = 0.0
             lastLoggedGearRaw = null
             if (powerModeChanged) {
                 val updated = synchronized(stateLock) {
@@ -419,6 +440,8 @@ class NinebotBLETelemetryClient(
             consecutiveZeroNosReads = 0
             loggedFactoryNosDetected = false
             lastGearPollUptime = 0.0
+            lastGearChangeUptime = 0.0
+            lastKnownSpeedKmh = 0.0
             lastLoggedGearRaw = null
 
             val cleared = synchronized(stateLock) {
@@ -512,6 +535,8 @@ class NinebotBLETelemetryClient(
             consecutiveZeroNosReads = 0
             loggedFactoryNosDetected = false
             lastGearPollUptime = 0.0
+            lastGearChangeUptime = 0.0
+            lastKnownSpeedKmh = 0.0
             lastLoggedGearRaw = null
             val cleared = synchronized(stateLock) {
                 _telemetry = _telemetry.clearLiveReadings()
@@ -735,6 +760,8 @@ class NinebotBLETelemetryClient(
         speedWindowStart = 0.0
         speedWindowCount = 0
         lastGearPollUptime = 0.0
+        lastGearChangeUptime = 0.0
+        lastKnownSpeedKmh = 0.0
         lastLoggedGearRaw = null
 
         try {
@@ -791,6 +818,8 @@ class NinebotBLETelemetryClient(
         speedWindowStart = 0.0
         speedWindowCount = 0
         lastGearPollUptime = 0.0
+        lastGearChangeUptime = 0.0
+        lastKnownSpeedKmh = 0.0
         lastLoggedGearRaw = null
         val cleared = synchronized(stateLock) {
             _telemetry = _telemetry.clearLiveReadings()
@@ -1141,6 +1170,7 @@ class NinebotBLETelemetryClient(
                     }
                 } else if (current.field == NinebotTelemetryField.SPEED) {
                     lastSpeedSuccessUptime = nowUptime
+                    lastKnownSpeedKmh = updatedSnap?.speedKmh ?: 0.0
                     if (speedWindowStart == 0.0) {
                         speedWindowStart = nowUptime
                         speedWindowCount = 0
@@ -1179,6 +1209,7 @@ class NinebotBLETelemetryClient(
                         val prev = lastLoggedGearRaw
                         if (prev != null) {
                             if (prev != raw) {
+                                lastGearChangeUptime = nowUptime
                                 val prevLabel = VehicleGearReading.ninebotLabel(prev) ?: "G$prev"
                                 emitLog(
                                     String.format(
@@ -1812,13 +1843,26 @@ class NinebotBLETelemetryClient(
             }
         }
 
+        // Adaptive responsive gear polling (`DIS 0x01:0x09`) after initial speed+power reads:
+        // - Standard themes: ~0.42s (~2.3 Hz) for snappy gear readouts without crowding speed/power;
+        // - Gear-centric dynamic themes (`fastGearPollingEnabled`) or 3.0s post-shift burst window
+        //   (catches rapid multi-click shifts like D->S->X1->X2):
+        //     * Stationary (< 0.5 km/h): ~0.15s (~5–5.5 Hz, near-instant click response)
+        //     * Riding (>= 0.5 km/h):    ~0.20s (~3.5–4.0 Hz, while anti-stall speed priority keeps speed ~4.5–5 Hz)
         if (isReady(NinebotTelemetryField.GEAR) &&
-            (everSucceededFields.contains(NinebotTelemetryField.GEAR) || pollsSinceLastLowFreq >= 3) &&
-            (lastGearPollUptime == 0.0 || (now - lastGearPollUptime) >= 0.80)
+            (everSucceededFields.contains(NinebotTelemetryField.GEAR) || pollsSinceLastLowFreq >= 3)
         ) {
-            lastGearPollUptime = now
-            pollsSinceLastLowFreq += 1
-            return NinebotTelemetryField.GEAR
+            val inShiftBurst = lastGearChangeUptime > 0.0 && (now - lastGearChangeUptime) < 3.0
+            val gearInterval = if (everSucceededFields.contains(NinebotTelemetryField.GEAR) && (fastGearPollingEnabled || inShiftBurst)) {
+                if (lastKnownSpeedKmh < 0.5) 0.15 else 0.20
+            } else {
+                0.42
+            }
+            if (lastGearPollUptime == 0.0 || (now - lastGearPollUptime) >= gearInterval) {
+                lastGearPollUptime = now
+                pollsSinceLastLowFreq += 1
+                return NinebotTelemetryField.GEAR
+            }
         }
 
         if (pollsSinceLastLowFreq >= 8) {
@@ -2045,6 +2089,8 @@ class NinebotBLETelemetryClient(
         speedWindowStart = 0.0
         speedWindowCount = 0
         lastGearPollUptime = 0.0
+        lastGearChangeUptime = 0.0
+        lastKnownSpeedKmh = 0.0
         lastLoggedGearRaw = null
         val cleared = synchronized(stateLock) {
             _telemetry = _telemetry.clearLiveReadings()

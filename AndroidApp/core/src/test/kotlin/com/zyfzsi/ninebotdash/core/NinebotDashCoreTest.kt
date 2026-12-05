@@ -4764,6 +4764,16 @@ class NinebotDashCoreTest {
         assertTrue(gate.shouldSend(parkedX1, DashboardTheme.CYBER_SPORT, 10.20))
         assertTrue(gate.shouldSend(parkedX1, DashboardTheme.CYBER_SPORT, 10.95))
         assertFalse(gate.shouldSend(parkedX1, DashboardTheme.CYBER_SPORT, 11.10))
+
+        // Gear-cinema themes (`requiresNinebotBLE`, e.g. `GEAR_SHIFT`) hold full FPS across their full 1.18s shift animation (1.25s gate)
+        val gearGate = DashboardFrameGate(0.5)
+        val parkedGsD = TelemetrySnapshot(speedKmh = 0.0, vehicleGear = VehicleGearReading.fromNinebotRaw(2))
+        assertTrue(gearGate.shouldSend(parkedGsD, DashboardTheme.GEAR_SHIFT, 20.0))
+        val parkedGsS = parkedGsD.copy(vehicleGear = VehicleGearReading.fromNinebotRaw(3))
+        assertTrue(gearGate.shouldSend(parkedGsS, DashboardTheme.GEAR_SHIFT, 20.10))
+        assertTrue(gearGate.shouldSend(parkedGsS, DashboardTheme.GEAR_SHIFT, 21.20))
+        assertTrue(gearGate.shouldSend(parkedGsS, DashboardTheme.GEAR_SHIFT, 21.33))
+        assertFalse(gearGate.shouldSend(parkedGsS, DashboardTheme.GEAR_SHIFT, 21.38))
     }
 
     @Test
@@ -4791,6 +4801,7 @@ class NinebotDashCoreTest {
         val logs = java.util.Collections.synchronizedList(mutableListOf<String>())
         client.onLog = { logs.add(it) }
         client.setNitroPollingEnabled(true)
+        client.setFastGearPollingEnabled(true)
         client.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
 
         val d1 = System.currentTimeMillis() + 2500L
@@ -4804,21 +4815,28 @@ class NinebotDashCoreTest {
         assertEquals(80, client.telemetry.nosPercent)
         assertEquals(true, client.telemetry.nosOpen)
 
+        val shiftStartMs = System.currentTimeMillis()
         vehicle.setRegisterUInt16LE(0x01, 0x09, 3)
-        val d2 = System.currentTimeMillis() + 2000L
+        val d2 = System.currentTimeMillis() + 1200L
         while (System.currentTimeMillis() < d2 && client.telemetry.gearRaw != 3) {
-            Thread.sleep(20)
+            Thread.sleep(15)
         }
         assertEquals(3, client.telemetry.gearRaw)
         assertEquals("S", client.telemetry.gearReading.label)
 
         vehicle.setRegisterUInt16LE(0x01, 0x09, 0)
-        val d3 = System.currentTimeMillis() + 2000L
+        val d3 = System.currentTimeMillis() + 1200L
         while (System.currentTimeMillis() < d3 && client.telemetry.gearRaw != 0) {
-            Thread.sleep(20)
+            Thread.sleep(15)
         }
+        val twoShiftsMs = System.currentTimeMillis() - shiftStartMs
         assertEquals(0, client.telemetry.gearRaw)
         assertEquals("A", client.telemetry.gearReading.label)
+        assertTrue("Fast gear polling should surface two shifts well under 1000ms, took ${twoShiftsMs}ms", twoShiftsMs < 1000L)
+        val speedPolls = vehicle.auditedRequests.count { !it.isHandshake && it.board == 0x01 && it.register == 0x26 }
+        val gearPolls = vehicle.auditedRequests.count { !it.isHandshake && it.board == 0x01 && it.register == 0x09 }
+        assertTrue(gearPolls >= 3)
+        assertTrue("Fast gear polling must never starve live speed polls ($speedPolls vs $gearPolls)", speedPolls > gearPolls)
 
         val snapshotLogs = synchronized(logs) { logs.toList() }
         assertTrue(snapshotLogs.any { it.contains("原厂档位 (0x01:0x09) 已识别：raw=5 -> X1") })

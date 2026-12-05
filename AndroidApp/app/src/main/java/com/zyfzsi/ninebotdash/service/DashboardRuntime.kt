@@ -564,6 +564,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         bleClient.setNitroPollingEnabled(
             enabled = _uiState.value.nitroEnabled && _uiState.value.nitroMode != NitroTriggerMode.ALGORITHM_ONLY
         )
+        bleClient.setFastGearPollingEnabled(_uiState.value.selectedTheme.capabilities.requiresNinebotBLE)
         applyXiaohaScannerConfig()
         streamer.setPowerSavingEnabled(_uiState.value.powerSavingEnabled)
         linkManager.p2pManager.start()
@@ -974,6 +975,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     fun selectTheme(theme: DashboardTheme) {
         prefs.edit().putString("nd_theme", theme.rawValue).apply()
         _uiState.update { it.copy(selectedTheme = theme) }
+        bleClient.setFastGearPollingEnabled(theme.capabilities.requiresNinebotBLE)
         syncTFTNaviThemeToBleClient(forceSend = false)
     }
 
