@@ -400,6 +400,12 @@ def parse_theme_metadata(source: str, filename: str, is_community_dir: bool = Fa
     map_backdrop = parse_bool(kv.get("mapBackdrop", "true"), True)
     full_screen_map = parse_bool(kv.get("fullScreenMap", "false"), False)
     continuous_dynamic = parse_bool(kv.get("continuousDynamic", "false"), False)
+    requires_ninebot_ble = parse_bool(kv.get("requiresNinebotBLE", "false"), False)
+
+    if requires_ninebot_ble and (supports_all_brands or brands != ["ninebot"]):
+        raise ValueError(
+            f"{rel_label}: `requiresNinebotBLE: true` themes must declare `brands: ninebot` only (got brands={brands!r}, supportsAllBrands={supports_all_brands})"
+        )
 
     if (supports_all_brands or supports_all_screens or len(screens) > 1 or "zeeho" in brands) and not reactive:
         raise ValueError(
@@ -439,6 +445,7 @@ def parse_theme_metadata(source: str, filename: str, is_community_dir: bool = Fa
         "mapBackdrop": map_backdrop,
         "fullScreenMap": full_screen_map,
         "continuousDynamic": continuous_dynamic,
+        "requiresNinebotBLE": requires_ninebot_ble,
         "legacyAliases": aliases,
     }
     if is_community_dir:
@@ -507,8 +514,9 @@ def render_swift_theme_registry(themes: list[dict]) -> str:
         m_str = "true" if t["mapBackdrop"] else "false"
         c_str = "true" if t["continuousDynamic"] else "false"
         fs_str = "true" if t["fullScreenMap"] else "false"
+        rnb_str = "true" if t["requiresNinebotBLE"] else "false"
         lines.append(
-            f'        case .{t["swiftCase"]}: return ThemeCapabilities(isReactiveLayout: {r_str}, supportsNavigation: {n_str}, usesMapBackdrop: {m_str}, isContinuousDynamic: {c_str}, usesFullScreenMap: {fs_str})'
+            f'        case .{t["swiftCase"]}: return ThemeCapabilities(isReactiveLayout: {r_str}, supportsNavigation: {n_str}, usesMapBackdrop: {m_str}, isContinuousDynamic: {c_str}, usesFullScreenMap: {fs_str}, requiresNinebotBLE: {rnb_str})'
         )
     lines.extend([
         "        }",
@@ -691,8 +699,9 @@ def render_kotlin_core_registry(themes: list[dict]) -> str:
         m_str = "true" if t["mapBackdrop"] else "false"
         c_str = "true" if t["continuousDynamic"] else "false"
         fs_str = "true" if t["fullScreenMap"] else "false"
+        rnb_str = "true" if t["requiresNinebotBLE"] else "false"
         lines.append(
-            f'            {t["kotlinCase"]} -> ThemeCapabilities(isReactiveLayout = {r_str}, supportsNavigation = {n_str}, usesMapBackdrop = {m_str}, isContinuousDynamic = {c_str}, usesFullScreenMap = {fs_str})'
+            f'            {t["kotlinCase"]} -> ThemeCapabilities(isReactiveLayout = {r_str}, supportsNavigation = {n_str}, usesMapBackdrop = {m_str}, isContinuousDynamic = {c_str}, usesFullScreenMap = {fs_str}, requiresNinebotBLE = {rnb_str})'
         )
     lines.extend([
         "        }",

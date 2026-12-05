@@ -181,19 +181,23 @@ public struct ThemeCapabilities: Equatable, Sendable {
     public let isContinuousDynamic: Bool
     /// Uses full-screen 1024x1024 street map tiles across both free-ride cruise and turn-by-turn navigation.
     public let usesFullScreenMap: Bool
+    /// Requires authenticated Ninebot BLE credentials for live vehicle-only telemetry (e.g. real-time gear shift FX); excludes ZEEHO.
+    public let requiresNinebotBLE: Bool
 
     public init(
         isReactiveLayout: Bool = false,
         supportsNavigation: Bool = false,
         usesMapBackdrop: Bool = false,
         isContinuousDynamic: Bool = false,
-        usesFullScreenMap: Bool = false
+        usesFullScreenMap: Bool = false,
+        requiresNinebotBLE: Bool = false
     ) {
         self.isReactiveLayout = isReactiveLayout
         self.supportsNavigation = supportsNavigation
         self.usesMapBackdrop = usesMapBackdrop
         self.isContinuousDynamic = isContinuousDynamic
         self.usesFullScreenMap = usesFullScreenMap
+        self.requiresNinebotBLE = requiresNinebotBLE
     }
 }
 

@@ -80,6 +80,7 @@
 		C92F29BB7BC8A711019FA878 /* DashCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2491ACEBEA236A43FCAB3DE8 /* DashCanvas.swift */; };
 		4BAC09980D0C5A14191C613E /* DaylightCleanTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E66087741876E486DA29F46 /* DaylightCleanTheme.swift */; };
 		1832DF7FACB78E2F3833190A /* FireflyTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = EED6BA125A40C340F33C3A73 /* FireflyTheme.swift */; };
+		1F72842C7B72DF615C50F38F /* GearShiftTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CCAD4F646E75BEA34990901 /* GearShiftTheme.swift */; };
 		0D44286C3F7DB4EB2405273D /* HyperdriveTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52764C60C1041BE3851148F7 /* HyperdriveTheme.swift */; };
 		56B1DC229428A9766A996C69 /* KinetikRaceTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF2F1A5C57B5B34C7BCDD22E /* KinetikRaceTheme.swift */; };
 		93F7A4F04FC684DF7BAE8A2D /* MotoSportTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6967B2667DF2FC308FCEF508 /* MotoSportTheme.swift */; };
@@ -203,6 +204,7 @@
 		2491ACEBEA236A43FCAB3DE8 /* DashCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DashCanvas.swift"; path = "Sources/NinebotDashCore/Themes/DashCanvas.swift"; sourceTree = "<group>"; };
 		0E66087741876E486DA29F46 /* DaylightCleanTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DaylightCleanTheme.swift"; path = "Sources/NinebotDashCore/Themes/DaylightCleanTheme.swift"; sourceTree = "<group>"; };
 		EED6BA125A40C340F33C3A73 /* FireflyTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FireflyTheme.swift"; path = "Sources/NinebotDashCore/Themes/FireflyTheme.swift"; sourceTree = "<group>"; };
+		0CCAD4F646E75BEA34990901 /* GearShiftTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GearShiftTheme.swift"; path = "Sources/NinebotDashCore/Themes/GearShiftTheme.swift"; sourceTree = "<group>"; };
 		52764C60C1041BE3851148F7 /* HyperdriveTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HyperdriveTheme.swift"; path = "Sources/NinebotDashCore/Themes/HyperdriveTheme.swift"; sourceTree = "<group>"; };
 		CF2F1A5C57B5B34C7BCDD22E /* KinetikRaceTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KinetikRaceTheme.swift"; path = "Sources/NinebotDashCore/Themes/KinetikRaceTheme.swift"; sourceTree = "<group>"; };
 		6967B2667DF2FC308FCEF508 /* MotoSportTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MotoSportTheme.swift"; path = "Sources/NinebotDashCore/Themes/MotoSportTheme.swift"; sourceTree = "<group>"; };
@@ -347,6 +349,7 @@
 				2491ACEBEA236A43FCAB3DE8 /* DashCanvas.swift */,
 				0E66087741876E486DA29F46 /* DaylightCleanTheme.swift */,
 				EED6BA125A40C340F33C3A73 /* FireflyTheme.swift */,
+				0CCAD4F646E75BEA34990901 /* GearShiftTheme.swift */,
 				52764C60C1041BE3851148F7 /* HyperdriveTheme.swift */,
 				CF2F1A5C57B5B34C7BCDD22E /* KinetikRaceTheme.swift */,
 				6967B2667DF2FC308FCEF508 /* MotoSportTheme.swift */,
@@ -564,6 +567,7 @@
 				C92F29BB7BC8A711019FA878 /* DashCanvas.swift in Sources */,
 				4BAC09980D0C5A14191C613E /* DaylightCleanTheme.swift in Sources */,
 				1832DF7FACB78E2F3833190A /* FireflyTheme.swift in Sources */,
+				1F72842C7B72DF615C50F38F /* GearShiftTheme.swift in Sources */,
 				0D44286C3F7DB4EB2405273D /* HyperdriveTheme.swift in Sources */,
 				56B1DC229428A9766A996C69 /* KinetikRaceTheme.swift in Sources */,
 				93F7A4F04FC684DF7BAE8A2D /* MotoSportTheme.swift in Sources */,
