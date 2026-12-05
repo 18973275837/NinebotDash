@@ -384,6 +384,11 @@ public enum VehicleGearSource: String, Codable, Sendable, Equatable {
 /// - Ninebot BLE `DIS 0x01:0x09` (`set_gear`, verified on Mz330 / DIS_3.1.5 / DIS_v601).
 /// - External motor controllers (FarDriver / LingBo / Suniu / SPD / AUSI / APT `gear` field).
 /// - Built-in `DemoRideSimulator`.
+///
+/// Note for theme authors: only the currently active gear is reported (the vehicle's custom
+/// enabled-gear list is not fetched by default). Themes that render unselected gear slots in a
+/// gear ladder should render the complete standard set (`A / E / D / S / X1 / X2`) to avoid
+/// missing slots or layout jumps on vehicles with custom gear setups.
 public struct VehicleGearReading: Equatable, Codable, Sendable {
     public static let samplePreview = VehicleGearReading(
         rawValue: 3,
