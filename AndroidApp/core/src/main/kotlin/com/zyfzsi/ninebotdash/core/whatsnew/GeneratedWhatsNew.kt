@@ -8,36 +8,42 @@ package com.zyfzsi.ninebotdash.core.whatsnew
 
 object WhatsNewCatalog {
     val current: WhatsNewRelease = WhatsNewRelease(
-        version = "1.6.5",
-        releaseKey = "1.6.5",
+        version = "1.6.6",
+        releaseKey = "1.6.6",
         title = "版本更新",
-        subtitle = "来看看这次的新贡献和新功能",
+        subtitle = "来看看这次车友们带来的新帮助和新功能",
         authorWorks = listOf(
             WhatsNewAuthorWork(
-                author = "chang797",
-                authorUrl = "https://github.com/chang797",
-                thanks = "非常感谢 chang797 连续贡献快捷指令上车自启、蓝牙配对引导以及蚂蚁 BMS 和控制器兼容优化！",
+                author = "FyuuuuYu",
+                authorUrl = "https://github.com/FyuuuuYu",
+                thanks = "非常感谢 FyuuuuYu 提出并梳理磷酸铁锂电池连接电压型 BMS 时的电量估算方案！",
                 works = listOf(
-                    WhatsNewWorkItem(title = "连接车辆蓝牙自动打开 App", summary = "iOS 新增快捷指令操作与设置向导，连上车辆媒体蓝牙即可自动拉起 App。", themeId = null),
-                    WhatsNewWorkItem(title = "蚂蚁 BMS 多通道与 APT 自动识别", summary = "兼容更多蚂蚁 BMS 蓝牙通道，自动匹配 APT 控制器车速并优化首次配对引导。", themeId = null)
+                    WhatsNewWorkItem(title = "蓝牙 BMS 支持切换 App 估算电量", summary = "连上仅靠电压查表的 BMS 时，可开启 App 能量积分估算电量，骑行电量不再乱飘，同时保留电压电流明细。", themeId = null)
                 )
             ),
             WhatsNewAuthorWork(
-                author = "cixiangtao",
-                authorUrl = "https://github.com/cixiangtao",
-                thanks = "感谢 cixiangtao 继续打磨像素风主题的显示细节！",
+                author = "Ninecentre",
+                authorUrl = "https://github.com/Ninecentre",
+                thanks = "感谢 Ninecentre 提供 SPD 控制器实车型号与蓝牙广播信息！",
                 works = listOf(
-                    WhatsNewWorkItem(title = "街机投币", summary = "未连车辆蓝牙时自动隐藏空的电压和功率，纯手机测速画面更清爽。", themeId = "coinop"),
-                    WhatsNewWorkItem(title = "掌机像素", summary = "同步优化未连蓝牙时的数据排版，不再显示多余占位符。", themeId = "pocketarcade")
+                    WhatsNewWorkItem(title = "支持 SPD（好盈）外接控制器", summary = "支持蓝牙直连只读获取 SPD 控制器实时车速、电压和功率。", themeId = null)
+                )
+            ),
+            WhatsNewAuthorWork(
+                author = "bit-tiger-RX",
+                authorUrl = "https://github.com/bit-tiger-RX",
+                thanks = "感谢 bit-tiger-RX（以及 Superzhuxi、748781955 等车友）提供速牛与 APT 控制器实车信息及反馈！",
+                works = listOf(
+                    WhatsNewWorkItem(title = "支持速牛控制器 & 修复 APT 连控", summary = "新增速牛控制器蓝牙只读支持，并修复部分 APT 控制器连上后收不到数据反复重连的问题。", themeId = null)
                 )
             )
         ),
         features = listOf(
-            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.PALETTE, title = "新增「流萤 · 萨姆」主题", summary = "新增崩铁流萤动态立绘与萨姆光翼主题（非商业同人致敬），随车速呼吸飘发与展开光翼。"),
-            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.BATTERY, title = "后台省电模式", summary = "仪表未连上时自动暂停编码，退后台不投屏时蓝牙自动降频待机，日常挂后台更省电。"),
-            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.BOLT, title = "8 款氮气配色与爆发升级", summary = "氮气特效升级为先爆闪 2 秒再进入约 10 秒纯氮气，新增幻影紫、液氮蓝、幻彩光等 8 款配色。"),
-            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.SPARKLES, title = "胎压大字号与设置整理", summary = "胎压去掉多余单位并放大字号更易看清，仪表尺寸改用下拉选择，网页预览移入设置按需开启。")
+            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.NAVIGATION, title = "新增「全屏地图」动态主题", summary = "高德浅色原色街景铺满整块屏幕，不设目的地巡航也能实时跟车转，左上常驻大号车速。"),
+            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.PALETTE, title = "新增「极光弦澜」动态主题", summary = "全屏柔滑流光天幕配超大号车速与随速展开的天际光翼，静止和骑行都很丝滑。"),
+            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.BLUETOOTH, title = "新增 AUSI（玉铖）控制器支持", summary = "外接控制器新增 AUSI 蓝牙只读接入，连同速牛、SPD 一共已支持 6 类常见控制器。"),
+            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.SUN, title = "九号 7 寸屏支持顶栏字色切换", summary = "7 寸仪表也能设置投屏原厂叠加字色（白字 / 黑字 / 跟随主题自动切换），浅色主题不再糊字。")
         ),
-        bugfixSummary = "修复了若干 bug（笑），解决了 iOS 设置二级菜单点完成直接退回首页、安卓无线投屏断连重连等问题，用起来更稳了。"
+        bugfixSummary = "修复了若干 bug（笑），改善了部分机型长时间投屏掉帧卡顿问题，用起来更稳了。"
     )
 }
