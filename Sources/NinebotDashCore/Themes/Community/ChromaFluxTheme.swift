@@ -849,7 +849,7 @@ private func drawChromaFooter(_ c: DashCanvas, _ layout: ChromaLayout, _ ctx: Da
                                 pt: pt, unitPt: 9.0, valueColor: valueColor, unitColor: i == 0 ? field.lead : pal.textMuted,
                                 maxWidth: span - 19.0)
     }
-    drawChromaWeather(c, layout.weather, ctx, pal.textPrimary, layout.minLine)
+    let hasWeather = ctx.s.weather.hasData && (!ctx.s.weather.conditionText.isEmpty || ctx.s.weather.temperatureC != nil)
     let box = layout.battery
     let fiveInch = ctx.screen.id == "5inch"
     let rowFont = mSp(ctx.metrics, 18.0) / layout.scale
@@ -857,10 +857,17 @@ private func drawChromaFooter(_ c: DashCanvas, _ layout: ChromaLayout, _ ctx: Da
     let bottomRow = box.minY + box.height * 0.75
     var status = ctx.battery.percent != nil ? ctx.battery.percentText : ""
     let range = ctx.s.vehicleRangeKm ?? -1.0
-    if (ctx.signals.hasBLEMode || ctx.battery.hasData) && range >= 0.0 && range < 6553.5 {
+    let hasRange = (ctx.signals.hasBLEMode || ctx.battery.hasData) && range >= 0.0 && range < 6553.5
+    let weatherBox = (fiveInch && !hasRange)
+        ? DashRect(x: layout.weather.x, y: layout.weather.y, width: layout.weather.width, height: box.height)
+        : layout.weather
+    drawChromaWeather(c, weatherBox, ctx, pal.textPrimary, layout.minLine)
+    if hasRange {
         let rangeText = fmt0(range) + "km"
         if fiveInch {
-            c.drawText(text: rangeText, x: layout.weather.midX, y: bottomRow, size: rowFont, weight: DashFontWeight.bold,
+            let rangeY = hasWeather ? bottomRow : box.midY
+            let rangePt = dMin(rowFont, (layout.weather.width - 4.0) / (toDouble(strLen(rangeText)) * 0.65))
+            c.drawText(text: rangeText, x: layout.weather.midX, y: rangeY, size: rangePt, weight: DashFontWeight.bold,
                        color: pal.textSecondary, align: DashTextAlign.center, monoDigits: true)
         } else {
             let gap = status.isEmpty ? "" : " · "
@@ -868,13 +875,15 @@ private func drawChromaFooter(_ c: DashCanvas, _ layout: ChromaLayout, _ ctx: Da
         }
     }
     if !status.isEmpty {
-        let y = fiveInch ? topRow : (ctx.battery.voltageText == nil ? box.midY : box.midY - 7.0)
-        let pt = fiveInch ? rowFont : dMin(11.5, (box.width - 4.0) / (toDouble(strLen(status)) * 0.65))
+        let y = fiveInch ? (ctx.battery.voltageText == nil ? box.midY : topRow) : (ctx.battery.voltageText == nil ? box.midY : box.midY - 7.0)
+        let pt = fiveInch
+            ? dMin(rowFont, (box.width - 4.0) / (toDouble(strLen(status)) * 0.65))
+            : dMin(11.5, (box.width - 4.0) / (toDouble(strLen(status)) * 0.65))
         c.drawText(text: status, x: box.midX, y: y, size: pt, weight: DashFontWeight.bold,
                    color: pal.textSecondary, align: DashTextAlign.center, monoDigits: true)
     }
     if let volts = ctx.battery.voltageText {
-        let y = fiveInch ? bottomRow : (status.isEmpty ? box.midY : box.midY + 6.0)
+        let y = fiveInch ? (status.isEmpty ? box.midY : bottomRow) : (status.isEmpty ? box.midY : box.midY + 6.0)
         let pt = dMin(14.0, (box.width - 4.0) / (toDouble(strLen(volts)) * 0.68))
         c.drawText(text: volts, x: box.midX, y: y, size: pt, weight: DashFontWeight.heavy,
                    color: cyan, align: DashTextAlign.center, monoDigits: true)

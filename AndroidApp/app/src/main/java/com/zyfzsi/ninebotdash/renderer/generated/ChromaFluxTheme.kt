@@ -12,6 +12,8 @@ import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearSource
 import com.zyfzsi.ninebotdash.renderer.*
 
 
@@ -706,7 +708,7 @@ private fun drawChromaFooter(c: DashCanvas, layout: ChromaLayout, ctx: DashTheme
         val valueColor = if (i == 2 && activePeak) field.lead else pal.textPrimary
         drawChromaFooterReading(canvas = c, value = values[i], unit = unit, x = x + 8.0, y = y, pt = pt, unitPt = 9.0, valueColor = valueColor, unitColor = if (i == 0) field.lead else pal.textMuted, maxWidth = span - 19.0)
     }
-    drawChromaWeather(c, layout.weather, ctx, pal.textPrimary, layout.minLine)
+    val hasWeather = ctx.s.weather.hasData && (!ctx.s.weather.conditionText.isEmpty() || ctx.s.weather.temperatureC != null)
     val box = layout.battery
     val fiveInch = ctx.screen.id == "5inch"
     val rowFont = mSp(ctx.metrics, 18.0) / layout.scale
@@ -714,24 +716,29 @@ private fun drawChromaFooter(c: DashCanvas, layout: ChromaLayout, ctx: DashTheme
     val bottomRow = box.minY + box.height * 0.75
     var status = if (ctx.battery.percent != null) ctx.battery.percentText else ""
     val range = ctx.s.vehicleRangeKm ?: -1.0
-    if ((ctx.signals.hasBLEMode || ctx.battery.hasData) && range >= 0.0 && range < 6553.5) {
+    val hasRange = (ctx.signals.hasBLEMode || ctx.battery.hasData) && range >= 0.0 && range < 6553.5
+    val weatherBox = if ((fiveInch && !hasRange)) DashRect(x = layout.weather.x, y = layout.weather.y, width = layout.weather.width, height = box.height) else layout.weather
+    drawChromaWeather(c, weatherBox, ctx, pal.textPrimary, layout.minLine)
+    if (hasRange) {
         val rangeText = fmt0(range) + "km"
         if (fiveInch) {
-            c.drawText(text = rangeText, x = layout.weather.midX, y = bottomRow, size = rowFont, weight = DashFontWeight.BOLD, color = pal.textSecondary, align = DashTextAlign.CENTER, monoDigits = true)
+            val rangeY = if (hasWeather) bottomRow else box.midY
+            val rangePt = dMin(rowFont, (layout.weather.width - 4.0) / (toDouble(strLen(rangeText)) * 0.65))
+            c.drawText(text = rangeText, x = layout.weather.midX, y = rangeY, size = rangePt, weight = DashFontWeight.BOLD, color = pal.textSecondary, align = DashTextAlign.CENTER, monoDigits = true)
         } else {
             val gap = if (status.isEmpty()) "" else " · "
             status += gap + rangeText
         }
     }
     if (!status.isEmpty()) {
-        val y = if (fiveInch) topRow else (if (ctx.battery.voltageText == null) box.midY else box.midY - 7.0)
-        val pt = if (fiveInch) rowFont else dMin(11.5, (box.width - 4.0) / (toDouble(strLen(status)) * 0.65))
+        val y = if (fiveInch) (if (ctx.battery.voltageText == null) box.midY else topRow) else (if (ctx.battery.voltageText == null) box.midY else box.midY - 7.0)
+        val pt = if (fiveInch) dMin(rowFont, (box.width - 4.0) / (toDouble(strLen(status)) * 0.65)) else dMin(11.5, (box.width - 4.0) / (toDouble(strLen(status)) * 0.65))
         c.drawText(text = status, x = box.midX, y = y, size = pt, weight = DashFontWeight.BOLD, color = pal.textSecondary, align = DashTextAlign.CENTER, monoDigits = true)
     }
     val _opt3 = ctx.battery.voltageText
     if (_opt3 != null) {
         val volts = _opt3
-        val y = if (fiveInch) bottomRow else (if (status.isEmpty()) box.midY else box.midY + 6.0)
+        val y = if (fiveInch) (if (status.isEmpty()) box.midY else bottomRow) else (if (status.isEmpty()) box.midY else box.midY + 6.0)
         val pt = dMin(14.0, (box.width - 4.0) / (toDouble(strLen(volts)) * 0.68))
         c.drawText(text = volts, x = box.midX, y = y, size = pt, weight = DashFontWeight.HEAVY, color = cyan, align = DashTextAlign.CENTER, monoDigits = true)
     }
