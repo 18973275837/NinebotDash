@@ -401,6 +401,7 @@ def parse_theme_metadata(source: str, filename: str, is_community_dir: bool = Fa
     full_screen_map = parse_bool(kv.get("fullScreenMap", "false"), False)
     continuous_dynamic = parse_bool(kv.get("continuousDynamic", "false"), False)
     requires_ninebot_ble = parse_bool(kv.get("requiresNinebotBLE", "false"), False)
+    uses_gear = parse_bool(kv.get("usesGear", "false"), False)
 
     if requires_ninebot_ble and (supports_all_brands or brands != ["ninebot"]):
         raise ValueError(
@@ -446,6 +447,7 @@ def parse_theme_metadata(source: str, filename: str, is_community_dir: bool = Fa
         "fullScreenMap": full_screen_map,
         "continuousDynamic": continuous_dynamic,
         "requiresNinebotBLE": requires_ninebot_ble,
+        "usesGear": uses_gear,
         "legacyAliases": aliases,
     }
     if is_community_dir:
@@ -515,8 +517,9 @@ def render_swift_theme_registry(themes: list[dict]) -> str:
         c_str = "true" if t["continuousDynamic"] else "false"
         fs_str = "true" if t["fullScreenMap"] else "false"
         rnb_str = "true" if t["requiresNinebotBLE"] else "false"
+        ug_str = "true" if t["usesGear"] else "false"
         lines.append(
-            f'        case .{t["swiftCase"]}: return ThemeCapabilities(isReactiveLayout: {r_str}, supportsNavigation: {n_str}, usesMapBackdrop: {m_str}, isContinuousDynamic: {c_str}, usesFullScreenMap: {fs_str}, requiresNinebotBLE: {rnb_str})'
+            f'        case .{t["swiftCase"]}: return ThemeCapabilities(isReactiveLayout: {r_str}, supportsNavigation: {n_str}, usesMapBackdrop: {m_str}, isContinuousDynamic: {c_str}, usesFullScreenMap: {fs_str}, requiresNinebotBLE: {rnb_str}, usesGear: {ug_str})'
         )
     lines.extend([
         "        }",
@@ -700,8 +703,9 @@ def render_kotlin_core_registry(themes: list[dict]) -> str:
         c_str = "true" if t["continuousDynamic"] else "false"
         fs_str = "true" if t["fullScreenMap"] else "false"
         rnb_str = "true" if t["requiresNinebotBLE"] else "false"
+        ug_str = "true" if t["usesGear"] else "false"
         lines.append(
-            f'            {t["kotlinCase"]} -> ThemeCapabilities(isReactiveLayout = {r_str}, supportsNavigation = {n_str}, usesMapBackdrop = {m_str}, isContinuousDynamic = {c_str}, usesFullScreenMap = {fs_str}, requiresNinebotBLE = {rnb_str})'
+            f'            {t["kotlinCase"]} -> ThemeCapabilities(isReactiveLayout = {r_str}, supportsNavigation = {n_str}, usesMapBackdrop = {m_str}, isContinuousDynamic = {c_str}, usesFullScreenMap = {fs_str}, requiresNinebotBLE = {rnb_str}, usesGear = {ug_str})'
         )
     lines.extend([
         "        }",

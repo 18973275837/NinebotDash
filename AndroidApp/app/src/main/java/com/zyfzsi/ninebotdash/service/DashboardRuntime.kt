@@ -39,6 +39,7 @@ import com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingTarget
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLEProtocolKind
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLETelemetryClient
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLETransportSwitch
+import com.zyfzsi.ninebotdash.core.ble.NinebotGearPollingMode
 import com.zyfzsi.ninebotdash.core.ble.NinebotTFTNaviThemeAppearance
 import com.zyfzsi.ninebotdash.core.ble.NinebotTFTNaviThemeMode
 import com.zyfzsi.ninebotdash.core.ble.NinebotTFTProjectionMode
@@ -84,6 +85,7 @@ import com.zyfzsi.ninebotdash.core.whatsnew.WhatsNewPolicy
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.NitroReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
 import com.zyfzsi.ninebotdash.core.telemetry.DemoRideSimulator
 import com.zyfzsi.ninebotdash.core.telemetry.DiagnosticLogStore
 import com.zyfzsi.ninebotdash.core.telemetry.DisplayTelemetryAnimator
@@ -439,6 +441,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     private var lastBleDiagLogUptime = 0.0
     private var lastBleFallbackDiagUptime = 0.0
     private var lastNinebotYieldMode = false
+    @Volatile
+    private var bleGearDiagnosticProbeActive = false
+    private val gearPollingSyncLock = Any()
+    private var lastAppliedGearPollingMode: NinebotGearPollingMode? = null
     private val bleSpeedHistory = ArrayList<Double>(64)
     private var lastBleHistoryUptime = 0.0
     @Volatile
@@ -564,7 +570,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         bleClient.setNitroPollingEnabled(
             enabled = _uiState.value.nitroEnabled && _uiState.value.nitroMode != NitroTriggerMode.ALGORITHM_ONLY
         )
-        bleClient.setFastGearPollingEnabled(_uiState.value.selectedTheme.capabilities.requiresNinebotBLE)
+        syncGearPollingModeToBleClient()
         applyXiaohaScannerConfig()
         streamer.setPowerSavingEnabled(_uiState.value.powerSavingEnabled)
         linkManager.p2pManager.start()
@@ -975,8 +981,42 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     fun selectTheme(theme: DashboardTheme) {
         prefs.edit().putString("nd_theme", theme.rawValue).apply()
         _uiState.update { it.copy(selectedTheme = theme) }
-        bleClient.setFastGearPollingEnabled(theme.capabilities.requiresNinebotBLE)
+        syncGearPollingModeToBleClient()
         syncTFTNaviThemeToBleClient(forceSend = false)
+    }
+
+    /** Temporarily enables standard gear polling while the user expands "高级车型参数" in BLE settings. */
+    fun setBleGearDiagnosticProbeActive(active: Boolean) {
+        if (bleGearDiagnosticProbeActive == active) return
+        bleGearDiagnosticProbeActive = active
+        syncGearPollingModeToBleClient()
+    }
+
+    /**
+     * Resolves and applies demand-driven `DIS 0x01:0x09` polling mode ([NinebotGearPollingMode.OFF]
+     * for non-gear themes or whenever an external controller already supplies live gear).
+     */
+    private fun syncGearPollingModeToBleClient() {
+        val state = _uiState.value
+        val ctrlSuppliesGear = state.externalControllerConfig.enabled &&
+            state.controllerState.isConnected &&
+            state.controllerTelemetry.gear?.let { VehicleGearReading.fromExternalControllerRaw(it).hasData } == true
+        val mode = NinebotBLETelemetryClient.resolveGearPollingMode(
+            themeCapabilities = state.selectedTheme.capabilities,
+            diagnosticProbeActive = bleGearDiagnosticProbeActive,
+            externalControllerSuppliesGear = ctrlSuppliesGear
+        )
+        val shouldApply = synchronized(gearPollingSyncLock) {
+            if (lastAppliedGearPollingMode == mode) {
+                false
+            } else {
+                lastAppliedGearPollingMode = mode
+                true
+            }
+        }
+        if (shouldApply) {
+            bleClient.setGearPollingMode(mode)
+        }
     }
 
     fun toggleFavoriteTheme(theme: DashboardTheme) {
@@ -2076,6 +2116,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         saveExternalControllerConfig(next)
         _uiState.update { it.copy(externalControllerConfig = next) }
         externalControllerClient.updateConfig(next)
+        syncGearPollingModeToBleClient()
         if (prev.enabled && !next.enabled) {
             appendLog("已关闭外接控制器连接并断开链路", "CTRL")
         }
@@ -3813,6 +3854,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         externalControllerClient.onStateChanged = { st ->
             val wasConnected = _uiState.value.controllerState.isConnected
             _uiState.update { it.copy(controllerState = st) }
+            syncGearPollingModeToBleClient()
             if (st.isConnected && !wasConnected) {
                 if (disableDemoOnceControllerConnects) {
                     disableDemoOnceControllerConnects = false
@@ -3827,6 +3869,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
         externalControllerClient.onTelemetryUpdated = { tel ->
             _uiState.update { it.copy(controllerTelemetry = tel) }
+            syncGearPollingModeToBleClient()
         }
         externalControllerClient.onConnectedDeviceUpdated = { deviceName, deviceID ->
             val cur = _uiState.value.externalControllerConfig

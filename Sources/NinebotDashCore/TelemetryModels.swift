@@ -183,6 +183,8 @@ public struct ThemeCapabilities: Equatable, Sendable {
     public let usesFullScreenMap: Bool
     /// Requires authenticated Ninebot BLE credentials for live vehicle-only telemetry (e.g. real-time gear shift FX); excludes ZEEHO.
     public let requiresNinebotBLE: Bool
+    /// Reads/renders live vehicle gear (`s.vehicleGear` / `ctx.effectiveGear`); enables on-demand BLE gear polling (`0x01:0x09`).
+    public let usesGear: Bool
 
     public init(
         isReactiveLayout: Bool = false,
@@ -190,7 +192,8 @@ public struct ThemeCapabilities: Equatable, Sendable {
         usesMapBackdrop: Bool = false,
         isContinuousDynamic: Bool = false,
         usesFullScreenMap: Bool = false,
-        requiresNinebotBLE: Bool = false
+        requiresNinebotBLE: Bool = false,
+        usesGear: Bool = false
     ) {
         self.isReactiveLayout = isReactiveLayout
         self.supportsNavigation = supportsNavigation
@@ -198,6 +201,7 @@ public struct ThemeCapabilities: Equatable, Sendable {
         self.isContinuousDynamic = isContinuousDynamic
         self.usesFullScreenMap = usesFullScreenMap
         self.requiresNinebotBLE = requiresNinebotBLE
+        self.usesGear = usesGear
     }
 }
 

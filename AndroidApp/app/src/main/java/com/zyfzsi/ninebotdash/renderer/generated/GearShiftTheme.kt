@@ -38,6 +38,7 @@ import com.zyfzsi.ninebotdash.renderer.*
 // mapBackdrop: true
 // continuousDynamic: true
 // requiresNinebotBLE: true
+// usesGear: true
 
 // MARK: - Official Dynamic Theme: GEAR SHIFT 脉冲档域 (Flagship Architectural Mode-Shift Cockpit)
 // Auto-synced to Android Kotlin via `Tools/sync_themes.py`.

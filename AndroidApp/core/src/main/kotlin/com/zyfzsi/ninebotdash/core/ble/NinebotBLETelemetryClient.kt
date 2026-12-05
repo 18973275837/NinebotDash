@@ -4,6 +4,7 @@
 
 package com.zyfzsi.ninebotdash.core.ble
 
+import com.zyfzsi.ninebotdash.core.telemetry.ThemeCapabilities
 import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -11,6 +12,16 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import kotlin.math.min
 import kotlin.math.pow
+
+/**
+ * Demand-driven read-only polling policy for Ninebot factory gear (`DIS 0x01:0x09`).
+ * Defaults to [OFF] so non-gear themes spend zero BLE airtime and trigger zero timeouts on older models.
+ */
+enum class NinebotGearPollingMode {
+    OFF,
+    STANDARD,
+    FAST
+}
 
 sealed class NinebotBLEConnectionState {
     data object Disconnected : NinebotBLEConnectionState()
@@ -65,6 +76,34 @@ class NinebotBLETelemetryClient(
         }
     }
 ) {
+    companion object {
+        /**
+         * Pure cross-platform policy resolving the required Ninebot `DIS 0x01:0x09` polling mode from
+         * active theme capabilities, BLE advanced diagnostic visibility, and external-controller gear ownership.
+         */
+        fun resolveGearPollingMode(
+            themeCapabilities: ThemeCapabilities,
+            diagnosticProbeActive: Boolean,
+            externalControllerSuppliesGear: Boolean
+        ): NinebotGearPollingMode {
+            if (diagnosticProbeActive) {
+                return if (themeCapabilities.usesGear && themeCapabilities.requiresNinebotBLE && !externalControllerSuppliesGear) {
+                    NinebotGearPollingMode.FAST
+                } else {
+                    NinebotGearPollingMode.STANDARD
+                }
+            }
+            if (!themeCapabilities.usesGear || externalControllerSuppliesGear) {
+                return NinebotGearPollingMode.OFF
+            }
+            return if (themeCapabilities.requiresNinebotBLE) {
+                NinebotGearPollingMode.FAST
+            } else {
+                NinebotGearPollingMode.STANDARD
+            }
+        }
+    }
+
     data class TimingConfig(
         val authTimeoutSec: Double = 2.5,
         val requestTimeoutSec: Double = 0.45,
@@ -190,21 +229,31 @@ class NinebotBLETelemetryClient(
     private var lastGearPollUptime = 0.0
     private var lastGearChangeUptime = 0.0
     private var lastKnownSpeedKmh = 0.0
-    private var fastGearPollingEnabled = false
+    private var gearPollingMode = NinebotGearPollingMode.OFF
     private var lastLoggedGearRaw: Int? = null
 
     /**
-     * Enables or disables adaptive fast read-only polling of factory gear (`DIS 0x01:0x09`).
-     * Used automatically by gear-centric dynamic themes (e.g. `gearshift`) so handlebar gear
-     * shifts surface in ~150–250 ms while keeping live speed/power unstarved; unsupported
-     * scooters still enter exponential cooldown (15s..300s) with zero wasted airtime.
+     * Configures demand-driven read-only polling of factory gear (`DIS 0x01:0x09`).
+     * When [NinebotGearPollingMode.OFF] (default), `.gear` consumes zero BLE airtime and clears cached gear telemetry
+     * while preserving unsupported-scooter cooldowns across theme switches.
      */
-    fun setFastGearPollingEnabled(enabled: Boolean) {
+    fun setGearPollingMode(mode: NinebotGearPollingMode) {
         executor.execute {
-            if (fastGearPollingEnabled == enabled) return@execute
-            fastGearPollingEnabled = enabled
-            if (enabled) {
+            if (gearPollingMode == mode) return@execute
+            val previousMode = gearPollingMode
+            gearPollingMode = mode
+            if (mode == NinebotGearPollingMode.OFF) {
                 lastGearPollUptime = 0.0
+                lastGearChangeUptime = 0.0
+                lastLoggedGearRaw = null
+                val updated = synchronized(stateLock) {
+                    _telemetry = _telemetry.clearField(NinebotTelemetryField.GEAR)
+                    _telemetry
+                }
+                onTelemetryUpdated?.invoke(updated)
+            } else if (previousMode == NinebotGearPollingMode.OFF) {
+                lastGearPollUptime = 0.0
+                lastGearChangeUptime = 0.0
             }
         }
     }
@@ -1124,6 +1173,12 @@ class NinebotBLETelemetryClient(
             inFlight = null
             consecutiveTimeouts = 0
 
+            // Discard late in-flight gear replies if demand-driven gear polling was turned OFF mid-request.
+            if (current.field == NinebotTelemetryField.GEAR && gearPollingMode == NinebotGearPollingMode.OFF) {
+                scheduleNextPoll()
+                return
+            }
+
             val nowUptime = uptimeSec()
             val hadPriorTireSamples = synchronized(stateLock) { _telemetry.tirePressure.hasSamples }
             var updatedSnap: VehicleBLETelemetry? = null
@@ -1812,7 +1867,7 @@ class NinebotBLETelemetryClient(
                 lastNosPollUptime = now
                 return NinebotTelemetryField.NOS
             }
-            if (isReady(NinebotTelemetryField.GEAR) && (lastGearPollUptime == 0.0 || now - lastGearPollUptime >= 2.4)) {
+            if (gearPollingMode != NinebotGearPollingMode.OFF && isReady(NinebotTelemetryField.GEAR) && (lastGearPollUptime == 0.0 || now - lastGearPollUptime >= 2.4)) {
                 lastGearPollUptime = now
                 return NinebotTelemetryField.GEAR
             }
@@ -1843,17 +1898,20 @@ class NinebotBLETelemetryClient(
             }
         }
 
-        // Adaptive responsive gear polling (`DIS 0x01:0x09`) after initial speed+power reads:
-        // - Standard themes: ~0.42s (~2.3 Hz) for snappy gear readouts without crowding speed/power;
-        // - Gear-centric dynamic themes (`fastGearPollingEnabled`) or 3.0s post-shift burst window
-        //   (catches rapid multi-click shifts like D->S->X1->X2):
-        //     * Stationary (< 0.5 km/h): ~0.15s (~5–5.5 Hz, near-instant click response)
-        //     * Riding (>= 0.5 km/h):    ~0.20s (~3.5–4.0 Hz, while anti-stall speed priority keeps speed ~4.5–5 Hz)
-        if (isReady(NinebotTelemetryField.GEAR) &&
-            (everSucceededFields.contains(NinebotTelemetryField.GEAR) || pollsSinceLastLowFreq >= 3)
+        // Demand-driven adaptive gear polling (`DIS 0x01:0x09`):
+        // - OFF (default for non-gear themes or when external controller supplies live gear): 0 BLE reads!
+        // - STANDARD: ~0.42s (~2.3 Hz) + 3.0s post-shift burst (0.15s stationary / 0.20s riding);
+        // - FAST (gear-FX themes like `gearshift`): 0.15s stationary / 0.20s riding (~3.5–5.5 Hz).
+        if (gearPollingMode != NinebotGearPollingMode.OFF &&
+            isReady(NinebotTelemetryField.GEAR) &&
+            (everSucceededFields.contains(NinebotTelemetryField.GEAR) ||
+                everSucceededFields.contains(NinebotTelemetryField.SPEED) ||
+                pollsSinceLastLowFreq >= 3)
         ) {
             val inShiftBurst = lastGearChangeUptime > 0.0 && (now - lastGearChangeUptime) < 3.0
-            val gearInterval = if (everSucceededFields.contains(NinebotTelemetryField.GEAR) && (fastGearPollingEnabled || inShiftBurst)) {
+            val gearInterval = if (everSucceededFields.contains(NinebotTelemetryField.GEAR) &&
+                (gearPollingMode == NinebotGearPollingMode.FAST || inShiftBurst)
+            ) {
                 if (lastKnownSpeedKmh < 0.5) 0.15 else 0.20
             } else {
                 0.42
