@@ -628,17 +628,21 @@ private final class RenderPipeline {
             let hz = activeDirectSpeedHz
             let ageMs = (bleSpeedAgeSec ?? 0) * 1000.0
             let pwrStr = TelemetrySnapshot.formatPower(snap.vehiclePowerWatts, compact: true)
+            let gearSuffix: String = {
+                guard snap.vehicleGear.hasData, let raw = snap.vehicleGear.rawValue else { return "" }
+                return " | 档位=\(snap.vehicleGear.label)(\(raw))"
+            }()
             if isExtCtrlDiag {
                 let comp = compensatedSpeedForDiag ?? rawBLE
                 let msg = String(
-                    format: "外控 实时遥测：原始=%.1f -> 补偿=%.1f | 仪表=%.1f km/h | GPS=%.1f aFwd=%+.2fm/s² | 刷新=%.1fHz (%.0fms前) | 功率=%@",
-                    rawBLE, comp, snap.speedKmh, diagRawGpsKmh, diagForwardAccelMps2, hz, ageMs, pwrStr
+                    format: "外控 实时遥测：原始=%.1f -> 补偿=%.1f | 仪表=%.1f km/h | GPS=%.1f aFwd=%+.2fm/s² | 刷新=%.1fHz (%.0fms前) | 功率=%@%@",
+                    rawBLE, comp, snap.speedKmh, diagRawGpsKmh, diagForwardAccelMps2, hz, ageMs, pwrStr, gearSuffix
                 )
                 onDiagnosticLog?(msg, "CTRL")
             } else {
                 let msg = String(
-                    format: "BLE 实时遥测：原始=%.1f | 仪表=%.1f km/h | 车速刷新=%.1fHz (%.0fms前) | 功率=%@",
-                    rawBLE, snap.speedKmh, hz, ageMs, pwrStr
+                    format: "BLE 实时遥测：原始=%.1f | 仪表=%.1f km/h | 车速刷新=%.1fHz (%.0fms前) | 功率=%@%@",
+                    rawBLE, snap.speedKmh, hz, ageMs, pwrStr, gearSuffix
                 )
                 onDiagnosticLog?(msg, "BLE")
             }
@@ -942,6 +946,9 @@ private final class RenderPipeline {
             rearTireBar: snap.tirePressure.rearPressureBar,
             frontTireTempC: snap.tirePressure.frontTemperatureC,
             rearTireTempC: snap.tirePressure.rearTemperatureC,
+            vehicleGearLabel: snap.vehicleGear.hasData ? snap.vehicleGear.label : nil,
+            vehicleGearRaw: snap.vehicleGear.rawValue,
+            vehicleGearSource: snap.vehicleGear.source.rawValue,
             bleConnected: snap.bleConnected,
             telemetrySource: snap.telemetrySource.rawValue,
             ninebotRunning: stats.isRunning,

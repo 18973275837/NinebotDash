@@ -7037,5 +7037,292 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(unredacted[0].contains("SN=23DFB2625J0862"))
         XCTAssertTrue(unredacted[0].contains("192.168.1.42"))
     }
+
+    // MARK: - Vehicle Gear Data Source (`DIS 0x01:0x09` + External Controller Priority + Frame Gate)
+
+    func testVehicleGearProfileDecodeMappingAndFreshness() throws {
+        // 1. Default profile & board override remap
+        var profile = NinebotVehicleProfile.defaultTwoWheeler
+        XCTAssertEqual(profile.gearReg, NinebotRegisterSpec(board: 0x01, register: 0x09, length: 2))
+        XCTAssertEqual(NinebotVehicleProfile.scooterGT3.gearReg, NinebotRegisterSpec(board: 0x01, register: 0x09, length: 2))
+        XCTAssertEqual(profile.spec(for: .gear), NinebotRegisterSpec(board: 0x01, register: 0x09, length: 2))
+
+        profile.applyBoardOverrides(ble: 0x04, dis: 0x11, vcu: 0x09, tft: 0x23)
+        XCTAssertEqual(profile.gearReg.board, 0x11)
+        XCTAssertEqual(profile.gearReg.register, 0x09)
+
+        // Codable backward-compat: legacy JSON without `gearReg` decodes cleanly to DIS:0x09
+        let legacyJSON = """
+        {"preset":"mainstream_2w","bleBoard":4,"disBoard":1,"vcuBoard":9,"tftBoard":35}
+        """.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(NinebotVehicleProfile.self, from: legacyJSON)
+        XCTAssertEqual(decodedLegacy.gearReg, NinebotRegisterSpec(board: 0x01, register: 0x09, length: 2))
+
+        // 2. Payload decode & sentinel rejection
+        var tel = VehicleBLETelemetry()
+        XCTAssertFalse(tel.gearReading.hasData)
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x05, 0x00]), for: .gear, uptime: 100.0))
+        XCTAssertEqual(tel.gearRaw, 5)
+        XCTAssertEqual(tel.gearReading, VehicleGearReading(rawValue: 5, label: "X1", source: .ninebotBLE, isSamplePreview: false))
+
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x00]), for: .gear, uptime: 101.0))
+        XCTAssertEqual(tel.gearRaw, 0)
+        XCTAssertEqual(tel.gearReading.label, "A")
+
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x02, 0x00]), for: .gear, uptime: 102.0))
+        XCTAssertEqual(tel.gearReading.label, "D")
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x03, 0x00]), for: .gear, uptime: 103.0))
+        XCTAssertEqual(tel.gearReading.label, "S")
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x06, 0x00]), for: .gear, uptime: 104.0))
+        XCTAssertEqual(tel.gearReading.label, "X2")
+
+        // Reject invalid payloads (empty, >2B, 0xFFFF, non-zero high byte, >15)
+        XCTAssertFalse(tel.applyDecodedPayload(Data(), for: .gear, uptime: 105.0))
+        XCTAssertFalse(tel.applyDecodedPayload(Data([0x01, 0x00, 0x00]), for: .gear, uptime: 105.0))
+        XCTAssertFalse(tel.applyDecodedPayload(Data([0xFF, 0xFF]), for: .gear, uptime: 105.0))
+        XCTAssertFalse(tel.applyDecodedPayload(Data([0x02, 0x01]), for: .gear, uptime: 105.0))
+        XCTAssertFalse(tel.applyDecodedPayload(Data([0x10, 0x00]), for: .gear, uptime: 105.0))
+
+        // 3. Freshness window (15s) & clear helpers
+        XCTAssertEqual(tel.freshReadings(at: 118.0).gearRaw, 6)
+        XCTAssertNil(tel.freshReadings(at: 119.5).gearRaw)
+
+        tel.clearField(.gear)
+        XCTAssertNil(tel.gearRaw)
+        XCTAssertFalse(tel.gearReading.hasData)
+
+        // 4. External controller labels & DemoRideSimulator emission
+        XCTAssertEqual(VehicleGearReading.fromExternalControllerRaw(-1).label, "R")
+        XCTAssertEqual(VehicleGearReading.fromExternalControllerRaw(0).label, "N")
+        XCTAssertEqual(VehicleGearReading.fromExternalControllerRaw(3).label, "3")
+        XCTAssertFalse(VehicleGearReading.fromExternalControllerRaw(-2).hasData)
+
+        let sim = DemoRideSimulator()
+        let demoSnap = sim.advance(dt: 0.05, dashboardConnected: true)
+        XCTAssertTrue(demoSnap.vehicleGear.hasData)
+        XCTAssertEqual(demoSnap.vehicleGear.source, .demo)
+        XCTAssertTrue(demoSnap.vehicleGear.isSamplePreview)
+    }
+
+    func testVehicleGearBLEClientPollingTransitionLogsAndNitroCoexistence() throws {
+        let transport = MockBLETransport()
+        let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 280) // 28.0 km/h
+        vehicle.setRegister(board: 0x01, register: 0xBD, int16LE: 950)  // 950 W
+        vehicle.setRegister(board: 0x01, register: 0x09, uint16LE: 5)   // raw=5 -> X1
+        vehicle.setRegister(board: 0x01, register: 0x5E, uint16LE: 80 | (1 << 8)) // NOS 80% open
+        vehicle.attach(to: transport)
+
+        let timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.08,
+            pollIntervalSec: 0.01,
+            registerCooldownSec: 5.0,
+            maxRegisterCooldownSec: 60.0,
+            maxConsecutiveTimeouts: 4,
+            maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.06,
+            reconnectMaxDelaySec: 0.12
+        )
+        let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+        let logsLock = NSLock()
+        var logs: [String] = []
+        client.onLog = { msg in
+            logsLock.withLock { logs.append(msg) }
+        }
+        client.setNitroPollingEnabled(true)
+        client.connect(
+            credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16),
+            profile: .defaultTwoWheeler
+        )
+
+        // Wait until speed, NOS (0x5E), and initial gear (0x09 = 5) all arrive together
+        let deadline1 = Date().addingTimeInterval(2.5)
+        while Date() < deadline1 {
+            let t = client.telemetry
+            if t.speedKmh != nil && t.nosPercent == 80 && t.nosOpen == true && t.gearRaw == 5 {
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        XCTAssertEqual(client.telemetry.gearRaw, 5)
+        XCTAssertEqual(client.telemetry.gearReading.label, "X1")
+        XCTAssertEqual(client.telemetry.nosPercent, 80)
+        XCTAssertEqual(client.telemetry.nosOpen, true)
+
+        // Simulate handlebar gear shift 5 -> 3 -> 0 (matching real Mz330 capture!)
+        vehicle.setRegister(board: 0x01, register: 0x09, uint16LE: 3)
+        let deadline2 = Date().addingTimeInterval(2.0)
+        while Date() < deadline2 && client.telemetry.gearRaw != 3 {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertEqual(client.telemetry.gearRaw, 3)
+        XCTAssertEqual(client.telemetry.gearReading.label, "S")
+
+        vehicle.setRegister(board: 0x01, register: 0x09, uint16LE: 0)
+        let deadline3 = Date().addingTimeInterval(2.0)
+        while Date() < deadline3 && client.telemetry.gearRaw != 0 {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertEqual(client.telemetry.gearRaw, 0)
+        XCTAssertEqual(client.telemetry.gearReading.label, "A")
+
+        let capturedLogs = logsLock.withLock { logs }
+        XCTAssertTrue(capturedLogs.contains { $0.contains("原厂档位 (0x01:0x09) 已识别：raw=5 -> X1") })
+        XCTAssertTrue(capturedLogs.contains { $0.contains("原厂档位切换 (0x01:0x09)：raw=5(X1) -> raw=3(S)") })
+        XCTAssertTrue(capturedLogs.contains { $0.contains("原厂档位切换 (0x01:0x09)：raw=3(S) -> raw=0(A)") })
+
+        client.disconnect()
+        client.syncBarrier()
+        XCTAssertNil(client.telemetry.gearRaw)
+    }
+
+    func testVehicleGearArbiterPriorityAndParkedFrameGate() {
+        var nb = VehicleBLETelemetry()
+        XCTAssertTrue(nb.applyDecodedPayload(Data([0x02, 0x00]), for: .gear, uptime: 50.0))
+
+        var history: [Double] = []
+        var lastHistory = 0.0
+        let nbOnly = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: TelemetrySnapshot(),
+            nowUptime: 51.0,
+            preferNinebotBLE: true,
+            ninebotConnected: true,
+            ninebotTelemetry: nb,
+            ninebotSpeedHz: 6.0,
+            controllerEnabled: false,
+            useControllerSpeed: false,
+            controllerConnected: false,
+            controllerTelemetry: ExternalControllerTelemetry(),
+            controllerSpeedHz: 0,
+            speedHistory: &history,
+            lastHistoryUptime: &lastHistory
+        )
+        XCTAssertEqual(nbOnly.snapshot.vehicleGear.rawValue, 2)
+        XCTAssertEqual(nbOnly.snapshot.vehicleGear.label, "D")
+        XCTAssertEqual(nbOnly.snapshot.vehicleGear.source, .ninebotBLE)
+
+        // External controller online WITHOUT gear falls back to Ninebot BLE gear
+        let ctrlNoGear = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: TelemetrySnapshot(),
+            nowUptime: 51.0,
+            preferNinebotBLE: true,
+            ninebotConnected: true,
+            ninebotTelemetry: nb,
+            ninebotSpeedHz: 6.0,
+            controllerEnabled: true,
+            useControllerSpeed: true,
+            controllerConnected: true,
+            controllerTelemetry: ExternalControllerTelemetry(),
+            controllerSpeedHz: 10.0,
+            speedHistory: &history,
+            lastHistoryUptime: &lastHistory
+        )
+        XCTAssertEqual(ctrlNoGear.snapshot.vehicleGear.label, "D")
+        XCTAssertEqual(ctrlNoGear.snapshot.vehicleGear.source, .ninebotBLE)
+
+        // External controller online WITH valid gear takes priority
+        var ext = ExternalControllerTelemetry()
+        ext.gear = 4
+        let ctrlWins = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: TelemetrySnapshot(),
+            nowUptime: 51.0,
+            preferNinebotBLE: true,
+            ninebotConnected: true,
+            ninebotTelemetry: nb,
+            ninebotSpeedHz: 6.0,
+            controllerEnabled: true,
+            useControllerSpeed: true,
+            controllerConnected: true,
+            controllerTelemetry: ext,
+            controllerSpeedHz: 10.0,
+            speedHistory: &history,
+            lastHistoryUptime: &lastHistory
+        )
+        XCTAssertEqual(ctrlWins.snapshot.vehicleGear.rawValue, 4)
+        XCTAssertEqual(ctrlWins.snapshot.vehicleGear.label, "4")
+        XCTAssertEqual(ctrlWins.snapshot.vehicleGear.source, .externalController)
+
+        // Frame gate must immediately emit AND hold full FPS for 0.90s on a parked gear transition
+        let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        var parked = TelemetrySnapshot(speedKmh: 0, vehicleGear: VehicleGearReading.fromNinebotRaw(2))
+        XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.0))
+        XCTAssertFalse(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.1))
+        parked.vehicleGear = VehicleGearReading.fromNinebotRaw(5)
+        XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.15))
+        XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.20), "Parked gear-shift animation must keep full FPS at +50ms")
+        XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.95), "Parked gear-shift animation must keep full FPS at +800ms")
+        XCTAssertFalse(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 11.10), "Frame gate returns to idle throttle once 0.90s gear transition finishes")
+
+        // ReactiveThemeState gear-shift animation bus (upshift +1, progress/pulse decay, downshift -1)
+        let rxState = ReactiveThemeState()
+        let pfx = PowerFXState()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_500.0)
+        let renderer = DashboardRenderer()
+        let snapD = TelemetrySnapshot(speedKmh: 0, timestamp: t0, vehicleGear: VehicleGearReading.fromNinebotRaw(2))
+        XCTAssertNotNil(renderer.renderPixelBuffer(snapshot: snapD, theme: .cyberSport, screenProfile: .fiveInch))
+        // Drive ReactiveThemeState directly through a fake canvas-free frame via a tiny stub? Use beginReactiveThemeFrame via renderer?
+        // Actually we can inspect via a minimal DashCanvas spy or directly render; let's verify ReactiveThemeState via a stub canvas!
+        let stubCanvas = StubGearDashCanvas()
+        let ctx0 = beginReactiveThemeFrame(themeKey: "gear_test", canvas: stubCanvas, state: rxState, powerFX: pfx, s: snapD)
+        XCTAssertTrue(ctx0.signals.hasVehicleGear)
+        XCTAssertEqual(ctx0.effectiveGear.label, "D")
+        XCTAssertEqual(ctx0.fx.gearMix, 1.0, accuracy: 0.001)
+        XCTAssertEqual(ctx0.fx.gearShiftProgress, 1.0, accuracy: 0.001)
+
+        // Shift D(2) -> X1(5) at t0 + 0.05s
+        let snapX1 = TelemetrySnapshot(speedKmh: 0, timestamp: t0.addingTimeInterval(0.05), vehicleGear: VehicleGearReading.fromNinebotRaw(5))
+        let ctx1 = beginReactiveThemeFrame(themeKey: "gear_test", canvas: stubCanvas, state: rxState, powerFX: pfx, s: snapX1)
+        let pulse1 = ctx1.fx.gearShiftPulse
+        XCTAssertEqual(ctx1.fx.previousGearLabel, "D")
+        XCTAssertEqual(ctx1.fx.activeGearLabel, "X1")
+        XCTAssertEqual(ctx1.fx.gearShiftDirection, 1)
+        XCTAssertGreaterThan(pulse1, 0.70)
+        XCTAssertLessThan(ctx1.fx.gearShiftProgress, 0.20)
+
+        // Advance +0.30s -> progress mid-flight, pulse decaying
+        let snapX1Mid = TelemetrySnapshot(speedKmh: 0, timestamp: t0.addingTimeInterval(0.35), vehicleGear: VehicleGearReading.fromNinebotRaw(5))
+        let ctx2 = beginReactiveThemeFrame(themeKey: "gear_test", canvas: stubCanvas, state: rxState, powerFX: pfx, s: snapX1Mid)
+        XCTAssertGreaterThan(ctx2.fx.gearShiftProgress, 0.50)
+        XCTAssertLessThan(ctx2.fx.gearShiftProgress, 0.80)
+        XCTAssertLessThan(ctx2.fx.gearShiftPulse, pulse1)
+
+        // Downshift X1(5) -> A(0) at t0 + 0.45s
+        let snapA = TelemetrySnapshot(speedKmh: 0, timestamp: t0.addingTimeInterval(0.45), vehicleGear: VehicleGearReading.fromNinebotRaw(0))
+        let ctx3 = beginReactiveThemeFrame(themeKey: "gear_test", canvas: stubCanvas, state: rxState, powerFX: pfx, s: snapA)
+        XCTAssertEqual(ctx3.fx.previousGearLabel, "X1")
+        XCTAssertEqual(ctx3.fx.activeGearLabel, "A")
+        XCTAssertEqual(ctx3.fx.gearShiftDirection, -1)
+    }
+}
+
+private final class StubGearDashCanvas: DashCanvas {
+    var screen: DashScreenProfile = .fiveInch
+    func save() {}
+    func restore() {}
+    func translate(dx: Double, dy: Double) {}
+    func scale(sx: Double, sy: Double) {}
+    func clipRect(rect: DashRect) {}
+    func clipPath(path: DashPath, evenOdd: Bool) {}
+    func clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
+    func clipOutKeepouts() {}
+    func clipOutNinebotKeepouts() {}
+    func setShadow(blur: Double, color: DashColor) {}
+    func clearShadow() {}
+    func fillRect(rect: DashRect, color: DashColor) {}
+    func fillPath(path: DashPath, color: DashColor) {}
+    func strokePath(path: DashPath, color: DashColor, lineWidth: Double, cap: DashLineCap, join: DashLineJoin, dash: [Double]?) {}
+    func fillCircle(cx: Double, cy: Double, radius: Double, color: DashColor) {}
+    func drawLine(x1: Double, y1: Double, x2: Double, y2: Double, color: DashColor, width: Double, cap: DashLineCap) {}
+    func drawArc(cx: Double, cy: Double, radius: Double, startDeg: Double, endDeg: Double, color: DashColor, lineWidth: Double, cap: DashLineCap) {}
+    func drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+    func drawSolidCard(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+    func drawGlassCard(rect: DashRect) {}
+    func fillLinearGradient(rect: DashRect, x1: Double, y1: Double, x2: Double, y2: Double, colors: [DashColor], locations: [Double]?) {}
+    func drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {}
+    func drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: [DashColor], locations: [Double]) {}
+    func drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Bool, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {}
+    func drawGradientText(text: String, x: Double, y: Double, size: Double, colors: [DashColor], glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Bool) {}
+    func drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Bool) {}
 }
 #endif

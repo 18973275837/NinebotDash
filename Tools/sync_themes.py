@@ -109,6 +109,12 @@ ENUM_CASE_MAP = {
         "vehicleBLE": "VEHICLE_BLE",
         "externalController": "EXTERNAL_CONTROLLER",
     },
+    "VehicleGearSource": {
+        "none": "NONE",
+        "ninebotBLE": "NINEBOT_BLE",
+        "externalController": "EXTERNAL_CONTROLLER",
+        "demo": "DEMO",
+    },
     "BatterySourceKind": {
         "none": "NONE",
         "demo": "DEMO",
@@ -1270,6 +1276,8 @@ def transpile_swift_theme(source: str, filename: str) -> str:
         "import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot",
         "import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource",
         "import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading",
+        "import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading",
+        "import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearSource",
         "import com.zyfzsi.ninebotdash.renderer.*",
         "",
     ])

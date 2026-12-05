@@ -4,6 +4,7 @@
 
 package com.zyfzsi.ninebotdash.core.ble
 
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
@@ -186,6 +187,8 @@ class NinebotBLETelemetryClient(
     private var lastNosPollUptime = 0.0
     private var consecutiveZeroNosReads = 0
     private var loggedFactoryNosDetected = false
+    private var lastGearPollUptime = 0.0
+    private var lastLoggedGearRaw: Int? = null
 
     /** Enables or disables read-only polling of factory NOS (`DIS 0x01:0x5E`). */
     fun setNitroPollingEnabled(enabled: Boolean) {
@@ -318,6 +321,8 @@ class NinebotBLETelemetryClient(
             everSucceededFields.clear()
             voltageProbeIndex = 0
             lockedVoltageCandidateIndex = null
+            lastGearPollUptime = 0.0
+            lastLoggedGearRaw = null
             if (powerModeChanged) {
                 val updated = synchronized(stateLock) {
                     _telemetry = _telemetry.clearPowerReadings()
@@ -413,6 +418,8 @@ class NinebotBLETelemetryClient(
             lastNosPollUptime = 0.0
             consecutiveZeroNosReads = 0
             loggedFactoryNosDetected = false
+            lastGearPollUptime = 0.0
+            lastLoggedGearRaw = null
 
             val cleared = synchronized(stateLock) {
                 _telemetry = _telemetry.clearLiveReadings()
@@ -504,6 +511,8 @@ class NinebotBLETelemetryClient(
             lastNosPollUptime = 0.0
             consecutiveZeroNosReads = 0
             loggedFactoryNosDetected = false
+            lastGearPollUptime = 0.0
+            lastLoggedGearRaw = null
             val cleared = synchronized(stateLock) {
                 _telemetry = _telemetry.clearLiveReadings()
                 _measuredSpeedHz = 0.0
@@ -725,6 +734,8 @@ class NinebotBLETelemetryClient(
         lastSpeedSuccessUptime = 0.0
         speedWindowStart = 0.0
         speedWindowCount = 0
+        lastGearPollUptime = 0.0
+        lastLoggedGearRaw = null
 
         try {
             if (s.kind == NinebotBLEProtocolKind.SHORT_FRAME_AUTH) {
@@ -779,6 +790,8 @@ class NinebotBLETelemetryClient(
         lastSpeedSuccessUptime = 0.0
         speedWindowStart = 0.0
         speedWindowCount = 0
+        lastGearPollUptime = 0.0
+        lastLoggedGearRaw = null
         val cleared = synchronized(stateLock) {
             _telemetry = _telemetry.clearLiveReadings()
             _measuredSpeedHz = 0.0
@@ -1158,6 +1171,33 @@ class NinebotBLETelemetryClient(
                         }
                     } else {
                         consecutiveZeroNosReads = min(consecutiveZeroNosReads + 1, 100)
+                    }
+                } else if (current.field == NinebotTelemetryField.GEAR) {
+                    val raw = synchronized(stateLock) { _telemetry.gearRaw }
+                    if (raw != null) {
+                        val label = VehicleGearReading.ninebotLabel(raw) ?: "G$raw"
+                        val prev = lastLoggedGearRaw
+                        if (prev != null) {
+                            if (prev != raw) {
+                                val prevLabel = VehicleGearReading.ninebotLabel(prev) ?: "G$prev"
+                                emitLog(
+                                    String.format(
+                                        Locale.US,
+                                        "原厂档位切换 (0x%02X:0x%02X)：raw=%d(%s) -> raw=%d(%s)",
+                                        current.spec.board, current.spec.register, prev, prevLabel, raw, label
+                                    )
+                                )
+                            }
+                        } else {
+                            emitLog(
+                                String.format(
+                                    Locale.US,
+                                    "原厂档位 (0x%02X:0x%02X) 已识别：raw=%d -> %s",
+                                    current.spec.board, current.spec.register, raw, label
+                                )
+                            )
+                        }
+                        lastLoggedGearRaw = raw
                     }
                 }
             } else if (current.field == NinebotTelemetryField.VOLTAGE) {
@@ -1741,6 +1781,10 @@ class NinebotBLETelemetryClient(
                 lastNosPollUptime = now
                 return NinebotTelemetryField.NOS
             }
+            if (isReady(NinebotTelemetryField.GEAR) && (lastGearPollUptime == 0.0 || now - lastGearPollUptime >= 2.4)) {
+                lastGearPollUptime = now
+                return NinebotTelemetryField.GEAR
+            }
             for (offset in lowFreqOrder.indices) {
                 val idx = (lowFreqIndex + offset) % lowFreqOrder.size
                 val candidate = lowFreqOrder[idx]
@@ -1766,6 +1810,15 @@ class NinebotBLETelemetryClient(
                 pollsSinceLastLowFreq += 1
                 return NinebotTelemetryField.NOS
             }
+        }
+
+        if (isReady(NinebotTelemetryField.GEAR) &&
+            (everSucceededFields.contains(NinebotTelemetryField.GEAR) || pollsSinceLastLowFreq >= 3) &&
+            (lastGearPollUptime == 0.0 || (now - lastGearPollUptime) >= 0.80)
+        ) {
+            lastGearPollUptime = now
+            pollsSinceLastLowFreq += 1
+            return NinebotTelemetryField.GEAR
         }
 
         if (pollsSinceLastLowFreq >= 8) {
@@ -1991,6 +2044,8 @@ class NinebotBLETelemetryClient(
         lastSpeedSuccessUptime = 0.0
         speedWindowStart = 0.0
         speedWindowCount = 0
+        lastGearPollUptime = 0.0
+        lastLoggedGearRaw = null
         val cleared = synchronized(stateLock) {
             _telemetry = _telemetry.clearLiveReadings()
             _measuredSpeedHz = 0.0

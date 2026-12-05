@@ -81,6 +81,7 @@ public struct DashReactiveSignals: Equatable, Sendable {
     public let hasRange: Bool
     public let hasVoltage: Bool
     public let hasTirePressure: Bool
+    public let hasVehicleGear: Bool
 }
 
 public func isNavigationSessionActive(_ nav: NavigationHUDState?) -> Bool {
@@ -108,7 +109,8 @@ public func evaluateReactiveSignals(
         hasVehicleBattery: bat.hasData,
         hasRange: s.vehicleRangeKm != nil,
         hasVoltage: bat.voltageText != nil,
-        hasTirePressure: s.tirePressure.hasSamples
+        hasTirePressure: s.tirePressure.hasSamples,
+        hasVehicleGear: s.vehicleGear.hasData
     )
 }
 
@@ -127,6 +129,16 @@ public final class ReactiveThemeState {
     public var bleMix: Double = 0.0
     public var batteryMix: Double = 0.0
     public var tireMix: Double = 0.0
+    public var gearMix: Double = 0.0
+
+    // Gear-shift animation bus (dt-decoupled, ready for slide/pop/glow/color-morph theme effects)
+    public var activeGearLabel: String = ""
+    public var activeGearRaw: Int = -99
+    public var previousGearLabel: String = ""
+    public var gearShiftDirection: Int = 0
+    public var gearShiftElapsedSec: Double = 99.0
+    public var gearShiftProgress: Double = 1.0
+    public var gearShiftPulse: Double = 0.0
 
     // Normalized continuous telemetry channels [0.0 ... 1.0]
     public var speedFrac: Double = 0.0
@@ -154,6 +166,7 @@ public final class ReactiveThemeState {
     public var lastValidPowerWatts: Double = 0.0
     public var lastActiveNav: NavigationHUDState = NavigationHUDState()
     public var lastValidTires: TirePressureReading = TirePressureReading()
+    public var lastValidGear: VehicleGearReading = VehicleGearReading()
 
     // Dedicated Live2D animation bus for FireflyTheme
     public var fireflyFX: FireflyFXState = FireflyFXState()
@@ -186,6 +199,7 @@ public struct DashThemeContext {
     public let battery: BatteryPresentation
     public let effectiveNav: NavigationHUDState
     public let effectiveTires: TirePressureReading
+    public let effectiveGear: VehicleGearReading
     public let fx: ReactiveThemeState
     public let now: Double
 }
@@ -232,12 +246,16 @@ public func beginReactiveThemeFrame(
     if sig.hasTirePressure {
         state.lastValidTires = s.tirePressure
     }
+    if sig.hasVehicleGear {
+        state.lastValidGear = s.vehicleGear
+    }
 
     let targetNav = sig.isNavActive ? 1.0 : 0.0
     let targetPower = sig.hasPower ? 1.0 : 0.0
     let targetBLE = sig.hasBLEMode ? 1.0 : 0.0
     let targetBatMix = sig.hasVehicleBattery ? 1.0 : 0.0
     let targetTireMix = sig.hasTirePressure ? 1.0 : 0.0
+    let targetGearMix = sig.hasVehicleGear ? 1.0 : 0.0
 
     let maxScale = dMax(40.0, s.maxScaleKmh)
     let speed = dMax(0.0, s.speedKmh)
@@ -290,6 +308,20 @@ public func beginReactiveThemeFrame(
         state.bleMix = targetBLE
         state.batteryMix = targetBatMix
         state.tireMix = targetTireMix
+        state.gearMix = targetGearMix
+        if sig.hasVehicleGear {
+            state.activeGearLabel = s.vehicleGear.label
+            state.activeGearRaw = s.vehicleGear.rawValue ?? -99
+            state.previousGearLabel = s.vehicleGear.label
+        } else {
+            state.activeGearLabel = ""
+            state.activeGearRaw = -99
+            state.previousGearLabel = ""
+        }
+        state.gearShiftDirection = 0
+        state.gearShiftElapsedSec = 99.0
+        state.gearShiftProgress = 1.0
+        state.gearShiftPulse = 0.0
         state.speedFrac = targetSpeed
         state.loadOutFrac = targetOut
         state.loadRegenFrac = targetReg
@@ -313,6 +345,47 @@ public func beginReactiveThemeFrame(
         state.bleMix = reactiveExpEase(state.bleMix, targetBLE, dt, 0.20)
         state.batteryMix = reactiveExpEase(state.batteryMix, targetBatMix, dt, 0.22)
         state.tireMix = reactiveExpEase(state.tireMix, targetTireMix, dt, 0.20)
+        state.gearMix = reactiveExpEase(state.gearMix, targetGearMix, dt, 0.18)
+        if sig.hasVehicleGear {
+            let curGearLabel = s.vehicleGear.label
+            let curGearRaw = s.vehicleGear.rawValue ?? -99
+            if strLen(state.activeGearLabel) > 0 && (curGearLabel != state.activeGearLabel || curGearRaw != state.activeGearRaw) {
+                state.previousGearLabel = state.activeGearLabel
+                if state.activeGearRaw != -99 && curGearRaw != -99 && curGearRaw != state.activeGearRaw {
+                    state.gearShiftDirection = curGearRaw > state.activeGearRaw ? 1 : -1
+                } else {
+                    state.gearShiftDirection = 1
+                }
+                state.activeGearLabel = curGearLabel
+                state.activeGearRaw = curGearRaw
+                state.gearShiftElapsedSec = 0.0
+                state.gearShiftProgress = 0.0
+                state.gearShiftPulse = 1.0
+            } else if strLen(state.activeGearLabel) == 0 {
+                state.activeGearLabel = curGearLabel
+                state.activeGearRaw = curGearRaw
+                state.previousGearLabel = curGearLabel
+            }
+            state.gearShiftElapsedSec = dMin(99.0, state.gearShiftElapsedSec + dt)
+            state.gearShiftProgress = dClamp(state.gearShiftElapsedSec / 0.55, 0.0, 1.0)
+            state.gearShiftPulse = reactiveExpEase(state.gearShiftPulse, 0.0, dt, 0.22)
+            if state.gearShiftPulse < 0.005 {
+                state.gearShiftPulse = 0.0
+            }
+        } else {
+            state.gearShiftElapsedSec = dMin(99.0, state.gearShiftElapsedSec + dt)
+            state.gearShiftProgress = dClamp(state.gearShiftElapsedSec / 0.55, 0.0, 1.0)
+            state.gearShiftPulse = reactiveExpEase(state.gearShiftPulse, 0.0, dt, 0.22)
+            if state.gearShiftPulse < 0.005 {
+                state.gearShiftPulse = 0.0
+            }
+            if state.gearMix < 0.01 {
+                state.activeGearLabel = ""
+                state.activeGearRaw = -99
+                state.previousGearLabel = ""
+                state.gearShiftDirection = 0
+            }
+        }
         state.speedFrac = reactiveExpEase(state.speedFrac, targetSpeed, dt, targetSpeed >= state.speedFrac ? 0.055 : 0.14)
         state.loadOutFrac = reactiveExpEase(state.loadOutFrac, targetOut, dt, targetOut >= state.loadOutFrac ? 0.045 : 0.15)
         state.loadRegenFrac = reactiveExpEase(state.loadRegenFrac, targetReg, dt, targetReg >= state.loadRegenFrac ? 0.050 : 0.16)
@@ -358,6 +431,7 @@ public func beginReactiveThemeFrame(
 
     let effectiveNav = sig.isNavActive ? liveNav : state.lastActiveNav
     let effectiveTires = sig.hasTirePressure ? s.tirePressure : state.lastValidTires
+    let effectiveGear = sig.hasVehicleGear ? s.vehicleGear : state.lastValidGear
     return DashThemeContext(
         screen: screen,
         metrics: metrics,
@@ -367,6 +441,7 @@ public func beginReactiveThemeFrame(
         battery: bat,
         effectiveNav: effectiveNav,
         effectiveTires: effectiveTires,
+        effectiveGear: effectiveGear,
         fx: state,
         now: now
     )
