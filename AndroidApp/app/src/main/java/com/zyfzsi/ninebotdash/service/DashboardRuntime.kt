@@ -3020,7 +3020,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 uptime = now,
                 tileAlignment = tileAlign,
                 fixUptime = liveCoord?.fixUptimeSec,
-                simpleMode = effectiveSimpleNav
+                simpleMode = effectiveSimpleNav,
+                hasValidCourse = liveCoord?.bearingDegrees != null
             )
             if (navOut.hudState.status == NavigationStatus.ARRIVED) {
                 val arrivedDestination = navOut.hudState.destinationName
@@ -3038,7 +3039,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     uptime = now,
                     tileAlignment = if (fullScreenMap) tileAlign else null,
                     fixUptime = liveCoord?.fixUptimeSec,
-                    simpleMode = effectiveSimpleNav
+                    simpleMode = effectiveSimpleNav,
+                    hasValidCourse = liveCoord?.bearingDegrees != null
                 ).hudState
                 snap = snap.copy(navigation = if (fullScreenMap) idleHud else NavigationHUDState(travelMode = travelMode))
                 lastReportedNavStatus = NavigationStatus.IDLE

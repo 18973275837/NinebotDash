@@ -3574,6 +3574,109 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertLessThan(firstUpcoming.x, -10.0, "Off-route polyline must split on the projected road, not at raw rider (0,0)")
     }
 
+    func testNavigationLaneAccuracyHeadingGuardAndBorderBounds() throws {
+        // 1. Border cities inside mainland China MUST still receive GCJ-02 offset (while excluding Seoul/Hanoi/Taipei)
+        XCTAssertFalse(GeoCoordMath.isOutOfChina(lat: 22.01, lng: 100.79), "Xishuangbanna / Jinghong must use GCJ-02")
+        XCTAssertFalse(GeoCoordMath.isOutOfChina(lat: 21.48, lng: 101.56), "Mengla must use GCJ-02")
+        XCTAssertFalse(GeoCoordMath.isOutOfChina(lat: 21.54, lng: 107.97), "Dongxing must use GCJ-02")
+        XCTAssertFalse(GeoCoordMath.isOutOfChina(lat: 39.95, lng: 124.35), "Dandong must use GCJ-02")
+        XCTAssertTrue(GeoCoordMath.isOutOfChina(lat: 37.5665, lng: 126.9780), "Seoul must stay WGS-84")
+        XCTAssertTrue(GeoCoordMath.isOutOfChina(lat: 21.0285, lng: 105.8542), "Hanoi must stay WGS-84")
+        XCTAssertTrue(GeoCoordMath.isOutOfChina(lat: 25.0330, lng: 121.5654), "Taipei must stay WGS-84")
+
+        // 2. Lane-faithful positioning on a wide road (route runs North along right carriageway; rider is 14 m West on left side)
+        // Use coordinates outside China so WGS-84 == GCJ-02 for exact geometric assertions.
+        let rStart = NavigationGeoPoint(latitude: 35.0000, longitude: 139.0000)
+        let rEnd = NavigationGeoPoint(latitude: 35.0040, longitude: 139.0000)
+        let northRoute = NavigationRoute(
+            travelMode: .electrobike, origin: rStart, destination: rEnd, destinationName: "北向主干道",
+            totalDistanceMeters: 444.0, totalDurationSeconds: 80.0,
+            steps: [NavigationRouteStep(instruction: "向北直行", roadName: "主干道", orientation: "北", distanceMeters: 444.0, durationSeconds: 80.0, maneuver: .straight, rawAction: "直行", polyline: [rStart, rEnd])]
+        )
+        let engine = CyclingNavigationEngine()
+        engine.startRoute(northRoute, at: 10.0)
+
+        let metersPerDegLng = 111_319.49 * cos(35.0010 * .pi / 180.0)
+        let leftSide14m = NavigationGeoPoint(latitude: 35.0010, longitude: 139.0000 - 14.0 / metersPerDegLng)
+
+        // 2a. Stationary on the left side of the road: must NOT teleport rider across road onto right-side route centerline
+        let parkedLeft = engine.update(
+            wgs84Point: leftSide14m,
+            gpsAccuracyMeters: 4.0,
+            headingDegrees: 0.0,
+            speedKmh: 0.0,
+            uptime: 11.0,
+            fixUptime: 11.0,
+            hasValidCourse: false
+        )
+        let parkedFirst = try XCTUnwrap(parkedLeft.hudState.upcomingPoints.first)
+        XCTAssertGreaterThan(parkedFirst.x, 5.0, "Stationary rider on left side of road must see right-side route to their right (+X), not snapped onto route")
+        XCTAssertFalse(parkedLeft.shouldRequestReroute)
+
+        // 2b. Moving North at 25 km/h on the left side (14 m >= 7.5 m): must preserve true left-side lane position
+        let movingLeft = engine.update(
+            wgs84Point: leftSide14m,
+            gpsAccuracyMeters: 4.0,
+            headingDegrees: 0.0,
+            speedKmh: 25.0,
+            uptime: 12.0,
+            fixUptime: 12.0,
+            hasValidCourse: true
+        )
+        let movingLeftFirst = try XCTUnwrap(movingLeft.hudState.upcomingPoints.first)
+        XCTAssertGreaterThan(movingLeftFirst.x, 5.0, "Rider moving on left side of wide road must NOT be hard-snapped onto right carriageway")
+        XCTAssertLessThan(movingLeft.hudState.offRouteMeters, 20.0)
+
+        // 2c. Moving North right inside the planned lane (2.5 m <= 3.5 m): gentle soft snap absorbs minor single-lane GPS jitter
+        let sameLane2_5m = NavigationGeoPoint(latitude: 35.0015, longitude: 139.0000 - 2.5 / metersPerDegLng)
+        var lastInLane = movingLeft
+        for step in 0..<8 {
+            let t = 13.0 + Double(step) * 0.5
+            lastInLane = engine.update(
+                wgs84Point: sameLane2_5m,
+                gpsAccuracyMeters: 4.0,
+                headingDegrees: 0.0,
+                speedKmh: 25.0,
+                uptime: t,
+                fixUptime: t,
+                hasValidCourse: true
+            )
+        }
+        let inLaneFirst = try XCTUnwrap(lastInLane.hudState.upcomingPoints.first)
+        XCTAssertEqual(inLaneFirst.x, 0.0, accuracy: 0.5, "Minor single-lane GPS jitter (<= 3.5 m) while moving along route should smoothly center on lane")
+
+        // 3. BLE wheel speed without valid GNSS course (`hasValidCourse == false`) must NOT latch default 0° North on a Southbound route
+        let southRoute = NavigationRoute(
+            travelMode: .electrobike, origin: rEnd, destination: rStart, destinationName: "南向主干道",
+            totalDistanceMeters: 444.0, totalDurationSeconds: 80.0,
+            steps: [NavigationRouteStep(instruction: "向南直行", roadName: "主干道", orientation: "南", distanceMeters: 444.0, durationSeconds: 80.0, maneuver: .straight, rawAction: "直行", polyline: [rEnd, rStart])]
+        )
+        engine.startRoute(southRoute, at: 30.0, isReroute: false)
+        // Fresh route start must also clear previous trip's Northbound (0°) heading and follow the Southbound (180°) route!
+        let bleOnlySouth = engine.update(
+            wgs84Point: NavigationGeoPoint(latitude: 35.0030, longitude: 139.0000),
+            gpsAccuracyMeters: 5.0,
+            headingDegrees: 0.0, // fallback 0° North (Android default / pocket compass)
+            speedKmh: 18.0,      // BLE wheel speed > 3 km/h
+            uptime: 31.0,
+            fixUptime: 31.0,
+            hasValidCourse: false
+        )
+        XCTAssertEqual(bleOnlySouth.hudState.mapHeadingDeg, 180.0, accuracy: 2.0, "Fallback heading with hasValidCourse=false must never flip a Southbound route to North-up")
+
+        // Once valid GNSS course arrives (180°), engine immediately snaps to it without slow 180° spin
+        let gnssLockedSouth = engine.update(
+            wgs84Point: NavigationGeoPoint(latitude: 35.0025, longitude: 139.0000),
+            gpsAccuracyMeters: 5.0,
+            headingDegrees: 182.0,
+            speedKmh: 18.0,
+            uptime: 32.0,
+            fixUptime: 32.0,
+            hasValidCourse: true
+        )
+        XCTAssertEqual(gnssLockedSouth.hudState.mapHeadingDeg, 182.0, accuracy: 0.5)
+    }
+
     func testAmapLongDistanceFallbackAndMotorcycleRouting() async throws {
         // 1. Corrected Amap infocode messages (20800 = OUT_OF_SERVICE, 20803 = OVER_DIRECTION_RANGE, 30001 = engine timeout)
         XCTAssertTrue(AmapWebServiceClient.friendlyErrorMessage(infocode: "20800").contains("中国大陆"))
