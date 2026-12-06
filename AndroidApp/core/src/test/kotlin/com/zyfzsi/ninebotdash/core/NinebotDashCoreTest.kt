@@ -2431,6 +2431,112 @@ class NinebotDashCoreTest {
     }
 
     @Test
+    fun testNavigationLaneAccuracyHeadingGuardAndBorderBounds() {
+        // 1. Border cities inside mainland China MUST still receive GCJ-02 offset (while excluding Seoul/Hanoi/Taipei)
+        assertFalse(GeoCoordMath.isOutOfChina(22.01, 100.79)) // Xishuangbanna / Jinghong
+        assertFalse(GeoCoordMath.isOutOfChina(21.48, 101.56)) // Mengla
+        assertFalse(GeoCoordMath.isOutOfChina(21.54, 107.97)) // Dongxing
+        assertFalse(GeoCoordMath.isOutOfChina(39.95, 124.35)) // Dandong
+        assertTrue(GeoCoordMath.isOutOfChina(37.5665, 126.9780)) // Seoul
+        assertTrue(GeoCoordMath.isOutOfChina(21.0285, 105.8542)) // Hanoi
+        assertTrue(GeoCoordMath.isOutOfChina(25.0330, 121.5654)) // Taipei
+
+        // 2. Lane-faithful positioning on a wide road (route runs North along right carriageway; rider is 14 m West on left side)
+        val rStart = NavigationGeoPoint(35.0000, 139.0000)
+        val rEnd = NavigationGeoPoint(35.0040, 139.0000)
+        val northRoute = NavigationRoute(
+            travelMode = NavigationTravelMode.ELECTROBIKE,
+            origin = rStart,
+            destination = rEnd,
+            destinationName = "北向主干道",
+            totalDistanceMeters = 444.0,
+            totalDurationSeconds = 80.0,
+            steps = listOf(NavigationRouteStep("向北直行", "主干道", "北", 444.0, 80.0, NavigationManeuver.STRAIGHT, "直行", listOf(rStart, rEnd)))
+        )
+        val engine = CyclingNavigationEngine()
+        engine.startRoute(northRoute, uptime = 10.0)
+
+        val metersPerDegLng = 111_319.49 * kotlin.math.cos(35.0010 * kotlin.math.PI / 180.0)
+        val leftSide14m = NavigationGeoPoint(35.0010, 139.0000 - 14.0 / metersPerDegLng)
+
+        // 2a. Stationary on left side: must NOT teleport rider across road onto right-side route centerline
+        val parkedLeft = engine.update(
+            wgs84Point = leftSide14m,
+            gpsAccuracyMeters = 4.0,
+            headingDegrees = 0.0,
+            speedKmh = 0.0,
+            uptime = 11.0,
+            fixUptime = 11.0,
+            hasValidCourse = false
+        )
+        assertTrue(parkedLeft.hudState.upcomingPoints.first().x > 5.0)
+        assertFalse(parkedLeft.shouldRequestReroute)
+
+        // 2b. Moving North at 25 km/h on left side (14 m >= 7.5 m): must preserve true left-side lane position
+        val movingLeft = engine.update(
+            wgs84Point = leftSide14m,
+            gpsAccuracyMeters = 4.0,
+            headingDegrees = 0.0,
+            speedKmh = 25.0,
+            uptime = 12.0,
+            fixUptime = 12.0,
+            hasValidCourse = true
+        )
+        assertTrue(movingLeft.hudState.upcomingPoints.first().x > 5.0)
+        assertTrue(movingLeft.hudState.offRouteMeters < 20.0)
+
+        // 2c. Moving North inside planned lane (2.5 m <= 3.5 m): soft snap absorbs minor single-lane GPS jitter
+        val sameLane2_5m = NavigationGeoPoint(35.0015, 139.0000 - 2.5 / metersPerDegLng)
+        var lastInLane = movingLeft
+        for (step in 0 until 8) {
+            val t = 13.0 + step * 0.5
+            lastInLane = engine.update(
+                wgs84Point = sameLane2_5m,
+                gpsAccuracyMeters = 4.0,
+                headingDegrees = 0.0,
+                speedKmh = 25.0,
+                uptime = t,
+                fixUptime = t,
+                hasValidCourse = true
+            )
+        }
+        assertEquals(0.0, lastInLane.hudState.upcomingPoints.first().x, 0.5)
+
+        // 3. BLE wheel speed without valid GNSS course must NOT latch default 0° North on a Southbound route
+        val southRoute = NavigationRoute(
+            travelMode = NavigationTravelMode.ELECTROBIKE,
+            origin = rEnd,
+            destination = rStart,
+            destinationName = "南向主干道",
+            totalDistanceMeters = 444.0,
+            totalDurationSeconds = 80.0,
+            steps = listOf(NavigationRouteStep("向南直行", "主干道", "南", 444.0, 80.0, NavigationManeuver.STRAIGHT, "直行", listOf(rEnd, rStart)))
+        )
+        engine.startRoute(southRoute, uptime = 30.0, isReroute = false)
+        val bleOnlySouth = engine.update(
+            wgs84Point = NavigationGeoPoint(35.0030, 139.0000),
+            gpsAccuracyMeters = 5.0,
+            headingDegrees = 0.0,
+            speedKmh = 18.0,
+            uptime = 31.0,
+            fixUptime = 31.0,
+            hasValidCourse = false
+        )
+        assertEquals(180.0, bleOnlySouth.hudState.mapHeadingDeg, 2.0)
+
+        val gnssLockedSouth = engine.update(
+            wgs84Point = NavigationGeoPoint(35.0025, 139.0000),
+            gpsAccuracyMeters = 5.0,
+            headingDegrees = 182.0,
+            speedKmh = 18.0,
+            uptime = 32.0,
+            fixUptime = 32.0,
+            hasValidCourse = true
+        )
+        assertEquals(182.0, gnssLockedSouth.hudState.mapHeadingDeg, 0.5)
+    }
+
+    @Test
     fun testAmapLongDistanceFallbackAndMotorcycleRouting() {
         // 1. Corrected Amap infocode messages (20800 = OUT_OF_SERVICE, 20803 = OVER_DIRECTION_RANGE, 30001 = engine timeout)
         assertTrue(AmapWebServiceClient.friendlyErrorMessage("20800").contains("中国大陆"))
