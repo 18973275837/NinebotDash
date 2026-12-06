@@ -35,6 +35,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
     case hajimiao = "hajimiao"
     case bigFish = "bigfish"
     case claudeNoble = "claudenoble"
+    case papaya720 = "papaya720"
 
     public var id: String { rawValue }
 
@@ -76,6 +77,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return .community
         case .bigFish: return .community
         case .claudeNoble: return .community
+        case .papaya720: return .community
         }
     }
 
@@ -113,6 +115,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return false
         case .bigFish: return false
         case .claudeNoble: return false
+        case .papaya720: return false
         }
     }
 
@@ -146,6 +149,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
         case .bigFish: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
         case .claudeNoble: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
+        case .papaya720: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
         }
     }
 
@@ -179,6 +183,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .bigFish: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .claudeNoble: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
+        case .papaya720: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         }
     }
 
@@ -212,6 +217,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return [.scifi, .racing]
         case .bigFish: return [.scifi, .minimal]
         case .claudeNoble: return [.racing, .minimal]
+        case .papaya720: return [.racing, .mechanical]
         }
     }
 
@@ -262,6 +268,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return "哈吉喵"
         case .bigFish: return "蓝色大肥鱼"
         case .claudeNoble: return "傲娇大小姐"
+        case .papaya720: return "McLaren 720S"
         }
     }
 
@@ -294,6 +301,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return "异色瞳猫娘"
         case .bigFish: return "深海鲸鱼娘"
         case .claudeNoble: return "暖橘贵族风"
+        case .papaya720: return "720S"
         }
     }
 
@@ -326,6 +334,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return "三挡变阻器神圣进化 · 眨眼Wink摇尾 · 导航同屏"
         case .bigFish: return "三挡变阻器神圣进化 · 挥手摇尾扇耳 · 导航同屏"
         case .claudeNoble: return "三挡变阻器神圣进化 · 傲娇歪头圣女 · 导航同屏"
+        case .papaya720: return "Silver dial · papaya gear · split telemetry gauge"
         }
     }
 
@@ -359,6 +368,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return "二次元星梦猫娘三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由双手托腮卖萌猫娘丝滑蜕变为自信微笑站姿与星穹捧星祈愿神女，联动色温升温、丁达尔圣光束与三挡变阻器游标条。"
         case .bigFish: return "二次元深海鲸鱼娘三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由元气挥手小鲸女仆丝滑蜕变为金叶花冠蓝白精灵裙与金冠白纱执深海星辉权杖大圣女，联动色温升温与三挡变阻器游标条。"
         case .claudeNoble: return "二次元暖橘贵族大小姐三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由叉腰傲娇大小姐丝滑蜕变为手挽金纹圣典浅笑淑女与白金头纱执黄金太阳权杖大圣女，联动色温升温与三挡变阻器游标条。"
+        case .papaya720: return "A silver open dial frames speed and a papaya virtual gear. Live watts drive the needle in 1,000 W ranges. The side wings show trip and tyre telemetry and make room for navigation."
         }
     }
 
@@ -392,6 +402,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return "@JZSTAR01"
         case .bigFish: return "@JZSTAR01"
         case .claudeNoble: return "@JZSTAR01"
+        case .papaya720: return "@chang797"
         }
     }
 
@@ -425,6 +436,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return "https://github.com/JZSTAR01"
         case .bigFish: return "https://github.com/JZSTAR01"
         case .claudeNoble: return "https://github.com/JZSTAR01"
+        case .papaya720: return "https://github.com/chang797"
         }
     }
 }
@@ -465,5 +477,6 @@ public func dispatchRegisteredTheme(
     case .hajimiao: drawHajimiaoTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .bigFish: drawBigFishTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .claudeNoble: drawClaudeNobleTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
+    case .papaya720: drawPapaya720Theme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     }
 }

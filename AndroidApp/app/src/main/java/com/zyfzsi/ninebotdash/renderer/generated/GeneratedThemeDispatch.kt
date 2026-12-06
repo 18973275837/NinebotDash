@@ -45,5 +45,6 @@ fun dispatchGeneratedTheme(
         DashboardTheme.HAJIMIAO -> drawHajimiaoTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.BIG_FISH -> drawBigFishTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.CLAUDE_NOBLE -> drawClaudeNobleTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
+        DashboardTheme.PAPAYA_720 -> drawPapaya720Theme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
     }
 }

@@ -7720,6 +7720,53 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(ctx3.fx.gearShiftDirection, -1)
     }
 
+    func testPapaya720PowerAndOptionalWheelReadings() throws {
+        let canvas = StubGearDashCanvas()
+        canvas.screen = .fourThreeInch
+        let state = ReactiveThemeState()
+        let power = PowerFXState()
+        func render(_ snapshot: TelemetrySnapshot) -> [String] {
+            canvas.recordedTexts.removeAll()
+            dispatchRegisteredTheme(theme: .papaya720, canvas: canvas, powerFX: power, reactiveFX: state, snapshot: snapshot)
+            return canvas.recordedTexts
+        }
+
+        let start = Date(timeIntervalSinceReferenceDate: 50_000)
+        var s = TelemetrySnapshot(speedKmh: 48, maxSpeedKmh: 62, telemetrySource: .externalController,
+                                  vehiclePowerWatts: 650, vehicleBatteryPercent: 76, vehicleBatteryVoltage: 73.9,
+                                  timestamp: start, tirePressure: TirePressureReading(frontPressureBar: 2.3, rearTemperatureC: 32))
+        let drive = render(s)
+        XCTAssertEqual(state.virtualPowerGear, 1)
+        XCTAssertEqual(state.powerDialNeedleFrac, 0.65, accuracy: 0.001)
+        XCTAssertTrue(["×100 W", "48", "km/h", "2.3", "F", "32°", "R", "76%", "73.9V"].allSatisfy(drive.contains))
+
+        s.vehiclePowerWatts = 1_650
+        for step in 1...90 {
+            s.timestamp = start.addingTimeInterval(Double(step) / 30)
+            _ = render(s)
+        }
+        XCTAssertEqual(state.virtualPowerGear, 2)
+        XCTAssertEqual(state.powerDialNeedleFrac, 0.65, accuracy: 0.02)
+        s.vehiclePowerWatts = -240
+        var braking: [String] = []
+        for step in 91...120 {
+            s.timestamp = start.addingTimeInterval(Double(step) / 30)
+            braking = render(s)
+        }
+        XCTAssertTrue(braking.contains("REG"))
+
+        var phone = TelemetrySnapshot(speedKmh: 32, maxSpeedKmh: 62, longitudinalG: -0.23,
+                                      batteryLevel: 0.99, timestamp: start.addingTimeInterval(10))
+        let gps = render(phone)
+        XCTAssertTrue(["×0.1 G", "-0.23G", "MAX km/h", "62"].allSatisfy(gps.contains))
+        XCTAssertFalse(gps.contains("99%"))
+        phone.vehicleBatteryPercent = 70
+        phone.batteryIsEstimated = true
+        let pack = render(phone)
+        XCTAssertTrue(pack.contains("~70%"))
+        XCTAssertFalse(pack.contains("MAX km/h"))
+    }
+
     func testGialloThemeVirtualGearHysteresisRegenGpsAndClockFallbacks() throws {
         let canvas = StubGearDashCanvas()
         let t0 = Date(timeIntervalSinceReferenceDate: 50_000.0)

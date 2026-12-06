@@ -46,7 +46,8 @@ enum class DashboardTheme(
     ASUKA("asuka", "明日香 · 贰号机", "中央驾驶员 · 同步率光带 · 双模导航", "插入栓座舱", "红色作战服与双层八角光环保留在画面中央，独立发梢随风摆动。左翼显示车速与功率或纵向 G，巡航显示车电；小屏用转向提示，大屏可展开地图。", ThemeTier.COMMUNITY, "SilenceXSJ", "https://github.com/SilenceXSJ", false),
     HAJIMIAO("hajimiao", "哈吉喵", "三挡变阻器神圣进化 · 眨眼Wink摇尾 · 导航同屏", "异色瞳猫娘", "二次元星梦猫娘三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由双手托腮卖萌猫娘丝滑蜕变为自信微笑站姿与星穹捧星祈愿神女，联动色温升温、丁达尔圣光束与三挡变阻器游标条。", ThemeTier.COMMUNITY, "@JZSTAR01", "https://github.com/JZSTAR01", false),
     BIG_FISH("bigfish", "蓝色大肥鱼", "三挡变阻器神圣进化 · 挥手摇尾扇耳 · 导航同屏", "深海鲸鱼娘", "二次元深海鲸鱼娘三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由元气挥手小鲸女仆丝滑蜕变为金叶花冠蓝白精灵裙与金冠白纱执深海星辉权杖大圣女，联动色温升温与三挡变阻器游标条。", ThemeTier.COMMUNITY, "@JZSTAR01", "https://github.com/JZSTAR01", false),
-    CLAUDE_NOBLE("claudenoble", "傲娇大小姐", "三挡变阻器神圣进化 · 傲娇歪头圣女 · 导航同屏", "暖橘贵族风", "二次元暖橘贵族大小姐三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由叉腰傲娇大小姐丝滑蜕变为手挽金纹圣典浅笑淑女与白金头纱执黄金太阳权杖大圣女，联动色温升温与三挡变阻器游标条。", ThemeTier.COMMUNITY, "@JZSTAR01", "https://github.com/JZSTAR01", false);
+    CLAUDE_NOBLE("claudenoble", "傲娇大小姐", "三挡变阻器神圣进化 · 傲娇歪头圣女 · 导航同屏", "暖橘贵族风", "二次元暖橘贵族大小姐三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由叉腰傲娇大小姐丝滑蜕变为手挽金纹圣典浅笑淑女与白金头纱执黄金太阳权杖大圣女，联动色温升温与三挡变阻器游标条。", ThemeTier.COMMUNITY, "@JZSTAR01", "https://github.com/JZSTAR01", false),
+    PAPAYA_720("papaya720", "McLaren 720S", "Silver dial · papaya gear · split telemetry gauge", "720S", "A silver open dial frames speed and a papaya virtual gear. Live watts drive the needle in 1,000 W ranges. The side wings show trip and tyre telemetry and make room for navigation.", ThemeTier.COMMUNITY, "@chang797", "https://github.com/chang797", false);
 
     val isCommunity: Boolean
         get() = tier == ThemeTier.COMMUNITY
@@ -80,6 +81,7 @@ enum class DashboardTheme(
             HAJIMIAO -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
             BIG_FISH -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
             CLAUDE_NOBLE -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
+            PAPAYA_720 -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
         }
 
     val compatibility: ThemeCompatibility
@@ -111,6 +113,7 @@ enum class DashboardTheme(
             HAJIMIAO -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             BIG_FISH -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             CLAUDE_NOBLE -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
+            PAPAYA_720 -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
         }
 
     val styleTags: List<ThemeStyleTag>
@@ -142,6 +145,7 @@ enum class DashboardTheme(
             HAJIMIAO -> listOf(ThemeStyleTag.SCIFI, ThemeStyleTag.RACING)
             BIG_FISH -> listOf(ThemeStyleTag.SCIFI, ThemeStyleTag.MINIMAL)
             CLAUDE_NOBLE -> listOf(ThemeStyleTag.RACING, ThemeStyleTag.MINIMAL)
+            PAPAYA_720 -> listOf(ThemeStyleTag.RACING, ThemeStyleTag.MECHANICAL)
         }
 
     val primaryStyleLabel: String
