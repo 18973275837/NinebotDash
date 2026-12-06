@@ -35,6 +35,9 @@ enum class DashboardTheme(
     AURORA_CHORD("aurorachord", "极光弦澜", "全屏丝绸光幕 · 随速天际流翼 · 潮汐峰脊负载", "极简天际光幕", "极简全动态丝绸天际座舱：两层柔滑流光帷幕与极夜呼吸天光在全屏无界漫游，留出纯粹深邃的读数视野；超大号雕塑车速配随速展开的天际光翼，中部以单峰潮汐光脊一体呈现整瓦功率与纵向 G 值。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
     PURE_MAP("puremap", "全屏地图", "高德原色街景基底 · 左上常驻车速 · 全屏路线导航", "原色全屏导航", "纯粹原色全屏地图动态主题：以高德日间浅色街景铺满整块屏幕基底（日常巡航与骑行导航全程实时跟随航向），左上主车速位常驻高反差大号时速，左中与左下方无框排布路口转向指引、整瓦功率/纵向 G 值、原厂胎压与电量里程，中央与右侧视野完整留给街道与骑行路线。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", true),
     GEAR_SHIFT("gearshift", "脉冲档域", "九号蓝牙实时档位 · 居中巨字光幕 · 全屏斜切展开变色", "全屏换挡变色", "九号蓝牙专属动态换挡座舱：为 A/E/D/S/X1/X2 打造深邃暗夜色域，检测到切档瞬间底层仪表优雅隐退，屏幕正中浮现精工巨字档位与双层空心光影回波，并由中央向两侧斜切展开液态光幕切换全局配色。仅支持九号车型，需配对蓝牙凭证。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
+    HAJIMIAO("hajimiao", "哈吉喵", "三挡变阻器神圣进化 · 眨眼Wink摇尾 · 导航同屏", "异色瞳猫娘", "二次元星梦猫娘三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由双手托腮卖萌猫娘丝滑蜕变为自信微笑站姿与星穹捧星祈愿神女，联动色温升温、丁达尔圣光束与三挡变阻器游标条。", ThemeTier.OFFICIAL, "@JZSTAR01", "https://github.com/JZSTAR01", false),
+    BIG_FISH("bigfish", "蓝色大肥鱼", "三挡变阻器神圣进化 · 挥手摇尾扇耳 · 导航同屏", "深海鲸鱼娘", "二次元深海鲸鱼娘三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由元气挥手小鲸女仆丝滑蜕变为金叶花冠蓝白精灵裙与金冠白纱执深海星辉权杖大圣女，联动色温升温与三挡变阻器游标条。", ThemeTier.OFFICIAL, "@JZSTAR01", "https://github.com/JZSTAR01", false),
+    CLAUDE_NOBLE("claudenoble", "傲娇大小姐", "三挡变阻器神圣进化 · 傲娇歪头圣女 · 导航同屏", "暖橘贵族风", "二次元暖橘贵族大小姐三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由叉腰傲娇大小姐丝滑蜕变为手挽金纹圣典浅笑淑女与白金头纱执黄金太阳权杖大圣女，联动色温升温与三挡变阻器游标条。", ThemeTier.OFFICIAL, "@JZSTAR01", "https://github.com/JZSTAR01", false),
     WINDLINE("windline", "风切线", "朱红骑手 · 赛道弯线 · 冲线旗", "弯线赛道", "骑手望向中央时速，靛蓝弯线接入双向负载条。底部并排显示本次极速、当前时间与单程里程，导航开启时骑手让位。", ThemeTier.COMMUNITY, "cixiangtao", "https://github.com/cixiangtao", false),
     ORBITAL_POST("orbitalpost", "星轨邮局", "暗夜星河 · 月牙刻度 · 星兔邮差", "深夜星邮", "星兔沿深蓝夜空送信，月牙环抱实时车速与负载。左下显示当前时间，右侧依次显示本次极速和单程里程，导航开启时替换星兔。", ThemeTier.COMMUNITY, "cixiangtao", "https://github.com/cixiangtao", false),
     MOON("moon", "月球", "矢量月面 · 随负荷变色光环 · 双向功率弧", "月面光环", "纯矢量月球居中承载大车速，月面外的光环在静止时偏冷蓝、输出功率时转暖橙红、动能回收时转绿，左侧弧线同步显示驱动与回收；下方整瓦功率/纵向 G 共用读数，底部无框排布时间、电压、里程、电量与续航，导航时地图自动让位。", ThemeTier.COMMUNITY, "@shaun071212-cell", "https://github.com/shaun071212-cell", false),
@@ -65,6 +68,9 @@ enum class DashboardTheme(
             AURORA_CHORD -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
             PURE_MAP -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = true, requiresNinebotBLE = false, usesGear = false)
             GEAR_SHIFT -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false, requiresNinebotBLE = true, usesGear = true)
+            HAJIMIAO -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
+            BIG_FISH -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
+            CLAUDE_NOBLE -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
             WINDLINE -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
             ORBITAL_POST -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
             MOON -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
@@ -93,6 +99,9 @@ enum class DashboardTheme(
             AURORA_CHORD -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             PURE_MAP -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             GEAR_SHIFT -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = false, supportsAllScreens = false)
+            HAJIMIAO -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
+            BIG_FISH -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
+            CLAUDE_NOBLE -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             WINDLINE -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             ORBITAL_POST -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             MOON -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
@@ -121,6 +130,9 @@ enum class DashboardTheme(
             AURORA_CHORD -> listOf(ThemeStyleTag.MINIMAL, ThemeStyleTag.SCIFI)
             PURE_MAP -> listOf(ThemeStyleTag.NAVIGATION, ThemeStyleTag.MINIMAL)
             GEAR_SHIFT -> listOf(ThemeStyleTag.RACING, ThemeStyleTag.SCIFI)
+            HAJIMIAO -> listOf(ThemeStyleTag.SCIFI, ThemeStyleTag.RACING)
+            BIG_FISH -> listOf(ThemeStyleTag.SCIFI, ThemeStyleTag.MINIMAL)
+            CLAUDE_NOBLE -> listOf(ThemeStyleTag.RACING, ThemeStyleTag.MINIMAL)
             WINDLINE -> listOf(ThemeStyleTag.RACING)
             ORBITAL_POST -> listOf(ThemeStyleTag.SCIFI)
             MOON -> listOf(ThemeStyleTag.MINIMAL, ThemeStyleTag.SCIFI)
