@@ -1085,6 +1085,9 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(DashboardTheme.firefly.isContinuousDynamic)
         XCTAssertTrue(DashboardTheme.auroraChord.isContinuousDynamic)
         XCTAssertTrue(DashboardTheme.pureMap.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.hajimiao.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.bigFish.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.claudeNoble.isContinuousDynamic)
         XCTAssertTrue(DashboardTheme.pureMap.isLightAppearance)
         XCTAssertTrue(DashboardTheme.pureMap.capabilities.usesFullScreenMap)
         XCTAssertFalse(DashboardTheme.navHud.capabilities.usesFullScreenMap)
@@ -1093,8 +1096,11 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(DashboardTheme.fromSaved("firefly"), .firefly)
         XCTAssertEqual(DashboardTheme.fromSaved("aurorachord"), .auroraChord)
         XCTAssertEqual(DashboardTheme.fromSaved("puremap"), .pureMap)
+        XCTAssertEqual(DashboardTheme.fromSaved("hajimiao"), .hajimiao)
+        XCTAssertEqual(DashboardTheme.fromSaved("bigfish"), .bigFish)
+        XCTAssertEqual(DashboardTheme.fromSaved("claudenoble"), .claudeNoble)
         XCTAssertNil(DashboardTheme.fromSaved(""))
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 14)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 17)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -4305,7 +4311,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(stageMirrored.workRect.maxY, 540.0 - 34.0, accuracy: 0.01, "Bottom dock inset must lift lower slots automatically")
 
         // 3. Auto-Registry & Full Matrix Pixel Audit: All Registered Themes x Declared Screen Topologies x (Cruise + GPS-Only + Nav+TPMS)
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 14)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 17)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -4324,7 +4330,16 @@ final class NinebotDashCoreTests: XCTestCase {
             XCTAssertTrue(theme.capabilities.supportsNavigation, "\(theme.rawValue) must support pluggable navigation")
             XCTAssertTrue(theme.capabilities.usesMapBackdrop, "\(theme.rawValue) must advertise map backdrop support")
             if theme.tier == .official {
-                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel || theme == .firefly || theme == .auroraChord || theme == .pureMap)
+                XCTAssertEqual(
+                    theme.isContinuousDynamic,
+                    theme == .warpTunnel ||
+                        theme == .firefly ||
+                        theme == .auroraChord ||
+                        theme == .pureMap ||
+                        theme == .hajimiao ||
+                        theme == .bigFish ||
+                        theme == .claudeNoble
+                )
             }
             XCTAssertLessThanOrEqual(theme.styleTags.count, 3, "\(theme.rawValue) may declare at most 3 style tags")
             XCTAssertEqual(Set(theme.styleTags).count, theme.styleTags.count, "\(theme.rawValue) styleTags must be unique")

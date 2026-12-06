@@ -79,7 +79,7 @@ class DashCanvasMathTest {
 
     @Test
     fun allAutoRegisteredThemesDrawAcrossDeclaredScreenProfilesWithoutThrowing() {
-        assertEquals(14, DashboardTheme.officialThemes.size)
+        assertEquals(17, DashboardTheme.officialThemes.size)
         assertEquals(
             DashboardTheme.entries.size,
             DashboardTheme.officialThemes.size + DashboardTheme.communityThemes.size
@@ -102,7 +102,10 @@ class DashCanvasMathTest {
                     theme == DashboardTheme.WARP_TUNNEL ||
                         theme == DashboardTheme.FIREFLY ||
                         theme == DashboardTheme.AURORA_CHORD ||
-                        theme == DashboardTheme.PURE_MAP,
+                        theme == DashboardTheme.PURE_MAP ||
+                        theme == DashboardTheme.HAJIMIAO ||
+                        theme == DashboardTheme.BIG_FISH ||
+                        theme == DashboardTheme.CLAUDE_NOBLE,
                     theme.isContinuousDynamic
                 )
             }

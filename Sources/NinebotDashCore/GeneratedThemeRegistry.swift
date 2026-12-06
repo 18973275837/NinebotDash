@@ -22,6 +22,9 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
     case apexDial = "apex"
     case auroraChord = "aurorachord"
     case pureMap = "puremap"
+    case hajimiao = "hajimiao"
+    case bigFish = "bigfish"
+    case claudeNoble = "claudenoble"
     case windline = "windline"
     case orbitalPost = "orbitalpost"
     case moon = "moon"
@@ -58,6 +61,9 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .apexDial: return .official
         case .auroraChord: return .official
         case .pureMap: return .official
+        case .hajimiao: return .official
+        case .bigFish: return .official
+        case .claudeNoble: return .official
         case .windline: return .community
         case .orbitalPost: return .community
         case .moon: return .community
@@ -90,6 +96,9 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .apexDial: return false
         case .auroraChord: return false
         case .pureMap: return true
+        case .hajimiao: return false
+        case .bigFish: return false
+        case .claudeNoble: return false
         case .windline: return false
         case .orbitalPost: return false
         case .moon: return false
@@ -118,6 +127,9 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .apexDial: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false)
         case .auroraChord: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false)
         case .pureMap: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: true)
+        case .hajimiao: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false)
+        case .bigFish: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false)
+        case .claudeNoble: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false)
         case .windline: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false)
         case .orbitalPost: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false)
         case .moon: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false)
@@ -146,6 +158,9 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .apexDial: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .auroraChord: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .pureMap: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
+        case .hajimiao: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
+        case .bigFish: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
+        case .claudeNoble: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .windline: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .orbitalPost: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .moon: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
@@ -174,6 +189,9 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .apexDial: return [.mechanical, .minimal]
         case .auroraChord: return [.minimal, .scifi]
         case .pureMap: return [.navigation, .minimal]
+        case .hajimiao: return [.scifi, .racing]
+        case .bigFish: return [.scifi, .minimal]
+        case .claudeNoble: return [.racing, .minimal]
         case .windline: return [.racing]
         case .orbitalPost: return [.scifi]
         case .moon: return [.minimal, .scifi]
@@ -219,6 +237,9 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .apexDial: return "钛曜巨盘"
         case .auroraChord: return "极光弦澜"
         case .pureMap: return "全屏地图"
+        case .hajimiao: return "哈吉喵"
+        case .bigFish: return "蓝色大肥鱼"
+        case .claudeNoble: return "傲娇大小姐"
         case .windline: return "风切线"
         case .orbitalPost: return "星轨邮局"
         case .moon: return "月球"
@@ -246,6 +267,9 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .apexDial: return "超大主表盘"
         case .auroraChord: return "极简天际光幕"
         case .pureMap: return "原色全屏导航"
+        case .hajimiao: return "异色瞳猫娘"
+        case .bigFish: return "深海鲸鱼娘"
+        case .claudeNoble: return "暖橘贵族风"
         case .windline: return "弯线赛道"
         case .orbitalPost: return "深夜星邮"
         case .moon: return "月面光环"
@@ -273,6 +297,9 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .apexDial: return "纯白巨型座拱表盘 · 极简线性功率 · 单轴无框底栏"
         case .auroraChord: return "全屏丝绸光幕 · 随速天际流翼 · 潮汐峰脊负载"
         case .pureMap: return "高德原色街景基底 · 左上常驻车速 · 全屏路线导航"
+        case .hajimiao: return "三挡变阻器神圣进化 · 眨眼Wink摇尾 · 导航同屏"
+        case .bigFish: return "三挡变阻器神圣进化 · 挥手摇尾扇耳 · 导航同屏"
+        case .claudeNoble: return "三挡变阻器神圣进化 · 傲娇歪头圣女 · 导航同屏"
         case .windline: return "朱红骑手 · 赛道弯线 · 冲线旗"
         case .orbitalPost: return "暗夜星河 · 月牙刻度 · 星兔邮差"
         case .moon: return "矢量月面 · 随负荷变色光环 · 双向功率弧"
@@ -301,6 +328,9 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .apexDial: return "克制原厂风巨型单表盘座舱：采用纯白与钛灰单色主视觉配高区朱红警示，超大座拱主车速盘占据大幅画面，右翼集成时间与线性功率/纵向 G 共用推进槽，底部单轴无框排布紧凑胎压、内联电量条与里程。"
         case .auroraChord: return "极简全动态丝绸天际座舱：两层柔滑流光帷幕与极夜呼吸天光在全屏无界漫游，留出纯粹深邃的读数视野；超大号雕塑车速配随速展开的天际光翼，中部以单峰潮汐光脊一体呈现整瓦功率与纵向 G 值。"
         case .pureMap: return "纯粹原色全屏地图动态主题：以高德日间浅色街景铺满整块屏幕基底（日常巡航与骑行导航全程实时跟随航向），左上主车速位常驻高反差大号时速，左中与左下方无框排布路口转向指引、整瓦功率/纵向 G 值、原厂胎压与电量里程，中央与右侧视野完整留给街道与骑行路线。"
+        case .hajimiao: return "二次元星梦猫娘三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由双手托腮卖萌猫娘丝滑蜕变为自信微笑站姿与星穹捧星祈愿神女，联动色温升温、丁达尔圣光束与三挡变阻器游标条。"
+        case .bigFish: return "二次元深海鲸鱼娘三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由元气挥手小鲸女仆丝滑蜕变为金叶花冠蓝白精灵裙与金冠白纱执深海星辉权杖大圣女，联动色温升温与三挡变阻器游标条。"
+        case .claudeNoble: return "二次元暖橘贵族大小姐三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由叉腰傲娇大小姐丝滑蜕变为手挽金纹圣典浅笑淑女与白金头纱执黄金太阳权杖大圣女，联动色温升温与三挡变阻器游标条。"
         case .windline: return "骑手望向中央时速，靛蓝弯线接入双向负载条。底部并排显示本次极速、当前时间与单程里程，导航开启时骑手让位。"
         case .orbitalPost: return "星兔沿深蓝夜空送信，月牙环抱实时车速与负载。左下显示当前时间，右侧依次显示本次极速和单程里程，导航开启时替换星兔。"
         case .moon: return "纯矢量月球居中承载大车速，月面外的光环在静止时偏冷蓝、输出功率时转暖橙红、动能回收时转绿，左侧弧线同步显示驱动与回收；下方整瓦功率/纵向 G 共用读数，底部无框排布时间、电压、里程、电量与续航，导航时地图自动让位。"
@@ -329,6 +359,9 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .apexDial: return "@Fancy"
         case .auroraChord: return "@Fancy"
         case .pureMap: return "@Fancy"
+        case .hajimiao: return "@JZSTAR01"
+        case .bigFish: return "@JZSTAR01"
+        case .claudeNoble: return "@JZSTAR01"
         case .windline: return "cixiangtao"
         case .orbitalPost: return "cixiangtao"
         case .moon: return "@shaun071212-cell"
@@ -357,6 +390,9 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .apexDial: return "https://github.com/zyfzsi"
         case .auroraChord: return "https://github.com/zyfzsi"
         case .pureMap: return "https://github.com/zyfzsi"
+        case .hajimiao: return "https://github.com/JZSTAR01"
+        case .bigFish: return "https://github.com/JZSTAR01"
+        case .claudeNoble: return "https://github.com/JZSTAR01"
         case .windline: return "https://github.com/cixiangtao"
         case .orbitalPost: return "https://github.com/cixiangtao"
         case .moon: return "https://github.com/shaun071212-cell"
@@ -392,6 +428,9 @@ public func dispatchRegisteredTheme(
     case .apexDial: drawApexDialTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .auroraChord: drawAuroraChordTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .pureMap: drawPureMapTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
+    case .hajimiao: drawHajimiaoTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
+    case .bigFish: drawBigFishTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
+    case .claudeNoble: drawClaudeNobleTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .windline: drawWindlineTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .orbitalPost: drawOrbitalPostTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .moon: drawMoonTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
