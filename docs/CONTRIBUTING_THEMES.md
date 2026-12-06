@@ -13,7 +13,7 @@
 | :--- | :--- |
 | **收录与发布方式** | 通过 GitHub PR 提交源码与元数据，审核合并后随下一个 NinebotDash 正式版（iOS IPA / Android APK）内置发布 |
 | **源码隔离路径** | 必须放置在 `Sources/NinebotDashCore/Themes/Community/<ThemeName>Theme.swift`（单文件，不得在主题 PR 中顺带修改蓝牙/推流/业务核心代码） |
-| **纯矢量渲染（v1）** | 社区主题 v1 仅使用 `DashCanvas` 矢量绘图原语，暂不支持调用 `drawImage(...)` 或引入位图贴图（由 `sync_themes.py` 自动校验），保证任意屏幕分辨率锐利缩放且不膨胀安装包体积 |
+| **渲染与贴图资源** | 推荐优先使用 `DashCanvas` 矢量绘图原语以兼顾清晰度与包体积；如需在主题内使用 `drawImage(...)` 加载位图立绘/部件，须将轻量 PNG 资源收纳至 `Sources/NinebotDashCore/Resources/<ThemeName>/` 子目录（单部件建议不超过 `~400×560`），经 `sync_themes.py` 自动双端同步 |
 | **开源协议** | 遵循项目 **[GPL-3.0-only](../LICENSE)** 协议与 **[NOTICE](../NOTICE)** 附加条款；作品须为创作者原创，不含第三方车企商标 Logo、未经授权的动漫/游戏 IP 或商业水印（详见下方「版权归属与开源共享须知」） |
 | **作者署名与链接** | App 主题画廊与 README 均自动展示创作者署名（`author`）；`authorUrl` 仅白名单允许 `https://github.com/<username>`，不得填写微信、QQ 群、二维码或商业/倒卖引流外链 |
 

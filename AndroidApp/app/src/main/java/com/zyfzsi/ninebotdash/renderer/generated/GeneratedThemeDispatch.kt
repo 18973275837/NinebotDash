@@ -33,9 +33,6 @@ fun dispatchGeneratedTheme(
         DashboardTheme.AURORA_CHORD -> drawAuroraChordTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.PURE_MAP -> drawPureMapTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.GEAR_SHIFT -> drawGearShiftTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
-        DashboardTheme.HAJIMIAO -> drawHajimiaoTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
-        DashboardTheme.BIG_FISH -> drawBigFishTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
-        DashboardTheme.CLAUDE_NOBLE -> drawClaudeNobleTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.WINDLINE -> drawWindlineTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.ORBITAL_POST -> drawOrbitalPostTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.MOON -> drawMoonTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
@@ -45,5 +42,8 @@ fun dispatchGeneratedTheme(
         DashboardTheme.CHROMA_FLUX -> drawChromaFluxTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.STUDIO_4580012345 -> drawStudio4580012345Theme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.ASUKA -> drawAsukaTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
+        DashboardTheme.HAJIMIAO -> drawHajimiaoTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
+        DashboardTheme.BIG_FISH -> drawBigFishTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
+        DashboardTheme.CLAUDE_NOBLE -> drawClaudeNobleTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
     }
 }

@@ -1104,8 +1104,11 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(DashboardTheme.fromSaved("hajimiao"), .hajimiao)
         XCTAssertEqual(DashboardTheme.fromSaved("bigfish"), .bigFish)
         XCTAssertEqual(DashboardTheme.fromSaved("claudenoble"), .claudeNoble)
+        XCTAssertEqual(DashboardTheme.hajimiao.tier, .community)
+        XCTAssertEqual(DashboardTheme.bigFish.tier, .community)
+        XCTAssertEqual(DashboardTheme.claudeNoble.tier, .community)
         XCTAssertNil(DashboardTheme.fromSaved(""))
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 18)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 15)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -4629,7 +4632,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(stageMirrored.workRect.maxY, 540.0 - 34.0, accuracy: 0.01, "Bottom dock inset must lift lower slots automatically")
 
         // 3. Auto-Registry & Full Matrix Pixel Audit: All Registered Themes x Declared Screen Topologies x (Cruise + GPS-Only + Nav+TPMS)
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 18)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 15)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -4648,17 +4651,7 @@ final class NinebotDashCoreTests: XCTestCase {
             XCTAssertTrue(theme.capabilities.supportsNavigation, "\(theme.rawValue) must support pluggable navigation")
             XCTAssertTrue(theme.capabilities.usesMapBackdrop, "\(theme.rawValue) must advertise map backdrop support")
             if theme.tier == .official {
-                XCTAssertEqual(
-                    theme.isContinuousDynamic,
-                    theme == .warpTunnel ||
-                        theme == .firefly ||
-                        theme == .auroraChord ||
-                        theme == .pureMap ||
-                        theme == .gearShift ||
-                        theme == .hajimiao ||
-                        theme == .bigFish ||
-                        theme == .claudeNoble
-                )
+                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel || theme == .firefly || theme == .auroraChord || theme == .pureMap || theme == .gearShift)
             }
             XCTAssertLessThanOrEqual(theme.styleTags.count, 3, "\(theme.rawValue) may declare at most 3 style tags")
             XCTAssertEqual(Set(theme.styleTags).count, theme.styleTags.count, "\(theme.rawValue) styleTags must be unique")
@@ -7979,6 +7972,72 @@ final class NinebotDashCoreTests: XCTestCase {
 
         XCTAssertGreaterThan(rbD.b, rbD.r, "Drive (D) domain must be cyan/blue dominant")
         XCTAssertGreaterThan(rbS.r, rbS.b, "Sport (S) domain must be fiery red/orange dominant")
+    }
+
+    func testSpriteSubdirectoryDiscoveryAndBoundedLRUCache() throws {
+        let budget = 4 * 1024 * 1024 // 4 MiB tight budget to force LRU eviction across 360x510 sprites
+        let renderer = DashboardRenderer(spriteCacheByteLimit: budget)
+        let themes: [DashboardTheme] = [.firefly, .hajimiao, .bigFish, .claudeNoble]
+        let tierSpeeds: [Double] = [10.0, 38.0, 62.0]
+        var t = Date(timeIntervalSince1970: 1_760_000_000)
+
+        for theme in themes {
+            for spd in tierSpeeds {
+                t = t.addingTimeInterval(3.0) // snap rheostat tier cleanly
+                let snap = TelemetrySnapshot(
+                    speedKmh: spd,
+                    maxSpeedKmh: max(62.0, spd),
+                    avgSpeedKmh: 28.0,
+                    tripDistanceKm: 12.4,
+                    headingDegrees: 120.0,
+                    gpsAccuracyMeters: 4.0,
+                    hasGPSFix: true,
+                    longitudinalG: 0.12,
+                    telemetrySource: .vehicleBLE,
+                    vehiclePowerWatts: spd > 50 ? 2600.0 : 980.0,
+                    vehicleBatteryPercent: 82,
+                    vehicleRangeKm: 54.0,
+                    bleConnected: true,
+                    timestamp: t,
+                    isSimulated: false,
+                    maxScaleKmh: 80.0
+                )
+                let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: snap, theme: theme))
+                XCTAssertEqual(CVPixelBufferGetWidth(pb), DashboardRenderer.width)
+                XCTAssertGreaterThan(renderer.spriteCacheEntryCount, 0, "\(theme.rawValue) must load sprites from subdirectory")
+                XCTAssertLessThanOrEqual(
+                    renderer.spriteCacheByteCount,
+                    budget,
+                    "LRU sprite cache must remain within \(budget) bytes after rendering \(theme.rawValue) at \(spd) km/h"
+                )
+            }
+        }
+
+        // Re-render an earlier evicted theme to ensure sprites reload cleanly from disk
+        t = t.addingTimeInterval(3.0)
+        let reloadSnap = TelemetrySnapshot(
+            speedKmh: 42.0,
+            maxSpeedKmh: 62.0,
+            avgSpeedKmh: 28.0,
+            tripDistanceKm: 12.4,
+            headingDegrees: 120.0,
+            gpsAccuracyMeters: 4.0,
+            hasGPSFix: true,
+            telemetrySource: .vehicleBLE,
+            vehiclePowerWatts: 1100.0,
+            vehicleBatteryPercent: 82,
+            vehicleRangeKm: 54.0,
+            bleConnected: true,
+            timestamp: t,
+            isSimulated: false,
+            maxScaleKmh: 80.0
+        )
+        XCTAssertNotNil(renderer.renderPixelBuffer(snapshot: reloadSnap, theme: .hajimiao))
+        XCTAssertLessThanOrEqual(renderer.spriteCacheByteCount, budget)
+
+        renderer.clearSpriteCache()
+        XCTAssertEqual(renderer.spriteCacheByteCount, 0)
+        XCTAssertEqual(renderer.spriteCacheEntryCount, 0)
     }
 }
 

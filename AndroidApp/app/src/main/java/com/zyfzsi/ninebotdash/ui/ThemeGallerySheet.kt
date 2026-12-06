@@ -363,7 +363,9 @@ fun ThemeGalleryPage(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val liveRenderer = remember(context) { AndroidDashboardRenderer(context.applicationContext) }
-    val thumbRenderer = remember(context) { AndroidDashboardRenderer(context.applicationContext) }
+    val thumbRenderer = remember(context) {
+        AndroidDashboardRenderer(context.applicationContext, spriteCacheByteLimit = 12 * 1024 * 1024)
+    }
     val liveMutex = remember { Mutex() }
     val thumbMutex = remember { Mutex() }
     val simulator = remember { DemoRideSimulator() }

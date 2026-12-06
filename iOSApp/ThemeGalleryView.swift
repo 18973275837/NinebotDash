@@ -222,7 +222,7 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
 
     private let queue = DispatchQueue(label: "NinebotDash.themeGalleryPreview", qos: .userInitiated)
     private let liveRenderer = DashboardRenderer()
-    private let thumbnailRenderer = DashboardRenderer()
+    private let thumbnailRenderer = DashboardRenderer(spriteCacheByteLimit: 12 * 1024 * 1024)
     private let simulator = DemoRideSimulator()
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
 

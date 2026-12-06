@@ -287,7 +287,6 @@ def validate_community_source(source: str, rel_path: str, meta: dict) -> None:
             )
 
     for forbidden, reason in (
-        ("drawImage(", "community v1 themes must be pure vector DashCanvas (no bitmap drawImage)"),
         ("drawSolidCard(", "Spec v3.2 frameless rule forbids web-style drawSolidCard"),
         ("drawGlassCard(", "Spec v3.2 frameless rule forbids web-style drawGlassCard"),
     ):
@@ -1739,8 +1738,9 @@ def main() -> int:
                 os.remove(stale_path)
                 print(f"[sync_themes] removed stale {os.path.relpath(stale_path, ROOT)}")
 
-    # 4. Sync optional theme image resources if present
+    # 4. Sync optional theme image resources if present (and prune stale Android theme assets)
     synced_assets = 0
+    expected_assets: set[str] = set()
     if os.path.isdir(SRC_RES_DIR):
         for dirpath, _, filenames in os.walk(SRC_RES_DIR):
             rel_sub = os.path.relpath(dirpath, SRC_RES_DIR)
@@ -1751,6 +1751,7 @@ def main() -> int:
                 src_asset = os.path.join(dirpath, fname)
                 dst_dir = os.path.join(DST_ASSETS_DIR, sub_lower) if sub_lower else DST_ASSETS_DIR
                 dst_asset = os.path.join(dst_dir, fname)
+                expected_assets.add(os.path.normpath(dst_asset))
                 synced_assets += 1
                 if args.check:
                     if not os.path.exists(dst_asset):
@@ -1763,6 +1764,23 @@ def main() -> int:
                     os.makedirs(dst_dir, exist_ok=True)
                     shutil.copy2(src_asset, dst_asset)
                     print(f"[sync_themes] asset {os.path.relpath(src_asset, ROOT)} -> {os.path.relpath(dst_asset, ROOT)}")
+
+    if os.path.isdir(DST_ASSETS_DIR):
+        for dirpath, _, filenames in os.walk(DST_ASSETS_DIR, topdown=False):
+            for fname in sorted(filenames):
+                if not fname.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                    continue
+                full_dst = os.path.normpath(os.path.join(dirpath, fname))
+                if full_dst not in expected_assets:
+                    rel_stale = os.path.relpath(full_dst, ROOT)
+                    if args.check:
+                        drifted.append(f"stale:{rel_stale}")
+                    else:
+                        os.remove(full_dst)
+                        print(f"[sync_themes] removed stale asset {rel_stale}")
+            if os.path.normpath(dirpath) != os.path.normpath(DST_ASSETS_DIR) and not os.listdir(dirpath):
+                if not args.check:
+                    os.rmdir(dirpath)
 
     # 5. Keep Xcode project sources synchronized when generating
     xcodeproj_script = os.path.join(ROOT, "Tools", "generate_xcodeproj.py")

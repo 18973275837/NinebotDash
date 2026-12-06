@@ -80,7 +80,13 @@ class DashCanvasMathTest {
 
     @Test
     fun allAutoRegisteredThemesDrawAcrossDeclaredScreenProfilesWithoutThrowing() {
-        assertEquals(18, DashboardTheme.officialThemes.size)
+        assertEquals(15, DashboardTheme.officialThemes.size)
+        assertEquals(ThemeTier.COMMUNITY, DashboardTheme.HAJIMIAO.tier)
+        assertEquals(ThemeTier.COMMUNITY, DashboardTheme.BIG_FISH.tier)
+        assertEquals(ThemeTier.COMMUNITY, DashboardTheme.CLAUDE_NOBLE.tier)
+        assertTrue(DashboardTheme.HAJIMIAO.isContinuousDynamic)
+        assertTrue(DashboardTheme.BIG_FISH.isContinuousDynamic)
+        assertTrue(DashboardTheme.CLAUDE_NOBLE.isContinuousDynamic)
         assertEquals(
             DashboardTheme.entries.size,
             DashboardTheme.officialThemes.size + DashboardTheme.communityThemes.size
@@ -104,10 +110,7 @@ class DashCanvasMathTest {
                         theme == DashboardTheme.FIREFLY ||
                         theme == DashboardTheme.AURORA_CHORD ||
                         theme == DashboardTheme.PURE_MAP ||
-                        theme == DashboardTheme.GEAR_SHIFT ||
-                        theme == DashboardTheme.HAJIMIAO ||
-                        theme == DashboardTheme.BIG_FISH ||
-                        theme == DashboardTheme.CLAUDE_NOBLE,
+                        theme == DashboardTheme.GEAR_SHIFT,
                     theme.isContinuousDynamic
                 )
             }
@@ -548,5 +551,70 @@ class DashCanvasMathTest {
         assertTrue("Expected giant centered X1 glyph, got $giantGradients", giantX1 != null)
         assertEquals(424.0, giantX1!!.third, 2.0)
         assertTrue("Expected spaced CUSTOM X1 callout, got $texts", texts.any { it.contains("C U S T O M   X 1") })
+    }
+
+    @Test
+    fun communityAiTrioRheostatTiersAndSpritesDrawCleanly() {
+        val drawnSprites = LinkedHashSet<String>()
+        val probe = object : DashCanvas {
+            override var screen: DashScreenProfile = DashScreenProfile.FIVE_INCH
+            override fun save() {}
+            override fun restore() {}
+            override fun translate(dx: Double, dy: Double) {}
+            override fun scale(sx: Double, sy: Double) {}
+            override fun clipRect(rect: DashRect) {}
+            override fun clipPath(path: DashPath, evenOdd: Boolean) {}
+            override fun clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
+            override fun clipOutKeepouts() {}
+            override fun clipOutNinebotKeepouts() {}
+            override fun setShadow(blur: Double, color: DashColor) {}
+            override fun clearShadow() {}
+            override fun fillRect(rect: DashRect, color: DashColor) {}
+            override fun fillPath(path: DashPath, color: DashColor) {}
+            override fun strokePath(path: DashPath, color: DashColor, lineWidth: Double, cap: DashLineCap, join: DashLineJoin, dash: List<Double>?) {}
+            override fun fillCircle(cx: Double, cy: Double, radius: Double, color: DashColor) {}
+            override fun drawLine(x1: Double, y1: Double, x2: Double, y2: Double, color: DashColor, width: Double, cap: DashLineCap) {}
+            override fun drawArc(cx: Double, cy: Double, radius: Double, startDeg: Double, endDeg: Double, color: DashColor, lineWidth: Double, cap: DashLineCap) {}
+            override fun drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            override fun drawSolidCard(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            override fun drawGlassCard(rect: DashRect) {}
+            override fun fillLinearGradient(rect: DashRect, x1: Double, y1: Double, x2: Double, y2: Double, colors: List<DashColor>, locations: List<Double>?) {}
+            override fun drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {}
+            override fun drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: List<DashColor>, locations: List<Double>) {}
+            override fun drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Boolean, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {}
+            override fun drawGradientText(text: String, x: Double, y: Double, size: Double, colors: List<DashColor>, glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Boolean) {}
+            override fun drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Boolean) {
+                drawnSprites.add(name)
+            }
+        }
+
+        val themes = listOf(DashboardTheme.HAJIMIAO, DashboardTheme.BIG_FISH, DashboardTheme.CLAUDE_NOBLE)
+        val speeds = listOf(10.0, 38.0, 62.0)
+        var t = 1_760_000_000_000L
+        for (theme in themes) {
+            val pfx = PowerFXState()
+            val rfx = ReactiveThemeState()
+            for ((idx, spd) in speeds.withIndex()) {
+                t += 3_000L
+                val watts = when (idx) {
+                    0 -> 180.0
+                    1 -> 950.0
+                    else -> 2600.0
+                }
+                val snap = TelemetrySnapshot(
+                    speedKmh = spd,
+                    telemetrySource = TelemetrySource.VEHICLE_BLE,
+                    vehiclePowerWatts = watts,
+                    peakPowerWatts = 2600.0,
+                    vehicleBatteryPercent = 82,
+                    bleConnected = true,
+                    timestampMs = t
+                )
+                dispatchGeneratedTheme(theme, probe, pfx, rfx, snap)
+                assertEquals(idx + 1, rfx.rheoActiveTier)
+                assertEquals(1.0, rfx.rheoW1 + rfx.rheoW2 + rfx.rheoW3, 1e-4)
+            }
+        }
+        assertTrue("Expected Gemini/DeepSeek/Claude logos and multi-tier sprites", drawnSprites.containsAll(listOf("logo_gemini", "logo_deepseek", "logo_claude", "hajimiao_body", "hm2_body", "hm3_body", "bigfish_body", "bf2_body", "bf3_body", "claude_body", "cn2_body", "cn3_body")))
     }
 }
