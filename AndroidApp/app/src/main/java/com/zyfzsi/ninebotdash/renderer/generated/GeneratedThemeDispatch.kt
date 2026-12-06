@@ -41,5 +41,6 @@ fun dispatchGeneratedTheme(
         DashboardTheme.COIN_OP -> drawCoinOpTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.CHROMA_FLUX -> drawChromaFluxTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.STUDIO_4580012345 -> drawStudio4580012345Theme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
+        DashboardTheme.ASUKA -> drawAsukaTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
     }
 }

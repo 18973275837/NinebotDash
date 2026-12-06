@@ -42,7 +42,8 @@ enum class DashboardTheme(
     POCKET_ARCADE("pocketarcade", "掌上街机", "街机时速 · 本次极速 · 24 小时时钟", "口袋骑手", "橙色街机显示实时时速，底栏两侧常驻本次极速与当前时间。骑手上方显示整瓦功率或纵向 G，开启导航后骑手切换为路线并避开原车浮窗。", ThemeTier.COMMUNITY, "cixiangtao", "https://github.com/cixiangtao", false),
     COIN_OP("coinop", "投币乐园", "投币街机 · 像素道具 · 棋盘计分", "紫晶游乐厅", "亮紫棋盘中央的红橙街机显示时速与实时功率（仅手机测速时显示纵向 G 值），左右计分区常驻本次极速和当前时间，底部记录单程里程。导航出现时占用上方空位。", ThemeTier.COMMUNITY, "cixiangtao", "https://github.com/cixiangtao", false),
     CHROMA_FLUX("chromaflux", "流光速域", "渐变斜刻度 · 双侧功率弧", "流光速域", "透视光轨环绕中央车速，顶部 26 根渐变斜刻度随车速逐格点亮。双侧功率弧随给油上升、松油回落，内沿显示回收或制动力度。车速下方显示整瓦功率或纵向 G，底栏汇集单程、均速和极速，并随数据来源显示天气、气温及电压。", ThemeTier.COMMUNITY, "@SilenceXSJ", "https://github.com/SilenceXSJ", false),
-    STUDIO_4580012345("studio4580012345", "Ferrari Giallo", "Adaptive instrument cluster", "Ferrari Giallo", "Live drive power sweeps a gold dial in 100 W marks with damped virtual gears every 1000 W, switching to longitudinal G in phone-only mode.", ThemeTier.COMMUNITY, "@chang797", "https://github.com/chang797", false);
+    STUDIO_4580012345("studio4580012345", "Ferrari Giallo", "Adaptive instrument cluster", "Ferrari Giallo", "Live drive power sweeps a gold dial in 100 W marks with damped virtual gears every 1000 W, switching to longitudinal G in phone-only mode.", ThemeTier.COMMUNITY, "@chang797", "https://github.com/chang797", false),
+    ASUKA("asuka", "明日香 · 贰号机", "中央驾驶员 · 同步率光带 · 双模导航", "插入栓座舱", "红色作战服与双层八角光环保留在画面中央，独立发梢随风摆动。左翼显示车速与功率或纵向 G，巡航显示车电；小屏用转向提示，大屏可展开地图。", ThemeTier.COMMUNITY, "SilenceXSJ", "https://github.com/SilenceXSJ", false);
 
     val isCommunity: Boolean
         get() = tier == ThemeTier.COMMUNITY
@@ -72,6 +73,7 @@ enum class DashboardTheme(
             COIN_OP -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
             CHROMA_FLUX -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
             STUDIO_4580012345 -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
+            ASUKA -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
         }
 
     val compatibility: ThemeCompatibility
@@ -99,6 +101,7 @@ enum class DashboardTheme(
             COIN_OP -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             CHROMA_FLUX -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             STUDIO_4580012345 -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
+            ASUKA -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
         }
 
     val styleTags: List<ThemeStyleTag>
@@ -126,6 +129,7 @@ enum class DashboardTheme(
             COIN_OP -> listOf(ThemeStyleTag.PIXEL)
             CHROMA_FLUX -> listOf(ThemeStyleTag.RACING, ThemeStyleTag.SCIFI)
             STUDIO_4580012345 -> listOf(ThemeStyleTag.RACING, ThemeStyleTag.MECHANICAL)
+            ASUKA -> listOf(ThemeStyleTag.SCIFI, ThemeStyleTag.MECHANICAL)
         }
 
     val primaryStyleLabel: String
