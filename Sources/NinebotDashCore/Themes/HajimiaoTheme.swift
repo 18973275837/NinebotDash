@@ -384,6 +384,255 @@ private func hmDrawLive2DRig(
     hmDrawStar4(canvas, pinPos.x, pinPos.y, starR, starR * 1.15, withAlpha(pal.pearl, (0.68 + 0.25 * glint) * a))
 }
 
+private func hmSelectT2HeadSprite(_ t: Double, _ warpSurge: Double) -> String {
+    let period = 5.0
+    let cycle = floorInt(t / period)
+    let phase = t - toDouble(cycle) * period
+    let blinkOffset = 1.25 + hashUnit(cycle, 79) * 1.50
+    let dt = phase - blinkOffset
+    if dt >= 0.0 && dt < 0.060 {
+        return "hm2_head_half"
+    } else if dt >= 0.060 && dt < 0.165 {
+        return "hm2_head_closed"
+    } else if dt >= 0.165 && dt < 0.225 {
+        return "hm2_head_half"
+    }
+    let winkPeriod = 6.8
+    let wCycle = floorInt(t / winkPeriod)
+    let wPhase = t - toDouble(wCycle) * winkPeriod
+    if (wPhase > 4.4 && wPhase < 5.05) || (warpSurge > 0.78 && dSin(t * 2.8) > 0.45) {
+        return "hm2_head_wink"
+    }
+    return "hm2_head_open"
+}
+
+private func hmSelectT3HeadSprite(_ t: Double) -> String {
+    let prayPeriod = 8.4
+    let pCycle = floorInt(t / prayPeriod)
+    let pPhase = t - toDouble(pCycle) * prayPeriod
+    if pPhase >= 5.20 && pPhase < 5.32 {
+        return "hm3_head_half"
+    } else if pPhase >= 5.32 && pPhase < 6.45 {
+        return (pCycle % 2 == 0) ? "hm3_head_closed" : "hm3_head_serene"
+    } else if pPhase >= 6.45 && pPhase < 6.57 {
+        return "hm3_head_half"
+    }
+    let period = 5.4
+    let cycle = floorInt(t / period)
+    let phase = t - toDouble(cycle) * period
+    let blinkOffset = 1.40 + hashUnit(cycle, 83) * 1.55
+    let dt = phase - blinkOffset
+    if dt >= 0.0 && dt < 0.062 {
+        return "hm3_head_half"
+    } else if dt >= 0.062 && dt < 0.170 {
+        return "hm3_head_closed"
+    } else if dt >= 0.170 && dt < 0.232 {
+        return "hm3_head_half"
+    }
+    return "hm3_head_open"
+}
+
+private func hmDrawT2Live2DRig(
+    canvas: DashCanvas,
+    drawCx: Double,
+    drawTopY: Double,
+    drawW: Double,
+    drawH: Double,
+    alpha: Double,
+    ctx: DashThemeContext,
+    pal: HajimiaoPalette
+) {
+    let t = dMax(0.0, ctx.now - 1700000000.0)
+    let fx = ctx.fx
+    let wind = dClamp(fx.speedFrac * 0.85 + fx.warpSurge * 0.25, 0.0, 1.0)
+    let gLean = dClamp((fx.loadOutFrac - fx.loadRegenFrac) * 1.25, -1.4, 1.4)
+    let flutter = dSin(fx.ambientPhase * DASH_PI * 2.0)
+
+    let breath = dSin(t * 1.30)
+    let sway = dSin(t * 0.76)
+    let swayDelayed = dSin(t * 0.76 - 0.62)
+
+    let axWaist = 360.0 / 720.0
+    let ayWaist = 612.0 / 1020.0
+    let bodyCx = drawCx + sway * (drawW * 0.0060) + gLean * 1.2
+    let bodyCy = drawTopY + ayWaist * drawH - breath * (drawH * 0.0040)
+    let bodySx = 1.0 - 0.0032 * breath
+    let bodySy = 1.0 + 0.0078 * breath
+    let bodyRot = sway * 0.68 - gLean * 0.56
+
+    let axHair = 360.0 / 720.0
+    let ayHair = 420.0 / 1020.0
+    let hairPos = hmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axHair, ayHair, drawW, drawH)
+    let hairRot = bodyRot + dSin(t * 1.46) * (0.55 + 0.65 * wind) + flutter * (0.24 * wind)
+    let hairSx = 1.0 + 0.020 * wind + 0.009 * dSin(t * 1.46 + 0.8)
+
+    let axTail = 248.0 / 720.0
+    let ayTail = 775.0 / 1020.0
+    let tailPos = hmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axTail, ayTail, drawW, drawH)
+    let tailRot = bodyRot + dSin(t * 1.68 - 0.4) * (4.2 + 3.4 * wind) + flutter * (0.90 * wind)
+
+    // Pivot right near cheek-finger contact (346, 226) => <0.4px finger slip while ears & hair buns tilt briskly!
+    let axNeck = 346.0 / 720.0
+    let ayNeck = 226.0 / 1020.0
+    let headPos = hmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axNeck, ayNeck, drawW, drawH)
+    let headRot = bodyRot + swayDelayed * 0.90 + breath * 0.35
+
+    let axEar = 292.0 / 720.0
+    let ayEar = 126.0 / 1020.0
+    let earPos = hmChildJoint(headPos.x, headPos.y, axNeck, ayNeck, headRot, 1.0, 1.0, axEar, ayEar, drawW, drawH)
+    let earRot = headRot + hmEarTwitchDeg(t + 1.7)
+
+    let axStL = 154.0 / 720.0
+    let ayStL = 256.0 / 1020.0
+    let stLBase = hmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot * 0.4, 1.0, 1.0, axStL, ayStL, drawW, drawH)
+    let stLDy = dSin(t * 1.95) * (drawH * 0.012)
+    let stLRot = dSin(t * 1.35) * 6.5
+
+    let axStR = 565.0 / 720.0
+    let ayStR = 175.0 / 1020.0
+    let stRBase = hmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot * 0.4, 1.0, 1.0, axStR, ayStR, drawW, drawH)
+    let stRDy = dCos(t * 1.85) * (drawH * 0.013)
+    let stRRot = -dSin(t * 1.28 + 0.7) * 6.5
+
+    let a = dClamp(alpha, 0.0, 1.0)
+    canvas.drawImage(
+        name: "hm2_hair_back",
+        cx: hairPos.x, cy: hairPos.y, width: drawW, height: drawH,
+        anchorX: axHair, anchorY: ayHair, rotationDeg: hairRot,
+        scaleX: hairSx, scaleY: 1.0, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "hm2_tail",
+        cx: tailPos.x, cy: tailPos.y, width: drawW, height: drawH,
+        anchorX: axTail, anchorY: ayTail, rotationDeg: tailRot,
+        scaleX: 1.0, scaleY: 1.0, alpha: a, additive: false
+    )
+    let headSprite = hmSelectT2HeadSprite(t, fx.warpSurge)
+    canvas.drawImage(
+        name: headSprite,
+        cx: headPos.x, cy: headPos.y, width: drawW, height: drawH,
+        anchorX: axNeck, anchorY: ayNeck, rotationDeg: headRot,
+        scaleX: 1.0, scaleY: 1.0, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "hm2_ear_l",
+        cx: earPos.x, cy: earPos.y, width: drawW, height: drawH,
+        anchorX: axEar, anchorY: ayEar, rotationDeg: earRot,
+        scaleX: 1.0, scaleY: 1.0, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "hm2_body",
+        cx: bodyCx, cy: bodyCy, width: drawW, height: drawH,
+        anchorX: axWaist, anchorY: ayWaist, rotationDeg: bodyRot,
+        scaleX: bodySx, scaleY: bodySy, alpha: a, additive: false
+    )
+    let gl2 = 0.5 + 0.5 * dSin(t * 2.2)
+    let stScaleL = 1.0 + 0.045 * gl2
+    let stScaleR = 1.0 + 0.045 * (1.0 - gl2)
+    canvas.drawRadialGlow(cx: stLBase.x, cy: stLBase.y + stLDy, radius: drawW * 0.055, innerColor: withAlpha(pal.tertiary, 0.42 * a * gl2), outerColor: withAlpha(pal.tertiary, 0.0))
+    canvas.drawRadialGlow(cx: stRBase.x, cy: stRBase.y + stRDy, radius: drawW * 0.065, innerColor: withAlpha(pal.secondary, 0.42 * a * (1.0 - 0.5 * gl2)), outerColor: withAlpha(pal.secondary, 0.0))
+    canvas.drawImage(
+        name: "hm2_star_l",
+        cx: stLBase.x, cy: stLBase.y + stLDy, width: drawW, height: drawH,
+        anchorX: axStL, anchorY: ayStL, rotationDeg: stLRot,
+        scaleX: stScaleL, scaleY: stScaleL, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "hm2_star_r",
+        cx: stRBase.x, cy: stRBase.y + stRDy, width: drawW, height: drawH,
+        anchorX: axStR, anchorY: ayStR, rotationDeg: stRRot,
+        scaleX: stScaleR, scaleY: stScaleR, alpha: a, additive: false
+    )
+}
+
+private func hmDrawT3Live2DRig(
+    canvas: DashCanvas,
+    drawCx: Double,
+    drawTopY: Double,
+    drawW: Double,
+    drawH: Double,
+    alpha: Double,
+    ctx: DashThemeContext,
+    pal: HajimiaoPalette
+) {
+    let t = dMax(0.0, ctx.now - 1700000000.0)
+    let fx = ctx.fx
+    let wind = dClamp(fx.speedFrac * 0.85 + fx.warpSurge * 0.25, 0.0, 1.0)
+    let gLean = dClamp((fx.loadOutFrac - fx.loadRegenFrac) * 1.15, -1.3, 1.3)
+    let flutter = dSin(fx.ambientPhase * DASH_PI * 2.0)
+
+    let lev = dSin(t * 1.08)
+    let sw3 = dSin(t * 0.68)
+    let swDelayed = dSin(t * 0.68 - 0.65)
+    let sc3 = 1.0 + 0.0065 * dSin(t * 1.18)
+
+    let axWaist = 374.0 / 720.0
+    let ayWaist = 572.0 / 1020.0
+    let bodyCx = drawCx + sw3 * (drawW * 0.0055) + gLean * 1.0
+    let bodyCy = drawTopY + ayWaist * drawH - lev * (drawH * 0.0065)
+    let bodyRot = sw3 * 0.55 - gLean * 0.45
+
+    let axHair = 280.0 / 720.0
+    let ayHair = 620.0 / 1020.0
+    let hairPos = hmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, axHair, ayHair, drawW, drawH)
+    let hairRot = bodyRot + dSin(t * 1.38) * (0.85 + 1.15 * wind) + flutter * (0.35 * wind)
+    let hairSx = sc3 * (1.0 + 0.024 * wind + 0.010 * dSin(t * 1.38 + 0.9))
+
+    let axNeck = 462.0 / 720.0
+    let ayNeck = 356.0 / 1020.0
+    let headPos = hmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, axNeck, ayNeck, drawW, drawH)
+    let headRot = bodyRot + swDelayed * 0.85 + lev * 0.35
+
+    let axEar = 348.0 / 720.0
+    let ayEar = 206.0 / 1020.0
+    let earPos = hmChildJoint(headPos.x, headPos.y, axNeck, ayNeck, headRot, sc3, sc3, axEar, ayEar, drawW, drawH)
+    let earRot = headRot + hmEarTwitchDeg(t + 3.1) * 0.88
+
+    let axCh = 576.0 / 720.0
+    let ayCh = 198.0 / 1020.0
+    let chPos = hmChildJoint(headPos.x, headPos.y, axNeck, ayNeck, headRot, sc3, sc3, axCh, ayCh, drawW, drawH)
+    let chRot = headRot + dSin(t * 1.78 - 0.5) * (3.2 + 2.8 * wind)
+
+    let a = dClamp(alpha, 0.0, 1.0)
+    canvas.drawImage(
+        name: "hm3_hair_back",
+        cx: hairPos.x, cy: hairPos.y, width: drawW, height: drawH,
+        anchorX: axHair, anchorY: ayHair, rotationDeg: hairRot,
+        scaleX: hairSx, scaleY: sc3, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "hm3_body",
+        cx: bodyCx, cy: bodyCy, width: drawW, height: drawH,
+        anchorX: axWaist, anchorY: ayWaist, rotationDeg: bodyRot,
+        scaleX: sc3, scaleY: sc3, alpha: a, additive: false
+    )
+    let headSprite = hmSelectT3HeadSprite(t)
+    canvas.drawImage(
+        name: headSprite,
+        cx: headPos.x, cy: headPos.y, width: drawW, height: drawH,
+        anchorX: axNeck, anchorY: ayNeck, rotationDeg: headRot,
+        scaleX: sc3, scaleY: sc3, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "hm3_ear_l",
+        cx: earPos.x, cy: earPos.y, width: drawW, height: drawH,
+        anchorX: axEar, anchorY: ayEar, rotationDeg: earRot,
+        scaleX: sc3, scaleY: sc3, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "hm3_chains",
+        cx: chPos.x, cy: chPos.y, width: drawW, height: drawH,
+        anchorX: axCh, anchorY: ayCh, rotationDeg: chRot,
+        scaleX: sc3, scaleY: sc3, alpha: a, additive: false
+    )
+
+    let starBloom = 0.5 + 0.5 * dSin(t * 2.45)
+    let handStar = hmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, 278.0 / 720.0, 392.0 / 1020.0, drawW, drawH)
+    let sr = drawW * (0.046 + 0.020 * starBloom)
+    canvas.drawRadialGlow(cx: handStar.x, cy: handStar.y, radius: sr * 2.6, innerColor: withAlpha(pal.gold, 0.46 * a), outerColor: withAlpha(pal.primary, 0.0))
+    hmDrawStar4(canvas, handStar.x, handStar.y, sr, sr * 1.18, withAlpha(pal.pearl, (0.55 + 0.35 * starBloom) * a))
+}
+
 public func drawHajimiaoTheme(
     canvas: DashCanvas,
     powerFX: PowerFXState,
@@ -1067,7 +1316,7 @@ private func hmDrawCharacterStage(
     canvas.fillLinearGradient(
         rect: DashRect(x: box.x, y: sashTopY, width: box.width, height: sashH),
         x1: box.midX, y1: sashTopY, x2: box.midX, y2: box.maxY,
-        colors: [withAlpha(pal.primary, 0.56), withAlpha(pal.secondary, 0.34), withAlpha(pal.bgDeep, 0.12)],
+        colors: [withAlpha(pal.primary, 0.44), withAlpha(pal.secondary, 0.24), withAlpha(pal.primary, 0.0)],
         locations: [0.0, 0.58, 1.0]
     )
     canvas.restore()
@@ -1129,10 +1378,7 @@ private func hmDrawCharacterStage(
         }
     }
 
-    // 2. 3-Tier Smooth Cross-Faded Character Forms (Tier 1 Cute >w< -> Tier 2 Confident Standing -> Tier 3 Starlight Prayer Goddess)
-    let tLoc = dMax(0.0, ctx.now - 1700000000.0)
-    let gLean = dClamp((fx.loadOutFrac - fx.loadRegenFrac) * 1.25, -1.4, 1.4)
-
+    // 2. 3-Tier Smooth Cross-Faded Multi-Bone Live2D Character Forms
     if w1 > 0.008 {
         let a1 = dClamp(w1 * (1.36 - 0.36 * w1), 0.0, 1.0)
         hmDrawLive2DRig(canvas: canvas, drawCx: drawCx, drawTopY: drawTopY, drawW: drawW, drawH: drawH, alpha: a1, ctx: ctx, pal: pal)
@@ -1140,48 +1386,12 @@ private func hmDrawCharacterStage(
 
     if w2 > 0.008 {
         let a2 = dClamp(w2 * (1.36 - 0.36 * w2), 0.0, 1.0)
-        let br2 = dSin(tLoc * 1.30)
-        let sw2 = dSin(tLoc * 0.76)
-        let ax2 = 0.50
-        let ay2 = 0.62
-        let cx2 = drawCx + sw2 * (drawW * 0.006) + gLean * 1.2
-        let cy2 = drawTopY + ay2 * drawH - br2 * (drawH * 0.0042)
-        let rot2 = sw2 * 0.72 - gLean * 0.58
-        canvas.drawImage(
-            name: "hajimiao_t2",
-            cx: cx2, cy: cy2, width: drawW, height: drawH,
-            anchorX: ax2, anchorY: ay2, rotationDeg: rot2,
-            scaleX: 1.0 - 0.003 * br2, scaleY: 1.0 + 0.0075 * br2, alpha: a2, additive: false
-        )
-        let gl2 = 0.5 + 0.5 * dSin(tLoc * 2.2)
-        let stL = hmChildJoint(cx2, cy2, ax2, ay2, rot2, 1.0, 1.0, 88.0 / 480.0, 182.0 / 680.0, drawW, drawH)
-        let stR = hmChildJoint(cx2, cy2, ax2, ay2, rot2, 1.0, 1.0, 378.0 / 480.0, 136.0 / 680.0, drawW, drawH)
-        canvas.drawRadialGlow(cx: stL.x, cy: stL.y, radius: drawW * 0.055, innerColor: withAlpha(pal.tertiary, 0.42 * a2 * gl2), outerColor: withAlpha(pal.tertiary, 0.0))
-        canvas.drawRadialGlow(cx: stR.x, cy: stR.y, radius: drawW * 0.065, innerColor: withAlpha(pal.secondary, 0.42 * a2 * (1.0 - 0.5 * gl2)), outerColor: withAlpha(pal.secondary, 0.0))
+        hmDrawT2Live2DRig(canvas: canvas, drawCx: drawCx, drawTopY: drawTopY, drawW: drawW, drawH: drawH, alpha: a2, ctx: ctx, pal: pal)
     }
 
     if w3 > 0.008 {
         let a3 = dClamp(w3 * (1.36 - 0.36 * w3), 0.0, 1.0)
-        let lev = dSin(tLoc * 1.08)
-        let sw3 = dSin(tLoc * 0.68)
-        let ax3 = 0.52
-        let ay3 = 0.56
-        let cx3 = drawCx + sw3 * (drawW * 0.0055) + gLean * 1.0
-        let cy3 = drawTopY + ay3 * drawH + mHy(m, 6.0) - lev * (drawH * 0.0065)
-        let rot3 = sw3 * 0.55 - gLean * 0.45
-        let sc3 = 1.0 + 0.007 * dSin(tLoc * 1.18)
-        canvas.drawImage(
-            name: "hajimiao_t3",
-            cx: cx3, cy: cy3, width: drawW * 1.03, height: drawH * 1.03,
-            anchorX: ax3, anchorY: ay3, rotationDeg: rot3,
-            scaleX: sc3, scaleY: sc3, alpha: a3, additive: false
-        )
-        let starBloom = 0.5 + 0.5 * dSin(tLoc * 2.45)
-        // Living Sacred 4-Point Gemini Star Flare in her cupped hands!
-        let handStar = hmChildJoint(cx3, cy3, ax3, ay3, rot3, sc3, sc3, 182.0 / 480.0, 320.0 / 680.0, drawW * 1.03, drawH * 1.03)
-        let sr = drawW * (0.048 + 0.020 * starBloom)
-        canvas.drawRadialGlow(cx: handStar.x, cy: handStar.y, radius: sr * 2.6, innerColor: withAlpha(pal.gold, 0.46 * a3), outerColor: withAlpha(pal.primary, 0.0))
-        hmDrawStar4(canvas, handStar.x, handStar.y, sr, sr * 1.18, withAlpha(pal.pearl, (0.55 + 0.35 * starBloom) * a3))
+        hmDrawT3Live2DRig(canvas: canvas, drawCx: drawCx, drawTopY: drawTopY + mHy(m, 6.0), drawW: drawW * 1.03, drawH: drawH * 1.03, alpha: a3, ctx: ctx, pal: pal)
     }
 
     // Ascension Metamorphosis Shimmer Flash during Tier Cross-Fade!
@@ -1194,13 +1404,13 @@ private func hmDrawCharacterStage(
         )
     }
 
-    // Gentle bottom pedestal fade into dock (strictly confined to character width so dial stays bright!)
-    let fadeH = box.height * 0.09
-    let fadePad = mWx(m, 18.0)
+    // Subtle bottom seam blend into dock (zero heavy shadow band across legs/gown!)
+    let fadeH = box.height * 0.04
+    let fadePad = mWx(m, 10.0)
     canvas.fillLinearGradient(
         rect: DashRect(x: box.x - fadePad, y: box.maxY - fadeH, width: box.width + fadePad * 2.0, height: fadeH),
         x1: box.midX, y1: box.maxY - fadeH, x2: box.midX, y2: box.maxY,
-        colors: [withAlpha(pal.bgDeep, 0.0), withAlpha(pal.bgDeep, 0.85)],
+        colors: [withAlpha(pal.bgDeep, 0.0), withAlpha(pal.bgDeep, 0.22)],
         locations: [0.0, 1.0]
     )
 

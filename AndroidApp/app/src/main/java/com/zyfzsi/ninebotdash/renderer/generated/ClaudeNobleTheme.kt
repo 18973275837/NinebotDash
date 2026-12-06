@@ -248,6 +248,167 @@ private fun cnDrawLive2DRig(canvas: DashCanvas, drawCx: Double, drawTopY: Double
     cnDrawStar4(canvas, broochPos.x, broochPos.y, fR * 0.76, fR * 0.76, withAlpha(pal.gold, (0.60 + 0.26 * tsunMix) * a))
 }
 
+private fun cnSelectT2HeadSprite(t: Double, tsunMix: Double): String {
+    val period = 5.2
+    val cycle = floorInt(t / period)
+    val phase = t - toDouble(cycle) * period
+    val blinkOffset = 1.40 + hashUnit(cycle, 77) * 1.55
+    val dt = phase - blinkOffset
+    if (dt >= 0.0 && dt < 0.060) {
+        return "cn2_head_half"
+    } else if (dt >= 0.060 && dt < 0.165) {
+        return "cn2_head_closed"
+    } else if (dt >= 0.165 && dt < 0.225) {
+        return "cn2_head_half"
+    }
+    if (tsunMix > 0.68) {
+        return "cn2_head_tsun"
+    }
+    return "cn2_head_open"
+}
+
+private fun cnSelectT3HeadSprite(t: Double): String {
+    val prayPeriod = 8.8
+    val pCycle = floorInt(t / prayPeriod)
+    val pPhase = t - toDouble(pCycle) * prayPeriod
+    if (pPhase >= 5.50 && pPhase < 5.62) {
+        return "cn3_head_half"
+    } else if (pPhase >= 5.62 && pPhase < 6.75) {
+        return if ((pCycle % 2 == 0)) "cn3_head_closed" else "cn3_head_serene"
+    } else if (pPhase >= 6.75 && pPhase < 6.87) {
+        return "cn3_head_half"
+    }
+    val period = 5.5
+    val cycle = floorInt(t / period)
+    val phase = t - toDouble(cycle) * period
+    val blinkOffset = 1.45 + hashUnit(cycle, 97) * 1.55
+    val dt = phase - blinkOffset
+    if (dt >= 0.0 && dt < 0.062) {
+        return "cn3_head_half"
+    } else if (dt >= 0.062 && dt < 0.170) {
+        return "cn3_head_closed"
+    } else if (dt >= 0.170 && dt < 0.232) {
+        return "cn3_head_half"
+    }
+    return "cn3_head_open"
+}
+
+private fun cnDrawT2Live2DRig(canvas: DashCanvas, drawCx: Double, drawTopY: Double, drawW: Double, drawH: Double, alpha: Double, ctx: DashThemeContext, pal: ClaudePalette) {
+    val t = dMax(0.0, ctx.now - 1700000000.0)
+    val fx = ctx.fx
+    val wind = dClamp(fx.speedFrac * 0.85 + fx.warpSurge * 0.25, 0.0, 1.0)
+    val gLean = dClamp((fx.loadOutFrac - fx.loadRegenFrac) * 1.25, -1.3, 1.3)
+    val flutter = dSin(fx.ambientPhase * DASH_PI * 2.0)
+
+    val tsunPeriod = 7.6
+    val tCycle = floorInt(t / tsunPeriod)
+    val tPhase = t - toDouble(tCycle) * tsunPeriod
+    val tsunMix = if ((tPhase > 4.8 && tPhase < 6.7)) dSin(((tPhase - 4.8) / 1.9) * DASH_PI) else 0.0
+
+    val breath = dSin(t * 1.26)
+    val sway = dSin(t * 0.72)
+    val swayDelayed = dSin(t * 0.72 - 0.64)
+
+    val axWaist = 360.0 / 720.0
+    val ayWaist = 612.0 / 1020.0
+    val bodyCx = drawCx + sway * (drawW * 0.0055) + gLean * 1.15
+    val bodyCy = drawTopY + ayWaist * drawH - breath * (drawH * 0.0040)
+    val bodySx = 1.0 - 0.0030 * breath
+    val bodySy = 1.0 + 0.0078 * breath
+    val bodyRot = sway * 0.66 - gLean * 0.55
+
+    val axHair = 360.0 / 720.0
+    val ayHair = 440.0 / 1020.0
+    val hairPos = cnChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axHair, ayHair, drawW, drawH)
+    val hairRot = bodyRot + dSin(t * 1.44) * (0.65 + 0.85 * wind) + flutter * (0.25 * wind)
+    val hairSx = 1.0 + 0.022 * wind + 0.009 * dSin(t * 1.44 + 0.7)
+
+    val axTome = 252.0 / 720.0
+    val ayTome = 445.0 / 1020.0
+    val tomeJoint = cnChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axTome, ayTome, drawW, drawH)
+    val tomeDy = -dSin(t * 1.26 - 0.45) * (drawH * 0.0038)
+    val tomeRot = bodyRot + dSin(t * 1.26 - 0.45) * 1.45
+
+    val axNeck = 368.0 / 720.0
+    val ayNeck = 192.0 / 1020.0
+    val headPos = cnChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axNeck, ayNeck, drawW, drawH)
+    val headLiftDy = -tsunMix * (drawH * 0.0038)
+    val headRot = bodyRot + swayDelayed * 1.45 + tsunMix * 1.65
+
+    val axTas = 456.0 / 720.0
+    val ayTas = 128.0 / 1020.0
+    val tasPos = cnChildJoint(headPos.x, headPos.y + headLiftDy, axNeck, ayNeck, headRot, 1.0, 1.0, axTas, ayTas, drawW, drawH)
+    val tasRot = headRot + dSin(t * 1.84 - 0.5) * (3.2 + 2.8 * wind) + tsunMix * 2.0
+
+    val a = dClamp(alpha, 0.0, 1.0)
+    canvas.drawImage( name = "cn2_hair_back", cx = hairPos.x, cy = hairPos.y, width = drawW, height = drawH, anchorX = axHair, anchorY = ayHair, rotationDeg = hairRot, scaleX = hairSx, scaleY = 1.0, alpha = a, additive = false )
+    canvas.drawImage( name = "cn2_body", cx = bodyCx, cy = bodyCy, width = drawW, height = drawH, anchorX = axWaist, anchorY = ayWaist, rotationDeg = bodyRot, scaleX = bodySx, scaleY = bodySy, alpha = a, additive = false )
+    canvas.drawImage( name = "cn2_tome", cx = tomeJoint.x, cy = tomeJoint.y + tomeDy, width = drawW, height = drawH, anchorX = axTome, anchorY = ayTome, rotationDeg = tomeRot, scaleX = 1.0, scaleY = 1.0, alpha = a, additive = false )
+    val headSprite = cnSelectT2HeadSprite(t, tsunMix)
+    canvas.drawImage( name = headSprite, cx = headPos.x, cy = headPos.y + headLiftDy, width = drawW, height = drawH, anchorX = axNeck, anchorY = ayNeck, rotationDeg = headRot, scaleX = 1.0, scaleY = 1.0, alpha = a, additive = false )
+    canvas.drawImage( name = "cn2_tassels", cx = tasPos.x, cy = tasPos.y, width = drawW, height = drawH, anchorX = axTas, anchorY = ayTas, rotationDeg = tasRot, scaleX = 1.0, scaleY = 1.0, alpha = a, additive = false )
+
+    val gl2 = 0.5 + 0.5 * dSin(t * 2.0)
+    val tomeEmblem = cnChildJoint(tomeJoint.x, tomeJoint.y + tomeDy, axTome, ayTome, tomeRot, 1.0, 1.0, 226.0 / 720.0, 326.0 / 1020.0, drawW, drawH)
+    canvas.drawRadialGlow(cx = tomeEmblem.x, cy = tomeEmblem.y, radius = drawW * 0.062, innerColor = withAlpha(pal.gold, 0.38 * a * gl2), outerColor = withAlpha(pal.gold, 0.0))
+    cnDrawStar4(canvas, tomeEmblem.x, tomeEmblem.y, drawW * 0.020, drawW * 0.026, withAlpha(pal.pearl, (0.50 + 0.35 * gl2) * a))
+}
+
+private fun cnDrawT3Live2DRig(canvas: DashCanvas, drawCx: Double, drawTopY: Double, drawW: Double, drawH: Double, alpha: Double, ctx: DashThemeContext, pal: ClaudePalette) {
+    val t = dMax(0.0, ctx.now - 1700000000.0)
+    val fx = ctx.fx
+    val wind = dClamp(fx.speedFrac * 0.85 + fx.warpSurge * 0.25, 0.0, 1.0)
+    val gLean = dClamp((fx.loadOutFrac - fx.loadRegenFrac) * 1.15, -1.25, 1.25)
+
+    val lev = dSin(t * 1.04)
+    val sw3 = dSin(t * 0.64)
+    val swDelayed = dSin(t * 0.64 - 0.62)
+    val sc3 = 1.0 + 0.0065 * dSin(t * 1.15)
+
+    val axWaist = 360.0 / 720.0
+    val ayWaist = 572.0 / 1020.0
+    val bodyCx = drawCx + sw3 * (drawW * 0.0050) + gLean * 0.95
+    val bodyCy = drawTopY + ayWaist * drawH - lev * (drawH * 0.0062)
+    val bodyRot = sw3 * 0.50 - gLean * 0.42
+
+    val axHair = 360.0 / 720.0
+    val ayHair = 340.0 / 1020.0
+    val hairPos = cnChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, axHair, ayHair, drawW, drawH)
+    val hairRot = bodyRot + dSin(t * 1.34) * (0.45 + 0.55 * wind)
+    val hairSx = sc3 * (1.0 + 0.022 * wind + 0.009 * dSin(t * 1.34 + 0.7))
+
+    val axScep = 362.0 / 720.0
+    val ayScep = 440.0 / 1020.0
+    val scepPos = cnChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, axScep, ayScep, drawW, drawH)
+    val scepDy = -dSin(t * 1.20 - 0.35) * (drawH * 0.0042)
+    val scepRot = bodyRot + dSin(t * 1.20 - 0.35) * 0.55
+
+    val axNeck = 362.0 / 720.0
+    val ayNeck = 172.0 / 1020.0
+    val headPos = cnChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, axNeck, ayNeck, drawW, drawH)
+    val headDy = dSin(t * 1.20) * (drawH * 0.0022)
+    val headRot = bodyRot + swDelayed * 0.75
+
+    val axTas = 420.0 / 720.0
+    val ayTas = 120.0 / 1020.0
+    val tasPos = cnChildJoint(headPos.x, headPos.y + headDy, axNeck, ayNeck, headRot, sc3, sc3, axTas, ayTas, drawW, drawH)
+    val tasRot = headRot + dSin(t * 1.82 - 0.5) * (3.4 + 2.6 * wind)
+
+    val a = dClamp(alpha, 0.0, 1.0)
+    canvas.drawImage( name = "cn3_hair_back", cx = hairPos.x, cy = hairPos.y, width = drawW, height = drawH, anchorX = axHair, anchorY = ayHair, rotationDeg = hairRot, scaleX = hairSx, scaleY = sc3, alpha = a, additive = false )
+    canvas.drawImage( name = "cn3_body", cx = bodyCx, cy = bodyCy, width = drawW, height = drawH, anchorX = axWaist, anchorY = ayWaist, rotationDeg = bodyRot, scaleX = sc3, scaleY = sc3, alpha = a, additive = false )
+    canvas.drawImage( name = "cn3_scepter", cx = scepPos.x, cy = scepPos.y + scepDy, width = drawW, height = drawH, anchorX = axScep, anchorY = ayScep, rotationDeg = scepRot, scaleX = sc3, scaleY = sc3, alpha = a, additive = false )
+    val headSprite = cnSelectT3HeadSprite(t)
+    canvas.drawImage( name = headSprite, cx = headPos.x, cy = headPos.y + headDy, width = drawW, height = drawH, anchorX = axNeck, anchorY = ayNeck, rotationDeg = headRot, scaleX = sc3, scaleY = sc3, alpha = a, additive = false )
+    canvas.drawImage( name = "cn3_tassels", cx = tasPos.x, cy = tasPos.y, width = drawW, height = drawH, anchorX = axTas, anchorY = ayTas, rotationDeg = tasRot, scaleX = sc3, scaleY = sc3, alpha = a, additive = false )
+
+    val scepterBloom = 0.5 + 0.5 * dSin(t * 2.35)
+    val scepterHead = cnChildJoint(scepPos.x, scepPos.y + scepDy, axScep, ayScep, scepRot, sc3, sc3, 362.0 / 720.0, 245.0 / 1020.0, drawW, drawH)
+    val sr = drawW * (0.040 + 0.018 * scepterBloom)
+    canvas.drawRadialGlow(cx = scepterHead.x, cy = scepterHead.y, radius = sr * 2.6, innerColor = withAlpha(pal.gold, 0.48 * a), outerColor = withAlpha(pal.primary, 0.0))
+    cnDrawStar4(canvas, scepterHead.x, scepterHead.y, sr * 0.85, sr * 1.15, withAlpha(pal.pearl, (0.55 + 0.35 * scepterBloom) * a))
+}
+
 fun drawClaudeNobleTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
     val ctx = beginReactiveThemeFrame( themeKey = "claudenoble", canvas = canvas, state = reactiveFX, powerFX = powerFX, s = s )
     val pal = cnMakePalette(ctx.fx)
@@ -749,7 +910,7 @@ private fun cnDrawCharacterStage(canvas: DashCanvas, box: DashRect, navDockedLef
 
     canvas.save()
     canvas.clipPath(path = banner, evenOdd = false)
-    canvas.fillLinearGradient( rect = DashRect(x = box.x, y = sashTopY, width = box.width, height = sashH), x1 = box.midX, y1 = sashTopY, x2 = box.midX, y2 = box.maxY, colors = listOf(withAlpha(pal.primary, 0.56), withAlpha(pal.secondary, 0.34), withAlpha(pal.bgDeep, 0.12)), locations = listOf(0.0, 0.58, 1.0) )
+    canvas.fillLinearGradient( rect = DashRect(x = box.x, y = sashTopY, width = box.width, height = sashH), x1 = box.midX, y1 = sashTopY, x2 = box.midX, y2 = box.maxY, colors = listOf(withAlpha(pal.primary, 0.44), withAlpha(pal.secondary, 0.24), withAlpha(pal.primary, 0.0)), locations = listOf(0.0, 0.58, 1.0) )
     canvas.restore()
 
     val tapeX = if (navDockedLeft) (banX0 - mWx(m, 6.0)) else (banX1 + mWx(m, 6.0))
@@ -796,10 +957,7 @@ private fun cnDrawCharacterStage(canvas: DashCanvas, box: DashRect, navDockedLef
         canvas.drawArc(cx = haloCx, cy = haloCy, radius = outerR, startDeg = 0.0, endDeg = 360.0, color = withAlpha(pal.pearl, 0.36 * sacredBoost), lineWidth = mLine(m, 1.4), cap = DashLineCap.BUTT)
     }
 
-    // 2. 3-Tier Smooth Cross-Faded Character Forms (Tier 1 Tsundere -> Tier 2 Tome-Holding Noble -> Tier 3 Sunburst Scepter High Saintess)
-    val tLoc = dMax(0.0, ctx.now - 1700000000.0)
-    val gLean = dClamp((fx.loadOutFrac - fx.loadRegenFrac) * 1.25, -1.3, 1.3)
-
+    // 2. 3-Tier Smooth Cross-Faded Multi-Bone Live2D Character Forms
     if (w1 > 0.008) {
         val a1 = dClamp(w1 * (1.36 - 0.36 * w1), 0.0, 1.0)
         cnDrawLive2DRig(canvas = canvas, drawCx = drawCx, drawTopY = drawTopY, drawW = drawW, drawH = drawH, alpha = a1, ctx = ctx, pal = pal)
@@ -807,37 +965,12 @@ private fun cnDrawCharacterStage(canvas: DashCanvas, box: DashRect, navDockedLef
 
     if (w2 > 0.008) {
         val a2 = dClamp(w2 * (1.36 - 0.36 * w2), 0.0, 1.0)
-        val br2 = dSin(tLoc * 1.26)
-        val sw2 = dSin(tLoc * 0.72)
-        val ax2 = 0.50
-        val ay2 = 0.60
-        val cx2 = drawCx + sw2 * (drawW * 0.0055) + gLean * 1.15
-        val cy2 = drawTopY + ay2 * drawH - br2 * (drawH * 0.0040)
-        val rot2 = sw2 * 0.66 - gLean * 0.55
-        canvas.drawImage( name = "claude_t2", cx = cx2, cy = cy2, width = drawW, height = drawH, anchorX = ax2, anchorY = ay2, rotationDeg = rot2, scaleX = 1.0 - 0.003 * br2, scaleY = 1.0 + 0.0075 * br2, alpha = a2, additive = false )
-        val gl2 = 0.5 + 0.5 * dSin(tLoc * 2.0)
-        val tomePos = cnChildJoint(cx2, cy2, ax2, ay2, rot2, 1.0, 1.0, 168.0 / 480.0, 226.0 / 680.0, drawW, drawH)
-        canvas.drawRadialGlow(cx = tomePos.x, cy = tomePos.y, radius = drawW * 0.065, innerColor = withAlpha(pal.gold, 0.38 * a2 * gl2), outerColor = withAlpha(pal.gold, 0.0))
-        cnDrawStar4(canvas, tomePos.x, tomePos.y, drawW * 0.022, drawW * 0.028, withAlpha(pal.pearl, (0.50 + 0.35 * gl2) * a2))
+        cnDrawT2Live2DRig(canvas = canvas, drawCx = drawCx, drawTopY = drawTopY, drawW = drawW, drawH = drawH, alpha = a2, ctx = ctx, pal = pal)
     }
 
     if (w3 > 0.008) {
         val a3 = dClamp(w3 * (1.36 - 0.36 * w3), 0.0, 1.0)
-        val lev = dSin(tLoc * 1.04)
-        val sw3 = dSin(tLoc * 0.64)
-        val ax3 = 0.50
-        val ay3 = 0.56
-        val cx3 = drawCx + sw3 * (drawW * 0.005) + gLean * 0.95
-        val cy3 = drawTopY + ay3 * drawH + mHy(m, 6.0) - lev * (drawH * 0.0062)
-        val rot3 = sw3 * 0.50 - gLean * 0.42
-        val sc3 = 1.0 + 0.007 * dSin(tLoc * 1.15)
-        canvas.drawImage( name = "claude_t3", cx = cx3, cy = cy3, width = drawW * 1.03, height = drawH * 1.03, anchorX = ax3, anchorY = ay3, rotationDeg = rot3, scaleX = sc3, scaleY = sc3, alpha = a3, additive = false )
-        val scepterBloom = 0.5 + 0.5 * dSin(tLoc * 2.35)
-        // Living Golden Sunburst Flare on the crest of her Sacred Scepter!
-        val scepterHead = cnChildJoint(cx3, cy3, ax3, ay3, rot3, sc3, sc3, 240.0 / 480.0, 232.0 / 680.0, drawW * 1.03, drawH * 1.03)
-        val sr = drawW * (0.042 + 0.018 * scepterBloom)
-        canvas.drawRadialGlow(cx = scepterHead.x, cy = scepterHead.y, radius = sr * 2.6, innerColor = withAlpha(pal.gold, 0.48 * a3), outerColor = withAlpha(pal.primary, 0.0))
-        cnDrawStar4(canvas, scepterHead.x, scepterHead.y, sr * 0.85, sr * 1.15, withAlpha(pal.pearl, (0.55 + 0.35 * scepterBloom) * a3))
+        cnDrawT3Live2DRig(canvas = canvas, drawCx = drawCx, drawTopY = drawTopY + mHy(m, 6.0), drawW = drawW * 1.03, drawH = drawH * 1.03, alpha = a3, ctx = ctx, pal = pal)
     }
 
     val transFlash = dMin(1.0, 3.8 * dMax(w1 * w2, dMax(w2 * w3, w1 * w3)))
@@ -845,10 +978,10 @@ private fun cnDrawCharacterStage(canvas: DashCanvas, box: DashRect, navDockedLef
         canvas.drawRadialGlow( cx = box.midX, cy = drawTopY + drawH * 0.42, radius = drawW * 0.62, innerColor = withAlpha(pal.gold, 0.28 * transFlash), outerColor = withAlpha(pal.primary, 0.0) )
     }
 
-    // Gentle bottom pedestal fade into dock (strictly confined to character width so dial stays bright!)
-    val fadeH = box.height * 0.09
-    val fadePad = mWx(m, 18.0)
-    canvas.fillLinearGradient( rect = DashRect(x = box.x - fadePad, y = box.maxY - fadeH, width = box.width + fadePad * 2.0, height = fadeH), x1 = box.midX, y1 = box.maxY - fadeH, x2 = box.midX, y2 = box.maxY, colors = listOf(withAlpha(pal.bgDeep, 0.0), withAlpha(pal.bgDeep, 0.85)), locations = listOf(0.0, 1.0) )
+    // Subtle bottom seam blend into dock (zero heavy shadow band across legs/gown!)
+    val fadeH = box.height * 0.04
+    val fadePad = mWx(m, 10.0)
+    canvas.fillLinearGradient( rect = DashRect(x = box.x - fadePad, y = box.maxY - fadeH, width = box.width + fadePad * 2.0, height = fadeH), x1 = box.midX, y1 = box.maxY - fadeH, x2 = box.midX, y2 = box.maxY, colors = listOf(withAlpha(pal.bgDeep, 0.0), withAlpha(pal.bgDeep, 0.22)), locations = listOf(0.0, 1.0) )
 
     canvas.restore()
 }

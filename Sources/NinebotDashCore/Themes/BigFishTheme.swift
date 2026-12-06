@@ -376,6 +376,292 @@ private func bfDrawLive2DRig(
     )
 }
 
+private func bfSelectT2HeadSprite(_ t: Double, _ joyBurst: Double) -> String {
+    if joyBurst > 0.68 {
+        return "bf2_head_happy"
+    }
+    let period = 4.9
+    let cycle = floorInt(t / period)
+    let phase = t - toDouble(cycle) * period
+    let blinkOffset = 1.30 + hashUnit(cycle, 71) * 1.45
+    let dt = phase - blinkOffset
+    if dt >= 0.0 && dt < 0.060 {
+        return "bf2_head_half"
+    } else if dt >= 0.060 && dt < 0.165 {
+        return "bf2_head_closed"
+    } else if dt >= 0.165 && dt < 0.225 {
+        return "bf2_head_half"
+    }
+    return "bf2_head_open"
+}
+
+private func bfSelectT3HeadSprite(_ t: Double) -> String {
+    let prayPeriod = 8.6
+    let pCycle = floorInt(t / prayPeriod)
+    let pPhase = t - toDouble(pCycle) * prayPeriod
+    if pPhase >= 5.30 && pPhase < 5.42 {
+        return "bf3_head_half"
+    } else if pPhase >= 5.42 && pPhase < 6.55 {
+        return (pCycle % 2 == 0) ? "bf3_head_closed" : "bf3_head_serene"
+    } else if pPhase >= 6.55 && pPhase < 6.67 {
+        return "bf3_head_half"
+    }
+    let period = 5.3
+    let cycle = floorInt(t / period)
+    let phase = t - toDouble(cycle) * period
+    let blinkOffset = 1.40 + hashUnit(cycle, 89) * 1.50
+    let dt = phase - blinkOffset
+    if dt >= 0.0 && dt < 0.062 {
+        return "bf3_head_half"
+    } else if dt >= 0.062 && dt < 0.170 {
+        return "bf3_head_closed"
+    } else if dt >= 0.170 && dt < 0.232 {
+        return "bf3_head_half"
+    }
+    return "bf3_head_open"
+}
+
+private func bfDrawT2Live2DRig(
+    canvas: DashCanvas,
+    drawCx: Double,
+    drawTopY: Double,
+    drawW: Double,
+    drawH: Double,
+    alpha: Double,
+    ctx: DashThemeContext,
+    pal: BigFishPalette
+) {
+    let t = dMax(0.0, ctx.now - 1700000000.0)
+    let fx = ctx.fx
+    let wind = dClamp(fx.speedFrac * 0.85 + fx.warpSurge * 0.25, 0.0, 1.0)
+    let gLean = dClamp((fx.loadOutFrac - fx.loadRegenFrac) * 1.25, -1.4, 1.4)
+    let flutter = dSin(fx.ambientPhase * DASH_PI * 2.0)
+
+    let burstPeriod = 7.4
+    let bCycle = floorInt(t / burstPeriod)
+    let bPhase = t - toDouble(bCycle) * burstPeriod
+    let joyBurst = (bPhase > 4.7 && bPhase < 6.5) ? dSin(((bPhase - 4.7) / 1.8) * DASH_PI) : 0.0
+
+    let breath = dSin(t * 1.34)
+    let sway = dSin(t * 0.80)
+    let swayDelayed = dSin(t * 0.80 - 0.60)
+
+    let axWaist = 360.0 / 720.0
+    let ayWaist = 612.0 / 1020.0
+    let bodyCx = drawCx + sway * (drawW * 0.0060) + gLean * 1.2
+    let bodyCy = drawTopY + ayWaist * drawH - breath * (drawH * 0.0040)
+    let bodySx = 1.0 - 0.0032 * breath
+    let bodySy = 1.0 + 0.0078 * breath
+    let bodyRot = sway * 0.72 - gLean * 0.58
+
+    let axHair = 348.0 / 720.0
+    let ayHair = 320.0 / 1020.0
+    let hairPos = bfChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axHair, ayHair, drawW, drawH)
+    let hairRot = bodyRot + dSin(t * 1.48) * (0.75 + 0.95 * wind) + flutter * (0.30 * wind)
+    let hairSx = 1.0 + 0.022 * wind + 0.008 * dSin(t * 1.48 + 0.8)
+
+    let axTail = 558.0 / 720.0
+    let ayTail = 675.0 / 1020.0
+    let tailPos = bfChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axTail, ayTail, drawW, drawH)
+    let tailRot = bodyRot + dSin(t * 1.64 - 0.5) * (5.2 + 3.4 * wind) + flutter * (0.95 * wind)
+
+    let axNeck = 346.0 / 720.0
+    let ayNeck = 200.0 / 1020.0
+    let headPos = bfChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axNeck, ayNeck, drawW, drawH)
+    let headRot = bodyRot + swayDelayed * 1.55 + joyBurst * 1.15
+
+    let flap = dSin(t * 1.88) * (2.8 + 2.2 * joyBurst + 1.4 * wind)
+    let axFinL = 274.0 / 720.0
+    let ayFinL = 156.0 / 1020.0
+    let finLPos = bfChildJoint(headPos.x, headPos.y, axNeck, ayNeck, headRot, 1.0, 1.0, axFinL, ayFinL, drawW, drawH)
+    let finLRot = headRot - flap
+
+    let axFinR = 402.0 / 720.0
+    let ayFinR = 134.0 / 1020.0
+    let finRPos = bfChildJoint(headPos.x, headPos.y, axNeck, ayNeck, headRot, 1.0, 1.0, axFinR, ayFinR, drawW, drawH)
+    let finRRot = headRot + flap
+
+    let axAhoge = 312.0 / 720.0
+    let ayAhoge = 38.0 / 1020.0
+    let ahogePos = bfChildJoint(headPos.x, headPos.y, axNeck, ayNeck, headRot, 1.0, 1.0, axAhoge, ayAhoge, drawW, drawH)
+    let ahogeRot = headRot + dSin(t * 2.22 - 0.4) * (4.2 + 2.6 * wind)
+
+    let a = dClamp(alpha, 0.0, 1.0)
+    canvas.drawImage(
+        name: "bf2_hair_back",
+        cx: hairPos.x, cy: hairPos.y, width: drawW, height: drawH,
+        anchorX: axHair, anchorY: ayHair, rotationDeg: hairRot,
+        scaleX: hairSx, scaleY: 1.0, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "bf2_tail",
+        cx: tailPos.x, cy: tailPos.y, width: drawW, height: drawH,
+        anchorX: axTail, anchorY: ayTail, rotationDeg: tailRot,
+        scaleX: 1.0, scaleY: 1.0, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "bf2_body",
+        cx: bodyCx, cy: bodyCy, width: drawW, height: drawH,
+        anchorX: axWaist, anchorY: ayWaist, rotationDeg: bodyRot,
+        scaleX: bodySx, scaleY: bodySy, alpha: a, additive: false
+    )
+    let headSprite = bfSelectT2HeadSprite(t, joyBurst)
+    canvas.drawImage(
+        name: headSprite,
+        cx: headPos.x, cy: headPos.y, width: drawW, height: drawH,
+        anchorX: axNeck, anchorY: ayNeck, rotationDeg: headRot,
+        scaleX: 1.0, scaleY: 1.0, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "bf2_fin_l",
+        cx: finLPos.x, cy: finLPos.y, width: drawW, height: drawH,
+        anchorX: axFinL, anchorY: ayFinL, rotationDeg: finLRot,
+        scaleX: 1.0, scaleY: 1.0, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "bf2_fin_r",
+        cx: finRPos.x, cy: finRPos.y, width: drawW, height: drawH,
+        anchorX: axFinR, anchorY: ayFinR, rotationDeg: finRRot,
+        scaleX: 1.0, scaleY: 1.0, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "bf2_ahoge",
+        cx: ahogePos.x, cy: ahogePos.y, width: drawW, height: drawH,
+        anchorX: axAhoge, anchorY: ayAhoge, rotationDeg: ahogeRot,
+        scaleX: 1.0, scaleY: 1.0, alpha: a, additive: false
+    )
+
+    let gl2 = 0.5 + 0.5 * dSin(t * 2.1)
+    let crL = bfChildJoint(headPos.x, headPos.y, axNeck, ayNeck, headRot, 1.0, 1.0, 268.0 / 720.0, 78.0 / 1020.0, drawW, drawH)
+    let crR = bfChildJoint(headPos.x, headPos.y, axNeck, ayNeck, headRot, 1.0, 1.0, 396.0 / 720.0, 74.0 / 1020.0, drawW, drawH)
+    bfDrawStar4(canvas, crL.x, crL.y, drawW * 0.020, drawW * 0.025, withAlpha(pal.gold, (0.52 + 0.35 * gl2) * a))
+    bfDrawStar4(canvas, crR.x, crR.y, drawW * 0.020, drawW * 0.025, withAlpha(pal.pearl, (0.52 + 0.35 * (1.0 - gl2)) * a))
+}
+
+private func bfDrawT3Live2DRig(
+    canvas: DashCanvas,
+    drawCx: Double,
+    drawTopY: Double,
+    drawW: Double,
+    drawH: Double,
+    alpha: Double,
+    ctx: DashThemeContext,
+    pal: BigFishPalette
+) {
+    let t = dMax(0.0, ctx.now - 1700000000.0)
+    let fx = ctx.fx
+    let wind = dClamp(fx.speedFrac * 0.85 + fx.warpSurge * 0.25, 0.0, 1.0)
+    let gLean = dClamp((fx.loadOutFrac - fx.loadRegenFrac) * 1.15, -1.3, 1.3)
+    let flutter = dSin(fx.ambientPhase * DASH_PI * 2.0)
+
+    let lev = dSin(t * 1.06)
+    let sw3 = dSin(t * 0.66)
+    let swDelayed = dSin(t * 0.66 - 0.60)
+    let sc3 = 1.0 + 0.0065 * dSin(t * 1.18)
+
+    let axWaist = 360.0 / 720.0
+    let ayWaist = 572.0 / 1020.0
+    let bodyCx = drawCx + sw3 * (drawW * 0.0055) + gLean * 1.0
+    let bodyCy = drawTopY + ayWaist * drawH - lev * (drawH * 0.0065)
+    let bodyRot = sw3 * 0.55 - gLean * 0.45
+
+    let axHair = 360.0 / 720.0
+    let ayHair = 340.0 / 1020.0
+    let hairPos = bfChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, axHair, ayHair, drawW, drawH)
+    let hairRot = bodyRot + dSin(t * 1.36) * (0.45 + 0.55 * wind)
+    let hairSx = sc3 * (1.0 + 0.020 * wind + 0.009 * dSin(t * 1.36 + 0.8))
+
+    let axTail = 618.0 / 720.0
+    let ayTail = 725.0 / 1020.0
+    let tailPos = bfChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, axTail, ayTail, drawW, drawH)
+    let tailRot = bodyRot + dSin(t * 1.56 - 0.5) * (4.6 + 2.8 * wind) + flutter * (0.80 * wind)
+
+    let axScep = 362.0 / 720.0
+    let ayScep = 440.0 / 1020.0
+    let scepPos = bfChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, axScep, ayScep, drawW, drawH)
+    let scepDy = -dSin(t * 1.24 - 0.35) * (drawH * 0.0042)
+    let scepRot = bodyRot + dSin(t * 1.24 - 0.35) * 0.55
+
+    let axNeck = 360.0 / 720.0
+    let ayNeck = 188.0 / 1020.0
+    let headPos = bfChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, axNeck, ayNeck, drawW, drawH)
+    let headDy = dSin(t * 1.24) * (drawH * 0.0022)
+    let headRot = bodyRot + swDelayed * 0.72
+
+    let flap = dSin(t * 1.72) * (2.2 + 1.4 * wind)
+    let axFinL = 310.0 / 720.0
+    let ayFinL = 152.0 / 1020.0
+    let finLPos = bfChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, axFinL, ayFinL, drawW, drawH)
+    let finLRot = bodyRot - flap
+
+    let axFinR = 412.0 / 720.0
+    let ayFinR = 146.0 / 1020.0
+    let finRPos = bfChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, axFinR, ayFinR, drawW, drawH)
+    let finRRot = bodyRot + flap
+
+    let axAhoge = 358.0 / 720.0
+    let ayAhoge = 28.0 / 1020.0
+    let ahogePos = bfChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, axAhoge, ayAhoge, drawW, drawH)
+    let ahogeRot = bodyRot + dSin(t * 2.05 - 0.4) * (3.8 + 2.4 * wind)
+
+    let a = dClamp(alpha, 0.0, 1.0)
+    canvas.drawImage(
+        name: "bf3_hair_back",
+        cx: hairPos.x, cy: hairPos.y, width: drawW, height: drawH,
+        anchorX: axHair, anchorY: ayHair, rotationDeg: hairRot,
+        scaleX: hairSx, scaleY: sc3, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "bf3_tail",
+        cx: tailPos.x, cy: tailPos.y, width: drawW, height: drawH,
+        anchorX: axTail, anchorY: ayTail, rotationDeg: tailRot,
+        scaleX: sc3, scaleY: sc3, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "bf3_body",
+        cx: bodyCx, cy: bodyCy, width: drawW, height: drawH,
+        anchorX: axWaist, anchorY: ayWaist, rotationDeg: bodyRot,
+        scaleX: sc3, scaleY: sc3, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "bf3_scepter",
+        cx: scepPos.x, cy: scepPos.y + scepDy, width: drawW, height: drawH,
+        anchorX: axScep, anchorY: ayScep, rotationDeg: scepRot,
+        scaleX: sc3, scaleY: sc3, alpha: a, additive: false
+    )
+    let headSprite = bfSelectT3HeadSprite(t)
+    canvas.drawImage(
+        name: headSprite,
+        cx: headPos.x, cy: headPos.y + headDy, width: drawW, height: drawH,
+        anchorX: axNeck, anchorY: ayNeck, rotationDeg: headRot,
+        scaleX: sc3, scaleY: sc3, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "bf3_fin_l",
+        cx: finLPos.x, cy: finLPos.y, width: drawW, height: drawH,
+        anchorX: axFinL, anchorY: ayFinL, rotationDeg: finLRot,
+        scaleX: sc3, scaleY: sc3, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "bf3_fin_r",
+        cx: finRPos.x, cy: finRPos.y, width: drawW, height: drawH,
+        anchorX: axFinR, anchorY: ayFinR, rotationDeg: finRRot,
+        scaleX: sc3, scaleY: sc3, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "bf3_ahoge",
+        cx: ahogePos.x, cy: ahogePos.y, width: drawW, height: drawH,
+        anchorX: axAhoge, anchorY: ayAhoge, rotationDeg: ahogeRot,
+        scaleX: sc3, scaleY: sc3, alpha: a, additive: false
+    )
+
+    let sunBloom = 0.5 + 0.5 * dSin(t * 2.30)
+    let scepterGem = bfChildJoint(scepPos.x, scepPos.y + scepDy, axScep, ayScep, scepRot, sc3, sc3, 361.0 / 720.0, 260.0 / 1020.0, drawW, drawH)
+    let sr = drawW * (0.038 + 0.016 * sunBloom)
+    canvas.drawRadialGlow(cx: scepterGem.x, cy: scepterGem.y, radius: sr * 2.5, innerColor: withAlpha(pal.secondary, 0.44 * a), outerColor: withAlpha(pal.primary, 0.0))
+    bfDrawStar4(canvas, scepterGem.x, scepterGem.y, sr * 0.82, sr * 1.12, withAlpha(pal.pearl, (0.52 + 0.36 * sunBloom) * a))
+}
+
 public func drawBigFishTheme(
     canvas: DashCanvas,
     powerFX: PowerFXState,
@@ -1059,7 +1345,7 @@ private func bfDrawCharacterStage(
     canvas.fillLinearGradient(
         rect: DashRect(x: box.x, y: sashTopY, width: box.width, height: sashH),
         x1: box.midX, y1: sashTopY, x2: box.midX, y2: box.maxY,
-        colors: [withAlpha(pal.primary, 0.56), withAlpha(pal.secondary, 0.34), withAlpha(pal.bgDeep, 0.12)],
+        colors: [withAlpha(pal.primary, 0.44), withAlpha(pal.secondary, 0.24), withAlpha(pal.primary, 0.0)],
         locations: [0.0, 0.58, 1.0]
     )
     canvas.restore()
@@ -1117,10 +1403,7 @@ private func bfDrawCharacterStage(
         }
     }
 
-    // 2. 3-Tier Smooth Cross-Faded Character Forms (Tier 1 Waving Maid -> Tier 2 Laurel-Crown Fairy -> Tier 3 Holy Cloud-Sea Goddess)
-    let tLoc = dMax(0.0, ctx.now - 1700000000.0)
-    let gLean = dClamp((fx.loadOutFrac - fx.loadRegenFrac) * 1.25, -1.4, 1.4)
-
+    // 2. 3-Tier Smooth Cross-Faded Multi-Bone Live2D Character Forms
     if w1 > 0.008 {
         let a1 = dClamp(w1 * (1.36 - 0.36 * w1), 0.0, 1.0)
         bfDrawLive2DRig(canvas: canvas, drawCx: drawCx, drawTopY: drawTopY, drawW: drawW, drawH: drawH, alpha: a1, ctx: ctx, pal: pal)
@@ -1128,47 +1411,12 @@ private func bfDrawCharacterStage(
 
     if w2 > 0.008 {
         let a2 = dClamp(w2 * (1.36 - 0.36 * w2), 0.0, 1.0)
-        let br2 = dSin(tLoc * 1.34)
-        let sw2 = dSin(tLoc * 0.80)
-        let ax2 = 0.50
-        let ay2 = 0.60
-        let cx2 = drawCx + sw2 * (drawW * 0.006) + gLean * 1.2
-        let cy2 = drawTopY + ay2 * drawH - br2 * (drawH * 0.0042)
-        let rot2 = sw2 * 0.72 - gLean * 0.58
-        canvas.drawImage(
-            name: "bigfish_t2",
-            cx: cx2, cy: cy2, width: drawW, height: drawH,
-            anchorX: ax2, anchorY: ay2, rotationDeg: rot2,
-            scaleX: 1.0 - 0.003 * br2, scaleY: 1.0 + 0.0075 * br2, alpha: a2, additive: false
-        )
-        let gl2 = 0.5 + 0.5 * dSin(tLoc * 2.1)
-        let crL = bfChildJoint(cx2, cy2, ax2, ay2, rot2, 1.0, 1.0, 192.0 / 480.0, 58.0 / 680.0, drawW, drawH)
-        let crR = bfChildJoint(cx2, cy2, ax2, ay2, rot2, 1.0, 1.0, 278.0 / 480.0, 56.0 / 680.0, drawW, drawH)
-        bfDrawStar4(canvas, crL.x, crL.y, drawW * 0.022, drawW * 0.026, withAlpha(pal.gold, (0.52 + 0.35 * gl2) * a2))
-        bfDrawStar4(canvas, crR.x, crR.y, drawW * 0.022, drawW * 0.026, withAlpha(pal.pearl, (0.52 + 0.35 * (1.0 - gl2)) * a2))
+        bfDrawT2Live2DRig(canvas: canvas, drawCx: drawCx, drawTopY: drawTopY, drawW: drawW, drawH: drawH, alpha: a2, ctx: ctx, pal: pal)
     }
 
     if w3 > 0.008 {
         let a3 = dClamp(w3 * (1.36 - 0.36 * w3), 0.0, 1.0)
-        let lev = dSin(tLoc * 1.06)
-        let sw3 = dSin(tLoc * 0.66)
-        let ax3 = 0.50
-        let ay3 = 0.56
-        let cx3 = drawCx + sw3 * (drawW * 0.0055) + gLean * 1.0
-        let cy3 = drawTopY + ay3 * drawH + mHy(m, 6.0) - lev * (drawH * 0.0065)
-        let rot3 = sw3 * 0.55 - gLean * 0.45
-        let sc3 = 1.0 + 0.007 * dSin(tLoc * 1.18)
-        canvas.drawImage(
-            name: "bigfish_t3",
-            cx: cx3, cy: cy3, width: drawW * 1.03, height: drawH * 1.03,
-            anchorX: ax3, anchorY: ay3, rotationDeg: rot3,
-            scaleX: sc3, scaleY: sc3, alpha: a3, additive: false
-        )
-        let sunBloom = 0.5 + 0.5 * dSin(tLoc * 2.30)
-        let scepterGem = bfChildJoint(cx3, cy3, ax3, ay3, rot3, sc3, sc3, 240.0 / 480.0, 172.0 / 680.0, drawW * 1.03, drawH * 1.03)
-        let sr = drawW * (0.040 + 0.016 * sunBloom)
-        canvas.drawRadialGlow(cx: scepterGem.x, cy: scepterGem.y, radius: sr * 2.5, innerColor: withAlpha(pal.secondary, 0.44 * a3), outerColor: withAlpha(pal.primary, 0.0))
-        bfDrawStar4(canvas, scepterGem.x, scepterGem.y, sr * 0.82, sr * 1.12, withAlpha(pal.pearl, (0.52 + 0.36 * sunBloom) * a3))
+        bfDrawT3Live2DRig(canvas: canvas, drawCx: drawCx, drawTopY: drawTopY + mHy(m, 6.0), drawW: drawW * 1.03, drawH: drawH * 1.03, alpha: a3, ctx: ctx, pal: pal)
     }
 
     let transFlash = dMin(1.0, 3.8 * dMax(w1 * w2, dMax(w2 * w3, w1 * w3)))
@@ -1180,13 +1428,13 @@ private func bfDrawCharacterStage(
         )
     }
 
-    // Gentle bottom pedestal fade into dock (strictly confined to character width so dial stays bright!)
-    let fadeH = box.height * 0.09
-    let fadePad = mWx(m, 18.0)
+    // Subtle bottom seam blend into dock (zero heavy shadow band across legs/gown!)
+    let fadeH = box.height * 0.04
+    let fadePad = mWx(m, 10.0)
     canvas.fillLinearGradient(
         rect: DashRect(x: box.x - fadePad, y: box.maxY - fadeH, width: box.width + fadePad * 2.0, height: fadeH),
         x1: box.midX, y1: box.maxY - fadeH, x2: box.midX, y2: box.maxY,
-        colors: [withAlpha(pal.bgDeep, 0.0), withAlpha(pal.bgDeep, 0.85)],
+        colors: [withAlpha(pal.bgDeep, 0.0), withAlpha(pal.bgDeep, 0.22)],
         locations: [0.0, 1.0]
     )
 

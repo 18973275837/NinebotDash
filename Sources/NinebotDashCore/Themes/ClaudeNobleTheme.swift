@@ -336,6 +336,235 @@ private func cnDrawLive2DRig(
     cnDrawStar4(canvas, broochPos.x, broochPos.y, fR * 0.76, fR * 0.76, withAlpha(pal.gold, (0.60 + 0.26 * tsunMix) * a))
 }
 
+private func cnSelectT2HeadSprite(_ t: Double, _ tsunMix: Double) -> String {
+    let period = 5.2
+    let cycle = floorInt(t / period)
+    let phase = t - toDouble(cycle) * period
+    let blinkOffset = 1.40 + hashUnit(cycle, 77) * 1.55
+    let dt = phase - blinkOffset
+    if dt >= 0.0 && dt < 0.060 {
+        return "cn2_head_half"
+    } else if dt >= 0.060 && dt < 0.165 {
+        return "cn2_head_closed"
+    } else if dt >= 0.165 && dt < 0.225 {
+        return "cn2_head_half"
+    }
+    if tsunMix > 0.68 {
+        return "cn2_head_tsun"
+    }
+    return "cn2_head_open"
+}
+
+private func cnSelectT3HeadSprite(_ t: Double) -> String {
+    let prayPeriod = 8.8
+    let pCycle = floorInt(t / prayPeriod)
+    let pPhase = t - toDouble(pCycle) * prayPeriod
+    if pPhase >= 5.50 && pPhase < 5.62 {
+        return "cn3_head_half"
+    } else if pPhase >= 5.62 && pPhase < 6.75 {
+        return (pCycle % 2 == 0) ? "cn3_head_closed" : "cn3_head_serene"
+    } else if pPhase >= 6.75 && pPhase < 6.87 {
+        return "cn3_head_half"
+    }
+    let period = 5.5
+    let cycle = floorInt(t / period)
+    let phase = t - toDouble(cycle) * period
+    let blinkOffset = 1.45 + hashUnit(cycle, 97) * 1.55
+    let dt = phase - blinkOffset
+    if dt >= 0.0 && dt < 0.062 {
+        return "cn3_head_half"
+    } else if dt >= 0.062 && dt < 0.170 {
+        return "cn3_head_closed"
+    } else if dt >= 0.170 && dt < 0.232 {
+        return "cn3_head_half"
+    }
+    return "cn3_head_open"
+}
+
+private func cnDrawT2Live2DRig(
+    canvas: DashCanvas,
+    drawCx: Double,
+    drawTopY: Double,
+    drawW: Double,
+    drawH: Double,
+    alpha: Double,
+    ctx: DashThemeContext,
+    pal: ClaudePalette
+) {
+    let t = dMax(0.0, ctx.now - 1700000000.0)
+    let fx = ctx.fx
+    let wind = dClamp(fx.speedFrac * 0.85 + fx.warpSurge * 0.25, 0.0, 1.0)
+    let gLean = dClamp((fx.loadOutFrac - fx.loadRegenFrac) * 1.25, -1.3, 1.3)
+    let flutter = dSin(fx.ambientPhase * DASH_PI * 2.0)
+
+    let tsunPeriod = 7.6
+    let tCycle = floorInt(t / tsunPeriod)
+    let tPhase = t - toDouble(tCycle) * tsunPeriod
+    let tsunMix = (tPhase > 4.8 && tPhase < 6.7) ? dSin(((tPhase - 4.8) / 1.9) * DASH_PI) : 0.0
+
+    let breath = dSin(t * 1.26)
+    let sway = dSin(t * 0.72)
+    let swayDelayed = dSin(t * 0.72 - 0.64)
+
+    let axWaist = 360.0 / 720.0
+    let ayWaist = 612.0 / 1020.0
+    let bodyCx = drawCx + sway * (drawW * 0.0055) + gLean * 1.15
+    let bodyCy = drawTopY + ayWaist * drawH - breath * (drawH * 0.0040)
+    let bodySx = 1.0 - 0.0030 * breath
+    let bodySy = 1.0 + 0.0078 * breath
+    let bodyRot = sway * 0.66 - gLean * 0.55
+
+    let axHair = 360.0 / 720.0
+    let ayHair = 440.0 / 1020.0
+    let hairPos = cnChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axHair, ayHair, drawW, drawH)
+    let hairRot = bodyRot + dSin(t * 1.44) * (0.65 + 0.85 * wind) + flutter * (0.25 * wind)
+    let hairSx = 1.0 + 0.022 * wind + 0.009 * dSin(t * 1.44 + 0.7)
+
+    let axTome = 252.0 / 720.0
+    let ayTome = 445.0 / 1020.0
+    let tomeJoint = cnChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axTome, ayTome, drawW, drawH)
+    let tomeDy = -dSin(t * 1.26 - 0.45) * (drawH * 0.0038)
+    let tomeRot = bodyRot + dSin(t * 1.26 - 0.45) * 1.45
+
+    let axNeck = 368.0 / 720.0
+    let ayNeck = 192.0 / 1020.0
+    let headPos = cnChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axNeck, ayNeck, drawW, drawH)
+    let headLiftDy = -tsunMix * (drawH * 0.0038)
+    let headRot = bodyRot + swayDelayed * 1.45 + tsunMix * 1.65
+
+    let axTas = 456.0 / 720.0
+    let ayTas = 128.0 / 1020.0
+    let tasPos = cnChildJoint(headPos.x, headPos.y + headLiftDy, axNeck, ayNeck, headRot, 1.0, 1.0, axTas, ayTas, drawW, drawH)
+    let tasRot = headRot + dSin(t * 1.84 - 0.5) * (3.2 + 2.8 * wind) + tsunMix * 2.0
+
+    let a = dClamp(alpha, 0.0, 1.0)
+    canvas.drawImage(
+        name: "cn2_hair_back",
+        cx: hairPos.x, cy: hairPos.y, width: drawW, height: drawH,
+        anchorX: axHair, anchorY: ayHair, rotationDeg: hairRot,
+        scaleX: hairSx, scaleY: 1.0, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "cn2_body",
+        cx: bodyCx, cy: bodyCy, width: drawW, height: drawH,
+        anchorX: axWaist, anchorY: ayWaist, rotationDeg: bodyRot,
+        scaleX: bodySx, scaleY: bodySy, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "cn2_tome",
+        cx: tomeJoint.x, cy: tomeJoint.y + tomeDy, width: drawW, height: drawH,
+        anchorX: axTome, anchorY: ayTome, rotationDeg: tomeRot,
+        scaleX: 1.0, scaleY: 1.0, alpha: a, additive: false
+    )
+    let headSprite = cnSelectT2HeadSprite(t, tsunMix)
+    canvas.drawImage(
+        name: headSprite,
+        cx: headPos.x, cy: headPos.y + headLiftDy, width: drawW, height: drawH,
+        anchorX: axNeck, anchorY: ayNeck, rotationDeg: headRot,
+        scaleX: 1.0, scaleY: 1.0, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "cn2_tassels",
+        cx: tasPos.x, cy: tasPos.y, width: drawW, height: drawH,
+        anchorX: axTas, anchorY: ayTas, rotationDeg: tasRot,
+        scaleX: 1.0, scaleY: 1.0, alpha: a, additive: false
+    )
+
+    let gl2 = 0.5 + 0.5 * dSin(t * 2.0)
+    let tomeEmblem = cnChildJoint(tomeJoint.x, tomeJoint.y + tomeDy, axTome, ayTome, tomeRot, 1.0, 1.0, 226.0 / 720.0, 326.0 / 1020.0, drawW, drawH)
+    canvas.drawRadialGlow(cx: tomeEmblem.x, cy: tomeEmblem.y, radius: drawW * 0.062, innerColor: withAlpha(pal.gold, 0.38 * a * gl2), outerColor: withAlpha(pal.gold, 0.0))
+    cnDrawStar4(canvas, tomeEmblem.x, tomeEmblem.y, drawW * 0.020, drawW * 0.026, withAlpha(pal.pearl, (0.50 + 0.35 * gl2) * a))
+}
+
+private func cnDrawT3Live2DRig(
+    canvas: DashCanvas,
+    drawCx: Double,
+    drawTopY: Double,
+    drawW: Double,
+    drawH: Double,
+    alpha: Double,
+    ctx: DashThemeContext,
+    pal: ClaudePalette
+) {
+    let t = dMax(0.0, ctx.now - 1700000000.0)
+    let fx = ctx.fx
+    let wind = dClamp(fx.speedFrac * 0.85 + fx.warpSurge * 0.25, 0.0, 1.0)
+    let gLean = dClamp((fx.loadOutFrac - fx.loadRegenFrac) * 1.15, -1.25, 1.25)
+
+    let lev = dSin(t * 1.04)
+    let sw3 = dSin(t * 0.64)
+    let swDelayed = dSin(t * 0.64 - 0.62)
+    let sc3 = 1.0 + 0.0065 * dSin(t * 1.15)
+
+    let axWaist = 360.0 / 720.0
+    let ayWaist = 572.0 / 1020.0
+    let bodyCx = drawCx + sw3 * (drawW * 0.0050) + gLean * 0.95
+    let bodyCy = drawTopY + ayWaist * drawH - lev * (drawH * 0.0062)
+    let bodyRot = sw3 * 0.50 - gLean * 0.42
+
+    let axHair = 360.0 / 720.0
+    let ayHair = 340.0 / 1020.0
+    let hairPos = cnChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, axHair, ayHair, drawW, drawH)
+    let hairRot = bodyRot + dSin(t * 1.34) * (0.45 + 0.55 * wind)
+    let hairSx = sc3 * (1.0 + 0.022 * wind + 0.009 * dSin(t * 1.34 + 0.7))
+
+    let axScep = 362.0 / 720.0
+    let ayScep = 440.0 / 1020.0
+    let scepPos = cnChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, axScep, ayScep, drawW, drawH)
+    let scepDy = -dSin(t * 1.20 - 0.35) * (drawH * 0.0042)
+    let scepRot = bodyRot + dSin(t * 1.20 - 0.35) * 0.55
+
+    let axNeck = 362.0 / 720.0
+    let ayNeck = 172.0 / 1020.0
+    let headPos = cnChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, axNeck, ayNeck, drawW, drawH)
+    let headDy = dSin(t * 1.20) * (drawH * 0.0022)
+    let headRot = bodyRot + swDelayed * 0.75
+
+    let axTas = 420.0 / 720.0
+    let ayTas = 120.0 / 1020.0
+    let tasPos = cnChildJoint(headPos.x, headPos.y + headDy, axNeck, ayNeck, headRot, sc3, sc3, axTas, ayTas, drawW, drawH)
+    let tasRot = headRot + dSin(t * 1.82 - 0.5) * (3.4 + 2.6 * wind)
+
+    let a = dClamp(alpha, 0.0, 1.0)
+    canvas.drawImage(
+        name: "cn3_hair_back",
+        cx: hairPos.x, cy: hairPos.y, width: drawW, height: drawH,
+        anchorX: axHair, anchorY: ayHair, rotationDeg: hairRot,
+        scaleX: hairSx, scaleY: sc3, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "cn3_body",
+        cx: bodyCx, cy: bodyCy, width: drawW, height: drawH,
+        anchorX: axWaist, anchorY: ayWaist, rotationDeg: bodyRot,
+        scaleX: sc3, scaleY: sc3, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "cn3_scepter",
+        cx: scepPos.x, cy: scepPos.y + scepDy, width: drawW, height: drawH,
+        anchorX: axScep, anchorY: ayScep, rotationDeg: scepRot,
+        scaleX: sc3, scaleY: sc3, alpha: a, additive: false
+    )
+    let headSprite = cnSelectT3HeadSprite(t)
+    canvas.drawImage(
+        name: headSprite,
+        cx: headPos.x, cy: headPos.y + headDy, width: drawW, height: drawH,
+        anchorX: axNeck, anchorY: ayNeck, rotationDeg: headRot,
+        scaleX: sc3, scaleY: sc3, alpha: a, additive: false
+    )
+    canvas.drawImage(
+        name: "cn3_tassels",
+        cx: tasPos.x, cy: tasPos.y, width: drawW, height: drawH,
+        anchorX: axTas, anchorY: ayTas, rotationDeg: tasRot,
+        scaleX: sc3, scaleY: sc3, alpha: a, additive: false
+    )
+
+    let scepterBloom = 0.5 + 0.5 * dSin(t * 2.35)
+    let scepterHead = cnChildJoint(scepPos.x, scepPos.y + scepDy, axScep, ayScep, scepRot, sc3, sc3, 362.0 / 720.0, 245.0 / 1020.0, drawW, drawH)
+    let sr = drawW * (0.040 + 0.018 * scepterBloom)
+    canvas.drawRadialGlow(cx: scepterHead.x, cy: scepterHead.y, radius: sr * 2.6, innerColor: withAlpha(pal.gold, 0.48 * a), outerColor: withAlpha(pal.primary, 0.0))
+    cnDrawStar4(canvas, scepterHead.x, scepterHead.y, sr * 0.85, sr * 1.15, withAlpha(pal.pearl, (0.55 + 0.35 * scepterBloom) * a))
+}
+
 public func drawClaudeNobleTheme(
     canvas: DashCanvas,
     powerFX: PowerFXState,
@@ -1017,7 +1246,7 @@ private func cnDrawCharacterStage(
     canvas.fillLinearGradient(
         rect: DashRect(x: box.x, y: sashTopY, width: box.width, height: sashH),
         x1: box.midX, y1: sashTopY, x2: box.midX, y2: box.maxY,
-        colors: [withAlpha(pal.primary, 0.56), withAlpha(pal.secondary, 0.34), withAlpha(pal.bgDeep, 0.12)],
+        colors: [withAlpha(pal.primary, 0.44), withAlpha(pal.secondary, 0.24), withAlpha(pal.primary, 0.0)],
         locations: [0.0, 0.58, 1.0]
     )
     canvas.restore()
@@ -1072,10 +1301,7 @@ private func cnDrawCharacterStage(
         canvas.drawArc(cx: haloCx, cy: haloCy, radius: outerR, startDeg: 0.0, endDeg: 360.0, color: withAlpha(pal.pearl, 0.36 * sacredBoost), lineWidth: mLine(m, 1.4), cap: DashLineCap.butt)
     }
 
-    // 2. 3-Tier Smooth Cross-Faded Character Forms (Tier 1 Tsundere -> Tier 2 Tome-Holding Noble -> Tier 3 Sunburst Scepter High Saintess)
-    let tLoc = dMax(0.0, ctx.now - 1700000000.0)
-    let gLean = dClamp((fx.loadOutFrac - fx.loadRegenFrac) * 1.25, -1.3, 1.3)
-
+    // 2. 3-Tier Smooth Cross-Faded Multi-Bone Live2D Character Forms
     if w1 > 0.008 {
         let a1 = dClamp(w1 * (1.36 - 0.36 * w1), 0.0, 1.0)
         cnDrawLive2DRig(canvas: canvas, drawCx: drawCx, drawTopY: drawTopY, drawW: drawW, drawH: drawH, alpha: a1, ctx: ctx, pal: pal)
@@ -1083,47 +1309,12 @@ private func cnDrawCharacterStage(
 
     if w2 > 0.008 {
         let a2 = dClamp(w2 * (1.36 - 0.36 * w2), 0.0, 1.0)
-        let br2 = dSin(tLoc * 1.26)
-        let sw2 = dSin(tLoc * 0.72)
-        let ax2 = 0.50
-        let ay2 = 0.60
-        let cx2 = drawCx + sw2 * (drawW * 0.0055) + gLean * 1.15
-        let cy2 = drawTopY + ay2 * drawH - br2 * (drawH * 0.0040)
-        let rot2 = sw2 * 0.66 - gLean * 0.55
-        canvas.drawImage(
-            name: "claude_t2",
-            cx: cx2, cy: cy2, width: drawW, height: drawH,
-            anchorX: ax2, anchorY: ay2, rotationDeg: rot2,
-            scaleX: 1.0 - 0.003 * br2, scaleY: 1.0 + 0.0075 * br2, alpha: a2, additive: false
-        )
-        let gl2 = 0.5 + 0.5 * dSin(tLoc * 2.0)
-        let tomePos = cnChildJoint(cx2, cy2, ax2, ay2, rot2, 1.0, 1.0, 168.0 / 480.0, 226.0 / 680.0, drawW, drawH)
-        canvas.drawRadialGlow(cx: tomePos.x, cy: tomePos.y, radius: drawW * 0.065, innerColor: withAlpha(pal.gold, 0.38 * a2 * gl2), outerColor: withAlpha(pal.gold, 0.0))
-        cnDrawStar4(canvas, tomePos.x, tomePos.y, drawW * 0.022, drawW * 0.028, withAlpha(pal.pearl, (0.50 + 0.35 * gl2) * a2))
+        cnDrawT2Live2DRig(canvas: canvas, drawCx: drawCx, drawTopY: drawTopY, drawW: drawW, drawH: drawH, alpha: a2, ctx: ctx, pal: pal)
     }
 
     if w3 > 0.008 {
         let a3 = dClamp(w3 * (1.36 - 0.36 * w3), 0.0, 1.0)
-        let lev = dSin(tLoc * 1.04)
-        let sw3 = dSin(tLoc * 0.64)
-        let ax3 = 0.50
-        let ay3 = 0.56
-        let cx3 = drawCx + sw3 * (drawW * 0.005) + gLean * 0.95
-        let cy3 = drawTopY + ay3 * drawH + mHy(m, 6.0) - lev * (drawH * 0.0062)
-        let rot3 = sw3 * 0.50 - gLean * 0.42
-        let sc3 = 1.0 + 0.007 * dSin(tLoc * 1.15)
-        canvas.drawImage(
-            name: "claude_t3",
-            cx: cx3, cy: cy3, width: drawW * 1.03, height: drawH * 1.03,
-            anchorX: ax3, anchorY: ay3, rotationDeg: rot3,
-            scaleX: sc3, scaleY: sc3, alpha: a3, additive: false
-        )
-        let scepterBloom = 0.5 + 0.5 * dSin(tLoc * 2.35)
-        // Living Golden Sunburst Flare on the crest of her Sacred Scepter!
-        let scepterHead = cnChildJoint(cx3, cy3, ax3, ay3, rot3, sc3, sc3, 240.0 / 480.0, 232.0 / 680.0, drawW * 1.03, drawH * 1.03)
-        let sr = drawW * (0.042 + 0.018 * scepterBloom)
-        canvas.drawRadialGlow(cx: scepterHead.x, cy: scepterHead.y, radius: sr * 2.6, innerColor: withAlpha(pal.gold, 0.48 * a3), outerColor: withAlpha(pal.primary, 0.0))
-        cnDrawStar4(canvas, scepterHead.x, scepterHead.y, sr * 0.85, sr * 1.15, withAlpha(pal.pearl, (0.55 + 0.35 * scepterBloom) * a3))
+        cnDrawT3Live2DRig(canvas: canvas, drawCx: drawCx, drawTopY: drawTopY + mHy(m, 6.0), drawW: drawW * 1.03, drawH: drawH * 1.03, alpha: a3, ctx: ctx, pal: pal)
     }
 
     let transFlash = dMin(1.0, 3.8 * dMax(w1 * w2, dMax(w2 * w3, w1 * w3)))
@@ -1135,13 +1326,13 @@ private func cnDrawCharacterStage(
         )
     }
 
-    // Gentle bottom pedestal fade into dock (strictly confined to character width so dial stays bright!)
-    let fadeH = box.height * 0.09
-    let fadePad = mWx(m, 18.0)
+    // Subtle bottom seam blend into dock (zero heavy shadow band across legs/gown!)
+    let fadeH = box.height * 0.04
+    let fadePad = mWx(m, 10.0)
     canvas.fillLinearGradient(
         rect: DashRect(x: box.x - fadePad, y: box.maxY - fadeH, width: box.width + fadePad * 2.0, height: fadeH),
         x1: box.midX, y1: box.maxY - fadeH, x2: box.midX, y2: box.maxY,
-        colors: [withAlpha(pal.bgDeep, 0.0), withAlpha(pal.bgDeep, 0.85)],
+        colors: [withAlpha(pal.bgDeep, 0.0), withAlpha(pal.bgDeep, 0.22)],
         locations: [0.0, 1.0]
     )
 

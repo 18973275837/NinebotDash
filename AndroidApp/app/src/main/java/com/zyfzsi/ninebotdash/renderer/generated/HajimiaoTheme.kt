@@ -281,6 +281,177 @@ private fun hmDrawLive2DRig(canvas: DashCanvas, drawCx: Double, drawTopY: Double
     hmDrawStar4(canvas, pinPos.x, pinPos.y, starR, starR * 1.15, withAlpha(pal.pearl, (0.68 + 0.25 * glint) * a))
 }
 
+private fun hmSelectT2HeadSprite(t: Double, warpSurge: Double): String {
+    val period = 5.0
+    val cycle = floorInt(t / period)
+    val phase = t - toDouble(cycle) * period
+    val blinkOffset = 1.25 + hashUnit(cycle, 79) * 1.50
+    val dt = phase - blinkOffset
+    if (dt >= 0.0 && dt < 0.060) {
+        return "hm2_head_half"
+    } else if (dt >= 0.060 && dt < 0.165) {
+        return "hm2_head_closed"
+    } else if (dt >= 0.165 && dt < 0.225) {
+        return "hm2_head_half"
+    }
+    val winkPeriod = 6.8
+    val wCycle = floorInt(t / winkPeriod)
+    val wPhase = t - toDouble(wCycle) * winkPeriod
+    if ((wPhase > 4.4 && wPhase < 5.05) || (warpSurge > 0.78 && dSin(t * 2.8) > 0.45)) {
+        return "hm2_head_wink"
+    }
+    return "hm2_head_open"
+}
+
+private fun hmSelectT3HeadSprite(t: Double): String {
+    val prayPeriod = 8.4
+    val pCycle = floorInt(t / prayPeriod)
+    val pPhase = t - toDouble(pCycle) * prayPeriod
+    if (pPhase >= 5.20 && pPhase < 5.32) {
+        return "hm3_head_half"
+    } else if (pPhase >= 5.32 && pPhase < 6.45) {
+        return if ((pCycle % 2 == 0)) "hm3_head_closed" else "hm3_head_serene"
+    } else if (pPhase >= 6.45 && pPhase < 6.57) {
+        return "hm3_head_half"
+    }
+    val period = 5.4
+    val cycle = floorInt(t / period)
+    val phase = t - toDouble(cycle) * period
+    val blinkOffset = 1.40 + hashUnit(cycle, 83) * 1.55
+    val dt = phase - blinkOffset
+    if (dt >= 0.0 && dt < 0.062) {
+        return "hm3_head_half"
+    } else if (dt >= 0.062 && dt < 0.170) {
+        return "hm3_head_closed"
+    } else if (dt >= 0.170 && dt < 0.232) {
+        return "hm3_head_half"
+    }
+    return "hm3_head_open"
+}
+
+private fun hmDrawT2Live2DRig(canvas: DashCanvas, drawCx: Double, drawTopY: Double, drawW: Double, drawH: Double, alpha: Double, ctx: DashThemeContext, pal: HajimiaoPalette) {
+    val t = dMax(0.0, ctx.now - 1700000000.0)
+    val fx = ctx.fx
+    val wind = dClamp(fx.speedFrac * 0.85 + fx.warpSurge * 0.25, 0.0, 1.0)
+    val gLean = dClamp((fx.loadOutFrac - fx.loadRegenFrac) * 1.25, -1.4, 1.4)
+    val flutter = dSin(fx.ambientPhase * DASH_PI * 2.0)
+
+    val breath = dSin(t * 1.30)
+    val sway = dSin(t * 0.76)
+    val swayDelayed = dSin(t * 0.76 - 0.62)
+
+    val axWaist = 360.0 / 720.0
+    val ayWaist = 612.0 / 1020.0
+    val bodyCx = drawCx + sway * (drawW * 0.0060) + gLean * 1.2
+    val bodyCy = drawTopY + ayWaist * drawH - breath * (drawH * 0.0040)
+    val bodySx = 1.0 - 0.0032 * breath
+    val bodySy = 1.0 + 0.0078 * breath
+    val bodyRot = sway * 0.68 - gLean * 0.56
+
+    val axHair = 360.0 / 720.0
+    val ayHair = 420.0 / 1020.0
+    val hairPos = hmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axHair, ayHair, drawW, drawH)
+    val hairRot = bodyRot + dSin(t * 1.46) * (0.55 + 0.65 * wind) + flutter * (0.24 * wind)
+    val hairSx = 1.0 + 0.020 * wind + 0.009 * dSin(t * 1.46 + 0.8)
+
+    val axTail = 248.0 / 720.0
+    val ayTail = 775.0 / 1020.0
+    val tailPos = hmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axTail, ayTail, drawW, drawH)
+    val tailRot = bodyRot + dSin(t * 1.68 - 0.4) * (4.2 + 3.4 * wind) + flutter * (0.90 * wind)
+
+    // Pivot right near cheek-finger contact (346, 226) => <0.4px finger slip while ears & hair buns tilt briskly!
+    val axNeck = 346.0 / 720.0
+    val ayNeck = 226.0 / 1020.0
+    val headPos = hmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, bodySx, bodySy, axNeck, ayNeck, drawW, drawH)
+    val headRot = bodyRot + swayDelayed * 0.90 + breath * 0.35
+
+    val axEar = 292.0 / 720.0
+    val ayEar = 126.0 / 1020.0
+    val earPos = hmChildJoint(headPos.x, headPos.y, axNeck, ayNeck, headRot, 1.0, 1.0, axEar, ayEar, drawW, drawH)
+    val earRot = headRot + hmEarTwitchDeg(t + 1.7)
+
+    val axStL = 154.0 / 720.0
+    val ayStL = 256.0 / 1020.0
+    val stLBase = hmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot * 0.4, 1.0, 1.0, axStL, ayStL, drawW, drawH)
+    val stLDy = dSin(t * 1.95) * (drawH * 0.012)
+    val stLRot = dSin(t * 1.35) * 6.5
+
+    val axStR = 565.0 / 720.0
+    val ayStR = 175.0 / 1020.0
+    val stRBase = hmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot * 0.4, 1.0, 1.0, axStR, ayStR, drawW, drawH)
+    val stRDy = dCos(t * 1.85) * (drawH * 0.013)
+    val stRRot = -dSin(t * 1.28 + 0.7) * 6.5
+
+    val a = dClamp(alpha, 0.0, 1.0)
+    canvas.drawImage( name = "hm2_hair_back", cx = hairPos.x, cy = hairPos.y, width = drawW, height = drawH, anchorX = axHair, anchorY = ayHair, rotationDeg = hairRot, scaleX = hairSx, scaleY = 1.0, alpha = a, additive = false )
+    canvas.drawImage( name = "hm2_tail", cx = tailPos.x, cy = tailPos.y, width = drawW, height = drawH, anchorX = axTail, anchorY = ayTail, rotationDeg = tailRot, scaleX = 1.0, scaleY = 1.0, alpha = a, additive = false )
+    val headSprite = hmSelectT2HeadSprite(t, fx.warpSurge)
+    canvas.drawImage( name = headSprite, cx = headPos.x, cy = headPos.y, width = drawW, height = drawH, anchorX = axNeck, anchorY = ayNeck, rotationDeg = headRot, scaleX = 1.0, scaleY = 1.0, alpha = a, additive = false )
+    canvas.drawImage( name = "hm2_ear_l", cx = earPos.x, cy = earPos.y, width = drawW, height = drawH, anchorX = axEar, anchorY = ayEar, rotationDeg = earRot, scaleX = 1.0, scaleY = 1.0, alpha = a, additive = false )
+    canvas.drawImage( name = "hm2_body", cx = bodyCx, cy = bodyCy, width = drawW, height = drawH, anchorX = axWaist, anchorY = ayWaist, rotationDeg = bodyRot, scaleX = bodySx, scaleY = bodySy, alpha = a, additive = false )
+    val gl2 = 0.5 + 0.5 * dSin(t * 2.2)
+    val stScaleL = 1.0 + 0.045 * gl2
+    val stScaleR = 1.0 + 0.045 * (1.0 - gl2)
+    canvas.drawRadialGlow(cx = stLBase.x, cy = stLBase.y + stLDy, radius = drawW * 0.055, innerColor = withAlpha(pal.tertiary, 0.42 * a * gl2), outerColor = withAlpha(pal.tertiary, 0.0))
+    canvas.drawRadialGlow(cx = stRBase.x, cy = stRBase.y + stRDy, radius = drawW * 0.065, innerColor = withAlpha(pal.secondary, 0.42 * a * (1.0 - 0.5 * gl2)), outerColor = withAlpha(pal.secondary, 0.0))
+    canvas.drawImage( name = "hm2_star_l", cx = stLBase.x, cy = stLBase.y + stLDy, width = drawW, height = drawH, anchorX = axStL, anchorY = ayStL, rotationDeg = stLRot, scaleX = stScaleL, scaleY = stScaleL, alpha = a, additive = false )
+    canvas.drawImage( name = "hm2_star_r", cx = stRBase.x, cy = stRBase.y + stRDy, width = drawW, height = drawH, anchorX = axStR, anchorY = ayStR, rotationDeg = stRRot, scaleX = stScaleR, scaleY = stScaleR, alpha = a, additive = false )
+}
+
+private fun hmDrawT3Live2DRig(canvas: DashCanvas, drawCx: Double, drawTopY: Double, drawW: Double, drawH: Double, alpha: Double, ctx: DashThemeContext, pal: HajimiaoPalette) {
+    val t = dMax(0.0, ctx.now - 1700000000.0)
+    val fx = ctx.fx
+    val wind = dClamp(fx.speedFrac * 0.85 + fx.warpSurge * 0.25, 0.0, 1.0)
+    val gLean = dClamp((fx.loadOutFrac - fx.loadRegenFrac) * 1.15, -1.3, 1.3)
+    val flutter = dSin(fx.ambientPhase * DASH_PI * 2.0)
+
+    val lev = dSin(t * 1.08)
+    val sw3 = dSin(t * 0.68)
+    val swDelayed = dSin(t * 0.68 - 0.65)
+    val sc3 = 1.0 + 0.0065 * dSin(t * 1.18)
+
+    val axWaist = 374.0 / 720.0
+    val ayWaist = 572.0 / 1020.0
+    val bodyCx = drawCx + sw3 * (drawW * 0.0055) + gLean * 1.0
+    val bodyCy = drawTopY + ayWaist * drawH - lev * (drawH * 0.0065)
+    val bodyRot = sw3 * 0.55 - gLean * 0.45
+
+    val axHair = 280.0 / 720.0
+    val ayHair = 620.0 / 1020.0
+    val hairPos = hmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, axHair, ayHair, drawW, drawH)
+    val hairRot = bodyRot + dSin(t * 1.38) * (0.85 + 1.15 * wind) + flutter * (0.35 * wind)
+    val hairSx = sc3 * (1.0 + 0.024 * wind + 0.010 * dSin(t * 1.38 + 0.9))
+
+    val axNeck = 462.0 / 720.0
+    val ayNeck = 356.0 / 1020.0
+    val headPos = hmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, axNeck, ayNeck, drawW, drawH)
+    val headRot = bodyRot + swDelayed * 0.85 + lev * 0.35
+
+    val axEar = 348.0 / 720.0
+    val ayEar = 206.0 / 1020.0
+    val earPos = hmChildJoint(headPos.x, headPos.y, axNeck, ayNeck, headRot, sc3, sc3, axEar, ayEar, drawW, drawH)
+    val earRot = headRot + hmEarTwitchDeg(t + 3.1) * 0.88
+
+    val axCh = 576.0 / 720.0
+    val ayCh = 198.0 / 1020.0
+    val chPos = hmChildJoint(headPos.x, headPos.y, axNeck, ayNeck, headRot, sc3, sc3, axCh, ayCh, drawW, drawH)
+    val chRot = headRot + dSin(t * 1.78 - 0.5) * (3.2 + 2.8 * wind)
+
+    val a = dClamp(alpha, 0.0, 1.0)
+    canvas.drawImage( name = "hm3_hair_back", cx = hairPos.x, cy = hairPos.y, width = drawW, height = drawH, anchorX = axHair, anchorY = ayHair, rotationDeg = hairRot, scaleX = hairSx, scaleY = sc3, alpha = a, additive = false )
+    canvas.drawImage( name = "hm3_body", cx = bodyCx, cy = bodyCy, width = drawW, height = drawH, anchorX = axWaist, anchorY = ayWaist, rotationDeg = bodyRot, scaleX = sc3, scaleY = sc3, alpha = a, additive = false )
+    val headSprite = hmSelectT3HeadSprite(t)
+    canvas.drawImage( name = headSprite, cx = headPos.x, cy = headPos.y, width = drawW, height = drawH, anchorX = axNeck, anchorY = ayNeck, rotationDeg = headRot, scaleX = sc3, scaleY = sc3, alpha = a, additive = false )
+    canvas.drawImage( name = "hm3_ear_l", cx = earPos.x, cy = earPos.y, width = drawW, height = drawH, anchorX = axEar, anchorY = ayEar, rotationDeg = earRot, scaleX = sc3, scaleY = sc3, alpha = a, additive = false )
+    canvas.drawImage( name = "hm3_chains", cx = chPos.x, cy = chPos.y, width = drawW, height = drawH, anchorX = axCh, anchorY = ayCh, rotationDeg = chRot, scaleX = sc3, scaleY = sc3, alpha = a, additive = false )
+
+    val starBloom = 0.5 + 0.5 * dSin(t * 2.45)
+    val handStar = hmChildJoint(bodyCx, bodyCy, axWaist, ayWaist, bodyRot, sc3, sc3, 278.0 / 720.0, 392.0 / 1020.0, drawW, drawH)
+    val sr = drawW * (0.046 + 0.020 * starBloom)
+    canvas.drawRadialGlow(cx = handStar.x, cy = handStar.y, radius = sr * 2.6, innerColor = withAlpha(pal.gold, 0.46 * a), outerColor = withAlpha(pal.primary, 0.0))
+    hmDrawStar4(canvas, handStar.x, handStar.y, sr, sr * 1.18, withAlpha(pal.pearl, (0.55 + 0.35 * starBloom) * a))
+}
+
 fun drawHajimiaoTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
     val ctx = beginReactiveThemeFrame( themeKey = "hajimiao", canvas = canvas, state = reactiveFX, powerFX = powerFX, s = s )
     val pal = hmMakePalette(ctx.fx)
@@ -784,7 +955,7 @@ private fun hmDrawCharacterStage(canvas: DashCanvas, box: DashRect, navDockedLef
 
     canvas.save()
     canvas.clipPath(path = banner, evenOdd = false)
-    canvas.fillLinearGradient( rect = DashRect(x = box.x, y = sashTopY, width = box.width, height = sashH), x1 = box.midX, y1 = sashTopY, x2 = box.midX, y2 = box.maxY, colors = listOf(withAlpha(pal.primary, 0.56), withAlpha(pal.secondary, 0.34), withAlpha(pal.bgDeep, 0.12)), locations = listOf(0.0, 0.58, 1.0) )
+    canvas.fillLinearGradient( rect = DashRect(x = box.x, y = sashTopY, width = box.width, height = sashH), x1 = box.midX, y1 = sashTopY, x2 = box.midX, y2 = box.maxY, colors = listOf(withAlpha(pal.primary, 0.44), withAlpha(pal.secondary, 0.24), withAlpha(pal.primary, 0.0)), locations = listOf(0.0, 0.58, 1.0) )
     canvas.restore()
 
     val tapeX = if (navDockedLeft) (banX0 - mWx(m, 6.0)) else (banX1 + mWx(m, 6.0))
@@ -838,10 +1009,7 @@ private fun hmDrawCharacterStage(canvas: DashCanvas, box: DashRect, navDockedLef
         }
     }
 
-    // 2. 3-Tier Smooth Cross-Faded Character Forms (Tier 1 Cute >w< -> Tier 2 Confident Standing -> Tier 3 Starlight Prayer Goddess)
-    val tLoc = dMax(0.0, ctx.now - 1700000000.0)
-    val gLean = dClamp((fx.loadOutFrac - fx.loadRegenFrac) * 1.25, -1.4, 1.4)
-
+    // 2. 3-Tier Smooth Cross-Faded Multi-Bone Live2D Character Forms
     if (w1 > 0.008) {
         val a1 = dClamp(w1 * (1.36 - 0.36 * w1), 0.0, 1.0)
         hmDrawLive2DRig(canvas = canvas, drawCx = drawCx, drawTopY = drawTopY, drawW = drawW, drawH = drawH, alpha = a1, ctx = ctx, pal = pal)
@@ -849,38 +1017,12 @@ private fun hmDrawCharacterStage(canvas: DashCanvas, box: DashRect, navDockedLef
 
     if (w2 > 0.008) {
         val a2 = dClamp(w2 * (1.36 - 0.36 * w2), 0.0, 1.0)
-        val br2 = dSin(tLoc * 1.30)
-        val sw2 = dSin(tLoc * 0.76)
-        val ax2 = 0.50
-        val ay2 = 0.62
-        val cx2 = drawCx + sw2 * (drawW * 0.006) + gLean * 1.2
-        val cy2 = drawTopY + ay2 * drawH - br2 * (drawH * 0.0042)
-        val rot2 = sw2 * 0.72 - gLean * 0.58
-        canvas.drawImage( name = "hajimiao_t2", cx = cx2, cy = cy2, width = drawW, height = drawH, anchorX = ax2, anchorY = ay2, rotationDeg = rot2, scaleX = 1.0 - 0.003 * br2, scaleY = 1.0 + 0.0075 * br2, alpha = a2, additive = false )
-        val gl2 = 0.5 + 0.5 * dSin(tLoc * 2.2)
-        val stL = hmChildJoint(cx2, cy2, ax2, ay2, rot2, 1.0, 1.0, 88.0 / 480.0, 182.0 / 680.0, drawW, drawH)
-        val stR = hmChildJoint(cx2, cy2, ax2, ay2, rot2, 1.0, 1.0, 378.0 / 480.0, 136.0 / 680.0, drawW, drawH)
-        canvas.drawRadialGlow(cx = stL.x, cy = stL.y, radius = drawW * 0.055, innerColor = withAlpha(pal.tertiary, 0.42 * a2 * gl2), outerColor = withAlpha(pal.tertiary, 0.0))
-        canvas.drawRadialGlow(cx = stR.x, cy = stR.y, radius = drawW * 0.065, innerColor = withAlpha(pal.secondary, 0.42 * a2 * (1.0 - 0.5 * gl2)), outerColor = withAlpha(pal.secondary, 0.0))
+        hmDrawT2Live2DRig(canvas = canvas, drawCx = drawCx, drawTopY = drawTopY, drawW = drawW, drawH = drawH, alpha = a2, ctx = ctx, pal = pal)
     }
 
     if (w3 > 0.008) {
         val a3 = dClamp(w3 * (1.36 - 0.36 * w3), 0.0, 1.0)
-        val lev = dSin(tLoc * 1.08)
-        val sw3 = dSin(tLoc * 0.68)
-        val ax3 = 0.52
-        val ay3 = 0.56
-        val cx3 = drawCx + sw3 * (drawW * 0.0055) + gLean * 1.0
-        val cy3 = drawTopY + ay3 * drawH + mHy(m, 6.0) - lev * (drawH * 0.0065)
-        val rot3 = sw3 * 0.55 - gLean * 0.45
-        val sc3 = 1.0 + 0.007 * dSin(tLoc * 1.18)
-        canvas.drawImage( name = "hajimiao_t3", cx = cx3, cy = cy3, width = drawW * 1.03, height = drawH * 1.03, anchorX = ax3, anchorY = ay3, rotationDeg = rot3, scaleX = sc3, scaleY = sc3, alpha = a3, additive = false )
-        val starBloom = 0.5 + 0.5 * dSin(tLoc * 2.45)
-        // Living Sacred 4-Point Gemini Star Flare in her cupped hands!
-        val handStar = hmChildJoint(cx3, cy3, ax3, ay3, rot3, sc3, sc3, 182.0 / 480.0, 320.0 / 680.0, drawW * 1.03, drawH * 1.03)
-        val sr = drawW * (0.048 + 0.020 * starBloom)
-        canvas.drawRadialGlow(cx = handStar.x, cy = handStar.y, radius = sr * 2.6, innerColor = withAlpha(pal.gold, 0.46 * a3), outerColor = withAlpha(pal.primary, 0.0))
-        hmDrawStar4(canvas, handStar.x, handStar.y, sr, sr * 1.18, withAlpha(pal.pearl, (0.55 + 0.35 * starBloom) * a3))
+        hmDrawT3Live2DRig(canvas = canvas, drawCx = drawCx, drawTopY = drawTopY + mHy(m, 6.0), drawW = drawW * 1.03, drawH = drawH * 1.03, alpha = a3, ctx = ctx, pal = pal)
     }
 
     // Ascension Metamorphosis Shimmer Flash during Tier Cross-Fade!
@@ -889,10 +1031,10 @@ private fun hmDrawCharacterStage(canvas: DashCanvas, box: DashRect, navDockedLef
         canvas.drawRadialGlow( cx = box.midX, cy = drawTopY + drawH * 0.42, radius = drawW * 0.62, innerColor = withAlpha(pal.gold, 0.28 * transFlash), outerColor = withAlpha(pal.primary, 0.0) )
     }
 
-    // Gentle bottom pedestal fade into dock (strictly confined to character width so dial stays bright!)
-    val fadeH = box.height * 0.09
-    val fadePad = mWx(m, 18.0)
-    canvas.fillLinearGradient( rect = DashRect(x = box.x - fadePad, y = box.maxY - fadeH, width = box.width + fadePad * 2.0, height = fadeH), x1 = box.midX, y1 = box.maxY - fadeH, x2 = box.midX, y2 = box.maxY, colors = listOf(withAlpha(pal.bgDeep, 0.0), withAlpha(pal.bgDeep, 0.85)), locations = listOf(0.0, 1.0) )
+    // Subtle bottom seam blend into dock (zero heavy shadow band across legs/gown!)
+    val fadeH = box.height * 0.04
+    val fadePad = mWx(m, 10.0)
+    canvas.fillLinearGradient( rect = DashRect(x = box.x - fadePad, y = box.maxY - fadeH, width = box.width + fadePad * 2.0, height = fadeH), x1 = box.midX, y1 = box.maxY - fadeH, x2 = box.midX, y2 = box.maxY, colors = listOf(withAlpha(pal.bgDeep, 0.0), withAlpha(pal.bgDeep, 0.22)), locations = listOf(0.0, 1.0) )
 
     canvas.restore()
 }
