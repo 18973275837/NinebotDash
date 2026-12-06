@@ -1199,24 +1199,33 @@ def join_multiline_statements(lines: list[str]) -> list[tuple[str, str]]:
             continue
 
         indent = raw[: len(raw) - len(raw.lstrip())]
-        acc = stripped
+        parts = [stripped]
+        dp = db = 0
+        in_s = False
+        in_escape = False
+        in_comment = False
 
-        def needs_more(text: str) -> bool:
-            dp = db = 0
-            in_s = False
+        def scan_chunk(chunk: str) -> None:
+            nonlocal dp, db, in_s, in_escape, in_comment
+            if in_comment:
+                return
             k = 0
-            while k < len(text):
-                c = text[k]
+            n = len(chunk)
+            while k < n:
+                c = chunk[k]
                 if in_s:
-                    if c == "\\" and k + 1 < len(text):
-                        k += 1
+                    if in_escape:
+                        in_escape = False
+                    elif c == "\\":
+                        in_escape = True
                     elif c == '"':
                         in_s = False
                 else:
                     if c == '"':
                         in_s = True
-                    elif c == "/" and k + 1 < len(text) and text[k + 1] == "/":
-                        break
+                    elif c == "/" and k + 1 < n and chunk[k + 1] == "/":
+                        in_comment = True
+                        return
                     elif c == "(":
                         dp += 1
                     elif c == ")":
@@ -1226,29 +1235,37 @@ def join_multiline_statements(lines: list[str]) -> list[tuple[str, str]]:
                     elif c == "]":
                         db -= 1
                 k += 1
+
+        scan_chunk(stripped)
+        tail = stripped
+
+        def needs_more() -> bool:
             if dp > 0 or db > 0:
                 return True
-            t = text.rstrip()
-            if t.endswith((" ?", " :", "&&", "||", "+", "-", "*", "/")):
-                return True
-            return False
+            return tail.endswith((" ?", " :", "&&", "||", "+", "-", "*", "/"))
 
         while True:
-            if needs_more(acc) and i + 1 < len(lines):
+            if needs_more() and i + 1 < len(lines):
                 i += 1
                 nxt = lines[i].strip()
                 if nxt.startswith("//"):
                     continue
-                acc = acc + " " + nxt
+                parts.append(nxt)
+                scan_chunk(" " + nxt)
+                if nxt:
+                    tail = " " + nxt
                 continue
             if i + 1 < len(lines):
                 nxt = lines[i + 1].strip()
                 if nxt.startswith(("? ", ": ", "&& ", "|| ")):
                     i += 1
-                    acc = acc + " " + nxt
+                    parts.append(nxt)
+                    scan_chunk(" " + nxt)
+                    if nxt:
+                        tail = " " + nxt
                     continue
             break
-        merged.append((indent, acc))
+        merged.append((indent, " ".join(parts)))
         i += 1
     return merged
 
