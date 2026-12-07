@@ -122,7 +122,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .cyberSport: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
         case .trackPro: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
         case .daylightClean: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .motoSport: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
+        case .motoSport: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: true)
         case .hyperdrive: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
         case .firefly: return ThemeCapabilities(isReactiveLayout: false, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
         case .bladeSport: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
@@ -335,7 +335,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .cyberSport: return "赛博霓虹车机风格：青紫双色霓虹速度环搭配高对比度大号车速，辅以无框遥测读数、紧凑胎压状态与功率/纵向 G 共用圆表，层次分明且不刺眼，非常适合夜间城市骑行。"
         case .trackPro: return "赛道遥测横条风格：顶部配备全宽分段式速度与红线负荷灯带，搭配大字号车速、双向功率/纵向 G 计量条与无框遥测分区，信息密度均衡，兼顾日常通勤与激烈驾驶读数。"
         case .daylightClean: return "白底黑字日间高反差风格：纯白底色配粗黑超大号车速、高对比度进度刻度条与深色紧凑胎压/电量读数，大幅抑制正午户外强光反射，烈日直视依然一眼可读。"
-        case .motoSport: return "机车全彩 TFT 座舱风格：高挑斜体超大车速搭配经典弧形拐角三色渐升速度带与 20 段锥形功率/纵向 G 量程弧，左侧配备可随导航热插拔动态折叠的 9 阶斜切电量阶梯柱与紧凑胎压栏。"
+        case .motoSport: return "机车全彩 TFT 座舱风格：高挑斜体超大车速搭配经典弧形拐角三色渐升速度带、右上角斜切实车档位徽章（支持切档动效）与 20 段锥形功率/纵向 G 量程弧，左侧配备可随导航热插拔动态折叠的 9 阶斜切电量阶梯柱与紧凑胎压栏。"
         case .hyperdrive: return "超维环形反应堆风格：分段式圆形速度主环配合随里程旋转的装饰外环与功率/纵向 G 能量弧，发起高德导航时主环平滑平移让位，科技感与信息清晰度兼得。"
         case .firefly: return "崩坏星穹铁道流萤主题仪表：多层骨骼驱动伪 Live2D 呼吸眨眼立绘与随速飘动长发，叠加萨姆四型完全燃烧等离子光翼与萤火粒子特效。（非商业同人致敬二创，角色与游戏标识版权归米哈游《崩坏：星穹铁道》所有）"
         case .bladeSport: return "橙黑锋锐折线运动风格：超大斜体主车速搭配折线形功率/纵向 G 推进带与动能回收槽，右侧无框直显实时功率、峰值功率与骑行统计，支持导航视口动态让位。"

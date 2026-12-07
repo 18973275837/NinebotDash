@@ -5202,15 +5202,18 @@ class NinebotDashCoreTest {
         // 1. Declarative `usesGear` theme capability contract: only gear-aware themes opt into DIS 0x01:0x09 polling
         assertTrue(DashboardTheme.GEAR_SHIFT.capabilities.usesGear)
         assertTrue(DashboardTheme.GEAR_SHIFT.capabilities.requiresNinebotBLE)
+        assertTrue(DashboardTheme.MOTO_SPORT.capabilities.usesGear)
+        assertFalse(DashboardTheme.MOTO_SPORT.capabilities.requiresNinebotBLE)
+        val gearAwareThemes = setOf(DashboardTheme.GEAR_SHIFT, DashboardTheme.MOTO_SPORT)
         for (theme in DashboardTheme.entries) {
-            if (theme != DashboardTheme.GEAR_SHIFT) {
+            if (theme !in gearAwareThemes) {
                 assertFalse("${theme.rawValue} does not render gear and must stay usesGear=false", theme.capabilities.usesGear)
             }
         }
 
         // 2. Policy truth table
         val nonGearCaps = DashboardTheme.CYBER_SPORT.capabilities
-        val gearBadgeCaps = ThemeCapabilities(isReactiveLayout = true, requiresNinebotBLE = false, usesGear = true)
+        val gearBadgeCaps = DashboardTheme.MOTO_SPORT.capabilities
         val gearCinemaCaps = DashboardTheme.GEAR_SHIFT.capabilities
 
         assertEquals(NinebotGearPollingMode.OFF, NinebotBLETelemetryClient.resolveGearPollingMode(nonGearCaps, false, false))

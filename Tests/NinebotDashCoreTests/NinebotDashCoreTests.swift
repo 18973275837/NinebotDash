@@ -7619,13 +7619,16 @@ final class NinebotDashCoreTests: XCTestCase {
         // 1. Declarative `usesGear` theme capability contract: only gear-aware themes opt into DIS 0x01:0x09 polling
         XCTAssertTrue(DashboardTheme.gearShift.capabilities.usesGear)
         XCTAssertTrue(DashboardTheme.gearShift.capabilities.requiresNinebotBLE)
-        for theme in DashboardTheme.allCases where theme != .gearShift {
+        XCTAssertTrue(DashboardTheme.motoSport.capabilities.usesGear)
+        XCTAssertFalse(DashboardTheme.motoSport.capabilities.requiresNinebotBLE)
+        let gearAwareThemes: Set<DashboardTheme> = [.gearShift, .motoSport]
+        for theme in DashboardTheme.allCases where !gearAwareThemes.contains(theme) {
             XCTAssertFalse(theme.capabilities.usesGear, "\(theme.rawValue) does not render gear and must stay usesGear=false")
         }
 
-        // 2. Policy truth table: non-gear themes & external-controller gear -> .off; BLE advanced diagnostics -> .standard; gearShift -> .fast
+        // 2. Policy truth table: non-gear themes & external-controller gear -> .off; BLE advanced diagnostics -> .standard; motoSport -> .standard; gearShift -> .fast
         let nonGearCaps = DashboardTheme.cyberSport.capabilities
-        let gearBadgeCaps = ThemeCapabilities(isReactiveLayout: true, requiresNinebotBLE: false, usesGear: true)
+        let gearBadgeCaps = DashboardTheme.motoSport.capabilities
         let gearCinemaCaps = DashboardTheme.gearShift.capabilities
 
         XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: nonGearCaps, diagnosticProbeActive: false, externalControllerSuppliesGear: false), .off)
@@ -8141,6 +8144,126 @@ final class NinebotDashCoreTests: XCTestCase {
         renderer.clearSpriteCache()
         XCTAssertEqual(renderer.spriteCacheByteCount, 0)
         XCTAssertEqual(renderer.spriteCacheEntryCount, 0)
+    }
+
+    func testMotoSportGearBadgeAllGearsParkHiddenAndShiftAnimation() throws {
+        // 1. Verify all 7 Ninebot/Park gear labels (P/A/E/D/S/X1/X2) and external controller labels render cleanly
+        let probe = StubGearDashCanvas()
+        let pfx = PowerFXState()
+        let rfx = ReactiveThemeState()
+        var t = Date(timeIntervalSinceReferenceDate: 750_000_000)
+
+        // 1a. Pure GPS-only mode (no gear, no BLE lock) MUST hide badge cleanly (zero gear letters)
+        let gpsSnap = TelemetrySnapshot(
+            speedKmh: 48.0,
+            telemetrySource: .gpsIMU,
+            bleConnected: false,
+            timestamp: t,
+            maxScaleKmh: 80.0
+        )
+        probe.recordedTexts.removeAll()
+        drawMotoSportTheme(canvas: probe, powerFX: pfx, reactiveFX: rfx, s: gpsSnap)
+        for gearToken in ["P", "A", "E", "D", "S", "X1", "X2"] {
+            XCTAssertFalse(probe.recordedTexts.contains(gearToken), "GPS-only MotoSport must hide gear badge (found \(gearToken))")
+        }
+
+        // 1b. Locked/powered-off vehicle at 0 km/h shows Park badge "P"
+        t = t.addingTimeInterval(3.0)
+        let parkSnap = TelemetrySnapshot(
+            speedKmh: 0.0,
+            telemetrySource: .vehicleBLE,
+            vehiclePowerWatts: 0.0,
+            vehicleBatteryPercent: 86,
+            vehicleMainPowerOn: false,
+            bleConnected: true,
+            timestamp: t,
+            maxScaleKmh: 80.0,
+            vehicleGear: VehicleGearReading.fromNinebotRaw(2)
+        )
+        probe.recordedTexts.removeAll()
+        drawMotoSportTheme(canvas: probe, powerFX: pfx, reactiveFX: rfx, s: parkSnap)
+        XCTAssertTrue(probe.recordedTexts.contains("P"), "Locked vehicle at 0 km/h should render Park badge P, got \(probe.recordedTexts)")
+
+        // 1c. All Ninebot live gears A / E / D / S / X1 / X2 render their exact label
+        let ninebotGears: [(Int, String)] = [(0, "A"), (1, "E"), (2, "D"), (3, "S"), (5, "X1"), (6, "X2")]
+        for (raw, expected) in ninebotGears {
+            t = t.addingTimeInterval(3.0) // snap steady state
+            let snap = TelemetrySnapshot(
+                speedKmh: 48.0,
+                telemetrySource: .vehicleBLE,
+                vehiclePowerWatts: 1200.0,
+                vehicleBatteryPercent: 84,
+                vehicleMainPowerOn: true,
+                bleConnected: true,
+                timestamp: t,
+                maxScaleKmh: 80.0,
+                vehicleGear: VehicleGearReading.fromNinebotRaw(raw)
+            )
+            probe.recordedTexts.removeAll()
+            drawMotoSportTheme(canvas: probe, powerFX: pfx, reactiveFX: rfx, s: snap)
+            XCTAssertTrue(probe.recordedTexts.contains(expected), "Expected MotoSport gear \(expected), got \(probe.recordedTexts)")
+        }
+
+        // 1d. External controller gears (R / N / 1 / 2 / 3) render cleanly
+        for (raw, expected) in [(-1, "R"), (0, "N"), (1, "1"), (2, "2"), (3, "3")] {
+            t = t.addingTimeInterval(3.0)
+            let snap = TelemetrySnapshot(
+                speedKmh: 36.0,
+                telemetrySource: .externalController,
+                vehiclePowerWatts: 950.0,
+                vehicleBatteryPercent: 80,
+                vehicleMainPowerOn: true,
+                bleConnected: true,
+                timestamp: t,
+                maxScaleKmh: 80.0,
+                vehicleGear: VehicleGearReading.fromExternalControllerRaw(raw)
+            )
+            probe.recordedTexts.removeAll()
+            drawMotoSportTheme(canvas: probe, powerFX: pfx, reactiveFX: rfx, s: snap)
+            XCTAssertTrue(probe.recordedTexts.contains(expected), "Expected external gear \(expected), got \(probe.recordedTexts)")
+        }
+
+        // 2. Live upshift D -> S animation emits both outgoing "D" and incoming "S" during slot-roll window (t=0.066s), then settles cleanly to "S"
+        t = t.addingTimeInterval(3.0)
+        let dSnap = TelemetrySnapshot(
+            speedKmh: 48.0,
+            telemetrySource: .vehicleBLE,
+            vehiclePowerWatts: 1200.0,
+            vehicleBatteryPercent: 84,
+            vehicleMainPowerOn: true,
+            bleConnected: true,
+            timestamp: t,
+            maxScaleKmh: 80.0,
+            vehicleGear: VehicleGearReading.fromNinebotRaw(2)
+        )
+        drawMotoSportTheme(canvas: probe, powerFX: pfx, reactiveFX: rfx, s: dSnap)
+
+        var shiftSnap = dSnap
+        shiftSnap.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
+        for step in 1...2 {
+            t = t.addingTimeInterval(0.033)
+            shiftSnap.timestamp = t
+            probe.recordedTexts.removeAll()
+            drawMotoSportTheme(canvas: probe, powerFX: pfx, reactiveFX: rfx, s: shiftSnap)
+            if step == 2 {
+                XCTAssertEqual(rfx.gearShiftDirection, 1)
+                XCTAssertTrue(probe.recordedTexts.contains("D"), "Outgoing gear D should roll out during early shift, got \(probe.recordedTexts)")
+                XCTAssertTrue(probe.recordedTexts.contains("S"), "Incoming gear S should roll in during early shift, got \(probe.recordedTexts)")
+            }
+        }
+        t = t.addingTimeInterval(0.75)
+        shiftSnap.timestamp = t
+        probe.recordedTexts.removeAll()
+        drawMotoSportTheme(canvas: probe, powerFX: pfx, reactiveFX: rfx, s: shiftSnap)
+        XCTAssertTrue(probe.recordedTexts.contains("S"))
+        XCTAssertFalse(probe.recordedTexts.contains("D"))
+
+        // 3. Offscreen pixel-buffer render sanity across Park, D, and S shift frames
+        let renderer = DashboardRenderer()
+        for snap in [parkSnap, dSnap, shiftSnap] {
+            let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: snap, theme: .motoSport))
+            XCTAssertEqual(CVPixelBufferGetWidth(pb), DashboardRenderer.width)
+        }
     }
 }
 

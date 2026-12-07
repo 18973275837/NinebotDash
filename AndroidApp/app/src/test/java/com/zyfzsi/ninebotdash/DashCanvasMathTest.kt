@@ -617,4 +617,116 @@ class DashCanvasMathTest {
         }
         assertTrue("Expected Gemini/DeepSeek/Claude logos and multi-tier sprites", drawnSprites.containsAll(listOf("logo_gemini", "logo_deepseek", "logo_claude", "hajimiao_body", "hm2_body", "hm3_body", "bigfish_body", "bf2_body", "bf3_body", "claude_body", "cn2_body", "cn3_body")))
     }
+
+    @Test
+    fun motoSportGearBadgeRendersAllGearsParkHiddenAndShiftAnimation() {
+        val texts = ArrayList<String>()
+        val probe = object : DashCanvas {
+            override var screen: DashScreenProfile = DashScreenProfile.FIVE_INCH
+            override fun save() {}
+            override fun restore() {}
+            override fun translate(dx: Double, dy: Double) {}
+            override fun scale(sx: Double, sy: Double) {}
+            override fun clipRect(rect: DashRect) {}
+            override fun clipPath(path: DashPath, evenOdd: Boolean) {}
+            override fun clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
+            override fun clipOutKeepouts() {}
+            override fun clipOutNinebotKeepouts() {}
+            override fun setShadow(blur: Double, color: DashColor) {}
+            override fun clearShadow() {}
+            override fun fillRect(rect: DashRect, color: DashColor) {}
+            override fun fillPath(path: DashPath, color: DashColor) {}
+            override fun strokePath(path: DashPath, color: DashColor, lineWidth: Double, cap: DashLineCap, join: DashLineJoin, dash: List<Double>?) {}
+            override fun fillCircle(cx: Double, cy: Double, radius: Double, color: DashColor) {}
+            override fun drawLine(x1: Double, y1: Double, x2: Double, y2: Double, color: DashColor, width: Double, cap: DashLineCap) {}
+            override fun drawArc(cx: Double, cy: Double, radius: Double, startDeg: Double, endDeg: Double, color: DashColor, lineWidth: Double, cap: DashLineCap) {}
+            override fun drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            override fun drawSolidCard(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            override fun drawGlassCard(rect: DashRect) {}
+            override fun fillLinearGradient(rect: DashRect, x1: Double, y1: Double, x2: Double, y2: Double, colors: List<DashColor>, locations: List<Double>?) {}
+            override fun drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {}
+            override fun drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: List<DashColor>, locations: List<Double>) {}
+            override fun drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Boolean, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {
+                texts.add(text)
+            }
+            override fun drawGradientText(text: String, x: Double, y: Double, size: Double, colors: List<DashColor>, glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Boolean) {}
+            override fun drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Boolean) {}
+        }
+
+        val pfx = PowerFXState()
+        val rfx = ReactiveThemeState()
+        var tMs = 1_760_000_000_000L
+
+        // 1. GPS-only mode hides badge completely
+        texts.clear()
+        drawMotoSportTheme(probe, pfx, rfx, TelemetrySnapshot(speedKmh = 48.0, telemetrySource = TelemetrySource.GPS_IMU, bleConnected = false, timestampMs = tMs))
+        for (tok in listOf("P", "A", "E", "D", "S", "X1", "X2")) {
+            assertFalse("GPS-only MotoSport must hide gear $tok", texts.contains(tok))
+        }
+
+        // 2. Locked/parked vehicle at 0 km/h shows "P"
+        tMs += 3_000L
+        texts.clear()
+        drawMotoSportTheme(
+            probe, pfx, rfx,
+            TelemetrySnapshot(
+                speedKmh = 0.0,
+                telemetrySource = TelemetrySource.VEHICLE_BLE,
+                vehicleMainPowerOn = false,
+                bleConnected = true,
+                timestampMs = tMs,
+                vehicleGear = VehicleGearReading.fromNinebotRaw(2)
+            )
+        )
+        assertTrue("Expected Park badge P, got $texts", texts.contains("P"))
+
+        // 3. All live Ninebot gears A / E / D / S / X1 / X2 render cleanly
+        for ((raw, expected) in listOf(0 to "A", 1 to "E", 2 to "D", 3 to "S", 5 to "X1", 6 to "X2")) {
+            tMs += 3_000L
+            texts.clear()
+            drawMotoSportTheme(
+                probe, pfx, rfx,
+                TelemetrySnapshot(
+                    speedKmh = 48.0,
+                    telemetrySource = TelemetrySource.VEHICLE_BLE,
+                    vehiclePowerWatts = 1200.0,
+                    vehicleMainPowerOn = true,
+                    bleConnected = true,
+                    timestampMs = tMs,
+                    vehicleGear = VehicleGearReading.fromNinebotRaw(raw)
+                )
+            )
+            assertTrue("Expected MotoSport gear $expected, got $texts", texts.contains(expected))
+        }
+
+        // 4. Upshift D -> S animates outgoing D + incoming S then settles cleanly
+        tMs += 3_000L
+        val baseD = TelemetrySnapshot(
+            speedKmh = 48.0,
+            telemetrySource = TelemetrySource.VEHICLE_BLE,
+            vehiclePowerWatts = 1200.0,
+            vehicleMainPowerOn = true,
+            bleConnected = true,
+            timestampMs = tMs,
+            vehicleGear = VehicleGearReading.fromNinebotRaw(2)
+        )
+        drawMotoSportTheme(probe, pfx, rfx, baseD)
+
+        val shiftedS = baseD.copy(vehicleGear = VehicleGearReading.fromNinebotRaw(3))
+        for (step in 1..2) {
+            tMs += 33L
+            texts.clear()
+            drawMotoSportTheme(probe, pfx, rfx, shiftedS.copy(timestampMs = tMs))
+            if (step == 2) {
+                assertEquals(1, rfx.gearShiftDirection)
+                assertTrue("Expected outgoing D during shift, got $texts", texts.contains("D"))
+                assertTrue("Expected incoming S during shift, got $texts", texts.contains("S"))
+            }
+        }
+        tMs += 750L
+        texts.clear()
+        drawMotoSportTheme(probe, pfx, rfx, shiftedS.copy(timestampMs = tMs))
+        assertTrue(texts.contains("S"))
+        assertFalse(texts.contains("D"))
+    }
 }
