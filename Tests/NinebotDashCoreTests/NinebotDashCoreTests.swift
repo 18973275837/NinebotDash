@@ -1400,6 +1400,7 @@ final class NinebotDashCoreTests: XCTestCase {
             func clipPath(path: DashPath, evenOdd: Bool) {}
             func clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
             func clipOutKeepouts() {}
+            func clipOutNinebotKeepouts() {}
             func setShadow(blur: Double, color: DashColor) {}
             func clearShadow() {}
             func fillRect(rect: DashRect, color: DashColor) {}
@@ -4671,6 +4672,7 @@ final class NinebotDashCoreTests: XCTestCase {
             func clipPath(path: DashPath, evenOdd: Bool) {}
             func clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
             func clipOutKeepouts() {}
+            func clipOutNinebotKeepouts() {}
             func setShadow(blur: Double, color: DashColor) {}
             func clearShadow() {}
             func fillRect(rect: DashRect, color: DashColor) {}
@@ -6163,6 +6165,198 @@ final class NinebotDashCoreTests: XCTestCase {
         }
         XCTAssertEqual(fxLong.takeoverMix, 1.0, accuracy: 1e-6, "Past 3.0s + 0.72s dissolve, must lock at 100% Pure Nitro")
         XCTAssertEqual(fxLong.strobeMix, 0.0, accuracy: 1e-6)
+    }
+
+    func testPluggableNitroEffectDispatchDefaultAndCustomOverride() throws {
+        // 1. Themes without `// nitroEntry:` default to Fancy's built-in Nitro effect and opaque Stage-3 skip
+        for theme in DashboardTheme.allCases {
+            XCTAssertFalse(theme.capabilities.hasCustomNitroEffect, "\(theme.rawValue) has no nitroEntry and must use default Nitro")
+            XCTAssertFalse(theme.capabilities.nitroOpaqueTakeover)
+        }
+
+        let fx = NitroOverlayFXState()
+        XCTAssertFalse(isNitroOverlayFXVisible(fx))
+        XCTAssertFalse(shouldSkipBaseThemeForNitro(theme: .cyberSport, nitroFX: fx))
+
+        // 2. Verify new immediate `activeMix`, `effectTime`, `dt`, and `didSnap` channels alongside 3-stage state machine
+        let baseT = 1_700_004_000.0
+        var snap = TelemetrySnapshot(
+            speedKmh: 58.0, maxSpeedKmh: 68.0, avgSpeedKmh: 40.0, tripDistanceKm: 9.2,
+            hasGPSFix: true, longitudinalG: 0.34,
+            telemetrySource: .vehicleBLE, vehiclePowerWatts: 2400.0, peakPowerWatts: 3000.0,
+            vehicleBatteryPercent: 80, vehicleBatteryVoltage: 76.0,
+            batterySourceKind: .vehicleBLE, batteryNominalVoltage: 72,
+            vehicleRangeKm: 52.0, vehicleMainPowerOn: true, bleConnected: true,
+            timestamp: Date(timeIntervalSince1970: baseT), isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+        )
+        stepNitroOverlayFX(fx: fx, s: snap, themeKey: "cyber")
+        XCTAssertTrue(fx.didSnap)
+        XCTAssertEqual(fx.activeMix, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(fx.effectTime, 0.0, accuracy: 1e-6)
+        XCTAssertFalse(isNitroOverlayFXVisible(fx))
+
+        // Trigger with default 2.0s strobeDelaySec: Stage 1 has takeoverMix == 0, yet activeMix ramps up immediately!
+        snap.nitro = NitroReading(
+            isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+            levelPercent: 88.0, intensity: 1.0, isFactorySource: false,
+            colorId: "gold", strobeDelaySec: 2.0
+        )
+        for step in 1...6 { // 0.30s into Stage 1
+            snap.timestamp = Date(timeIntervalSince1970: baseT + Double(step) * 0.05)
+            stepNitroOverlayFX(fx: fx, s: snap, themeKey: "cyber")
+        }
+        XCTAssertFalse(fx.didSnap)
+        XCTAssertEqual(fx.dt, 0.05, accuracy: 1e-6)
+        XCTAssertEqual(fx.strobeMix, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(fx.takeoverMix, 0.0, accuracy: 1e-6)
+        XCTAssertGreaterThan(fx.activeMix, 0.85, "Immediate activeMix must ramp up promptly during Stage 1 for 1-stage custom Nitro effects")
+        XCTAssertEqual(fx.effectTime, 0.30, accuracy: 1e-4)
+        XCTAssertTrue(isNitroOverlayFXVisible(fx))
+        XCTAssertFalse(shouldSkipBaseThemeForNitro(theme: .cyberSport, nitroFX: fx))
+
+        // Fade out cleanly back to 0
+        snap.nitro.isActive = false
+        for step in 7...50 { // +2.20s
+            snap.timestamp = Date(timeIntervalSince1970: baseT + Double(step) * 0.05)
+            stepNitroOverlayFX(fx: fx, s: snap, themeKey: "cyber")
+        }
+        XCTAssertEqual(fx.activeMix, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(fx.effectTime, 0.0, accuracy: 1e-6)
+        XCTAssertFalse(isNitroOverlayFXVisible(fx))
+
+        // 3. ReactiveThemeState.nitroMix & DashReactiveSignals.isNitroActive stay in sync for base-theme coordination
+        let rState = ReactiveThemeState()
+        let pState = PowerFXState()
+        var reactiveSnap = snap
+        reactiveSnap.nitro = NitroReading(isEnabled: true, hasTank: true, isOpen: true, isActive: true, levelPercent: 90.0, intensity: 1.0)
+        final class DummyCanvas: DashCanvas {
+            var screen: DashScreenProfile = .fiveInch
+            func save() {}
+            func restore() {}
+            func translate(dx: Double, dy: Double) {}
+            func scale(sx: Double, sy: Double) {}
+            func clipRect(rect: DashRect) {}
+            func clipPath(path: DashPath, evenOdd: Bool) {}
+            func clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
+            func clipOutKeepouts() {}
+            func clipOutNinebotKeepouts() {}
+            func setShadow(blur: Double, color: DashColor) {}
+            func clearShadow() {}
+            func fillRect(rect: DashRect, color: DashColor) {}
+            func fillPath(path: DashPath, color: DashColor) {}
+            func strokePath(path: DashPath, color: DashColor, lineWidth: Double, cap: DashLineCap, join: DashLineJoin, dash: [Double]?) {}
+            func fillCircle(cx: Double, cy: Double, radius: Double, color: DashColor) {}
+            func drawLine(x1: Double, y1: Double, x2: Double, y2: Double, color: DashColor, width: Double, cap: DashLineCap) {}
+            func drawArc(cx: Double, cy: Double, radius: Double, startDeg: Double, endDeg: Double, color: DashColor, lineWidth: Double, cap: DashLineCap) {}
+            func drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            func drawSolidCard(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            func drawGlassCard(rect: DashRect) {}
+            func fillLinearGradient(rect: DashRect, x1: Double, y1: Double, x2: Double, y2: Double, colors: [DashColor], locations: [Double]?) {}
+            func drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {}
+            func drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: [DashColor], locations: [Double]) {}
+            func drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Bool, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {}
+            func drawGradientText(text: String, x: Double, y: Double, size: Double, colors: [DashColor], glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Bool) {}
+            func drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Bool) {}
+        }
+        let rCtxOn = beginReactiveThemeFrame(themeKey: "cyber", canvas: DummyCanvas(), state: rState, powerFX: pState, s: reactiveSnap)
+        XCTAssertTrue(rCtxOn.signals.isNitroActive)
+        XCTAssertEqual(rCtxOn.fx.nitroMix, 1.0, accuracy: 1e-6)
+
+        // 4. Custom Layered Nitro (`opaqueTakeover: false`): skips when inactive, replaces default when active, preserves base theme underneath
+        let layeredA = DashboardRenderer()
+        let layeredB = DashboardRenderer()
+        var layeredCalls = 0
+        var lastSchemeWasGold = false
+        let layeredHook = NitroEffectOverride(opaqueTakeover: false) { canvas, ctx in
+            layeredCalls += 1
+            lastSchemeWasGold = (!ctx.scheme.isPrism && ctx.scheme.voidR == 11.0)
+            // Paint only a crisp green signature strip along the top-left corner, leaving rest of base theme visible
+            canvas.fillRect(
+                rect: DashRect(x: 0.0, y: 0.0, width: 120.0, height: 60.0),
+                color: rgba(16.0, 232.0, 128.0, 1.0)
+            )
+        }
+        layeredA.nitroEffectOverride = layeredHook
+        layeredB.nitroEffectOverride = layeredHook
+
+        var idleSnap = snap
+        idleSnap.nitro = NitroReading(isEnabled: true, hasTank: true, isOpen: true, isActive: false, colorId: "gold")
+        _ = layeredA.renderPixelBuffer(snapshot: idleSnap, theme: .cyberSport, screenProfile: .fiveInch, drawKeepoutGuides: false)
+        XCTAssertEqual(layeredCalls, 0, "Custom Nitro hook must not run while Nitro is inactive")
+
+        var activeSnap = snap
+        activeSnap.timestamp = Date(timeIntervalSince1970: baseT + 100.0)
+        activeSnap.nitro = NitroReading(
+            isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+            levelPercent: 85.0, intensity: 1.0, isFactorySource: true, colorId: "gold"
+        )
+        let pbLayerDark = try XCTUnwrap(layeredA.renderPixelBuffer(snapshot: activeSnap, theme: .cyberSport, screenProfile: .fiveInch, drawKeepoutGuides: false))
+        let pbLayerLight = try XCTUnwrap(layeredB.renderPixelBuffer(snapshot: activeSnap, theme: .daylightClean, screenProfile: .fiveInch, drawKeepoutGuides: false))
+        XCTAssertEqual(layeredCalls, 2, "Custom Nitro hook must run once per active Nitro frame")
+        XCTAssertTrue(lastSchemeWasGold, "NitroEffectContext must resolve user's colorId into ctx.scheme")
+
+        CVPixelBufferLockBaseAddress(pbLayerDark, .readOnly)
+        CVPixelBufferLockBaseAddress(pbLayerLight, .readOnly)
+        let ptrLD = CVPixelBufferGetBaseAddress(pbLayerDark)!.assumingMemoryBound(to: UInt8.self)
+        let ptrLL = CVPixelBufferGetBaseAddress(pbLayerLight)!.assumingMemoryBound(to: UInt8.self)
+        let bprL = CVPixelBufferGetBytesPerRow(pbLayerDark)
+
+        // Top-left signature green strip must match our custom Nitro effect (BGRA)
+        let stripOffset = 20 * bprL + 40 * 4
+        XCTAssertGreaterThan(ptrLD[stripOffset + 1], 215, "Custom Nitro green strip must be rendered")
+        XCTAssertLessThan(ptrLD[stripOffset + 2], 40, "Custom Nitro must replace default purple/gold overlay")
+
+        // Outside the strip, base theme MUST remain visible (daylightClean white != cyberSport dark!)
+        var layerDiff = 0
+        for y in stride(from: 80, to: 460, by: 8) {
+            for x in stride(from: 160, to: 700, by: 8) {
+                let o = y * bprL + x * 4
+                if ptrLD[o] != ptrLL[o] || ptrLD[o + 1] != ptrLL[o + 1] || ptrLD[o + 2] != ptrLL[o + 2] {
+                    layerDiff += 1
+                }
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(pbLayerLight, .readOnly)
+        CVPixelBufferUnlockBaseAddress(pbLayerDark, .readOnly)
+        XCTAssertGreaterThan(layerDiff, 1000, "Layered custom Nitro (opaqueTakeover=false) must keep underlying base theme rendered")
+
+        // 5. Custom Opaque Takeover Nitro (`opaqueTakeover: true`): skips base theme at Stage 3 (dark == light 100% identical)
+        let takeoverA = DashboardRenderer()
+        let takeoverB = DashboardRenderer()
+        let takeoverHook = NitroEffectOverride(opaqueTakeover: true) { canvas, ctx in
+            canvas.fillRect(
+                rect: DashRect(x: 0.0, y: 0.0, width: ctx.screen.width, height: ctx.screen.height),
+                color: rgba(12.0, 96.0, 188.0, 1.0)
+            )
+        }
+        takeoverA.nitroEffectOverride = takeoverHook
+        takeoverB.nitroEffectOverride = takeoverHook
+        let pbTakeDark = try XCTUnwrap(takeoverA.renderPixelBuffer(snapshot: activeSnap, theme: .cyberSport, screenProfile: .fiveInch, drawKeepoutGuides: false))
+        let pbTakeLight = try XCTUnwrap(takeoverB.renderPixelBuffer(snapshot: activeSnap, theme: .daylightClean, screenProfile: .fiveInch, drawKeepoutGuides: false))
+        CVPixelBufferLockBaseAddress(pbTakeDark, .readOnly)
+        CVPixelBufferLockBaseAddress(pbTakeLight, .readOnly)
+        let ptrTD = CVPixelBufferGetBaseAddress(pbTakeDark)!.assumingMemoryBound(to: UInt8.self)
+        let ptrTL = CVPixelBufferGetBaseAddress(pbTakeLight)!.assumingMemoryBound(to: UInt8.self)
+        let bprT = CVPixelBufferGetBytesPerRow(pbTakeDark)
+        var takeDiff = 0
+        for y in stride(from: 0, to: 480, by: 8) {
+            for x in stride(from: 0, to: 848, by: 8) {
+                let o = y * bprT + x * 4
+                if ptrTD[o] != ptrTL[o] || ptrTD[o + 1] != ptrTL[o + 1] || ptrTD[o + 2] != ptrTL[o + 2] {
+                    takeDiff += 1
+                }
+            }
+        }
+        let midOff = 240 * bprT + 424 * 4
+        let midB = ptrTD[midOff]
+        let midG = ptrTD[midOff + 1]
+        let midR = ptrTD[midOff + 2]
+        CVPixelBufferUnlockBaseAddress(pbTakeLight, .readOnly)
+        CVPixelBufferUnlockBaseAddress(pbTakeDark, .readOnly)
+        XCTAssertEqual(takeDiff, 0, "Opaque takeover custom Nitro must replace underlying theme identically across dark/light themes")
+        XCTAssertGreaterThan(midB, 175, "Custom takeover color must be drawn instead of Fancy's default Nitro")
+        XCTAssertGreaterThan(midG, 85)
+        XCTAssertLessThan(midR, 25)
     }
 
     func testLingBoControllerProtocolBondingAdaptivePollAndReverseSpeed() throws {
