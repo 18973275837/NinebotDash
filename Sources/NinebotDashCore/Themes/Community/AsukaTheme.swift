@@ -494,6 +494,8 @@ private func asukaSpeedRail(_ c: DashCanvas, _ ctx: DashThemeContext, _ box: Das
     // Native 4.3-inch blade artwork, fitted under the current screen's status bar.
     let k = dMin(box.width / 140.0, box.height / 216.0)
     let left = speedOnLeft ? box.minX + 5.0 * k : box.maxX - 177.3 * k
+    // Round once so easing back to 0.0% also turns off the last lit segment.
+    let syncPercent = toDouble(roundInt(ctx.fx.speedFrac * 1000.0)) / 10.0
     c.save()
     c.translate(dx: left, dy: box.minY - 2.0 * k)
     c.scale(sx: k, sy: k)
@@ -516,11 +518,11 @@ private func asukaSpeedRail(_ c: DashCanvas, _ ctx: DashThemeContext, _ box: Das
         } else {
             color = mixColor(rgba(255.0, 132.0, 55.0), rgba(242.0, 68.0, 65.0), (t - 0.76) / 0.24)
         }
-        c.fillPath(path: p, color: withAlpha(color, toDouble(i) < ctx.fx.speedFrac * 20.0 ? 1.0 : 0.36))
+        c.fillPath(path: p, color: withAlpha(color, toDouble(i) * 5.0 < syncPercent ? 1.0 : 0.36))
     }
     c.drawLine(x1: 4.7, y1: 11.2, x2: 177.0, y2: 5.1, color: rgba(233.0, 144.0, 107.0, 0.58), width: 1.0)
     c.restore()
-    let sync = fmt1(80.0 + 20.0 * ctx.fx.speedFrac)
+    let sync = fmt1(syncPercent)
     asukaLabel(c, "EVA-02  //  SYNC \(sync)%", left + k, box.minY + 32.0 * k, 9.5 * k,
                asukaPalette.textSecondary, DashTextAlign.left, DashFontWeight.bold)
 }
