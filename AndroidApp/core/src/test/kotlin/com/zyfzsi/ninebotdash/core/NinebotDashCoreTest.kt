@@ -5425,7 +5425,7 @@ class NinebotDashCoreTest {
         assertTrue(DashboardTheme.GEAR_SHIFT.capabilities.requiresNinebotBLE)
         assertTrue(DashboardTheme.MOTO_SPORT.capabilities.usesGear)
         assertFalse(DashboardTheme.MOTO_SPORT.capabilities.requiresNinebotBLE)
-        val gearAwareThemes = setOf(DashboardTheme.GEAR_SHIFT, DashboardTheme.MOTO_SPORT, DashboardTheme.FREEDOM, DashboardTheme.STUDIO_4580012345, DashboardTheme.PAPAYA_720)
+        val gearAwareThemes = setOf(DashboardTheme.GEAR_SHIFT, DashboardTheme.MOTO_SPORT, DashboardTheme.FREEDOM, DashboardTheme.STUDIO_4580012345, DashboardTheme.PAPAYA_720, DashboardTheme.OUT_PROUD)
         for (theme in DashboardTheme.entries) {
             if (theme !in gearAwareThemes) {
                 assertFalse("${theme.rawValue} does not render gear and must stay usesGear=false", theme.capabilities.usesGear)
