@@ -2537,6 +2537,52 @@ class NinebotDashCoreTest {
         }
         assertEquals(0.0, lastInLane.hudState.upcomingPoints.first().x, 0.5)
 
+        // 2d. North-Up mode while moving Southbound: map stays at 0° North, riderHeadingDeg tracks ~180° South,
+        // road snapping STILL works (uses true riderHeading, NOT cameraHeading=0°), and idle cruise honors northUp!
+        val southNorthUpRoute = NavigationRoute(
+            travelMode = NavigationTravelMode.ELECTROBIKE,
+            origin = rEnd,
+            destination = rStart,
+            destinationName = "北向朝上南行测试",
+            totalDistanceMeters = 444.0,
+            totalDurationSeconds = 80.0,
+            steps = listOf(NavigationRouteStep("向南直行", "主干道", "南", 444.0, 80.0, NavigationManeuver.STRAIGHT, "直行", listOf(rEnd, rStart)))
+        )
+        val northUpEngine = CyclingNavigationEngine()
+        northUpEngine.setNorthUp(true)
+        val idleNorthUp = northUpEngine.update(
+            wgs84Point = rEnd,
+            gpsAccuracyMeters = 4.0,
+            headingDegrees = 135.0,
+            speedKmh = 20.0,
+            uptime = 1.0,
+            fixUptime = 1.0,
+            hasValidCourse = true
+        )
+        assertTrue(idleNorthUp.hudState.isNorthUp)
+        assertEquals(0.0, idleNorthUp.hudState.mapHeadingDeg, 0.001)
+        assertEquals(135.0, idleNorthUp.hudState.riderHeadingDeg, 1.0)
+
+        northUpEngine.startRoute(southNorthUpRoute, uptime = 10.0, isReroute = false)
+        val southLane2m = NavigationGeoPoint(35.0025, 139.0000 - 2.0 / metersPerDegLng)
+        var lastSouthNorthUp = idleNorthUp
+        for (step in 0 until 8) {
+            val t = 11.0 + step * 0.5
+            lastSouthNorthUp = northUpEngine.update(
+                wgs84Point = southLane2m,
+                gpsAccuracyMeters = 4.0,
+                headingDegrees = 180.0,
+                speedKmh = 25.0,
+                uptime = t,
+                fixUptime = t,
+                hasValidCourse = true
+            )
+        }
+        assertTrue(lastSouthNorthUp.hudState.isNorthUp)
+        assertEquals(0.0, lastSouthNorthUp.hudState.mapHeadingDeg, 0.001)
+        assertEquals(180.0, lastSouthNorthUp.hudState.riderHeadingDeg, 1.5)
+        assertEquals(0.0, lastSouthNorthUp.hudState.upcomingPoints.first().x, 0.6)
+
         // 3. BLE wheel speed without valid GNSS course must NOT latch default 0° North on a Southbound route
         val southRoute = NavigationRoute(
             travelMode = NavigationTravelMode.ELECTROBIKE,

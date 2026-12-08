@@ -3688,6 +3688,60 @@ final class NinebotDashCoreTests: XCTestCase {
         let inLaneFirst = try XCTUnwrap(lastInLane.hudState.upcomingPoints.first)
         XCTAssertEqual(inLaneFirst.x, 0.0, accuracy: 0.5, "Minor single-lane GPS jitter (<= 3.5 m) while moving along route should smoothly center on lane")
 
+        // 2d. North-Up mode while moving Southbound: map stays at 0° North, riderHeadingDeg stays ~180° South,
+        // road snapping STILL works (must use true riderHeading, NOT cameraHeading=0°), and idle cruise honors northUp too!
+        let southNorthUpRoute = NavigationRoute(
+            travelMode: .electrobike, origin: rEnd, destination: rStart, destinationName: "北向朝上南行测试",
+            totalDistanceMeters: 444.0, totalDurationSeconds: 80.0,
+            steps: [NavigationRouteStep(instruction: "向南直行", roadName: "主干道", orientation: "南", distanceMeters: 444.0, durationSeconds: 80.0, maneuver: .straight, rawAction: "直行", polyline: [rEnd, rStart])]
+        )
+        let northUpEngine = CyclingNavigationEngine()
+        northUpEngine.setNorthUp(true)
+        // Cruise / idle mode honors northUp
+        let idleNorthUp = northUpEngine.update(
+            wgs84Point: rEnd,
+            gpsAccuracyMeters: 4.0,
+            headingDegrees: 135.0,
+            speedKmh: 20.0,
+            uptime: 1.0,
+            fixUptime: 1.0,
+            hasValidCourse: true
+        )
+        XCTAssertTrue(idleNorthUp.hudState.isNorthUp)
+        XCTAssertEqual(idleNorthUp.hudState.mapHeadingDeg, 0.0, accuracy: 0.001)
+        XCTAssertEqual(idleNorthUp.hudState.riderHeadingDeg, 135.0, accuracy: 1.0)
+
+        northUpEngine.startRoute(southNorthUpRoute, at: 10.0, isReroute: false)
+        let southLane2m = NavigationGeoPoint(latitude: 35.0025, longitude: 139.0000 - 2.0 / metersPerDegLng)
+        var lastSouthNorthUp = idleNorthUp
+        for step in 0..<8 {
+            let t = 11.0 + Double(step) * 0.5
+            lastSouthNorthUp = northUpEngine.update(
+                wgs84Point: southLane2m,
+                gpsAccuracyMeters: 4.0,
+                headingDegrees: 180.0,
+                speedKmh: 25.0,
+                uptime: t,
+                fixUptime: t,
+                hasValidCourse: true
+            )
+        }
+        XCTAssertTrue(lastSouthNorthUp.hudState.isNorthUp)
+        XCTAssertEqual(lastSouthNorthUp.hudState.mapHeadingDeg, 0.0, accuracy: 0.001)
+        XCTAssertEqual(lastSouthNorthUp.hudState.riderHeadingDeg, 180.0, accuracy: 1.5)
+        let southFirst = try XCTUnwrap(lastSouthNorthUp.hudState.upcomingPoints.first)
+        XCTAssertEqual(southFirst.x, 0.0, accuracy: 0.6, "Southbound soft road snapping must stay active in North-Up mode")
+        // Verify PureMap & NavHud render cleanly with rotated North-Up rider arrow
+        let nuRenderer = DashboardRenderer()
+        let nuSnap = TelemetrySnapshot(
+            speedKmh: 25.0,
+            headingDegrees: 180.0,
+            telemetrySource: .gpsIMU,
+            navigation: lastSouthNorthUp.hudState
+        )
+        XCTAssertNotNil(nuRenderer.renderPixelBuffer(snapshot: nuSnap, theme: .pureMap))
+        XCTAssertNotNil(nuRenderer.renderPixelBuffer(snapshot: nuSnap, theme: .navHud))
+
         // 3. BLE wheel speed without valid GNSS course (`hasValidCourse == false`) must NOT latch default 0° North on a Southbound route
         let southRoute = NavigationRoute(
             travelMode: .electrobike, origin: rEnd, destination: rStart, destinationName: "南向主干道",

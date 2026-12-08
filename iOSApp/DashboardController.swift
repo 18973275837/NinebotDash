@@ -70,6 +70,7 @@ private final class RenderPipeline {
     private var xiaohaReading: XiaohaBatteryReading?
     private var amapKey: String = ""
     private var darkMapBackdropEnabled: Bool = true
+    private var navNorthUpEnabled: Bool = false
     private var navSimpleModeEnabled: Bool = false
     private var weatherAlertEnabled: Bool = true
     private var nitroConfig: NitroBoostConfig = .default
@@ -151,6 +152,7 @@ private final class RenderPipeline {
         clearXiaohaReading: Bool = false,
         amapKey: String? = nil,
         darkMapBackdropEnabled: Bool? = nil,
+        navNorthUpEnabled: Bool? = nil,
         navSimpleModeEnabled: Bool? = nil,
         weatherAlertEnabled: Bool? = nil,
         nitroConfig: NitroBoostConfig? = nil,
@@ -188,6 +190,7 @@ private final class RenderPipeline {
             }
             if let amapKey { self.amapKey = amapKey }
             if let darkMapBackdropEnabled { self.darkMapBackdropEnabled = darkMapBackdropEnabled }
+            if let navNorthUpEnabled { self.navNorthUpEnabled = navNorthUpEnabled }
             if let navSimpleModeEnabled { self.navSimpleModeEnabled = navSimpleModeEnabled }
             if let weatherAlertEnabled { self.weatherAlertEnabled = weatherAlertEnabled }
             if let nitroConfig { self.nitroConfig = nitroConfig }
@@ -267,11 +270,13 @@ private final class RenderPipeline {
         var curNitroCfg = NitroBoostConfig.default
         var curDemoNitroState = "auto"
         var curPhoneProfile: DashScreenProfile? = nil
+        var curNorthUp = false
         let (curTheme, curModel, curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curStreaming, curAntiPreempt, curForeground, curTarget, curBat, curChg, curBatCfg, curXiaoha, curAmapKey, curDarkMap, curSimpleNav) = lock.withLock {
             curWeatherAlert = weatherAlertEnabled
             curNitroCfg = nitroConfig
             curDemoNitroState = demoNitroState
             curPhoneProfile = phoneDashboardProfile
+            curNorthUp = navNorthUpEnabled
             return (theme, dashboardModel, demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, streaming, antiPreemptKeepalive, appForeground, targetIP, batteryLevel, isCharging, batterySettings, xiaohaReading, amapKey, darkMapBackdropEnabled, navSimpleModeEnabled)
         }
         let hasHTTPStream = previewServer.hasActiveStreamClients
@@ -556,7 +561,8 @@ private final class RenderPipeline {
                 tileAlignment: tileAlign,
                 fixUptime: liveCoord?.fixUptime,
                 simpleMode: effectiveSimpleNav,
-                hasValidCourse: liveCoord?.courseDegrees != nil, northUp: navNorthUpEnabled
+                hasValidCourse: liveCoord?.courseDegrees != nil,
+                northUp: curNorthUp
             )
             if navOut.hudState.status == .arrived {
                 let arrivedDestination = navOut.hudState.destinationName
@@ -575,7 +581,8 @@ private final class RenderPipeline {
                     tileAlignment: fullScreenMap ? tileAlign : nil,
                     fixUptime: liveCoord?.fixUptime,
                     simpleMode: effectiveSimpleNav,
-                    hasValidCourse: liveCoord?.courseDegrees != nil, northUp: navNorthUpEnabled
+                    hasValidCourse: liveCoord?.courseDegrees != nil,
+                    northUp: curNorthUp
                 ).hudState
                 snap.navigation = fullScreenMap ? idleHud : NavigationHUDState(travelMode: travelMode)
                 lastReportedNavStatus = .idle
@@ -788,9 +795,11 @@ private final class RenderPipeline {
     ) -> TelemetrySnapshot {
         var curTheme: DashboardTheme = .motoSport
         var curDarkMap = true
+        var curNorthUp = false
         let (curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curBat, curChg, curBatCfg, curXiaoha, curSimpleNav, curForeground, curStreaming, curWeatherAlert, curAmapKey) = lock.withLock {
             curTheme = theme
             curDarkMap = darkMapBackdropEnabled
+            curNorthUp = navNorthUpEnabled
             return (demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, batteryLevel, isCharging, batterySettings, xiaohaReading, navSimpleModeEnabled, appForeground, streaming, weatherAlertEnabled, amapKey)
         }
         var snap: TelemetrySnapshot
@@ -933,7 +942,8 @@ private final class RenderPipeline {
                     tileAlignment: tileAlign,
                     fixUptime: liveCoord?.fixUptime,
                     simpleMode: effectiveSimpleNav,
-                    hasValidCourse: liveCoord?.courseDegrees != nil, northUp: navNorthUpEnabled
+                    hasValidCourse: liveCoord?.courseDegrees != nil,
+                    northUp: curNorthUp
                 )
                 if navOut.hudState.status == .arrived {
                     let arrivedDestination = navOut.hudState.destinationName
@@ -952,7 +962,8 @@ private final class RenderPipeline {
                         tileAlignment: fullScreenMap ? tileAlign : nil,
                         fixUptime: liveCoord?.fixUptime,
                         simpleMode: effectiveSimpleNav,
-                        hasValidCourse: liveCoord?.courseDegrees != nil, northUp: navNorthUpEnabled
+                        hasValidCourse: liveCoord?.courseDegrees != nil,
+                        northUp: curNorthUp
                     ).hudState
                     snap.navigation = fullScreenMap ? idleHud : NavigationHUDState(travelMode: travelMode)
                     lastReportedNavStatus = .idle
@@ -1583,11 +1594,38 @@ final class DashboardController: ObservableObject {
             }
         }
     }
-    @Published var navNorthUpEnabled: Bool = false {
+    @Published var voiceNavEnabled: Bool = false {
         didSet {
-            UserDefaults.standard.set(navNorthUpEnabled, forKey: "nd_nav_north_up")
-            navEngine.setNorthUp(navNorthUpEnabled)
+            UserDefaults.standard.set(voiceNavEnabled, forKey: "nd_voice_nav")
+            voiceNav.isEnabled = voiceNavEnabled
         }
+    }
+
+    @Published var voiceVolume: Double = 0.8 {
+        didSet {
+            let clamped = max(0.3, min(1.0, voiceVolume))
+            UserDefaults.standard.set(clamped, forKey: "nd_voice_volume")
+            voiceNav.volume = Float(clamped)
+        }
+    }
+
+    @Published var voiceSpeechRate: Double = 0.51 {
+        didSet {
+            let clamped = max(0.42, min(0.60, voiceSpeechRate))
+            UserDefaults.standard.set(clamped, forKey: "nd_voice_rate")
+            voiceNav.rate = Float(clamped)
+        }
+    }
+
+    @Published var voiceDensity: VoiceAnnounceDensity = .standard {
+        didSet {
+            UserDefaults.standard.set(voiceDensity.rawValue, forKey: "nd_voice_density")
+            voiceNav.density = voiceDensity
+        }
+    }
+
+    func playVoiceSample() {
+        voiceNav.playSample()
     }
 
     @Published var navDarkMapBackdropEnabled: Bool = true {
@@ -1597,6 +1635,14 @@ final class DashboardController: ObservableObject {
             if !navDarkMapBackdropEnabled {
                 tileProcessor.clearCache()
             }
+        }
+    }
+
+    @Published var navNorthUpEnabled: Bool = false {
+        didSet {
+            UserDefaults.standard.set(navNorthUpEnabled, forKey: "nd_nav_north_up")
+            navEngine.setNorthUp(navNorthUpEnabled)
+            pipeline.update(navNorthUpEnabled: navNorthUpEnabled)
         }
     }
     @Published var navSimpleModeEnabled: Bool = false {
@@ -1641,6 +1687,10 @@ final class DashboardController: ObservableObject {
     private let previewServer = HTTPPreviewServer()
     private let sensorProvider = LocationMotionProvider()
     private let keepAlive = BackgroundKeepAlive()
+    /// Turn-by-turn voice coach. Owns the synthesizer, bounded priority queue and the audio
+    /// session hand-off. Default off so navigation never interrupts the rider's music/calls
+    /// until they explicitly enable it.
+    private let voiceNav = VoiceNavigationManager()
     private let logStore = DiagnosticLogStore(maxEntries: 1500)
     private let credentialStore = KeychainCredentialStore()
     private let bleTransport = CoreBluetoothTransport()
@@ -3151,6 +3201,12 @@ final class DashboardController: ObservableObject {
     }
 
     private func setupCallbacks() {
+        AudioSessionCoordinator.shared.onLog = { [weak self] msg in
+            Task { @MainActor in self?.appendLog(msg, category: "NAV") }
+        }
+        voiceNav.onLog = { [weak self] msg in
+            self?.appendLog(msg, category: "NAV")
+        }
         pipeline.onPreviewImage = { [weak self] cg in
             self?.previewStore.image = cg
         }
@@ -3622,6 +3678,7 @@ final class DashboardController: ObservableObject {
         pipeline.onNavigationHUDChanged = { [weak self] hud in
             Task { @MainActor in
                 self?.navHUDState = hud
+                self?.voiceNav.consumeHUD(hud)
             }
         }
         pipeline.onNavigationArrived = { [weak self] destinationName in
@@ -3784,6 +3841,18 @@ final class DashboardController: ObservableObject {
         }
         if d.object(forKey: "nd_nav_north_up") != nil {
             navNorthUpEnabled = d.bool(forKey: "nd_nav_north_up")
+        }
+        if d.object(forKey: "nd_voice_nav") != nil {
+            voiceNavEnabled = d.bool(forKey: "nd_voice_nav")
+        }
+        if d.object(forKey: "nd_voice_volume") != nil {
+            voiceVolume = max(0.3, min(1.0, d.double(forKey: "nd_voice_volume")))
+        }
+        if d.object(forKey: "nd_voice_rate") != nil {
+            voiceSpeechRate = max(0.42, min(0.60, d.double(forKey: "nd_voice_rate")))
+        }
+        if let savedDensity = d.string(forKey: "nd_voice_density") {
+            voiceDensity = VoiceAnnounceDensity(rawValue: savedDensity) ?? voiceDensity
         }
         if d.object(forKey: "nd_nav_simple_mode") != nil {
             navSimpleModeEnabled = d.bool(forKey: "nd_nav_simple_mode")
@@ -4072,6 +4141,12 @@ final class DashboardController: ObservableObject {
         navErrorMessage = nil
 
         navEngine.startRoute(route, at: ProcessInfo.processInfo.systemUptime, isReroute: false)
+        voiceNav.setSessionActive(true)
+        voiceNav.beginSession(
+            destination: route.destinationName,
+            totalMeters: route.totalDistanceMeters,
+            isReroute: false
+        )
         recordRecentDestination(poi)
         clearNavigationCandidates()
 
@@ -4159,6 +4234,12 @@ final class DashboardController: ObservableObject {
                       !self.storedAmapKey.isEmpty,
                       !self.isDemoMode else { return }
                 navEngine.startRoute(route, at: ProcessInfo.processInfo.systemUptime, isReroute: false)
+                voiceNav.setSessionActive(true)
+                voiceNav.beginSession(
+                    destination: route.destinationName,
+                    totalMeters: route.totalDistanceMeters,
+                    isReroute: false
+                )
                 recordRecentDestination(poi)
                 isPlanningNavRoute = false
                 navSearchResults = []
@@ -4203,6 +4284,8 @@ final class DashboardController: ObservableObject {
         activeRouteTask = nil
         activeDestinationPOI = nil
         navEngine.stopNavigation()
+        voiceNav.endSession()
+        voiceNav.setSessionActive(false)
         tileProcessor.clearCache()
         pipeline.resetFrameGate()
         navHUDState = NavigationHUDState(travelMode: navTravelMode)
@@ -4224,6 +4307,8 @@ final class DashboardController: ObservableObject {
         activeRouteTask?.cancel()
         activeRouteTask = nil
         activeDestinationPOI = nil
+        voiceNav.announceArrival(destination: destinationName)
+        voiceNav.endSession(keepSpeaking: true)
         tileProcessor.clearCache()
         pipeline.resetFrameGate()
         navHUDState = NavigationHUDState(travelMode: navTravelMode)
@@ -4271,6 +4356,10 @@ final class DashboardController: ObservableObject {
                       !self.isDemoMode,
                       self.navEngine.currentRoute != nil else { return }
                 navEngine.startRoute(route, at: ProcessInfo.processInfo.systemUptime, isReroute: true)
+                voiceNav.setSessionActive(true)
+                voiceNav.beginSession(destination: route.destinationName,
+                                      totalMeters: route.totalDistanceMeters,
+                                      isReroute: true)
                 isReroutingInFlight = false
                 appendLog(String(format: "偏航重算成功：新距离=%.0fm", route.totalDistanceMeters), category: "NAV")
             } catch is CancellationError {

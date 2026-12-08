@@ -620,6 +620,11 @@ fun MainScreen(
             },
             onStopNavigation = { runtime.stopNavigation() },
             onClearRecentDestinations = { runtime.clearRecentNavDestinations() },
+            onVoiceEnabledChange = { runtime.setNavVoiceEnabled(it) },
+            onVoiceVolumeChange = { runtime.setNavVoiceVolume(it) },
+            onVoiceRateChange = { runtime.setNavVoiceRate(it) },
+            onVoiceDensityChange = { runtime.setNavVoiceDensity(it) },
+            onPlayVoiceSample = { runtime.playNavVoiceSample() },
             onSwitchToNavTheme = { runtime.selectTheme(DashboardTheme.NAV_HUD) },
             onOpenAmapConsole = { onOpenUrl("https://console.amap.com/dev/key/app") }
         )

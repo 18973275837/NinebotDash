@@ -238,6 +238,7 @@ class CyclingNavigationEngine {
             hasHeadingInit = true
         }
 
+        val effectiveNorthUp = northUp || northUpEnabled
         if (status == NavigationStatus.PLANNING && (activeRoute == null || flattened.isEmpty())) {
             val hud = makeIdleOrFreeRideHudLocked(
                 gcjPoint = gcjPoint,
@@ -246,7 +247,8 @@ class CyclingNavigationEngine {
                 tileAlignment = if (simpleMode) null else tileAlignment,
                 overrideStatus = NavigationStatus.PLANNING,
                 destinationName = pendingDestinationName,
-                simpleMode = simpleMode
+                simpleMode = simpleMode,
+                northUp = effectiveNorthUp
             )
             return@synchronized UpdateOutput(hud, false, gcjPoint)
         }
@@ -260,7 +262,8 @@ class CyclingNavigationEngine {
                 tileAlignment = if (simpleMode) null else tileAlignment,
                 overrideStatus = if (status == NavigationStatus.ERROR) NavigationStatus.ERROR else NavigationStatus.IDLE,
                 destinationName = "",
-                simpleMode = simpleMode
+                simpleMode = simpleMode,
+                northUp = effectiveNorthUp
             )
             return@synchronized UpdateOutput(hud, false, gcjPoint)
         }
@@ -477,15 +480,12 @@ class CyclingNavigationEngine {
             smoothedMetersPerPx += (targetMpp - smoothedMetersPerPx) * (1.0 - exp(-dt / 0.45))
         }
 
-        val cameraHeading = if (northUp || northUpEnabled) {
-            // North-up: keep the camera frame unrotated so the raster, route vectors, and north
-            // marker all resolve to true-north orientation (cameraHeading = 0).
-            0.0
-        } else if (hasMovingHeading) {
+        val riderHeading = if (hasMovingHeading) {
             smoothedHeadingDeg
         } else {
             lookaheadRouteBearingLocked(bestSegIdx, smoothedHeadingDeg)
         }
+        val cameraHeading = if (effectiveNorthUp) 0.0 else riderHeading
 
         // Lane-faithful soft road snapping:
         // Only absorb small single-lane GPS jitter (<= 3.5 m full, tapering to 0 at 7.5 m) while moving along
@@ -498,7 +498,7 @@ class CyclingNavigationEngine {
             gpsAccuracyMeters = gpsAccuracyMeters,
             hasValidCurrentFix = hasValidCurrentFix,
             hasReliableCourse = hasReliableCourse,
-            headingDegrees = cameraHeading,
+            headingDegrees = riderHeading,
             segmentBearingDegrees = segBearing
         )
         if (!hasSnapInit) {
@@ -573,6 +573,8 @@ class CyclingNavigationEngine {
             mapBackdropTilePx = tileProj.tilePx,
             mapBackdropToken = tileProj.token,
             mapHeadingDeg = cameraHeading,
+            riderHeadingDeg = riderHeading,
+            isNorthUp = effectiveNorthUp,
             mapScaleMetersPerPx = effectiveMpp,
             upcomingPoints = upcomingPts,
             passedPoints = passedPts,
@@ -812,7 +814,8 @@ class CyclingNavigationEngine {
         tileAlignment: NavigationTileAlignment?,
         overrideStatus: NavigationStatus,
         destinationName: String,
-        simpleMode: Boolean
+        simpleMode: Boolean,
+        northUp: Boolean
     ): NavigationHUDState {
         val targetMpp = if (speedKmh >= 35.0) 2.1 else 1.6
         if (!hasZoomInit) {
@@ -846,7 +849,9 @@ class CyclingNavigationEngine {
             mapBackdropScale = tileProj.scale,
             mapBackdropTilePx = tileProj.tilePx,
             mapBackdropToken = tileProj.token,
-            mapHeadingDeg = smoothedHeadingDeg,
+            mapHeadingDeg = if (northUp) 0.0 else smoothedHeadingDeg,
+            riderHeadingDeg = smoothedHeadingDeg,
+            isNorthUp = northUp,
             mapScaleMetersPerPx = effectiveMpp,
             simpleMode = simpleMode
         )
