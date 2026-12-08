@@ -1,8 +1,10 @@
+// Copyright (c) 2026 Mostiiima / NYK555 (ported for NinebotDash)
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
 // Voice architecture ported from Mostiiima/NinebotDash-VoiceiOS (GPL-3.0).
 
+#if os(iOS)
 import AVFoundation
 import Foundation
 
@@ -10,6 +12,7 @@ import Foundation
 import NinebotDashCore
 #endif
 
+@MainActor
 final class VoiceNavigationManager: NSObject {
     var isEnabled: Bool = false {
         didSet { if !isEnabled { stopAndClear() } }
@@ -221,6 +224,7 @@ final class VoiceNavigationManager: NSObject {
             // utterance is cancelled while current==nil, advance() returns early, and the ducked
             // session is NEVER released.
             stopAndClear()
+            AudioSessionCoordinator.shared.forceRelease()
             onLog?("来电打断，已暂停语音导航播报")
         case .ended:
             AudioSessionCoordinator.shared.setSpeechActive(false)
@@ -248,3 +252,4 @@ extension VoiceNavigationManager: AVSpeechSynthesizerDelegate {
         Task { @MainActor [weak self] in self?.advance(from: utterance) }
     }
 }
+#endif

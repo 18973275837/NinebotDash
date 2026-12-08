@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Mostiiima / NYK555 (ported for NinebotDash)
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
@@ -6,8 +7,8 @@
 import Foundation
 
 public enum VoiceAnnouncePriority: Int, Sendable, Comparable {
-    public case normal = 1
-    public case high = 2
+    case normal = 1
+    case high = 2
 
     public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 }
@@ -15,9 +16,9 @@ public enum VoiceAnnouncePriority: Int, Sendable, Comparable {
 /// Distance bands at which a turn is announced. Mutually exclusive ranges, not thresholds.
 /// A step is announced at most three times: 500 m, 200 m, 50 m.
 public enum VoiceAnnounceTier: Int, CaseIterable, Sendable, Comparable {
-    public case fiveHundred = 0
-    public case twoHundred = 1
-    public case fifty = 2
+    case fiveHundred = 0
+    case twoHundred = 1
+    case fifty = 2
 
     public var thresholdMeters: Double {
         switch self {
@@ -38,9 +39,9 @@ public enum VoiceAnnounceTier: Int, CaseIterable, Sendable, Comparable {
 
 /// How chatty guidance should be.
 public enum VoiceAnnounceDensity: String, CaseIterable, Hashable, Sendable, Identifiable {
-    public case quiet
-    public case standard
-    public case detailed
+    case quiet
+    case standard
+    case detailed
 
     public var id: String { rawValue }
 
@@ -124,6 +125,7 @@ public struct VoiceAnnouncementPlanner: Sendable {
             offRouteAnnounced = true
             return Self.rerouting()
         }
+        offRouteAnnounced = false
 
         let meters = hud.nextTurnDistanceMeters
         guard meters.isFinite, meters >= 0 else { return nil }
@@ -137,16 +139,15 @@ public struct VoiceAnnouncementPlanner: Sendable {
         guard let tier = VoiceAnnounceTier.tier(forMeters: meters) else { return nil }
         if tier == .fiveHundred, !density.includesFiveHundredCue { return nil }
 
-        // Consume every farther band so unlocking after a gap can't replay a stale line.
+        let key = VoiceAnnounceKey(epoch: epoch, road: hud.nextRoadName, tier: tier.rawValue)
+        guard !spoken.contains(key) else { return nil }
+        if now - lastNormalCueAt < density.minGapSeconds { return nil }
+
+        // Consume every farther band once this cue is committed so GPS jitter can't replay a stale line.
         for farther in VoiceAnnounceTier.allCases where farther < tier {
             spoken.insert(VoiceAnnounceKey(epoch: epoch, road: hud.nextRoadName, tier: farther.rawValue))
         }
-
-        let key = VoiceAnnounceKey(epoch: epoch, road: hud.nextRoadName, tier: tier.rawValue)
-        guard !spoken.contains(key) else { return nil }
         spoken.insert(key)
-
-        if now - lastNormalCueAt < density.minGapSeconds { return nil }
         lastNormalCueAt = now
 
         return VoiceAnnouncement(

@@ -3182,10 +3182,11 @@ final class DashboardController: ObservableObject {
     }
 
     private func setupCallbacks() {
-        // Voice guidance must not tear down the keep-alive audio session: tell the
-        // coordinator whether BackgroundKeepAlive currently owns a session.
-        AudioSessionCoordinator.shared.isKeepAliveRunning = { [weak self] in
-            self?.keepAliveEnabled == true && self?.keepAlive.isRunning == true
+        AudioSessionCoordinator.shared.onLog = { [weak self] msg in
+            Task { @MainActor in self?.appendLog(msg, category: "NAV") }
+        }
+        voiceNav.onLog = { [weak self] msg in
+            self?.appendLog(msg, category: "NAV")
         }
         pipeline.onPreviewImage = { [weak self] cg in
             self?.previewStore.image = cg
@@ -3823,10 +3824,10 @@ final class DashboardController: ObservableObject {
             voiceNavEnabled = d.bool(forKey: "nd_voice_nav")
         }
         if d.object(forKey: "nd_voice_volume") != nil {
-            voiceVolume = d.double(forKey: "nd_voice_volume")
+            voiceVolume = max(0.3, min(1.0, d.double(forKey: "nd_voice_volume")))
         }
         if d.object(forKey: "nd_voice_rate") != nil {
-            voiceSpeechRate = d.double(forKey: "nd_voice_rate")
+            voiceSpeechRate = max(0.42, min(0.60, d.double(forKey: "nd_voice_rate")))
         }
         if let savedDensity = d.string(forKey: "nd_voice_density") {
             voiceDensity = VoiceAnnounceDensity(rawValue: savedDensity) ?? voiceDensity
@@ -4118,11 +4119,13 @@ final class DashboardController: ObservableObject {
         navErrorMessage = nil
 
         navEngine.startRoute(route, at: ProcessInfo.processInfo.systemUptime, isReroute: false)
-voiceNav.setSessionActive(true)
-        voiceNav.beginSession(destination: route.destinationName,
-                              totalMeters: route.totalDistanceMeters,
-                              isReroute: false)
-                recordRecentDestination(poi)
+        voiceNav.setSessionActive(true)
+        voiceNav.beginSession(
+            destination: route.destinationName,
+            totalMeters: route.totalDistanceMeters,
+            isReroute: false
+        )
+        recordRecentDestination(poi)
         clearNavigationCandidates()
 
         if autoSwitchTheme {
@@ -4209,11 +4212,13 @@ voiceNav.setSessionActive(true)
                       !self.storedAmapKey.isEmpty,
                       !self.isDemoMode else { return }
                 navEngine.startRoute(route, at: ProcessInfo.processInfo.systemUptime, isReroute: false)
-voiceNav.setSessionActive(true)
-        voiceNav.beginSession(destination: route.destinationName,
-                              totalMeters: route.totalDistanceMeters,
-                              isReroute: false)
-                        recordRecentDestination(poi)
+                voiceNav.setSessionActive(true)
+                voiceNav.beginSession(
+                    destination: route.destinationName,
+                    totalMeters: route.totalDistanceMeters,
+                    isReroute: false
+                )
+                recordRecentDestination(poi)
                 isPlanningNavRoute = false
                 navSearchResults = []
                 if route.usedLongDistanceFallback {

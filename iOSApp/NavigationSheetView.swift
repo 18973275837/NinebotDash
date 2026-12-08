@@ -505,19 +505,24 @@ struct NavigationSheetView: View {
                     HStack {
                         Text("播报语速")
                         Spacer()
-                        Text(String(format: "%.2f", controller.voiceSpeechRate))
+                        Text(String(format: "%.2fx", controller.voiceSpeechRate * 2.0))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                     Slider(value: $controller.voiceSpeechRate, in: 0.42...0.60)
                 }
 
-                Picker("播报密度", selection: $controller.voiceDensity) {
-                    ForEach(VoiceAnnounceDensity.allCases) { d in
-                        Text(d.displayName).tag(d)
+                VStack(alignment: .leading, spacing: 6) {
+                    Picker("播报密度", selection: $controller.voiceDensity) {
+                        ForEach(VoiceAnnounceDensity.allCases) { d in
+                            Text(d.displayName).tag(d)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    Text(controller.voiceDensity.summary)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
-                .pickerStyle(.segmented)
 
                 Button {
                     controller.playVoiceSample()

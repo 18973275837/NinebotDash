@@ -33,16 +33,21 @@ final class VoiceAnnouncementPlannerTests: XCTestCase {
         let a = planner.plan(hud: hud(meters: 450), now: now)
         XCTAssertEqual(a?.tier, .fiveHundred)
         // Same band again must not repeat.
-        XCTAssertNil(planner.plan(hud: hud(meters: 440), now: now + 1))
-        // 200 m band.
-        let b = planner.plan(hud: hud(meters: 200), now: now + 2)
+        XCTAssertNil(planner.plan(hud: hud(meters: 440), now: now + 12))
+        // 200 m band (after standard 10s min gap).
+        let b = planner.plan(hud: hud(meters: 200), now: now + 15)
         XCTAssertEqual(b?.tier, .twoHundred)
-        // 50 m band.
-        let c = planner.plan(hud: hud(meters: 50), now: now + 3)
+        // 50 m band (after standard 10s min gap).
+        let c = planner.plan(hud: hud(meters: 50), now: now + 30)
         XCTAssertEqual(c?.tier, .fifty)
+        // GPS jitter back to 180 m must not replay the already-passed 200 m band.
+        XCTAssertNil(planner.plan(hud: hud(meters: 180), now: now + 45))
         // Beyond 500 m is not announced.
         var fresh = VoiceAnnouncementPlanner()
         XCTAssertNil(fresh.plan(hud: hud(meters: 800), now: now))
+        // Jumping directly to 40 m consumes farther bands so jitter back to 180 m does not replay.
+        XCTAssertEqual(fresh.plan(hud: hud(meters: 40), now: now)?.tier, .fifty)
+        XCTAssertNil(fresh.plan(hud: hud(meters: 180), now: now + 20))
     }
 
     func testDemoRouteIsNeverAnnounced() {

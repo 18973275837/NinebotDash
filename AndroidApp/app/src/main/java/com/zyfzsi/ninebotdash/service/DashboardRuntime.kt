@@ -677,6 +677,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val navMotoAvoidHighway = prefs.getBoolean("nd_nav_moto_avoid_highway", true)
         val navDarkMap = prefs.getBoolean("nd_nav_dark_map", true)
         val navSimpleMode = prefs.getBoolean("nd_nav_simple_mode", false)
+        val navVoiceEnabled = prefs.getBoolean("nd_nav_voice_enabled", false)
+        val navVoiceVolume = prefs.getFloat("nd_nav_voice_volume", 0.8f).coerceIn(0.3f, 1.0f)
+        val navVoiceRate = prefs.getFloat("nd_nav_voice_rate", 0.51f).coerceIn(0.42f, 0.60f)
+        val navVoiceDensity = VoiceAnnounceDensity.fromRaw(prefs.getString("nd_nav_voice_density", null))
         val extCtrlCfg = loadStoredExternalControllerConfig()
         val bmsCfg = loadStoredBmsConfig()
         return DashboardUiState(
@@ -720,7 +724,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             navMotorcycleAvoidHighway = navMotoAvoidHighway,
             navDarkMapBackdropEnabled = navDarkMap,
             navSimpleModeEnabled = navSimpleMode,
-            navVoiceEnabled = prefs.getBoolean("nd_nav_voice_enabled", false),
+            navVoiceEnabled = navVoiceEnabled,
+            navVoiceVolume = navVoiceVolume,
+            navVoiceRate = navVoiceRate,
+            navVoiceDensity = navVoiceDensity,
             showWelcomeNotice = showWelcome,
             showWhatsNew = showWhatsNew,
             hasFineLocationPermission = sensorProvider.hasLocationPermission(),
@@ -4631,15 +4638,17 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     }
 
     fun setNavVoiceVolume(volume: Float) {
-        prefs.edit().putFloat("nd_nav_voice_volume", volume).apply()
-        voiceCoach.volume = volume
-        _uiState.update { it.copy(navVoiceVolume = volume) }
+        val clamped = volume.coerceIn(0.3f, 1.0f)
+        prefs.edit().putFloat("nd_nav_voice_volume", clamped).apply()
+        voiceCoach.volume = clamped
+        _uiState.update { it.copy(navVoiceVolume = clamped) }
     }
 
     fun setNavVoiceRate(rate: Float) {
-        prefs.edit().putFloat("nd_nav_voice_rate", rate).apply()
-        voiceCoach.speechRate = rate
-        _uiState.update { it.copy(navVoiceRate = rate) }
+        val clamped = rate.coerceIn(0.42f, 0.60f)
+        prefs.edit().putFloat("nd_nav_voice_rate", clamped).apply()
+        voiceCoach.speechRate = clamped
+        _uiState.update { it.copy(navVoiceRate = clamped) }
     }
 
     fun setNavVoiceDensity(density: VoiceAnnounceDensity) {
@@ -5052,8 +5061,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     return@submit
                 }
                 navEngine.startRoute(route, uptimeSec(), isReroute = false)
-        voiceCoach.isEnabled = _uiState.value.navVoiceEnabled
-        voiceCoach.beginSession(route.destinationName, route.totalDistanceMeters, isReroute = false)
+                voiceCoach.isEnabled = _uiState.value.navVoiceEnabled
+                voiceCoach.beginSession(route.destinationName, route.totalDistanceMeters, isReroute = false)
                 recordRecentDestination(poi)
                 val readyMsg = if (route.usedLongDistanceFallback) {
                     "路线已就绪：${poi.name}（超出${mode.shortLabel}单次距离上限，已自动切换不走高速远距离路线，请注意限行标志）"

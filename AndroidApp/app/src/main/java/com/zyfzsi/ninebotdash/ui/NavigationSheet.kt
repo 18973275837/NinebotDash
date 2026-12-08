@@ -626,8 +626,11 @@ fun NavigationSheet(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("播报语速", color = DashColors.TextSecondary, fontSize = 12.sp)
                             Spacer(Modifier.weight(1f))
-                            Text("%.2f".format(state.navVoiceRate),
-                                color = DashColors.Cyan, fontSize = 12.sp)
+                            Text(
+                                String.format(Locale.US, "%.2fx", state.navVoiceRate * 2f),
+                                color = DashColors.Cyan,
+                                fontSize = 12.sp
+                            )
                         }
                         Slider(
                             value = state.navVoiceRate,
@@ -664,6 +667,12 @@ fun NavigationSheet(
                             }
                         }
                     }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        state.navVoiceDensity.summary,
+                        color = DashColors.TextSecondary,
+                        fontSize = 11.5.sp
+                    )
 
                     Spacer(Modifier.height(10.dp))
                     TextButton(onClick = onPlayVoiceSample) {
