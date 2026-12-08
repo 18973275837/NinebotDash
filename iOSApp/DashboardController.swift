@@ -50,6 +50,7 @@ private final class RenderPipeline {
 
     private var theme: DashboardTheme = .cyberSport
     private var dashboardModel: NinebotDashboardModel = .fiveInch
+    private var phoneDashboardProfile: DashScreenProfile? = nil
     private var demoMode: Bool = false
     private var demoNavigationEnabled: Bool = false
     private var demoTirePressureEnabled: Bool = true
@@ -152,11 +153,18 @@ private final class RenderPipeline {
         darkMapBackdropEnabled: Bool? = nil,
         navSimpleModeEnabled: Bool? = nil,
         weatherAlertEnabled: Bool? = nil,
-        nitroConfig: NitroBoostConfig? = nil
+        nitroConfig: NitroBoostConfig? = nil,
+        phoneDashboardProfile: DashScreenProfile? = nil,
+        clearPhoneDashboardProfile: Bool = false
     ) {
         lock.withLock {
             if let theme { self.theme = theme }
             if let dashboardModel { self.dashboardModel = dashboardModel }
+            if clearPhoneDashboardProfile {
+                self.phoneDashboardProfile = nil
+            } else if let phoneDashboardProfile {
+                self.phoneDashboardProfile = phoneDashboardProfile
+            }
             if let demoMode { self.demoMode = demoMode }
             if let demoNavigationEnabled { self.demoNavigationEnabled = demoNavigationEnabled }
             if let demoTirePressureEnabled { self.demoTirePressureEnabled = demoTirePressureEnabled }
@@ -258,10 +266,12 @@ private final class RenderPipeline {
         var curWeatherAlert = true
         var curNitroCfg = NitroBoostConfig.default
         var curDemoNitroState = "auto"
+        var curPhoneProfile: DashScreenProfile? = nil
         let (curTheme, curModel, curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curStreaming, curAntiPreempt, curForeground, curTarget, curBat, curChg, curBatCfg, curXiaoha, curAmapKey, curDarkMap, curSimpleNav) = lock.withLock {
             curWeatherAlert = weatherAlertEnabled
             curNitroCfg = nitroConfig
             curDemoNitroState = demoNitroState
+            curPhoneProfile = phoneDashboardProfile
             return (theme, dashboardModel, demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, streaming, antiPreemptKeepalive, appForeground, targetIP, batteryLevel, isCharging, batterySettings, xiaohaReading, amapKey, darkMapBackdropEnabled, navSimpleModeEnabled)
         }
         let hasHTTPStream = previewServer.hasActiveStreamClients
@@ -670,10 +680,13 @@ private final class RenderPipeline {
         let needRender = curForeground || needHTTPJPEG || shouldSendNinebot
         var cgImage: CGImage?
         if needRender {
+            let activeProfile = (!curStreaming && curPhoneProfile != nil)
+                ? curPhoneProfile!
+                : curModel.screenProfile
             guard let pb = renderer.renderPixelBuffer(
                 snapshot: snap,
                 theme: curTheme,
-                screenProfile: curModel.screenProfile
+                screenProfile: activeProfile
             ) else { return }
             if shouldSendNinebot {
                 streamer.submitFrame(pb)
@@ -715,13 +728,18 @@ private final class RenderPipeline {
     func renderOnDemandJPEG() -> Data? {
         queue.sync {
             let now = ProcessInfo.processInfo.systemUptime
-            let (curTheme, curModel) = lock.withLock { (theme, dashboardModel) }
+            let (curTheme, curModel, curStreaming, curPhoneProfile) = lock.withLock {
+                (theme, dashboardModel, streaming, phoneDashboardProfile)
+            }
             let stats = streamer.stats
             let snap = onDemandSnapshotOnQueue(now: now, stats: stats)
+            let activeProfile = (!curStreaming && curPhoneProfile != nil)
+                ? curPhoneProfile!
+                : curModel.screenProfile
             guard let pb = renderer.renderPixelBuffer(
                 snapshot: snap,
                 theme: curTheme,
-                screenProfile: curModel.screenProfile
+                screenProfile: activeProfile
             ),
                   let cg = renderer.makeCGImage(from: pb),
                   let jpg = renderer.encodeJPEG(from: cg, quality: 0.78) else {
@@ -1197,11 +1215,58 @@ final class DashboardController: ObservableObject {
     @Published var targetFps: Int = 15 {
         didSet {
             UserDefaults.standard.set(targetFps, forKey: "nd_fps")
-            pipeline.startTimer(fps: targetFps)
+            pipeline.startTimer(fps: effectiveRenderFps)
             if isStreamingToNinebot {
                 streamer.updateFps(targetFps)
             }
         }
+    }
+
+    @Published private(set) var isPhoneDashboardActive: Bool = false
+    private var activePhoneDashboardProfile: DashScreenProfile? = nil
+
+    private var effectiveRenderFps: Int {
+        (isPhoneDashboardActive && !isStreamingToNinebot) ? max(targetFps, 30) : targetFps
+    }
+
+    private func syncIdleTimerDisabled() {
+        UIApplication.shared.isIdleTimerDisabled = isStreamingToNinebot || isPhoneDashboardActive
+    }
+
+    func setPhoneDashboardActive(_ active: Bool, profile: DashScreenProfile? = nil) {
+        if active {
+            let resolved = profile ?? activePhoneDashboardProfile ?? DashScreenProfile.phoneFullScreen()
+            let wasActive = isPhoneDashboardActive
+            let profileChanged = activePhoneDashboardProfile != resolved
+            isPhoneDashboardActive = true
+            activePhoneDashboardProfile = resolved
+            if !wasActive || profileChanged {
+                pipeline.update(phoneDashboardProfile: resolved)
+            }
+            if !wasActive {
+                sensorProvider.start()
+                pipeline.startTimer(fps: effectiveRenderFps)
+                syncIdleTimerDisabled()
+                appendLog(
+                    "进入手机全屏仪表（\(Int(resolved.width))×\(Int(resolved.height))，\(effectiveRenderFps) FPS）",
+                    category: "SYS"
+                )
+            }
+        } else {
+            guard isPhoneDashboardActive || activePhoneDashboardProfile != nil else { return }
+            isPhoneDashboardActive = false
+            activePhoneDashboardProfile = nil
+            pipeline.update(clearPhoneDashboardProfile: true)
+            pipeline.startTimer(fps: effectiveRenderFps)
+            syncIdleTimerDisabled()
+            appendLog("退出手机全屏仪表", category: "SYS")
+        }
+    }
+
+    func updatePhoneDashboardProfile(_ profile: DashScreenProfile) {
+        guard isPhoneDashboardActive, activePhoneDashboardProfile != profile else { return }
+        activePhoneDashboardProfile = profile
+        pipeline.update(phoneDashboardProfile: profile)
     }
 
     /// Rain alert banner (Amap weather, Spec §5.2). Off = no weather requests at all.
@@ -1799,7 +1864,7 @@ final class DashboardController: ObservableObject {
         if httpPreviewEnabled {
             startPreviewServer()
         }
-        pipeline.startTimer(fps: targetFps)
+        pipeline.startTimer(fps: effectiveRenderFps)
         syncBackgroundPowerState()
     }
 
@@ -1928,8 +1993,9 @@ final class DashboardController: ObservableObject {
         pipeline.resetFrameGate()
         pipeline.update(streaming: true, targetIP: cleanedIP)
         isStreamingToNinebot = true
+        pipeline.startTimer(fps: effectiveRenderFps)
         sensorProvider.setBackgroundLocationEnabled(true)
-        UIApplication.shared.isIdleTimerDisabled = true
+        syncIdleTimerDisabled()
         if keepAliveEnabled {
             keepAlive.start()
             appendLog("后台静音保活：\(keepAlive.isRunning ? "已开启" : "开启失败")", category: "SYS")
@@ -1967,11 +2033,12 @@ final class DashboardController: ObservableObject {
         wasStreamHeartbeatConnected = false
         pipeline.update(streaming: false)
         isStreamingToNinebot = false
+        pipeline.startTimer(fps: effectiveRenderFps)
         streamer.stop()
         keepAlive.stop()
         sensorProvider.setBackgroundLocationEnabled(false)
         syncBackgroundPowerState()
-        UIApplication.shared.isIdleTimerDisabled = false
+        syncIdleTimerDisabled()
         // Decision #1: Cancel any queued 0x23:0x71 start and send graceful [0x00] exit if started,
         // while keeping BLE telemetry connected.
         if sendBLEStop && dashboardModel.brand == .ninebot && hasEverConnectedBLE && bleProjectionTriggerEnabled {
