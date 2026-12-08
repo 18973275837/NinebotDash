@@ -190,6 +190,9 @@
 		A12C7545A32D5C35FC48E8C7 /* firefly_sam_wing_l.png in Resources */ = {isa = PBXBuildFile; fileRef = D681BE8B1AB835A4196F67FA /* firefly_sam_wing_l.png */; };
 		CBCFAF8221B1533C5FE33F79 /* firefly_sam_wing_r.png in Resources */ = {isa = PBXBuildFile; fileRef = 808B3AA10B37E96E199955D1 /* firefly_sam_wing_r.png */; };
 		EB3D40F58704CD64ADC7CF66 /* ChakraPetch-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A94E99502538B538B4E73042 /* ChakraPetch-Bold.ttf */; };
+		4B4775744ED44894E12389E4 /* freedom_bokeh_mote.png in Resources */ = {isa = PBXBuildFile; fileRef = C16FB4F98E6D92664FEBEAFF /* freedom_bokeh_mote.png */; };
+		6FF1F08944269758FF1A64EC /* freedom_flame_blue.png in Resources */ = {isa = PBXBuildFile; fileRef = 9B04978D5074175D785E92E6 /* freedom_flame_blue.png */; };
+		138F5E749035854DB5A596AB /* freedom_flame_pink.png in Resources */ = {isa = PBXBuildFile; fileRef = FE0698A6868730383732C30A /* freedom_flame_pink.png */; };
 		4C7C9C61B250E0D384FC5A52 /* freedom_seed_crystal.png in Resources */ = {isa = PBXBuildFile; fileRef = 8DDF1F58A76F15E2FFEE10C7 /* freedom_seed_crystal.png */; };
 		3D5BE12F21FFA92D4ECEE4D6 /* freedom_wallpaper.png in Resources */ = {isa = PBXBuildFile; fileRef = A2718C13F707EBF0EFC01A3A /* freedom_wallpaper.png */; };
 		40368F20DF833F87FD45C057 /* freedom_wing_glow.png in Resources */ = {isa = PBXBuildFile; fileRef = 86F3F28B62B10DDB7CA0C5F5 /* freedom_wing_glow.png */; };
@@ -413,6 +416,9 @@
 		D681BE8B1AB835A4196F67FA /* firefly_sam_wing_l.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "firefly_sam_wing_l.png"; path = "Sources/NinebotDashCore/Resources/Firefly/firefly_sam_wing_l.png"; sourceTree = "<group>"; };
 		808B3AA10B37E96E199955D1 /* firefly_sam_wing_r.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "firefly_sam_wing_r.png"; path = "Sources/NinebotDashCore/Resources/Firefly/firefly_sam_wing_r.png"; sourceTree = "<group>"; };
 		A94E99502538B538B4E73042 /* ChakraPetch-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = "ChakraPetch-Bold.ttf"; path = "Sources/NinebotDashCore/Resources/Fonts/ChakraPetch-Bold.ttf"; sourceTree = "<group>"; };
+		C16FB4F98E6D92664FEBEAFF /* freedom_bokeh_mote.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_bokeh_mote.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_bokeh_mote.png"; sourceTree = "<group>"; };
+		9B04978D5074175D785E92E6 /* freedom_flame_blue.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_flame_blue.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_flame_blue.png"; sourceTree = "<group>"; };
+		FE0698A6868730383732C30A /* freedom_flame_pink.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_flame_pink.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_flame_pink.png"; sourceTree = "<group>"; };
 		8DDF1F58A76F15E2FFEE10C7 /* freedom_seed_crystal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_seed_crystal.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_seed_crystal.png"; sourceTree = "<group>"; };
 		A2718C13F707EBF0EFC01A3A /* freedom_wallpaper.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_wallpaper.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_wallpaper.png"; sourceTree = "<group>"; };
 		86F3F28B62B10DDB7CA0C5F5 /* freedom_wing_glow.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_wing_glow.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_wing_glow.png"; sourceTree = "<group>"; };
@@ -642,6 +648,9 @@
 				D681BE8B1AB835A4196F67FA /* firefly_sam_wing_l.png */,
 				808B3AA10B37E96E199955D1 /* firefly_sam_wing_r.png */,
 				A94E99502538B538B4E73042 /* ChakraPetch-Bold.ttf */,
+				C16FB4F98E6D92664FEBEAFF /* freedom_bokeh_mote.png */,
+				9B04978D5074175D785E92E6 /* freedom_flame_blue.png */,
+				FE0698A6868730383732C30A /* freedom_flame_pink.png */,
 				8DDF1F58A76F15E2FFEE10C7 /* freedom_seed_crystal.png */,
 				A2718C13F707EBF0EFC01A3A /* freedom_wallpaper.png */,
 				86F3F28B62B10DDB7CA0C5F5 /* freedom_wing_glow.png */,
@@ -838,6 +847,9 @@
 				A12C7545A32D5C35FC48E8C7 /* firefly_sam_wing_l.png in Resources */,
 				CBCFAF8221B1533C5FE33F79 /* firefly_sam_wing_r.png in Resources */,
 				EB3D40F58704CD64ADC7CF66 /* ChakraPetch-Bold.ttf in Resources */,
+				4B4775744ED44894E12389E4 /* freedom_bokeh_mote.png in Resources */,
+				6FF1F08944269758FF1A64EC /* freedom_flame_blue.png in Resources */,
+				138F5E749035854DB5A596AB /* freedom_flame_pink.png in Resources */,
 				4C7C9C61B250E0D384FC5A52 /* freedom_seed_crystal.png in Resources */,
 				3D5BE12F21FFA92D4ECEE4D6 /* freedom_wallpaper.png in Resources */,
 				40368F20DF833F87FD45C057 /* freedom_wing_glow.png in Resources */,

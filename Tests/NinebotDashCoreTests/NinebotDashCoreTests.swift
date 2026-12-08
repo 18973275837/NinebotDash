@@ -8782,27 +8782,39 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertGreaterThan(rfxCast.freedomFX.overdriveMix, 0.70, "High power must ramp Full Burst overdriveMix")
         XCTAssertTrue(canvas.recordedTexts.contains { $0.contains("MODE SHIFT") }, "Gear shift sub-monitor must render")
 
-        // Negative watts must NOT render removed DEUTERION RECHARGE banner
-        snap.speedKmh = 34.0
-        snap.vehiclePowerWatts = -850.0
+        // Negative watts & hard deceleration at high animTime must NOT render removed DEUTERION RECHARGE banner
+        // AND must keep vent/wing/bokeh flow accumulators strictly increasing outward (NEVER sucking back inward!).
+        rfxCast.freedomFX.animTime = 45.0
+        var prevVentAccum = rfxCast.freedomFX.ventFlowAccum
+        var prevWingAccum = rfxCast.freedomFX.wingFlowAccum
+        var prevBokehAccum = rfxCast.freedomFX.bokehFlowAccum
         canvas.recordedTexts.removeAll()
-        for step in 251...260 {
+        for step in 251...265 {
+            let frac = Double(step - 251) / 14.0
+            snap.speedKmh = 68.0 - frac * 56.0
+            snap.vehiclePowerWatts = 2900.0 - frac * 3850.0
             snap.timestamp = Date(timeIntervalSince1970: baseT + Double(step) * 0.05)
             drawFreedomGundamTheme(canvas: canvas, powerFX: pfxCast, reactiveFX: rfxCast, s: snap)
+            XCTAssertGreaterThan(rfxCast.freedomFX.ventFlowAccum, prevVentAccum, "Red vent exhaust must NEVER reverse inward during decel/regen")
+            XCTAssertGreaterThan(rfxCast.freedomFX.wingFlowAccum, prevWingAccum, "Wing plasma flames must NEVER reverse inward during decel/regen")
+            XCTAssertGreaterThan(rfxCast.freedomFX.bokehFlowAccum, prevBokehAccum, "Floating bokeh motes must NEVER reverse during decel/regen")
+            prevVentAccum = rfxCast.freedomFX.ventFlowAccum
+            prevWingAccum = rfxCast.freedomFX.wingFlowAccum
+            prevBokehAccum = rfxCast.freedomFX.bokehFlowAccum
         }
-        XCTAssertFalse(canvas.recordedTexts.contains { $0.contains("DEUTERION RECHARGE") }, "Charging/regen banner must be removed in V4")
+        XCTAssertFalse(canvas.recordedTexts.contains { $0.contains("DEUTERION RECHARGE") }, "Charging/regen banner must be removed")
 
         // Standby lock when vehicleMainPowerOn == false, then wake triggers SEED OS boot again while casting
         snap.speedKmh = 0.0
         snap.vehiclePowerWatts = 0.0
         snap.vehicleMainPowerOn = false
-        for step in 261...274 {
+        for step in 266...280 {
             snap.timestamp = Date(timeIntervalSince1970: baseT + Double(step) * 0.05)
             drawFreedomGundamTheme(canvas: canvas, powerFX: pfxCast, reactiveFX: rfxCast, s: snap)
         }
         XCTAssertGreaterThan(rfxCast.freedomFX.standbyMix, 0.80)
         snap.vehicleMainPowerOn = true
-        snap.timestamp = Date(timeIntervalSince1970: baseT + 275.0 * 0.05)
+        snap.timestamp = Date(timeIntervalSince1970: baseT + 281.0 * 0.05)
         drawFreedomGundamTheme(canvas: canvas, powerFX: pfxCast, reactiveFX: rfxCast, s: snap)
         XCTAssertTrue(rfxCast.freedomFX.bootActive, "Powering main power OFF -> ON while casting must re-run SEED OS boot sequence")
 
@@ -8906,7 +8918,7 @@ final class NinebotDashCoreTests: XCTestCase {
             try saveFrame("07_cruise_clean_full", rFull, fSnap, .cleanFullScreen)
             let rZeeho = DashboardRenderer()
             try saveFrame("07b_cruise_zeeho_62", rZeeho, fSnap, .zeehoSixTwoInch)
-            // Gear Shift D -> S (crimson eye flare + MODE SHIFT whisper)
+            // Gear Shift D -> S (crimson eye surge ONLY on eye, zero forehead flare!)
             seq.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
             for k in 116...120 {
                 seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
@@ -8914,19 +8926,30 @@ final class NinebotDashCoreTests: XCTestCase {
             }
             seq.timestamp = Date(timeIntervalSince1970: baseT + 121.0 * 0.05)
             try saveFrame("08_gear_shift_S_crimson", rSeq, seq, .fiveInch)
-            // Gear Shift S -> E (emerald eye flare verifying gear-colored eye ignition!)
-            seq.vehicleGear = VehicleGearReading.fromNinebotRaw(1)
-            for k in 122...126 {
+            // Steady S-Gear Cruise (1.8s after shift: eye stays ALWAYS-LIT crimson with no wide horizontal bar!)
+            for k in 122...158 {
                 seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
             }
-            seq.timestamp = Date(timeIntervalSince1970: baseT + 127.0 * 0.05)
+            try saveFrame("06b_cruise_S_steady_crimson_eye", rSeq, seq, .fiveInch)
+            // Gear Shift S -> E and settle to Steady E-Gear Cruise (always-lit emerald eye!)
+            seq.vehicleGear = VehicleGearReading.fromNinebotRaw(1)
+            for k in 159...163 {
+                seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
+                _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            seq.timestamp = Date(timeIntervalSince1970: baseT + 164.0 * 0.05)
             try saveFrame("08b_gear_shift_E_emerald", rSeq, seq, .fiveInch)
+            for k in 165...200 {
+                seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
+                _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            try saveFrame("06c_cruise_E_steady_emerald_eye", rSeq, seq, .fiveInch)
             // Full Burst Overdrive (2950W + X2 gear)
             seq.speedKmh = 68.0
             seq.vehiclePowerWatts = 2950.0
             seq.vehicleGear = VehicleGearReading.fromNinebotRaw(4)
-            for k in 128...165 {
+            for k in 201...240 {
                 seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
             }
@@ -8935,7 +8958,7 @@ final class NinebotDashCoreTests: XCTestCase {
             seq.speedKmh = 0.0
             seq.vehiclePowerWatts = 0.0
             seq.vehicleMainPowerOn = false
-            for k in 166...196 {
+            for k in 241...270 {
                 seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
             }

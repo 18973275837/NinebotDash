@@ -16,8 +16,8 @@ import Foundation
 // order: 145
 // name: 自由高达 · X10A
 // shortTag: 光翼壁纸·五彩大炮
-// subtitle: 3/4 电影级光翼喷气流光壁纸 · 胸肩排气粒子 · 虚空锁定五彩大炮
-// description: ZGMF-X10A 自由高达电影级动态壁纸 V4：高张力 3/4 侧身光之翼稳态构图，叠加 5 通道喷气尾焰流光、胸口与肩部百叶排气口粒子、仅切档按档位着色触发的眼部变形泛光、大字号无框高达机甲字排版、投屏瞬间触发的经典 SEED OS 四阶段开机自检，以及第一视角「虚空多重锁定 → 持续五彩大炮激光齐射」氮气全屏接管特效。（非商业同人致敬二创）
+// subtitle: 3/4 电影级蓝粉火焰光翼壁纸 · 红粒排气 · 虚空锁定五彩大炮
+// description: ZGMF-X10A 自由高达电影级动态壁纸 V5：稳态 3/4 侧身光之翼构图，叠加蓝/粉硬件加色火焰向外翻涌扩散、胸口与肩部单调外排红色热能粒子扩散、跟随档位颜色常亮且切档炫光爆发的双目、柔和景深漂浮光斑、大字号无框机甲字排版、投屏瞬间触发的 SEED OS 四阶段开机自检，以及第一视角「虚空多重锁定 → 全程持续五彩大炮激光」氮气接管特效。（非商业同人致敬二创）
 // author: @Fancy
 // authorUrl: https://github.com/zyfzsi
 // appearance: dark
@@ -33,7 +33,7 @@ import Foundation
 // continuousDynamic: true
 // usesGear: true
 
-// MARK: - Official Dynamic Theme: ZGMF-X10A FREEDOM GUNDAM V4 (Live Wallpaper + Void-Lock Sustained Rainbow Cannon Nitro)
+// MARK: - Official Dynamic Theme: ZGMF-X10A FREEDOM GUNDAM V5 (Blue/Pink Flame Wings + Red Exhaust + Gear-Colored Eyes + Void-Lock Rainbow Nitro)
 // Auto-synced to Android Kotlin via `Tools/sync_themes.py`.
 
 // MARK: - Stateful Motion Bus
@@ -56,14 +56,20 @@ public final class FreedomFXState {
     public var overdriveMix: Double = 0.0
     public var regenMix: Double = 0.0
     public var eyeGlow: Double = 0.72
+    public var eyeColR: Double = 68.0
+    public var eyeColG: Double = 212.0
+    public var eyeColB: Double = 255.0
 
-    // Strictly dt-integrated continuous phases
+    // Strictly dt-integrated monotonic outward phases (NEVER reverse on deceleration/regen!)
     public var animTime: Double = 0.0
     public var scanPhase: Double = 0.0
     public var scrollPhase: Double = 0.0
     public var regenWavePhase: Double = 0.0
     public var lockPhase: Double = 0.0
     public var wingBreath: Double = 0.0
+    public var ventFlowAccum: Double = 0.0
+    public var wingFlowAccum: Double = 0.0
+    public var bokehFlowAccum: Double = 0.0
 
     public init() {}
 }
@@ -299,6 +305,9 @@ public func stepFreedomFX(
         fx.overdriveMix = targetOverdrive
         fx.regenMix = targetRegen
         fx.eyeGlow = targetEye
+        fx.eyeColR = mode.primary.r
+        fx.eyeColG = mode.primary.g
+        fx.eyeColB = mode.primary.b
         let seed = dAbs(s.displayedTripDistanceKm * 2.71 + s.speedKmh * 0.043 + dAbs(now) * 0.11)
         fx.animTime = dRem(seed, 60.0)
         fx.scanPhase = dRem(seed * 0.73, 1.0)
@@ -306,6 +315,9 @@ public func stepFreedomFX(
         fx.regenWavePhase = dRem(seed * 0.89, 1.0)
         fx.lockPhase = dRem(seed * 0.61, 1.0)
         fx.wingBreath = dRem(seed * 0.37, 1.0)
+        fx.ventFlowAccum = dRem(seed * 0.91, 100.0)
+        fx.wingFlowAccum = dRem(seed * 0.67, 100.0)
+        fx.bokehFlowAccum = dRem(seed * 0.43, 100.0)
         return
     }
 
@@ -325,6 +337,9 @@ public func stepFreedomFX(
         fx.overdriveMix = targetOverdrive
         fx.regenMix = targetRegen
         fx.eyeGlow = targetEye
+        fx.eyeColR = mode.primary.r
+        fx.eyeColG = mode.primary.g
+        fx.eyeColB = mode.primary.b
         return
     }
 
@@ -389,6 +404,9 @@ public func stepFreedomFX(
     fx.overdriveMix = reactiveExpEase(fx.overdriveMix, targetOverdrive, dt, isOverdriveNow ? 0.12 : 0.22)
     fx.regenMix = reactiveExpEase(fx.regenMix, targetRegen, dt, isRegenNow ? 0.10 : 0.18)
     fx.eyeGlow = reactiveExpEase(fx.eyeGlow, targetEye, dt, 0.14)
+    fx.eyeColR = reactiveExpEase(fx.eyeColR, mode.primary.r, dt, 0.12)
+    fx.eyeColG = reactiveExpEase(fx.eyeColG, mode.primary.g, dt, 0.12)
+    fx.eyeColB = reactiveExpEase(fx.eyeColB, mode.primary.b, dt, 0.12)
 
     fx.animTime += dt
     fx.scanPhase = dRem(fx.scanPhase + dt * (0.24 + rfx.speedFrac * 0.42), 1.0)
@@ -396,6 +414,15 @@ public func stepFreedomFX(
     fx.regenWavePhase = dRem(fx.regenWavePhase + dt * (0.70 + fx.regenMix * 0.80), 1.0)
     fx.lockPhase = dRem(fx.lockPhase + dt * (0.28 + rfx.speedFrac * 0.24 + fx.overdriveMix * 0.46), 1.0)
     fx.wingBreath = dRem(fx.wingBreath + dt * (0.22 + rfx.speedFrac * 0.30), 1.0)
+
+    // Strictly monotonic outward flow accumulators (rate is ALWAYS > 0 even during hard braking/regen!)
+    let standScale = 1.0 - fx.standbyMix * 0.65
+    let ventRate = (0.78 + 0.85 * rfx.speedFrac + 0.55 * rfx.loadOutFrac + 0.45 * fx.overdriveMix) * standScale
+    let wingRate = (0.56 + 0.76 * rfx.speedFrac + 0.46 * rfx.loadOutFrac + 0.60 * fx.overdriveMix) * standScale
+    let bokehRate = (0.09 + 0.14 * rfx.speedFrac + 0.08 * fx.overdriveMix) * standScale
+    fx.ventFlowAccum = dRem(fx.ventFlowAccum + dt * ventRate, 10000.0)
+    fx.wingFlowAccum = dRem(fx.wingFlowAccum + dt * wingRate, 10000.0)
+    fx.bokehFlowAccum = dRem(fx.bokehFlowAccum + dt * bokehRate, 10000.0)
 }
 
 // MARK: - Precision Gundam Optical Geometry & Minimal Icons
@@ -567,10 +594,10 @@ private func fgDrawAnamorphicFlare(
     )
 }
 
-// MARK: - Live-Wallpaper Layer: Rock-Solid 3D-CG Freedom Gundam + Wing Jet-Streams + Chest/Shoulder Exhaust Vents
+// MARK: - Live-Wallpaper Layer: Blue/Pink Plasma Flame Wings + Red Exhaust Dispersion + Gear-Colored Eyes + Floating Bokeh
 
-/// Multi-layered Wing-of-Light high-speed jet-stream / afterburner flowing light along the 5 anatomical wing channels.
-private func fgDrawWingJetStreams(
+/// Billowing outward-diffusing blue & pink plasma fire aura erupting along the CG wing zones (hardware additive, zero hard lines).
+private func fgDrawWingPlasmaFlames(
     canvas: DashCanvas,
     m: DashScaleMetrics,
     camCx: Double,
@@ -583,158 +610,97 @@ private func fgDrawWingJetStreams(
     psActive: Double
 ) {
     let rfx = ctx.fx
-    let jetDrive = dClamp(rfx.speedFrac * 0.55 + rfx.loadOutFrac * 0.35 + fx.overdriveMix * 0.45, 0.0, 1.2)
-    let jetIntensity = dClamp((0.52 + 0.32 * rfx.speedFrac + 0.24 * rfx.loadOutFrac + 0.28 * fx.overdriveMix), 0.16, 1.0) * psActive
-    if jetIntensity <= 0.03 {
+    let flameDrive = dClamp(rfx.speedFrac * 0.55 + rfx.loadOutFrac * 0.35 + fx.overdriveMix * 0.45, 0.0, 1.2)
+    if psActive <= 0.03 {
         return
     }
 
-    let rxArr: [Double] = [0.560, 0.652, 0.695, 0.658, 0.635]
-    let ryArr: [Double] = [0.238, 0.300, 0.376, 0.495, 0.598]
-    let txArr: [Double] = [0.895, 1.025, 1.045, 1.025, 0.955]
-    let tyArr: [Double] = [-0.025, 0.082, 0.432, 0.845, 1.025]
-    let outerCols: [DashColor] = [pal.royalBlue, pal.plasmaCyan, pal.wingRed, pal.wingMagenta, pal.royalBlue]
-    let midCols: [DashColor] = [pal.plasmaCyan, pal.armorWhite, pal.wingMagenta, pal.plasmaCyan, pal.wingMagenta]
+    // 13 anatomical wing plasma flame emitters matching the blue (upper/lower) & pink (center/rose) CG wing zones
+    let emitNx: [Double] = [0.525, 0.585, 0.640, 0.685, 0.705, 0.735, 0.715, 0.765, 0.655, 0.695, 0.635, 0.675, 0.630]
+    let emitNy: [Double] = [0.215, 0.155, 0.215, 0.265, 0.335, 0.385, 0.445, 0.485, 0.495, 0.565, 0.585, 0.665, 0.695]
+    let angDeg: [Double] = [-34.0, -28.0, -22.0, -15.0,  -5.0,   3.0,  11.0,  17.0,  28.0,  33.0,  42.0,  46.0,  54.0]
+    let pinkFlag: [Int]  = [    0,     0,     0,     0,     1,     1,     1,     1,     0,     1,     0,     1,     0]
+    let reachS: [Double] = [ 0.95,  1.10,  1.15,  1.05,  1.18,  1.25,  1.15,  1.05,  1.12,  1.15,  1.10,  1.05,  0.98]
+    let widthS: [Double] = [ 0.92,  1.08,  1.12,  1.00,  1.14,  1.24,  1.16,  1.04,  1.08,  1.12,  1.06,  1.04,  0.96]
 
-    let jetSpd = 0.85 + 0.95 * rfx.speedFrac + 0.55 * rfx.loadOutFrac + 0.75 * fx.overdriveMix
-
-    for ch in 0..<5 {
-        let rx = camCx + (rxArr[ch] - 0.50) * drawW
-        let ry = camCy + (ryArr[ch] - 0.42) * drawH
-        let tx = camCx + (txArr[ch] - 0.50) * drawW
-        let ty = camCy + (tyArr[ch] - 0.42) * drawH
-        let dx = tx - rx
-        let dy = ty - ry
-        let chLen = dMax(1.0, fgSqrt(dx * dx + dy * dy))
-        let ux = dx / chLen
-        let uy = dy / chLen
+    // 1. 26 interlocking additive billowing plasma flame tongues (13 emitters x 2 alternating mirrored tongues)
+    for em in 0..<13 {
+        let sx = camCx + (emitNx[em] - 0.50) * drawW
+        let sy = camCy + (emitNy[em] - 0.42) * drawH
+        let baseAng = angDeg[em]
+        let rad = baseAng * DASH_PI / 180.0
+        let ux = dCos(rad)
+        let uy = dSin(rad)
         let nx = -uy
         let ny = ux
-        let outerCol = outerCols[ch]
-        let midCol = midCols[ch]
+        let isPink = (pinkFlag[em] == 1)
+        let spriteName = isPink ? "freedom_flame_pink" : "freedom_flame_blue"
+        let maxReach = mPx(m, (140.0 + 56.0 * flameDrive) * reachS[em])
 
-        // 1. Root Thruster Nozzle Afterburner Bloom
-        let nozX = rx + ux * chLen * 0.04
-        let nozY = ry + uy * chLen * 0.04
-        canvas.drawRadialGlow(
-            cx: nozX, cy: nozY,
-            radius: mPx(m, 26.0 + 12.0 * jetDrive),
-            innerColor: withAlpha(midCol, 0.42 * jetIntensity),
-            outerColor: withAlpha(outerCol, 0.0)
-        )
+        for pkt in 0..<2 {
+            let rateMul = 0.86 + hashUnit(em * 2 + pkt, 8101) * 0.28
+            let p = dRem(fx.wingFlowAccum * rateMul + toDouble(em) * 0.137 + toDouble(pkt) * 0.50, 1.0)
+            let outCurve = 1.0 - (1.0 - p) * (1.0 - p) * 0.35
+            let dist = (0.04 + 0.96 * outCurve) * maxReach
+            let curl = dSin(p * 5.0 + toDouble(em) * 1.7 + toDouble(pkt) * 3.1) * mPx(m, 12.0) * p
+            let fxX = sx + ux * dist + nx * curl
+            let fxY = sy + uy * dist + ny * curl
 
-        // 2. Continuous Soft Volumetric Jet-Plume Cone along the wing blade channel
-        let p0x = rx + ux * chLen * 0.02
-        let p0y = ry + uy * chLen * 0.02
-        let p1x = rx + ux * chLen * 0.64
-        let p1y = ry + uy * chLen * 0.64
-        let p2x = rx + ux * chLen * 0.98
-        let p2y = ry + uy * chLen * 0.98
-        let wRoot = mPx(m, 5.5)
-        let wWide = mPx(m, 18.0 + 8.0 * jetDrive)
-        let wTip = mPx(m, 2.5)
-        let plume = DashPath()
-        plume.moveTo(p0x + nx * wRoot, p0y + ny * wRoot)
-        plume.lineTo(p1x + nx * wWide, p1y + ny * wWide)
-        plume.lineTo(p2x + nx * wTip, p2y + ny * wTip)
-        plume.lineTo(p2x - nx * wTip, p2y - ny * wTip)
-        plume.lineTo(p1x - nx * wWide, p1y - ny * wWide)
-        plume.lineTo(p0x - nx * wRoot, p0y - ny * wRoot)
-        plume.close()
-        canvas.fillPath(path: plume, color: withAlpha(outerCol, 0.16 * jetIntensity))
+            let flameW = mPx(m, (124.0 + 44.0 * flameDrive) * widthS[em] * (0.66 + 0.84 * p))
+            let flameH = flameW * (144.0 / 256.0) * (0.74 + 0.72 * p)
+            let rot = baseAng + dSin(p * 4.2 + toDouble(em) * 2.3) * 9.5 * p
+            let fadeIn = smoothstep(dClamp(p / 0.20, 0.0, 1.0))
+            let fadeOut = 1.0 - smoothstep(dClamp((p - 0.32) / 0.68, 0.0, 1.0))
+            let flameA = dClamp(fadeIn * fadeOut * (0.68 + 0.28 * flameDrive) * psActive, 0.0, 0.96)
 
-        // 3. Three Staggered Silky High-Speed Jet-Afterburner Plasma Streams per Wing Channel
-        let packetLen = 0.38 + 0.16 * jetDrive
-        for pkt in 0..<3 {
-            let headU = dRem(fx.animTime * jetSpd + toDouble(ch) * 0.19 + toDouble(pkt) * 0.3333, 1.0)
-            let tailU = dMax(0.0, headU - packetLen)
-            if headU > tailU + 0.02 {
-                let midU = dLerp(tailU, headU, 0.64)
-                let env = dClamp(headU * (1.08 - headU) * 3.6, 0.0, 1.0) * jetIntensity
-                let waveAmp = mPx(m, 3.2) * dSin(fx.animTime * 4.5 + toDouble(ch) * 1.4 + toDouble(pkt) * 2.1)
-                let sx0 = rx + ux * chLen * tailU
-                let sy0 = ry + uy * chLen * tailU
-                let sxm = rx + ux * chLen * midU + nx * waveAmp
-                let sym = ry + uy * chLen * midU + ny * waveAmp
-                let sx1 = rx + ux * chLen * headU
-                let sy1 = ry + uy * chLen * headU
-
-                // Soft silky overlapping radial plasma plume clouds along the flowing stream!
-                for bead in 0..<5 {
-                    let bf = toDouble(bead) / 4.0
-                    let bu = dLerp(tailU, headU, bf)
-                    let bArch = dSin(bf * DASH_PI)
-                    let bx = rx + ux * chLen * bu + nx * waveAmp * bArch
-                    let by = ry + uy * chLen * bu + ny * waveAmp * bArch
-                    let br = mPx(m, (10.0 + 14.0 * bArch) * (0.85 + 0.35 * jetDrive))
-                    canvas.drawRadialGlow(
-                        cx: bx, cy: by, radius: br,
-                        innerColor: withAlpha(bf > 0.55 ? midCol : outerCol, (0.20 + 0.24 * bArch) * env),
-                        outerColor: withAlpha(outerCol, 0.0)
-                    )
-                }
-
-                // Tapered translucent jet plasma ribbon core
-                let rTailW = mPx(m, 0.9)
-                let rMidW = mPx(m, 7.2 + 4.4 * jetDrive)
-                let rHeadW = mPx(m, 1.1)
-
-                let rib = DashPath()
-                rib.moveTo(sx0 + nx * rTailW, sy0 + ny * rTailW)
-                rib.lineTo(sxm + nx * rMidW, sym + ny * rMidW)
-                rib.lineTo(sx1 + nx * rHeadW, sy1 + ny * rHeadW)
-                rib.lineTo(sx1 - nx * rHeadW, sy1 - ny * rHeadW)
-                rib.lineTo(sxm - nx * rMidW, sym - ny * rMidW)
-                rib.lineTo(sx0 - nx * rTailW, sy0 - ny * rTailW)
-                rib.close()
-                canvas.fillPath(path: rib, color: withAlpha(outerCol, 0.26 * env))
-
-                // Silky inner tapered luminous highlight stream (curved through wave crest)
-                let innerCore = DashPath()
-                innerCore.moveTo(dLerp(sx0, sxm, 0.35), dLerp(sy0, sym, 0.35))
-                innerCore.quadTo(sxm, sym, sx1, sy1)
-                canvas.strokePath(
-                    path: innerCore,
-                    color: withAlpha(lightenColor(midCol, 0.60), 0.72 * env),
-                    lineWidth: mLine(m, 2.2 + 1.0 * fx.overdriveMix),
-                    cap: DashLineCap.round
-                )
-
-                // Radiant flowing plasma head bloom
-                canvas.drawRadialGlow(
-                    cx: sx1, cy: sy1,
-                    radius: mPx(m, 16.0 + 6.0 * jetDrive),
-                    innerColor: withAlpha(lightenColor(midCol, 0.72), 0.70 * env),
-                    outerColor: withAlpha(outerCol, 0.0)
-                )
-            }
-        }
-
-        // 4. Two Organic High-Velocity Plasma Micro-Wisps fluttering softly off the wing jet
-        for fil in 0..<2 {
-            let latSign = (fil == 0) ? -1.0 : 1.0
-            let fHead = dRem(fx.animTime * jetSpd * 1.48 + toDouble(ch) * 0.29 + toDouble(fil) * 0.47, 1.0)
-            let fTail = dMax(0.0, fHead - 0.22)
-            let fMid = dLerp(fTail, fHead, 0.55)
-            let fEnv = dClamp(fHead * (1.05 - fHead) * 3.8, 0.0, 1.0) * jetIntensity
-            let latStart = latSign * mPx(m, 3.0)
-            let latMid = latSign * mPx(m, 7.5 + 3.0 * dSin(fx.animTime * 5.2 + toDouble(ch) + toDouble(fil) * 2.0))
-            let latEnd = latSign * mPx(m, 5.0)
-            let wisp = DashPath()
-            wisp.moveTo(rx + ux * chLen * fTail + nx * latStart, ry + uy * chLen * fTail + ny * latStart)
-            wisp.quadTo(rx + ux * chLen * fMid + nx * latMid, ry + uy * chLen * fMid + ny * latMid, rx + ux * chLen * fHead + nx * latEnd, ry + uy * chLen * fHead + ny * latEnd)
-            canvas.strokePath(
-                path: wisp,
-                color: withAlpha(fil == 0 ? pal.armorWhite : lightenColor(midCol, 0.50), 0.54 * fEnv),
-                lineWidth: mLine(m, 1.25),
-                cap: DashLineCap.round
+            canvas.drawImage(
+                name: spriteName,
+                cx: fxX, cy: fxY,
+                width: flameW, height: flameH,
+                anchorX: 0.30, anchorY: 0.50,
+                rotationDeg: rot,
+                scaleX: 1.0, scaleY: (pkt == 0 ? 1.0 : -1.0),
+                alpha: flameA,
+                additive: true
             )
         }
     }
+
+    // 2. 18 outward-diffusing blue & hot-pink plasma fire cinders detaching from the outer wing flames
+    for cIdx in 0..<18 {
+        let em = cIdx % 13
+        let sx = camCx + (emitNx[em] - 0.50) * drawW
+        let sy = camCy + (emitNy[em] - 0.42) * drawH
+        let rad = (angDeg[em] + (hashUnit(cIdx, 8201) - 0.5) * 22.0) * DASH_PI / 180.0
+        let ux = dCos(rad)
+        let uy = dSin(rad)
+        let nx = -uy
+        let ny = ux
+        let rateMul = 1.05 + hashUnit(cIdx, 8202) * 0.55
+        let p = dRem(fx.wingFlowAccum * rateMul + hashUnit(cIdx, 8203), 1.0)
+        let dist = mPx(m, 30.0 + p * (175.0 + 65.0 * flameDrive))
+        let curl = dSin(p * 6.0 + toDouble(cIdx) * 1.9) * mPx(m, 14.0) * p
+        let px = sx + ux * dist + nx * curl
+        let py = sy + uy * dist + ny * curl
+        let fade = dClamp(p * 5.0, 0.0, 1.0) * (1.0 - p) * (0.72 + 0.25 * flameDrive) * psActive
+        let isPinkC = (pinkFlag[em] == 1)
+        let outerC = isPinkC ? pal.wingMagenta : pal.plasmaCyan
+        let coreC = isPinkC ? rgba(255.0, 206.0, 234.0) : rgba(210.0, 248.0, 255.0)
+        let rGlow = mPx(m, (4.5 + hashUnit(cIdx, 8204) * 5.5) * (0.7 + 0.5 * p))
+        canvas.drawRadialGlow(
+            cx: px, cy: py, radius: rGlow,
+            innerColor: withAlpha(outerC, 0.62 * fade),
+            outerColor: withAlpha(outerC, 0.0)
+        )
+        canvas.fillCircle(
+            cx: px, cy: py, radius: mPx(m, (1.1 + hashUnit(cIdx, 8205) * 1.1) * (1.0 - 0.45 * p)),
+            color: withAlpha(coreC, 0.90 * fade)
+        )
+    }
 }
 
-/// Localized pressurized vapor & micro-ion exhaust particle plume for chest & shoulder mecha vents.
-private func fgDrawExhaustVentPlume(
+/// Strictly outward-only red thermal particle dispersion for chest & shoulder exhaust vents (never sucks back inward!).
+private func fgDrawRedExhaustDispersion(
     canvas: DashCanvas,
     m: DashScaleMetrics,
     ventX: Double,
@@ -745,15 +711,9 @@ private func fgDrawExhaustVentPlume(
     jetDirX: Double,
     jetDirY: Double,
     maxTravel: Double,
-    puffCount: Int,
-    sparkCount: Int,
-    baseRadius: Double,
-    maxRadius: Double,
-    coreCol: DashColor,
-    puffCol: DashColor,
-    sparkCol: DashColor,
-    animTime: Double,
-    ventRate: Double,
+    spreadWidth: Double,
+    particleCount: Int,
+    ventFlowAccum: Double,
     ventDrive: Double,
     alpha: Double,
     seedBase: Int
@@ -763,69 +723,171 @@ private func fgDrawExhaustVentPlume(
     }
     let perpX = -jetDirY
     let perpY = jetDirX
+    let deepRed = rgba(235.0, 16.0, 46.0)
+    let crimsonGlow = rgba(255.0, 38.0, 72.0)
+    let hotCoral = rgba(255.0, 132.0, 148.0)
+    let emberCore = rgba(255.0, 212.0, 216.0)
 
-    // Subtle internal louver thermal shimmer
+    // Warm crimson-red internal louver glow right inside the vent mouth
     canvas.drawRadialGlow(
         cx: ventX, cy: ventY,
-        radius: baseRadius * 5.0,
-        innerColor: withAlpha(coreCol, (0.36 + 0.22 * ventDrive) * alpha),
-        outerColor: withAlpha(coreCol, 0.0)
+        radius: mPx(m, 15.0 + 4.0 * ventDrive),
+        innerColor: withAlpha(crimsonGlow, (0.36 + 0.24 * ventDrive) * alpha),
+        outerColor: withAlpha(deepRed, 0.0)
     )
 
-    // Pressurized superheated vapor puffs venting from the louvers and expanding smoothly
-    for i in 0..<puffCount {
+    // Outward-only dispersing crimson-red heat particles (strictly monotonic `ventFlowAccum`)
+    for i in 0..<particleCount {
         let slatT = (hashUnit(i, seedBase + 1) - 0.5) * 2.0
         let sx = ventX + slatDirX * slatT * slatHalfSpan
         let sy = ventY + slatDirY * slatT * slatHalfSpan
-        let rateMul = 0.78 + hashUnit(i, seedBase + 2) * 0.44
-        let p = dRem(animTime * ventRate * rateMul + hashUnit(i, seedBase + 3), 1.0)
-        let dist = p * maxTravel
-        let fan = (hashUnit(i, seedBase + 4) - 0.5) * 2.0 * p * maxRadius * 1.25
-        let curlY = -p * p * mHy(m, 9.5)
-        let px = sx + jetDirX * dist + perpX * fan
-        let py = sy + jetDirY * dist + perpY * fan + curlY
-        let pr = baseRadius + p * (maxRadius - baseRadius)
-        let fadeIn = dClamp(p * 5.5, 0.0, 1.0)
-        let fadeOut = 1.0 - p
-        let pa = fadeIn * fadeOut * (0.58 + 0.28 * ventDrive) * alpha
-        // Outer cool plasma-cyan vapor mist halo (stands out cleanly even against bright sky!)
+        let rateMul = 0.80 + hashUnit(i, seedBase + 2) * 0.44
+        let p = dRem(ventFlowAccum * rateMul + hashUnit(i, seedBase + 3), 1.0)
+        // Fast vent exit, smoothly decelerating & diffusing wide into the air as p -> 1.0
+        let outEase = 1.0 - (1.0 - p) * (1.0 - p)
+        let dist = outEase * maxTravel * (0.72 + hashUnit(i, seedBase + 5) * 0.46)
+        let fan = (hashUnit(i, seedBase + 4) - 0.5) * 2.0 * (0.14 + p * 0.96) * spreadWidth
+        let curl = dSin(p * 4.4 + toDouble(i) * 1.3) * mPx(m, 4.0) * p
+        let px = sx + jetDirX * dist + perpX * (fan + curl)
+        let py = sy + jetDirY * dist + perpY * (fan + curl) - p * p * mHy(m, 6.5)
+
+        let fadeIn = dClamp(p * 6.5, 0.0, 1.0)
+        let fadeOut = (1.0 - p) * (1.0 - p * 0.35)
+        let pa = fadeIn * fadeOut * (0.72 + 0.24 * ventDrive) * alpha
+
+        // Soft crimson-red diffusing outer glow
+        let glowR = mPx(m, 3.8 + p * 7.2)
         canvas.drawRadialGlow(
-            cx: px, cy: py, radius: pr * 1.45,
-            innerColor: withAlpha(coreCol, pa * 0.48),
-            outerColor: withAlpha(coreCol, 0.0)
+            cx: px, cy: py, radius: glowR,
+            innerColor: withAlpha(crimsonGlow, 0.64 * pa),
+            outerColor: withAlpha(deepRed, 0.0)
         )
-        // Bright pressurized steam core puff
+        // Glowing ruby / hot-coral particle core shrinking smoothly as it disperses
+        let coreR = mPx(m, (1.35 + hashUnit(i, seedBase + 6) * 1.45) * (1.05 - 0.50 * p))
+        canvas.fillCircle(
+            cx: px, cy: py, radius: coreR,
+            color: withAlpha(p < 0.30 ? emberCore : hotCoral, 0.95 * pa)
+        )
+    }
+}
+
+/// Always-on gear-colored Freedom eye optic + brief horizontal ignition flare ONLY on gear shift (forehead sensor untouched!).
+private func fgDrawGearColoredEye(
+    canvas: DashCanvas,
+    m: DashScaleMetrics,
+    eyeSx: Double,
+    eyeSy: Double,
+    ctx: DashThemeContext,
+    fx: FreedomFXState,
+    domain: FreedomModeDomain
+) {
+    let rfx = ctx.fx
+    let psFactor = 1.0 - fx.standbyMix * 0.80
+    let eyeCol = fgDesaturatePS(rgba(fx.eyeColR, fx.eyeColG, fx.eyeColB), psFactor)
+    let opticPulse = 0.90 + 0.10 * dSin(fx.animTime * 4.2)
+    let baseEyeA = dClamp((0.90 + 0.10 * rfx.speedFrac) * opticPulse, 0.0, 1.0) * (1.0 - fx.standbyMix * 0.78)
+
+    if baseEyeA > 0.02 {
+        // 1. Localized gear-colored eye-socket bloom (constant, no wide horizontal bar during normal riding)
         canvas.drawRadialGlow(
-            cx: px, cy: py, radius: pr,
-            innerColor: withAlpha(puffCol, pa * 0.92),
-            outerColor: withAlpha(puffCol, 0.0)
+            cx: eyeSx, cy: eyeSy,
+            radius: mPx(m, 16.5),
+            innerColor: withAlpha(eyeCol, 0.58 * baseEyeA),
+            outerColor: withAlpha(eyeCol, 0.0)
+        )
+        // 2. Tight vivid gear-colored iris glow
+        canvas.drawRadialGlow(
+            cx: eyeSx, cy: eyeSy,
+            radius: mPx(m, 7.8),
+            innerColor: withAlpha(lightenColor(eyeCol, 0.25), 0.94 * baseEyeA),
+            outerColor: withAlpha(eyeCol, 0.0)
+        )
+        // 3. Crisp angled Gundam visor eye slit matching the 3/4 profile head (-13 deg tilt)
+        let dx = mPx(m, 4.5)
+        let dy = -mPx(m, 1.05)
+        canvas.drawLine(
+            x1: eyeSx - dx, y1: eyeSy - dy,
+            x2: eyeSx + dx, y2: eyeSy + dy,
+            color: withAlpha(lightenColor(eyeCol, 0.35), 0.96 * baseEyeA),
+            width: mLine(m, 3.1), cap: DashLineCap.round
+        )
+        canvas.drawLine(
+            x1: eyeSx - dx * 0.58, y1: eyeSy - dy * 0.58,
+            x2: eyeSx + dx * 0.58, y2: eyeSy + dy * 0.58,
+            color: withAlpha(lightenColor(eyeCol, 0.80), 0.98 * baseEyeA),
+            width: mLine(m, 1.5), cap: DashLineCap.round
         )
     }
 
-    // Crisp pressurized ion exhaust particles & micro-streaks jetting from the exhaust slats
-    for i in 0..<sparkCount {
-        let slatT = (hashUnit(i, seedBase + 21) - 0.5) * 2.0
-        let sx = ventX + slatDirX * slatT * slatHalfSpan
-        let sy = ventY + slatDirY * slatT * slatHalfSpan
-        let rateMul = 1.30 + hashUnit(i, seedBase + 22) * 0.65
-        let p = dRem(animTime * ventRate * rateMul + hashUnit(i, seedBase + 23), 1.0)
-        let dist = p * maxTravel * 0.85
-        let tailLen = mPx(m, 6.5 + 8.5 * (1.0 - p))
-        let fan = (hashUnit(i, seedBase + 24) - 0.5) * 2.0 * p * maxRadius * 0.85
-        let hx = sx + jetDirX * dist + perpX * fan
-        let hy = sy + jetDirY * dist + perpY * fan - p * p * mHy(m, 4.5)
-        let tx = hx - jetDirX * tailLen
-        let ty = hy - jetDirY * tailLen
-        let sa = dClamp(p * 6.0, 0.0, 1.0) * (1.0 - p) * (0.82 + 0.18 * ventDrive) * alpha
-        let sCol = (i % 2 == 0) ? sparkCol : puffCol
-        canvas.drawLine(
-            x1: tx, y1: ty, x2: hx, y2: hy,
-            color: withAlpha(sCol, sa),
-            width: mLine(m, 1.45), cap: DashLineCap.round
-        )
-        canvas.fillCircle(
-            cx: hx, cy: hy, radius: mPx(m, 1.4 + (1.0 - p) * 1.1),
-            color: withAlpha(rgba(255.0, 255.0, 255.0), 0.92 * sa)
+    // 4. Brief horizontal gear-shift surge flare ONLY on the eye (never on forehead top sensor!)
+    let shiftSec = rfx.gearShiftElapsedSec
+    if shiftSec >= 0.0 && shiftSec < 0.95 {
+        let ignite = fgEaseOutQuart(dClamp(shiftSec / 0.12, 0.0, 1.0))
+        let decay = 1.0 - smoothstep(dClamp((shiftSec - 0.28) / 0.67, 0.0, 1.0))
+        let shiftFlare = ignite * decay * (1.0 - fx.standbyMix * 0.85)
+        if shiftFlare > 0.02 {
+            let gearCol = domain.primary
+            let gearCore = lightenColor(gearCol, 0.45)
+            let span = mWx(m, 42.0 + 78.0 * shiftFlare)
+            fgDrawAnamorphicFlare(
+                canvas: canvas, cx: eyeSx, cy: eyeSy,
+                halfSpan: span, coreRadius: mPx(m, 9.0 + 6.0 * shiftFlare),
+                coreCol: gearCore, streakCol: gearCol, alpha: shiftFlare
+            )
+        }
+    }
+}
+
+/// Floating creamy ivory-white out-of-focus elliptical & round lens bokeh motes (matching user reference particle crop!).
+private func fgDrawFloatingBokehMotes(
+    canvas: DashCanvas,
+    w: Double,
+    h: Double,
+    m: DashScaleMetrics,
+    fx: FreedomFXState,
+    psActive: Double
+) {
+    if psActive <= 0.03 {
+        return
+    }
+    for i in 0..<18 {
+        let bx0 = hashUnit(i, 9401)
+        let by0 = hashUnit(i, 9402)
+        let rateMul = 0.70 + hashUnit(i, 9403) * 0.65
+        // Strictly monotonic upward drift (never reverses on braking/deceleration!)
+        let u = dRem(by0 - fx.bokehFlowAccum * rateMul + 1000.0, 1.0)
+        let driftX = fx.bokehFlowAccum * rateMul * 0.22
+        let swayX = dSin(fx.animTime * 0.72 + toDouble(i) * 1.4) * 0.014
+        let nxPos = dRem(bx0 + driftX + swayX + 1000.0, 1.0)
+        let px = nxPos * w
+        let py = u * h
+
+        let isPetal = (i % 3 == 0)
+        let majorW: Double
+        let minorH: Double
+        if isPetal {
+            majorW = mPx(m, 16.0 + hashUnit(i, 9404) * 11.0)
+            minorH = majorW * (0.58 + hashUnit(i, 9405) * 0.12)
+        } else {
+            majorW = mPx(m, 7.5 + hashUnit(i, 9404) * 7.5)
+            minorH = majorW * (0.76 + hashUnit(i, 9405) * 0.18)
+        }
+        let tiltDeg = -36.0 + (hashUnit(i, 9406) - 0.5) * 18.0
+        let edgeFade = smoothstep(dClamp(u / 0.14, 0.0, 1.0)) * smoothstep(dClamp((1.0 - u) / 0.14, 0.0, 1.0))
+        let shimmer = 0.82 + 0.18 * dSin(fx.animTime * 1.6 + toDouble(i) * 2.1)
+        let speedZoneSoften = (nxPos < 0.25 && u > 0.30 && u < 0.64) ? 0.42 : 1.0
+        let baseA = isPetal ? 0.68 : 0.76
+        let moteAlpha = dClamp(baseA * edgeFade * shimmer * speedZoneSoften * psActive, 0.0, 0.90)
+
+        canvas.drawImage(
+            name: "freedom_bokeh_mote",
+            cx: px, cy: py,
+            width: majorW, height: minorH,
+            anchorX: 0.5, anchorY: 0.5,
+            rotationDeg: tiltDeg,
+            scaleX: 1.0, scaleY: 1.0,
+            alpha: moteAlpha,
+            additive: false
         )
     }
 }
@@ -865,19 +927,17 @@ private func fgDrawFreedomLiveWallpaper(
     // Exact mapped feature anchors on screen (calibrated via `grid_calibration.png`)
     let eyeSx = camCx + (0.4236 - 0.50) * drawW
     let eyeSy = camCy + (0.3505 - 0.42) * drawH
-    let camSx = camCx + (0.3886 - 0.50) * drawW
-    let camSy = camCy + (0.2633 - 0.42) * drawH
     let chestVentX = camCx + (0.415 - 0.50) * drawW
     let chestVentY = camCy + (0.600 - 0.42) * drawH
-    let shVentX = camCx + (0.655 - 0.50) * drawW
+    let shVentX = camCx + (0.656 - 0.50) * drawW
     let shVentY = camCy + (0.366 - 0.42) * drawH
 
-    // 2. Additive Wings-of-Light Surge (`freedom_wing_glow`, wings ONLY — zero eye bloom!)
+    // 2. Additive Wings-of-Light Ambient Glow (`freedom_wing_glow`, wings ONLY — zero eye bloom!)
     let wingPulse = 0.5 + 0.5 * dSin(fx.animTime * 3.1)
     let glowAlpha = dClamp(
-        (0.28 + 0.34 * rfx.speedFrac + 0.28 * rfx.loadOutFrac + 0.36 * fx.overdriveMix + 0.14 * wingPulse + 0.22 * rfx.gearShiftPulse) * psActive,
+        (0.24 + 0.30 * rfx.speedFrac + 0.24 * rfx.loadOutFrac + 0.32 * fx.overdriveMix + 0.14 * wingPulse) * psActive,
         0.08,
-        0.92
+        0.86
     )
     canvas.drawImage(
         name: "freedom_wing_glow",
@@ -888,71 +948,56 @@ private func fgDrawFreedomLiveWallpaper(
         alpha: glowAlpha, additive: true
     )
 
-    // 3. Gorgeous High-Speed Wing-of-Light Jet-Stream Flowing Light along all 5 wing blades
-    fgDrawWingJetStreams(
+    // 3. Outward-Billowing Blue & Pink Wing Plasma Flames (organic additive fBm fire tongues + cinders!)
+    fgDrawWingPlasmaFlames(
         canvas: canvas, m: m,
         camCx: camCx, camCy: camCy, drawW: drawW, drawH: drawH,
         ctx: ctx, fx: fx, pal: pal, psActive: psActive
     )
 
-    // 4. Localized Chest & Shoulder Exhaust Vent Particle Plumes
+    // 4. Strictly Outward-Only Red Exhaust Dispersion on Chest & Shoulder Vents
     let ventDrive = dClamp(rfx.speedFrac * 0.55 + rfx.loadOutFrac * 0.45 + fx.overdriveMix * 0.35, 0.0, 1.0)
-    let ventRate = 0.95 + 0.85 * rfx.speedFrac + 0.65 * rfx.loadOutFrac
-    // 4a. Chest Slatted Golden Exhaust Vent (胸口排气口 -> venting forward-down-left)
-    fgDrawExhaustVentPlume(
+    // 4a. Chest Slatted Golden Exhaust Vent (胸口排气口 -> red dispersing particles outward forward-down-left)
+    fgDrawRedExhaustDispersion(
         canvas: canvas, m: m,
         ventX: chestVentX, ventY: chestVentY,
         slatDirX: 0.0, slatDirY: 1.0, slatHalfSpan: mHy(m, 12.0),
-        jetDirX: -0.91, jetDirY: 0.41,
-        maxTravel: mPx(m, 46.0 + 18.0 * ventDrive),
-        puffCount: 12, sparkCount: 7,
-        baseRadius: mPx(m, 2.4), maxRadius: mPx(m, 10.9),
-        coreCol: mixColor(pal.vfinGold, pal.plasmaCyan, 0.45),
-        puffCol: rgba(210.0, 244.0, 255.0),
-        sparkCol: pal.plasmaCyan,
-        animTime: fx.animTime, ventRate: ventRate, ventDrive: ventDrive,
+        jetDirX: -0.92, jetDirY: 0.38,
+        maxTravel: mPx(m, 54.0 + 20.0 * ventDrive),
+        spreadWidth: mPx(m, 22.0),
+        particleCount: 16,
+        ventFlowAccum: fx.ventFlowAccum,
+        ventDrive: ventDrive,
         alpha: psActive, seedBase: 7100
     )
-    // 4b. Shoulder Outer Slatted Thruster Grille (肩膀排气口 -> venting outward-down-right)
-    fgDrawExhaustVentPlume(
+    // 4b. Shoulder Outer Slatted Thruster Grille (肩膀排气口 -> red dispersing particles outward right-down)
+    fgDrawRedExhaustDispersion(
         canvas: canvas, m: m,
         ventX: shVentX, ventY: shVentY,
         slatDirX: -0.18, slatDirY: 0.98, slatHalfSpan: mHy(m, 21.0),
-        jetDirX: 0.89, jetDirY: 0.45,
-        maxTravel: mPx(m, 58.0 + 22.0 * ventDrive),
-        puffCount: 14, sparkCount: 9,
-        baseRadius: mPx(m, 2.8), maxRadius: mPx(m, 13.3),
-        coreCol: pal.plasmaCyan,
-        puffCol: rgba(195.0, 238.0, 255.0),
-        sparkCol: pal.armorWhite,
-        animTime: fx.animTime, ventRate: ventRate * 1.08, ventDrive: ventDrive,
+        jetDirX: 0.90, jetDirY: 0.43,
+        maxTravel: mPx(m, 66.0 + 24.0 * ventDrive),
+        spreadWidth: mPx(m, 28.0),
+        particleCount: 20,
+        ventFlowAccum: fx.ventFlowAccum,
+        ventDrive: ventDrive,
         alpha: psActive, seedBase: 7200
     )
 
-    // 5. Gear-Shift-ONLY Anamorphic Eye & Forehead Camera Flare (colored by active gear, completely OFF in normal cruise!)
-    let shiftSec = rfx.gearShiftElapsedSec
-    if shiftSec >= 0.0 && shiftSec < 1.05 {
-        let ignite = fgEaseOutQuart(dClamp(shiftSec / 0.12, 0.0, 1.0))
-        let decay = 1.0 - smoothstep(dClamp((shiftSec - 0.30) / 0.75, 0.0, 1.0))
-        let shiftFlare = ignite * decay * (1.0 - fx.standbyMix * 0.85)
-        if shiftFlare > 0.02 {
-            let gearCol = domain.primary
-            let gearCore = lightenColor(gearCol, 0.45)
-            let span = mWx(m, 44.0 + 82.0 * shiftFlare)
-            fgDrawAnamorphicFlare(
-                canvas: canvas, cx: eyeSx, cy: eyeSy,
-                halfSpan: span, coreRadius: mPx(m, 9.5 + 6.5 * shiftFlare),
-                coreCol: gearCore, streakCol: gearCol, alpha: shiftFlare
-            )
-            fgDrawAnamorphicFlare(
-                canvas: canvas, cx: camSx, cy: camSy,
-                halfSpan: span * 0.40, coreRadius: mPx(m, 5.5 + 3.5 * shiftFlare),
-                coreCol: gearCore, streakCol: domain.secondary, alpha: shiftFlare * 0.82
-            )
-        }
-    }
+    // 5. Always-On Gear-Colored Eye + Brief Gear-Shift Horizontal Surge (forehead sensor untouched!)
+    fgDrawGearColoredEye(
+        canvas: canvas, m: m,
+        eyeSx: eyeSx, eyeSy: eyeSy,
+        ctx: ctx, fx: fx, domain: domain
+    )
 
-    // 6. Phase Shift Down Nocturnal Hangar Veil (when vehicleMainPowerOn == false)
+    // 6. Floating Creamy Ivory-White Lens Bokeh Motes (matching user reference crop, zero meteor streaks!)
+    fgDrawFloatingBokehMotes(
+        canvas: canvas, w: w, h: h, m: m,
+        fx: fx, psActive: psActive
+    )
+
+    // 7. Phase Shift Down Nocturnal Hangar Veil (when vehicleMainPowerOn == false)
     if fx.standbyMix > 0.02 {
         canvas.fillRect(
             rect: DashRect(x: 0.0, y: 0.0, width: w, height: h),
