@@ -191,11 +191,14 @@
 		CBCFAF8221B1533C5FE33F79 /* firefly_sam_wing_r.png in Resources */ = {isa = PBXBuildFile; fileRef = 808B3AA10B37E96E199955D1 /* firefly_sam_wing_r.png */; };
 		EB3D40F58704CD64ADC7CF66 /* ChakraPetch-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A94E99502538B538B4E73042 /* ChakraPetch-Bold.ttf */; };
 		4B4775744ED44894E12389E4 /* freedom_bokeh_mote.png in Resources */ = {isa = PBXBuildFile; fileRef = C16FB4F98E6D92664FEBEAFF /* freedom_bokeh_mote.png */; };
-		6FF1F08944269758FF1A64EC /* freedom_flame_blue.png in Resources */ = {isa = PBXBuildFile; fileRef = 9B04978D5074175D785E92E6 /* freedom_flame_blue.png */; };
-		138F5E749035854DB5A596AB /* freedom_flame_pink.png in Resources */ = {isa = PBXBuildFile; fileRef = FE0698A6868730383732C30A /* freedom_flame_pink.png */; };
 		4C7C9C61B250E0D384FC5A52 /* freedom_seed_crystal.png in Resources */ = {isa = PBXBuildFile; fileRef = 8DDF1F58A76F15E2FFEE10C7 /* freedom_seed_crystal.png */; };
 		3D5BE12F21FFA92D4ECEE4D6 /* freedom_wallpaper.png in Resources */ = {isa = PBXBuildFile; fileRef = A2718C13F707EBF0EFC01A3A /* freedom_wallpaper.png */; };
-		40368F20DF833F87FD45C057 /* freedom_wing_glow.png in Resources */ = {isa = PBXBuildFile; fileRef = 86F3F28B62B10DDB7CA0C5F5 /* freedom_wing_glow.png */; };
+		814DCE092F6B6A6EEAD33F8E /* freedom_wing_flow_0.png in Resources */ = {isa = PBXBuildFile; fileRef = 8385465519D86EEC726278A8 /* freedom_wing_flow_0.png */; };
+		C2A3667E0A9991225E43F68F /* freedom_wing_flow_1.png in Resources */ = {isa = PBXBuildFile; fileRef = DFAB07F092DE22BFA8BD9218 /* freedom_wing_flow_1.png */; };
+		C6F6B4B260B48B7A4029954B /* freedom_wing_flow_2.png in Resources */ = {isa = PBXBuildFile; fileRef = 0986A9BB7D20D9A316EFAC0D /* freedom_wing_flow_2.png */; };
+		64FF6C1B71C0D6BF61C1C729 /* freedom_wing_flow_3.png in Resources */ = {isa = PBXBuildFile; fileRef = 9B901451D3331FAE42F2E305 /* freedom_wing_flow_3.png */; };
+		2320D9213EEDE366A56B6C46 /* freedom_wing_flow_4.png in Resources */ = {isa = PBXBuildFile; fileRef = FBCD79DF1758E2D6FFA46E82 /* freedom_wing_flow_4.png */; };
+		6B9C184F24E84E51DA8BD4EB /* freedom_wing_flow_5.png in Resources */ = {isa = PBXBuildFile; fileRef = BAB20AEA1A60C853678316E4 /* freedom_wing_flow_5.png */; };
 		B72BF3060B3EC6045A6F057B /* freedom_zaft_crest.png in Resources */ = {isa = PBXBuildFile; fileRef = 5938671BD0A1256F7B485088 /* freedom_zaft_crest.png */; };
 		D5DFAFB264DD606C02A0D6F6 /* hajimiao_body.png in Resources */ = {isa = PBXBuildFile; fileRef = 64688F1E76F739618363A47C /* hajimiao_body.png */; };
 		0C19C5964ACF8BE42FF8286F /* hajimiao_bubble.png in Resources */ = {isa = PBXBuildFile; fileRef = FD764821470E84C713246C9D /* hajimiao_bubble.png */; };
@@ -417,11 +420,14 @@
 		808B3AA10B37E96E199955D1 /* firefly_sam_wing_r.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "firefly_sam_wing_r.png"; path = "Sources/NinebotDashCore/Resources/Firefly/firefly_sam_wing_r.png"; sourceTree = "<group>"; };
 		A94E99502538B538B4E73042 /* ChakraPetch-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = "ChakraPetch-Bold.ttf"; path = "Sources/NinebotDashCore/Resources/Fonts/ChakraPetch-Bold.ttf"; sourceTree = "<group>"; };
 		C16FB4F98E6D92664FEBEAFF /* freedom_bokeh_mote.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_bokeh_mote.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_bokeh_mote.png"; sourceTree = "<group>"; };
-		9B04978D5074175D785E92E6 /* freedom_flame_blue.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_flame_blue.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_flame_blue.png"; sourceTree = "<group>"; };
-		FE0698A6868730383732C30A /* freedom_flame_pink.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_flame_pink.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_flame_pink.png"; sourceTree = "<group>"; };
 		8DDF1F58A76F15E2FFEE10C7 /* freedom_seed_crystal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_seed_crystal.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_seed_crystal.png"; sourceTree = "<group>"; };
 		A2718C13F707EBF0EFC01A3A /* freedom_wallpaper.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_wallpaper.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_wallpaper.png"; sourceTree = "<group>"; };
-		86F3F28B62B10DDB7CA0C5F5 /* freedom_wing_glow.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_wing_glow.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_wing_glow.png"; sourceTree = "<group>"; };
+		8385465519D86EEC726278A8 /* freedom_wing_flow_0.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_wing_flow_0.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_wing_flow_0.png"; sourceTree = "<group>"; };
+		DFAB07F092DE22BFA8BD9218 /* freedom_wing_flow_1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_wing_flow_1.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_wing_flow_1.png"; sourceTree = "<group>"; };
+		0986A9BB7D20D9A316EFAC0D /* freedom_wing_flow_2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_wing_flow_2.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_wing_flow_2.png"; sourceTree = "<group>"; };
+		9B901451D3331FAE42F2E305 /* freedom_wing_flow_3.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_wing_flow_3.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_wing_flow_3.png"; sourceTree = "<group>"; };
+		FBCD79DF1758E2D6FFA46E82 /* freedom_wing_flow_4.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_wing_flow_4.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_wing_flow_4.png"; sourceTree = "<group>"; };
+		BAB20AEA1A60C853678316E4 /* freedom_wing_flow_5.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_wing_flow_5.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_wing_flow_5.png"; sourceTree = "<group>"; };
 		5938671BD0A1256F7B485088 /* freedom_zaft_crest.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_zaft_crest.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_zaft_crest.png"; sourceTree = "<group>"; };
 		64688F1E76F739618363A47C /* hajimiao_body.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "hajimiao_body.png"; path = "Sources/NinebotDashCore/Resources/Hajimiao/hajimiao_body.png"; sourceTree = "<group>"; };
 		FD764821470E84C713246C9D /* hajimiao_bubble.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "hajimiao_bubble.png"; path = "Sources/NinebotDashCore/Resources/Hajimiao/hajimiao_bubble.png"; sourceTree = "<group>"; };
@@ -649,11 +655,14 @@
 				808B3AA10B37E96E199955D1 /* firefly_sam_wing_r.png */,
 				A94E99502538B538B4E73042 /* ChakraPetch-Bold.ttf */,
 				C16FB4F98E6D92664FEBEAFF /* freedom_bokeh_mote.png */,
-				9B04978D5074175D785E92E6 /* freedom_flame_blue.png */,
-				FE0698A6868730383732C30A /* freedom_flame_pink.png */,
 				8DDF1F58A76F15E2FFEE10C7 /* freedom_seed_crystal.png */,
 				A2718C13F707EBF0EFC01A3A /* freedom_wallpaper.png */,
-				86F3F28B62B10DDB7CA0C5F5 /* freedom_wing_glow.png */,
+				8385465519D86EEC726278A8 /* freedom_wing_flow_0.png */,
+				DFAB07F092DE22BFA8BD9218 /* freedom_wing_flow_1.png */,
+				0986A9BB7D20D9A316EFAC0D /* freedom_wing_flow_2.png */,
+				9B901451D3331FAE42F2E305 /* freedom_wing_flow_3.png */,
+				FBCD79DF1758E2D6FFA46E82 /* freedom_wing_flow_4.png */,
+				BAB20AEA1A60C853678316E4 /* freedom_wing_flow_5.png */,
 				5938671BD0A1256F7B485088 /* freedom_zaft_crest.png */,
 				64688F1E76F739618363A47C /* hajimiao_body.png */,
 				FD764821470E84C713246C9D /* hajimiao_bubble.png */,
@@ -848,11 +857,14 @@
 				CBCFAF8221B1533C5FE33F79 /* firefly_sam_wing_r.png in Resources */,
 				EB3D40F58704CD64ADC7CF66 /* ChakraPetch-Bold.ttf in Resources */,
 				4B4775744ED44894E12389E4 /* freedom_bokeh_mote.png in Resources */,
-				6FF1F08944269758FF1A64EC /* freedom_flame_blue.png in Resources */,
-				138F5E749035854DB5A596AB /* freedom_flame_pink.png in Resources */,
 				4C7C9C61B250E0D384FC5A52 /* freedom_seed_crystal.png in Resources */,
 				3D5BE12F21FFA92D4ECEE4D6 /* freedom_wallpaper.png in Resources */,
-				40368F20DF833F87FD45C057 /* freedom_wing_glow.png in Resources */,
+				814DCE092F6B6A6EEAD33F8E /* freedom_wing_flow_0.png in Resources */,
+				C2A3667E0A9991225E43F68F /* freedom_wing_flow_1.png in Resources */,
+				C6F6B4B260B48B7A4029954B /* freedom_wing_flow_2.png in Resources */,
+				64FF6C1B71C0D6BF61C1C729 /* freedom_wing_flow_3.png in Resources */,
+				2320D9213EEDE366A56B6C46 /* freedom_wing_flow_4.png in Resources */,
+				6B9C184F24E84E51DA8BD4EB /* freedom_wing_flow_5.png in Resources */,
 				B72BF3060B3EC6045A6F057B /* freedom_zaft_crest.png in Resources */,
 				D5DFAFB264DD606C02A0D6F6 /* hajimiao_body.png in Resources */,
 				0C19C5964ACF8BE42FF8286F /* hajimiao_bubble.png in Resources */,

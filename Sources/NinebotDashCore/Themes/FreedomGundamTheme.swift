@@ -67,6 +67,7 @@ public final class FreedomFXState {
     public var regenWavePhase: Double = 0.0
     public var lockPhase: Double = 0.0
     public var wingBreath: Double = 0.0
+    public var wingCyclePhase: Double = 0.0
     public var ventFlowAccum: Double = 0.0
     public var wingFlowAccum: Double = 0.0
     public var bokehFlowAccum: Double = 0.0
@@ -315,6 +316,7 @@ public func stepFreedomFX(
         fx.regenWavePhase = dRem(seed * 0.89, 1.0)
         fx.lockPhase = dRem(seed * 0.61, 1.0)
         fx.wingBreath = dRem(seed * 0.37, 1.0)
+        fx.wingCyclePhase = dRem(seed * 0.67, 1.0)
         fx.ventFlowAccum = dRem(seed * 0.91, 100.0)
         fx.wingFlowAccum = dRem(seed * 0.67, 100.0)
         fx.bokehFlowAccum = dRem(seed * 0.43, 100.0)
@@ -419,7 +421,9 @@ public func stepFreedomFX(
     let standScale = 1.0 - fx.standbyMix * 0.65
     let ventRate = (0.78 + 0.85 * rfx.speedFrac + 0.55 * rfx.loadOutFrac + 0.45 * fx.overdriveMix) * standScale
     let wingRate = (0.56 + 0.76 * rfx.speedFrac + 0.46 * rfx.loadOutFrac + 0.60 * fx.overdriveMix) * standScale
+    let wingCycleRate = (0.58 + 0.72 * rfx.speedFrac + 0.44 * rfx.loadOutFrac + 0.58 * fx.overdriveMix) * standScale
     let bokehRate = (0.09 + 0.14 * rfx.speedFrac + 0.08 * fx.overdriveMix) * standScale
+    fx.wingCyclePhase = dRem(fx.wingCyclePhase + dt * wingCycleRate, 1.0)
     fx.ventFlowAccum = dRem(fx.ventFlowAccum + dt * ventRate, 10000.0)
     fx.wingFlowAccum = dRem(fx.wingFlowAccum + dt * wingRate, 10000.0)
     fx.bokehFlowAccum = dRem(fx.bokehFlowAccum + dt * bokehRate, 10000.0)
@@ -594,10 +598,10 @@ private func fgDrawAnamorphicFlare(
     )
 }
 
-// MARK: - Live-Wallpaper Layer: Blue/Pink Plasma Flame Wings + Red Exhaust Dispersion + Gear-Colored Eyes + Floating Bokeh
+// MARK: - Live-Wallpaper Layer: Pixel-Aligned Background Wing Flames + Red Exhaust Dispersion + Gear-Colored Eyes + Floating Bokeh
 
-/// Billowing outward-diffusing blue & pink plasma fire aura erupting along the CG wing zones (hardware additive, zero hard lines).
-private func fgDrawWingPlasmaFlames(
+/// Pixel-exact 6-phase cross-faded additive wing flames baked directly from `freedom_wallpaper.png`'s own size, mask & hub ray field!
+private func fgDrawAlignedWingFlames(
     canvas: DashCanvas,
     m: DashScaleMetrics,
     camCx: Double,
@@ -609,92 +613,104 @@ private func fgDrawWingPlasmaFlames(
     pal: FreedomPalette,
     psActive: Double
 ) {
-    let rfx = ctx.fx
-    let flameDrive = dClamp(rfx.speedFrac * 0.55 + rfx.loadOutFrac * 0.35 + fx.overdriveMix * 0.45, 0.0, 1.2)
     if psActive <= 0.03 {
         return
     }
+    let rfx = ctx.fx
+    let flameDrive = dClamp(rfx.speedFrac * 0.50 + rfx.loadOutFrac * 0.35 + fx.overdriveMix * 0.45, 0.0, 1.0)
 
-    // 13 anatomical wing plasma flame emitters matching the blue (upper/lower) & pink (center/rose) CG wing zones
-    let emitNx: [Double] = [0.525, 0.585, 0.640, 0.685, 0.705, 0.735, 0.715, 0.765, 0.655, 0.695, 0.635, 0.675, 0.630]
-    let emitNy: [Double] = [0.215, 0.155, 0.215, 0.265, 0.335, 0.385, 0.445, 0.485, 0.495, 0.565, 0.585, 0.665, 0.695]
-    let angDeg: [Double] = [-34.0, -28.0, -22.0, -15.0,  -5.0,   3.0,  11.0,  17.0,  28.0,  33.0,  42.0,  46.0,  54.0]
-    let pinkFlag: [Int]  = [    0,     0,     0,     0,     1,     1,     1,     1,     0,     1,     0,     1,     0]
-    let reachS: [Double] = [ 0.95,  1.10,  1.15,  1.05,  1.18,  1.25,  1.15,  1.05,  1.12,  1.15,  1.10,  1.05,  0.98]
-    let widthS: [Double] = [ 0.92,  1.08,  1.12,  1.00,  1.14,  1.24,  1.16,  1.04,  1.08,  1.12,  1.06,  1.04,  0.96]
+    // 1. Sub-pixel exact mapping of `freedom_wing_flow_0..5` (x=460..960 of 960x540 wallpaper!)
+    let flowX = camCx - (20.0 / 960.0) * drawW
+    let flowY = camCy
+    let flowW = drawW * (500.0 / 960.0)
+    let flowH = drawH
 
-    // 1. 26 interlocking additive billowing plasma flame tongues (13 emitters x 2 alternating mirrored tongues)
-    for em in 0..<13 {
-        let sx = camCx + (emitNx[em] - 0.50) * drawW
-        let sy = camCy + (emitNy[em] - 0.42) * drawH
-        let baseAng = angDeg[em]
-        let rad = baseAng * DASH_PI / 180.0
-        let ux = dCos(rad)
-        let uy = dSin(rad)
-        let nx = -uy
-        let ny = ux
-        let isPink = (pinkFlag[em] == 1)
-        let spriteName = isPink ? "freedom_flame_pink" : "freedom_flame_blue"
-        let maxReach = mPx(m, (140.0 + 56.0 * flameDrive) * reachS[em])
+    let flowNames: [String] = [
+        "freedom_wing_flow_0",
+        "freedom_wing_flow_1",
+        "freedom_wing_flow_2",
+        "freedom_wing_flow_3",
+        "freedom_wing_flow_4",
+        "freedom_wing_flow_5"
+    ]
 
-        for pkt in 0..<2 {
-            let rateMul = 0.86 + hashUnit(em * 2 + pkt, 8101) * 0.28
-            let p = dRem(fx.wingFlowAccum * rateMul + toDouble(em) * 0.137 + toDouble(pkt) * 0.50, 1.0)
-            let outCurve = 1.0 - (1.0 - p) * (1.0 - p) * 0.35
-            let dist = (0.04 + 0.96 * outCurve) * maxReach
-            let curl = dSin(p * 5.0 + toDouble(em) * 1.7 + toDouble(pkt) * 3.1) * mPx(m, 12.0) * p
-            let fxX = sx + ux * dist + nx * curl
-            let fxY = sy + uy * dist + ny * curl
+    let phase6 = dClamp(fx.wingCyclePhase * 6.0, 0.0, 5.999999)
+    var idx0 = 0
+    if phase6 >= 5.0 {
+        idx0 = 5
+    } else if phase6 >= 4.0 {
+        idx0 = 4
+    } else if phase6 >= 3.0 {
+        idx0 = 3
+    } else if phase6 >= 2.0 {
+        idx0 = 2
+    } else if phase6 >= 1.0 {
+        idx0 = 1
+    }
+    let idx1 = (idx0 + 1) % 6
+    let frac = dClamp(phase6 - toDouble(idx0), 0.0, 1.0)
 
-            let flameW = mPx(m, (124.0 + 44.0 * flameDrive) * widthS[em] * (0.66 + 0.84 * p))
-            let flameH = flameW * (144.0 / 256.0) * (0.74 + 0.72 * p)
-            let rot = baseAng + dSin(p * 4.2 + toDouble(em) * 2.3) * 9.5 * p
-            let fadeIn = smoothstep(dClamp(p / 0.20, 0.0, 1.0))
-            let fadeOut = 1.0 - smoothstep(dClamp((p - 0.32) / 0.68, 0.0, 1.0))
-            let flameA = dClamp(fadeIn * fadeOut * (0.68 + 0.28 * flameDrive) * psActive, 0.0, 0.96)
+    // In additive blending (`plusLighter` / `ADD`), weights `(1 - frac) * A` and `frac * A` produce
+    // exact linear interpolation in light space with zero midpoint brightness dip!
+    let totalAlpha = dClamp((0.68 + 0.28 * flameDrive) * psActive, 0.0, 0.96)
+    let a0 = totalAlpha * (1.0 - frac)
+    let a1 = totalAlpha * frac
 
-            canvas.drawImage(
-                name: spriteName,
-                cx: fxX, cy: fxY,
-                width: flameW, height: flameH,
-                anchorX: 0.30, anchorY: 0.50,
-                rotationDeg: rot,
-                scaleX: 1.0, scaleY: (pkt == 0 ? 1.0 : -1.0),
-                alpha: flameA,
-                additive: true
-            )
-        }
+    if a0 > 0.008 {
+        canvas.drawImage(
+            name: flowNames[idx0],
+            cx: flowX, cy: flowY,
+            width: flowW, height: flowH,
+            anchorX: 0.0, anchorY: 0.42,
+            rotationDeg: 0.0, scaleX: 1.0, scaleY: 1.0,
+            alpha: a0, additive: true
+        )
+    }
+    if a1 > 0.008 {
+        canvas.drawImage(
+            name: flowNames[idx1],
+            cx: flowX, cy: flowY,
+            width: flowW, height: flowH,
+            anchorX: 0.0, anchorY: 0.42,
+            rotationDeg: 0.0, scaleX: 1.0, scaleY: 1.0,
+            alpha: a1, additive: true
+        )
     }
 
-    // 2. 18 outward-diffusing blue & hot-pink plasma fire cinders detaching from the outer wing flames
-    for cIdx in 0..<18 {
-        let em = cIdx % 13
-        let sx = camCx + (emitNx[em] - 0.50) * drawW
-        let sy = camCy + (emitNy[em] - 0.42) * drawH
-        let rad = (angDeg[em] + (hashUnit(cIdx, 8201) - 0.5) * 22.0) * DASH_PI / 180.0
-        let ux = dCos(rad)
-        let uy = dSin(rad)
+    // 2. 12 delicate outward fire micro-embers strictly aligned to the backpack hub `(0.585, 0.340)` open sectors
+    //    (upper blue `-56..-32 deg`, far-right pink `-4..+10 deg`, lower blue/pink `+38..+66 deg` — zero overlap on dark binder!)
+    let hubX = camCx + (0.585 - 0.50) * drawW
+    let hubY = camCy + (0.340 - 0.42) * drawH
+    let sectorAngs: [Double] = [-54.0, -45.0, -36.0, -3.0, 4.0, 10.0, 38.0, 44.0, 50.0, 56.0, 61.0, 66.0]
+    let sectorPink: [Int]    = [    0,     0,     0,    1,   1,    1,    1,    0,    1,    0,    0,    0]
+    for cIdx in 0..<12 {
+        let ang = (sectorAngs[cIdx] + (hashUnit(cIdx, 8201) - 0.5) * 4.0) * DASH_PI / 180.0
+        let ux = dCos(ang)
+        let uy = dSin(ang)
         let nx = -uy
         let ny = ux
-        let rateMul = 1.05 + hashUnit(cIdx, 8202) * 0.55
+        let rateMul = 0.90 + hashUnit(cIdx, 8202) * 0.45
         let p = dRem(fx.wingFlowAccum * rateMul + hashUnit(cIdx, 8203), 1.0)
-        let dist = mPx(m, 30.0 + p * (175.0 + 65.0 * flameDrive))
-        let curl = dSin(p * 6.0 + toDouble(cIdx) * 1.9) * mPx(m, 14.0) * p
-        let px = sx + ux * dist + nx * curl
-        let py = sy + uy * dist + ny * curl
-        let fade = dClamp(p * 5.0, 0.0, 1.0) * (1.0 - p) * (0.72 + 0.25 * flameDrive) * psActive
-        let isPinkC = (pinkFlag[em] == 1)
+        // Start strictly beyond outer mechanical binder/arm rim so sparks only emerge from outer flame tips
+        let rStart = (sectorPink[cIdx] == 1 && sectorAngs[cIdx] < 20.0) ? (drawW * 0.33) : (drawW * 0.24)
+        let rSpan = drawW * (0.18 + 0.06 * flameDrive)
+        let rCur = rStart + p * rSpan
+        let curl = dSin(p * 5.0 + toDouble(cIdx) * 1.9) * mPx(m, 6.0) * p
+        let px = hubX + ux * rCur + nx * curl
+        let py = hubY + uy * rCur + ny * curl
+        let fade = dClamp(p * 5.0, 0.0, 1.0) * (1.0 - p) * (0.64 + 0.24 * flameDrive) * psActive
+        let isPinkC = (sectorPink[cIdx] == 1)
         let outerC = isPinkC ? pal.wingMagenta : pal.plasmaCyan
         let coreC = isPinkC ? rgba(255.0, 206.0, 234.0) : rgba(210.0, 248.0, 255.0)
-        let rGlow = mPx(m, (4.5 + hashUnit(cIdx, 8204) * 5.5) * (0.7 + 0.5 * p))
+        let rGlow = mPx(m, (3.2 + hashUnit(cIdx, 8204) * 3.8) * (0.75 + 0.45 * p))
         canvas.drawRadialGlow(
             cx: px, cy: py, radius: rGlow,
-            innerColor: withAlpha(outerC, 0.62 * fade),
+            innerColor: withAlpha(outerC, 0.56 * fade),
             outerColor: withAlpha(outerC, 0.0)
         )
         canvas.fillCircle(
-            cx: px, cy: py, radius: mPx(m, (1.1 + hashUnit(cIdx, 8205) * 1.1) * (1.0 - 0.45 * p)),
-            color: withAlpha(coreC, 0.90 * fade)
+            cx: px, cy: py, radius: mPx(m, (0.95 + hashUnit(cIdx, 8205) * 0.95) * (1.0 - 0.40 * p)),
+            color: withAlpha(coreC, 0.88 * fade)
         )
     }
 }
@@ -932,30 +948,14 @@ private func fgDrawFreedomLiveWallpaper(
     let shVentX = camCx + (0.656 - 0.50) * drawW
     let shVentY = camCy + (0.366 - 0.42) * drawH
 
-    // 2. Additive Wings-of-Light Ambient Glow (`freedom_wing_glow`, wings ONLY — zero eye bloom!)
-    let wingPulse = 0.5 + 0.5 * dSin(fx.animTime * 3.1)
-    let glowAlpha = dClamp(
-        (0.24 + 0.30 * rfx.speedFrac + 0.24 * rfx.loadOutFrac + 0.32 * fx.overdriveMix + 0.14 * wingPulse) * psActive,
-        0.08,
-        0.86
-    )
-    canvas.drawImage(
-        name: "freedom_wing_glow",
-        cx: camCx, cy: camCy,
-        width: drawW, height: drawH,
-        anchorX: 0.50, anchorY: 0.42,
-        rotationDeg: 0.0, scaleX: 1.0, scaleY: 1.0,
-        alpha: glowAlpha, additive: true
-    )
-
-    // 3. Outward-Billowing Blue & Pink Wing Plasma Flames (organic additive fBm fire tongues + cinders!)
-    fgDrawWingPlasmaFlames(
+    // 2. Pixel-Exact Background-Aligned 6-Phase Additive Wing Flames + Open-Tip Micro-Embers
+    fgDrawAlignedWingFlames(
         canvas: canvas, m: m,
         camCx: camCx, camCy: camCy, drawW: drawW, drawH: drawH,
         ctx: ctx, fx: fx, pal: pal, psActive: psActive
     )
 
-    // 4. Strictly Outward-Only Red Exhaust Dispersion on Chest & Shoulder Vents
+    // 3. Strictly Outward-Only Red Exhaust Dispersion on Chest & Shoulder Vents
     let ventDrive = dClamp(rfx.speedFrac * 0.55 + rfx.loadOutFrac * 0.45 + fx.overdriveMix * 0.35, 0.0, 1.0)
     // 4a. Chest Slatted Golden Exhaust Vent (胸口排气口 -> red dispersing particles outward forward-down-left)
     fgDrawRedExhaustDispersion(
