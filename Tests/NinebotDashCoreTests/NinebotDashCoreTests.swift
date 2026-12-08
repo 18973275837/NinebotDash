@@ -8424,7 +8424,7 @@ final class NinebotDashCoreTests: XCTestCase {
     func testSpriteSubdirectoryDiscoveryAndBoundedLRUCache() throws {
         let budget = 4 * 1024 * 1024 // 4 MiB tight budget to force LRU eviction across 360x510 sprites
         let renderer = DashboardRenderer(spriteCacheByteLimit: budget)
-        let themes: [DashboardTheme] = [.firefly, .hajimiao, .bigFish, .claudeNoble]
+        let themes: [DashboardTheme] = [.firefly, .freedom, .hajimiao, .bigFish, .claudeNoble]
         let tierSpeeds: [Double] = [10.0, 38.0, 62.0]
         var t = Date(timeIntervalSince1970: 1_760_000_000)
 
@@ -8717,54 +8717,59 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertFalse(rfx.freedomFX.bootActive)
 
         // First live continuous frame at low speed initiates ZAFT G.U.N.D.A.M. Complex boot sequence
-        snap.timestamp = Date(timeIntervalSince1970: baseT + 0.05)
+        snap.timestamp = Date(timeIntervalSince1970: baseT + 0.20)
         canvas.recordedTexts.removeAll()
         drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
         XCTAssertTrue(rfx.freedomFX.bootActive)
-        XCTAssertTrue(canvas.recordedTexts.contains { $0.contains("ZAFT INTEGRATED OS") })
+        XCTAssertTrue(canvas.recordedTexts.contains { $0.contains("MOBILE SUIT NEO OPERATION SYSTEM") }, "Boot Phase 1 must display SEED OS title")
 
-        // Mid-boot Stage B displays `G.U.N.D.A.M.` engage card & completes cleanly after 2.48s
-        for step in 2...52 {
+        // Advance through Phase 2 (G.U.N.D.A.M sweep) -> Phase 3 (`G.U.N.D.A.M Complex` white top banner) -> Phase 4 iris -> complete at 2.85s
+        var sawComplexBanner = false
+        for step in 5...62 {
             snap.timestamp = Date(timeIntervalSince1970: baseT + Double(step) * 0.05)
             drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
+            if canvas.recordedTexts.contains(where: { $0.contains("G.U.N.D.A.M Complex") }) {
+                sawComplexBanner = true
+            }
         }
-        XCTAssertFalse(rfx.freedomFX.bootActive, "ZAFT boot sequence must finish cleanly after ~2.48s")
-        XCTAssertLessThan(rfx.freedomFX.syncBannerElapsed, 1.0, "Post-boot wake sync bar must trigger")
+        XCTAssertTrue(sawComplexBanner, "Boot Phase 3 must slam `G.U.N.D.A.M Complex` white top banner")
+        XCTAssertFalse(rfx.freedomFX.bootActive, "SEED OS boot sequence must finish cleanly after ~2.85s")
+        XCTAssertLessThan(rfx.freedomFX.syncBannerElapsed, 1.0, "Post-boot optical lock confirmation strip must trigger")
 
-        // 3. Gear shift cut-in (`D -> S`) + Full Burst overdrive + Deuterion regen + Standby lock
+        // 3. Gear shift ZAFT OS sub-monitor (`D -> S`) + Full Burst overdrive + Deuterion regen + Standby lock
         snap.speedKmh = 62.0
         snap.vehiclePowerWatts = 2900.0
         snap.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
         canvas.recordedTexts.removeAll()
-        for step in 53...60 {
+        for step in 63...70 {
             snap.timestamp = Date(timeIntervalSince1970: baseT + Double(step) * 0.05)
             drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
         }
         XCTAssertGreaterThan(rfx.freedomFX.overdriveMix, 0.70, "High power must ramp Full Burst overdriveMix")
-        XCTAssertTrue(canvas.recordedTexts.contains { $0.contains("战术切档") }, "Gear shift cut-in modal must render")
+        XCTAssertTrue(canvas.recordedTexts.contains { $0.contains("MODE SHIFT") }, "Gear shift ZAFT OS sub-monitor must render")
 
         // Deuterion regen braking
         snap.speedKmh = 34.0
         snap.vehiclePowerWatts = -850.0
-        for step in 61...70 {
+        for step in 71...80 {
             snap.timestamp = Date(timeIntervalSince1970: baseT + Double(step) * 0.05)
             drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
         }
         XCTAssertGreaterThan(rfx.freedomFX.regenMix, 0.30, "Negative power must activate Deuterion regen ripple")
 
-        // Standby lock when vehicleMainPowerOn == false, then wake triggers ZAFT boot again
+        // Standby lock when vehicleMainPowerOn == false, then wake triggers SEED OS boot again
         snap.speedKmh = 0.0
         snap.vehiclePowerWatts = 0.0
         snap.vehicleMainPowerOn = false
-        for step in 71...84 {
+        for step in 81...94 {
             snap.timestamp = Date(timeIntervalSince1970: baseT + Double(step) * 0.05)
             drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
         }
         XCTAssertGreaterThan(rfx.freedomFX.standbyMix, 0.80)
         snap.vehicleMainPowerOn = true
-        snap.timestamp = Date(timeIntervalSince1970: baseT + 85.0 * 0.05)
+        snap.timestamp = Date(timeIntervalSince1970: baseT + 95.0 * 0.05)
         drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
-        XCTAssertTrue(rfx.freedomFX.bootActive, "Powering main power OFF -> ON must re-run ZAFT boot sequence")
+        XCTAssertTrue(rfx.freedomFX.bootActive, "Powering main power OFF -> ON must re-run SEED OS boot sequence")
 
         // 4. Mid-ride live switch safety (speed >= 8 km/h never blocks screen with boot terminal)
         let rfxMid = ReactiveThemeState()
@@ -8814,60 +8819,104 @@ final class NinebotDashCoreTests: XCTestCase {
             seq.vehiclePowerWatts = 0.0
             seq.vehicleMainPowerOn = true
             seq.vehicleGear = VehicleGearReading.fromNinebotRaw(2)
-            seq.nitro = NitroReading(isEnabled: true, hasTank: true, isOpen: true, isActive: false, levelPercent: 80.0, colorId: "purple")
+            seq.nitro = NitroReading(isEnabled: true, hasTank: true, isOpen: true, isActive: false, levelPercent: 84.0, colorId: "purple")
             seq.timestamp = Date(timeIntervalSince1970: baseT)
             _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
-            // Advance 1.05s into ZAFT Boot Stage A
-            for k in 1...21 {
+            // Boot Phase 1 (0.25s): ZAFT crest + MOBILE SUIT NEO OPERATION SYSTEM
+            for k in 1...5 {
                 seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
             }
-            try saveFrame("01_zaft_boot_stageA_5inch", rSeq, seq, .fiveInch)
-            // Also capture cleanFullScreen Stage A
+            try saveFrame("01_seed_boot_phase1_zaft_5inch", rSeq, seq, .fiveInch)
+            // Boot Phase 2 (1.30s): Royal-blue OS box + G.U.N.D.A.M mid-sweep!
+            for k in 6...26 {
+                seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
+                _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            try saveFrame("02_seed_boot_phase2_sweep_5inch", rSeq, seq, .fiveInch)
+            // Boot Phase 3 (2.05s): Solid white `G.U.N.D.A.M Complex` top bar + neon red lines!
+            for k in 27...41 {
+                seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
+                _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            try saveFrame("03_seed_boot_phase3_banner_5inch", rSeq, seq, .fiveInch)
+            // Also capture cleanFullScreen Phase 3
             let rClean = DashboardRenderer()
             var cSeq = seq
             cSeq.timestamp = Date(timeIntervalSince1970: baseT)
             _ = rClean.renderPixelBuffer(snapshot: cSeq, theme: .freedom, screenProfile: .cleanFullScreen)
-            for k in 1...21 {
+            for k in 1...41 {
                 cSeq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
                 _ = rClean.renderPixelBuffer(snapshot: cSeq, theme: .freedom, screenProfile: .cleanFullScreen)
             }
-            try saveFrame("02_zaft_boot_stageA_clean", rClean, cSeq, .cleanFullScreen)
-            // Advance to 1.90s into ZAFT Boot Stage B ("G.U.N.D.A.M. 起動" + PS color sweep!)
-            for k in 22...38 {
+            try saveFrame("04_seed_boot_phase3_clean", rClean, cSeq, .cleanFullScreen)
+            // Boot Phase 4 (2.50s): Panoramic emerald/amber notched circular optical iris!
+            for k in 42...50 {
                 seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
             }
-            try saveFrame("03_zaft_boot_stageB_engage", rSeq, seq, .fiveInch)
-            // Finish boot -> Wake Sync Bar at 2.75s
-            for k in 39...55 {
+            try saveFrame("05_seed_boot_phase4_iris_5inch", rSeq, seq, .fiveInch)
+            // Live Cruise (5inch & cleanFullScreen, after boot & sync banner complete)
+            seq.speedKmh = 48.0
+            seq.vehiclePowerWatts = 1280.0
+            for k in 51...115 {
                 seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
             }
-            try saveFrame("04_wake_sync_bar", rSeq, seq, .fiveInch)
-            // Finish sync bar then shift gear D -> S -> capture Gear Shift Cut-In + Crimson Hex Wave!
-            seq.speedKmh = 46.0
-            seq.vehiclePowerWatts = 1480.0
-            for k in 56...85 {
-                seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
-                _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
-            }
+            try saveFrame("06_cruise_5inch", rSeq, seq, .fiveInch)
+            let rFull = DashboardRenderer()
+            var fSnap = seq
+            fSnap.timestamp = Date(timeIntervalSince1970: baseT + 100.0)
+            try saveFrame("07_cruise_clean_full", rFull, fSnap, .cleanFullScreen)
+            // Gear Shift D -> S (Royal-blue ZAFT OS sub-monitor + expanding optical reticle)
             seq.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
-            for k in 86...91 {
+            for k in 116...120 {
                 seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
             }
-            seq.timestamp = Date(timeIntervalSince1970: baseT + 92.0 * 0.05)
-            try saveFrame("05_gear_shift_cutin_wave", rSeq, seq, .fiveInch)
-            // Standby Lock (vehicleMainPowerOn = false)
+            seq.timestamp = Date(timeIntervalSince1970: baseT + 121.0 * 0.05)
+            try saveFrame("08_gear_shift_zaft_os", rSeq, seq, .fiveInch)
+            // Full Burst Overdrive (2950W + X2 gear)
+            seq.speedKmh = 68.0
+            seq.vehiclePowerWatts = 2950.0
+            seq.vehicleGear = VehicleGearReading.fromNinebotRaw(4)
+            for k in 122...155 {
+                seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
+                _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            try saveFrame("09_full_burst_overdrive", rSeq, seq, .fiveInch)
+            // Deuterion Beam Recharge (-880W)
+            seq.speedKmh = 36.0
+            seq.vehiclePowerWatts = -880.0
+            for k in 156...180 {
+                seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
+                _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            try saveFrame("10_deuterion_regen", rSeq, seq, .fiveInch)
+            // Phase Shift Armor Deactivated Standby
             seq.speedKmh = 0.0
             seq.vehiclePowerWatts = 0.0
             seq.vehicleMainPowerOn = false
-            for k in 93...125 {
+            for k in 181...210 {
                 seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
             }
-            try saveFrame("06_standby_lock", rSeq, seq, .fiveInch)
+            try saveFrame("11_standby_lock", rSeq, seq, .fiveInch)
+            // Custom SEED Nitro Stage 3 (full-bleed blazing Freedom rig)
+            let rNitro = DashboardRenderer()
+            try saveFrame("12_seed_nitro_stage3_5inch", rNitro, nitroSnap, .fiveInch)
+            try saveFrame("13_seed_nitro_stage3_clean", rNitro, nitroSnap, .cleanFullScreen)
+            // Navigation Mounted on 5-inch (verify zero overlap between Nav, Speedometer, and Freedom Gundam)
+            let rNav = DashboardRenderer()
+            var navSnap = fSnap
+            navSnap.navigation = NavigationHUDState(
+                status: .navigating,
+                maneuver: .right,
+                nextTurnDistanceMeters: 180.0,
+                nextRoadName: "滨海大道"
+            )
+            navSnap.timestamp = Date(timeIntervalSince1970: baseT + 200.0)
+            try saveFrame("14_nav_5inch", rNav, navSnap, .fiveInch)
         }
     }
 }

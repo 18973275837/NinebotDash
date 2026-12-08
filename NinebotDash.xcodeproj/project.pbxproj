@@ -189,6 +189,12 @@
 		FC95567A8E3DF6211DC907CD /* firefly_sam_core.png in Resources */ = {isa = PBXBuildFile; fileRef = 4929D098C1381BDA5131CB17 /* firefly_sam_core.png */; };
 		A12C7545A32D5C35FC48E8C7 /* firefly_sam_wing_l.png in Resources */ = {isa = PBXBuildFile; fileRef = D681BE8B1AB835A4196F67FA /* firefly_sam_wing_l.png */; };
 		CBCFAF8221B1533C5FE33F79 /* firefly_sam_wing_r.png in Resources */ = {isa = PBXBuildFile; fileRef = 808B3AA10B37E96E199955D1 /* firefly_sam_wing_r.png */; };
+		EB3D40F58704CD64ADC7CF66 /* ChakraPetch-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A94E99502538B538B4E73042 /* ChakraPetch-Bold.ttf */; };
+		9E9E50462E16597DF72198DE /* freedom_body.png in Resources */ = {isa = PBXBuildFile; fileRef = 9CA0B6D7A62129BE366484B5 /* freedom_body.png */; };
+		4C7C9C61B250E0D384FC5A52 /* freedom_seed_crystal.png in Resources */ = {isa = PBXBuildFile; fileRef = 8DDF1F58A76F15E2FFEE10C7 /* freedom_seed_crystal.png */; };
+		45D2C92507E5F47E58E1BDAA /* freedom_wing_l.png in Resources */ = {isa = PBXBuildFile; fileRef = 3FE83F1C75A2B6256A03A6D1 /* freedom_wing_l.png */; };
+		E53F57FFD00B4FA7B04C4008 /* freedom_wing_r.png in Resources */ = {isa = PBXBuildFile; fileRef = 8D5F72794BFA753F264A78EC /* freedom_wing_r.png */; };
+		B72BF3060B3EC6045A6F057B /* freedom_zaft_crest.png in Resources */ = {isa = PBXBuildFile; fileRef = 5938671BD0A1256F7B485088 /* freedom_zaft_crest.png */; };
 		D5DFAFB264DD606C02A0D6F6 /* hajimiao_body.png in Resources */ = {isa = PBXBuildFile; fileRef = 64688F1E76F739618363A47C /* hajimiao_body.png */; };
 		0C19C5964ACF8BE42FF8286F /* hajimiao_bubble.png in Resources */ = {isa = PBXBuildFile; fileRef = FD764821470E84C713246C9D /* hajimiao_bubble.png */; };
 		0BB1A38E02BA93E79DE2225F /* hajimiao_ear_l.png in Resources */ = {isa = PBXBuildFile; fileRef = 566C377A1EC81F685F198B9B /* hajimiao_ear_l.png */; };
@@ -407,6 +413,12 @@
 		4929D098C1381BDA5131CB17 /* firefly_sam_core.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "firefly_sam_core.png"; path = "Sources/NinebotDashCore/Resources/Firefly/firefly_sam_core.png"; sourceTree = "<group>"; };
 		D681BE8B1AB835A4196F67FA /* firefly_sam_wing_l.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "firefly_sam_wing_l.png"; path = "Sources/NinebotDashCore/Resources/Firefly/firefly_sam_wing_l.png"; sourceTree = "<group>"; };
 		808B3AA10B37E96E199955D1 /* firefly_sam_wing_r.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "firefly_sam_wing_r.png"; path = "Sources/NinebotDashCore/Resources/Firefly/firefly_sam_wing_r.png"; sourceTree = "<group>"; };
+		A94E99502538B538B4E73042 /* ChakraPetch-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = "ChakraPetch-Bold.ttf"; path = "Sources/NinebotDashCore/Resources/Fonts/ChakraPetch-Bold.ttf"; sourceTree = "<group>"; };
+		9CA0B6D7A62129BE366484B5 /* freedom_body.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_body.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_body.png"; sourceTree = "<group>"; };
+		8DDF1F58A76F15E2FFEE10C7 /* freedom_seed_crystal.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_seed_crystal.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_seed_crystal.png"; sourceTree = "<group>"; };
+		3FE83F1C75A2B6256A03A6D1 /* freedom_wing_l.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_wing_l.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_wing_l.png"; sourceTree = "<group>"; };
+		8D5F72794BFA753F264A78EC /* freedom_wing_r.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_wing_r.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_wing_r.png"; sourceTree = "<group>"; };
+		5938671BD0A1256F7B485088 /* freedom_zaft_crest.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_zaft_crest.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_zaft_crest.png"; sourceTree = "<group>"; };
 		64688F1E76F739618363A47C /* hajimiao_body.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "hajimiao_body.png"; path = "Sources/NinebotDashCore/Resources/Hajimiao/hajimiao_body.png"; sourceTree = "<group>"; };
 		FD764821470E84C713246C9D /* hajimiao_bubble.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "hajimiao_bubble.png"; path = "Sources/NinebotDashCore/Resources/Hajimiao/hajimiao_bubble.png"; sourceTree = "<group>"; };
 		566C377A1EC81F685F198B9B /* hajimiao_ear_l.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "hajimiao_ear_l.png"; path = "Sources/NinebotDashCore/Resources/Hajimiao/hajimiao_ear_l.png"; sourceTree = "<group>"; };
@@ -631,6 +643,12 @@
 				4929D098C1381BDA5131CB17 /* firefly_sam_core.png */,
 				D681BE8B1AB835A4196F67FA /* firefly_sam_wing_l.png */,
 				808B3AA10B37E96E199955D1 /* firefly_sam_wing_r.png */,
+				A94E99502538B538B4E73042 /* ChakraPetch-Bold.ttf */,
+				9CA0B6D7A62129BE366484B5 /* freedom_body.png */,
+				8DDF1F58A76F15E2FFEE10C7 /* freedom_seed_crystal.png */,
+				3FE83F1C75A2B6256A03A6D1 /* freedom_wing_l.png */,
+				8D5F72794BFA753F264A78EC /* freedom_wing_r.png */,
+				5938671BD0A1256F7B485088 /* freedom_zaft_crest.png */,
 				64688F1E76F739618363A47C /* hajimiao_body.png */,
 				FD764821470E84C713246C9D /* hajimiao_bubble.png */,
 				566C377A1EC81F685F198B9B /* hajimiao_ear_l.png */,
@@ -822,6 +840,12 @@
 				FC95567A8E3DF6211DC907CD /* firefly_sam_core.png in Resources */,
 				A12C7545A32D5C35FC48E8C7 /* firefly_sam_wing_l.png in Resources */,
 				CBCFAF8221B1533C5FE33F79 /* firefly_sam_wing_r.png in Resources */,
+				EB3D40F58704CD64ADC7CF66 /* ChakraPetch-Bold.ttf in Resources */,
+				9E9E50462E16597DF72198DE /* freedom_body.png in Resources */,
+				4C7C9C61B250E0D384FC5A52 /* freedom_seed_crystal.png in Resources */,
+				45D2C92507E5F47E58E1BDAA /* freedom_wing_l.png in Resources */,
+				E53F57FFD00B4FA7B04C4008 /* freedom_wing_r.png in Resources */,
+				B72BF3060B3EC6045A6F057B /* freedom_zaft_crest.png in Resources */,
 				D5DFAFB264DD606C02A0D6F6 /* hajimiao_body.png in Resources */,
 				0C19C5964ACF8BE42FF8286F /* hajimiao_bubble.png in Resources */,
 				0BB1A38E02BA93E79DE2225F /* hajimiao_ear_l.png in Resources */,

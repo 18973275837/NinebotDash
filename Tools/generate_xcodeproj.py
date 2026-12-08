@@ -35,7 +35,7 @@ def collect_resource_files(rel_root: str) -> list[str]:
     out = []
     for dirpath, _, filenames in os.walk(base):
         for f in filenames:
-            if f.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+            if f.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".ttf", ".otf")):
                 full = os.path.join(dirpath, f)
                 rel = os.path.relpath(full, ROOT).replace(os.sep, "/")
                 out.append(rel)
@@ -115,7 +115,13 @@ for path in core_resources:
     name = os.path.basename(path)
     fref = uid(f"fileref:{path}")
     bfile = uid(f"buildfile:{path}")
-    ftype = "image.png" if name.lower().endswith(".png") else "image.jpeg"
+    lower_name = name.lower()
+    if lower_name.endswith(".png"):
+        ftype = "image.png"
+    elif lower_name.endswith((".ttf", ".otf")):
+        ftype = "file"
+    else:
+        ftype = "image.jpeg"
     file_refs.append(
         f'\t\t{fref} /* {name} */ = {{isa = PBXFileReference; lastKnownFileType = {ftype}; name = "{name}"; path = "{path}"; sourceTree = "<group>"; }};'
     )
