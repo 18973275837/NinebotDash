@@ -8592,6 +8592,81 @@ final class NinebotDashCoreTests: XCTestCase {
             XCTAssertEqual(CVPixelBufferGetWidth(pb), DashboardRenderer.width)
         }
     }
+
+    func testPhoneFullScreenProfileAndAllThemesRenderCleanly() throws {
+        // 1. Default 16:9 & ultra-wide 19.5:9 profiles clamp aspect & safe insets with zero vehicle keepout
+        let p169 = DashScreenProfile.phoneFullScreen()
+        XCTAssertEqual(p169.id, "phone_full")
+        XCTAssertEqual(p169.width, 960.0)
+        XCTAssertEqual(p169.height, 540.0)
+        XCTAssertEqual(p169.floatingAnchor, .none)
+        XCTAssertNil(p169.floatingKeepout)
+        XCTAssertEqual(p169.leftInset, 12.0)
+        XCTAssertEqual(p169.rightInset, 12.0)
+        XCTAssertEqual(p169.topInset, 8.0)
+        XCTAssertEqual(p169.bottomInset, 10.0)
+        XCTAssertEqual(DashScreenProfile.fromKey("phone"), p169)
+        XCTAssertEqual(DashScreenProfile.fromKey("phone_full"), p169)
+
+        let pNotch = DashScreenProfile.phoneFullScreen(
+            aspectRatio: 19.5 / 9.0,
+            leftSafeFraction: 0.07,
+            rightSafeFraction: 0.02,
+            topSafeFraction: 0.0,
+            bottomSafeFraction: 0.05
+        )
+        XCTAssertEqual(pNotch.width, 1170.0)
+        XCTAssertEqual(pNotch.height, 540.0)
+        XCTAssertEqual(Int(pNotch.width) % 2, 0)
+        XCTAssertGreaterThanOrEqual(pNotch.leftInset, 70.0)
+        XCTAssertLessThanOrEqual(pNotch.leftInset, 100.0)
+        XCTAssertEqual(pNotch.bottomInset, 27.0)
+        XCTAssertNil(pNotch.floatingKeepout)
+
+        // 2. Extreme / NaN inputs clamp safely without crashing
+        let pClampedHigh = DashScreenProfile.phoneFullScreen(
+            aspectRatio: 4.5,
+            leftSafeFraction: 0.5,
+            rightSafeFraction: .nan,
+            topSafeFraction: -1.0,
+            bottomSafeFraction: 0.5
+        )
+        XCTAssertEqual(pClampedHigh.width, 1216.0)
+        XCTAssertEqual(pClampedHigh.height, 540.0)
+        XCTAssertLessThanOrEqual(pClampedHigh.leftInset, pClampedHigh.width * 0.09)
+        XCTAssertEqual(pClampedHigh.rightInset, 12.0)
+
+        let pNaN = DashScreenProfile.phoneFullScreen(aspectRatio: .nan)
+        XCTAssertEqual(pNaN.width, 960.0)
+
+        // 3. Every registered theme renders cleanly into the full-screen phone landscape buffer
+        let renderer = DashboardRenderer()
+        let snap = TelemetrySnapshot(
+            speedKmh: 48.0,
+            maxSpeedKmh: 62.0,
+            avgSpeedKmh: 36.0,
+            tripDistanceKm: 12.6,
+            longitudinalG: 0.24,
+            telemetrySource: .vehicleBLE,
+            vehiclePowerWatts: 1350.0,
+            peakPowerWatts: 2200.0,
+            vehicleBatteryPercent: 84,
+            vehicleRangeKm: 48.0,
+            vehicleMainPowerOn: true,
+            bleConnected: true,
+            maxScaleKmh: 80.0,
+            tirePressure: TirePressureReading(frontPressureBar: 2.4, frontTemperatureC: 25, rearPressureBar: 2.6, rearTemperatureC: 30),
+            vehicleGear: VehicleGearReading.fromNinebotRaw(3)
+        )
+        for theme in DashboardTheme.allCases {
+            let pb = try XCTUnwrap(
+                renderer.renderPixelBuffer(snapshot: snap, theme: theme, screenProfile: pNotch),
+                "Failed to render \(theme.rawValue) for phoneFullScreen"
+            )
+            XCTAssertEqual(CVPixelBufferGetWidth(pb), 1170)
+            XCTAssertEqual(CVPixelBufferGetHeight(pb), 540)
+        }
+    }
 }
 
 private final class StubGearDashCanvas: DashCanvas {

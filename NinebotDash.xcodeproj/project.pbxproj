@@ -118,6 +118,7 @@
 		9A88D73233F8CA4D5AA34C10 /* LocationMotionProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC389918DA4F52DD0869990A /* LocationMotionProvider.swift */; };
 		E68A773862B90917018B6ABA /* NavigationSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AB440BA74E3CE915057FDAF /* NavigationSheetView.swift */; };
 		F4BDB59789D3DA5B7A466B45 /* NinebotDashApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FD89DE691C5DD75B8127912 /* NinebotDashApp.swift */; };
+		BB115A9B95179F86621AE9C3 /* PhoneFullScreenDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66707BC75C6640429DC6C7E0 /* PhoneFullScreenDashboardView.swift */; };
 		AB6211C718258E2F342F823C /* ThemeGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D026DF07C95BC7B94A104028 /* ThemeGalleryView.swift */; };
 		C7441443747F15F1DDA48A5D /* UpdateNotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905EA5CC6F584A46D8AD7419 /* UpdateNotificationManager.swift */; };
 		93DA970B8EDD453989F028BA /* WhatsNewOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A406D97FDD7ECA83E8210B28 /* WhatsNewOverlayView.swift */; };
@@ -334,6 +335,7 @@
 		EC389918DA4F52DD0869990A /* LocationMotionProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LocationMotionProvider.swift"; path = "iOSApp/LocationMotionProvider.swift"; sourceTree = "<group>"; };
 		3AB440BA74E3CE915057FDAF /* NavigationSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NavigationSheetView.swift"; path = "iOSApp/NavigationSheetView.swift"; sourceTree = "<group>"; };
 		5FD89DE691C5DD75B8127912 /* NinebotDashApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotDashApp.swift"; path = "iOSApp/NinebotDashApp.swift"; sourceTree = "<group>"; };
+		66707BC75C6640429DC6C7E0 /* PhoneFullScreenDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhoneFullScreenDashboardView.swift"; path = "iOSApp/PhoneFullScreenDashboardView.swift"; sourceTree = "<group>"; };
 		D026DF07C95BC7B94A104028 /* ThemeGalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ThemeGalleryView.swift"; path = "iOSApp/ThemeGalleryView.swift"; sourceTree = "<group>"; };
 		905EA5CC6F584A46D8AD7419 /* UpdateNotificationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UpdateNotificationManager.swift"; path = "iOSApp/UpdateNotificationManager.swift"; sourceTree = "<group>"; };
 		A406D97FDD7ECA83E8210B28 /* WhatsNewOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WhatsNewOverlayView.swift"; path = "iOSApp/WhatsNewOverlayView.swift"; sourceTree = "<group>"; };
@@ -675,6 +677,7 @@
 				EC389918DA4F52DD0869990A /* LocationMotionProvider.swift */,
 				3AB440BA74E3CE915057FDAF /* NavigationSheetView.swift */,
 				5FD89DE691C5DD75B8127912 /* NinebotDashApp.swift */,
+				66707BC75C6640429DC6C7E0 /* PhoneFullScreenDashboardView.swift */,
 				D026DF07C95BC7B94A104028 /* ThemeGalleryView.swift */,
 				905EA5CC6F584A46D8AD7419 /* UpdateNotificationManager.swift */,
 				A406D97FDD7ECA83E8210B28 /* WhatsNewOverlayView.swift */,
@@ -967,6 +970,7 @@
 				9A88D73233F8CA4D5AA34C10 /* LocationMotionProvider.swift in Sources */,
 				E68A773862B90917018B6ABA /* NavigationSheetView.swift in Sources */,
 				F4BDB59789D3DA5B7A466B45 /* NinebotDashApp.swift in Sources */,
+				BB115A9B95179F86621AE9C3 /* PhoneFullScreenDashboardView.swift in Sources */,
 				AB6211C718258E2F342F823C /* ThemeGalleryView.swift in Sources */,
 				C7441443747F15F1DDA48A5D /* UpdateNotificationManager.swift in Sources */,
 				93DA970B8EDD453989F028BA /* WhatsNewOverlayView.swift in Sources */,

@@ -824,4 +824,47 @@ class DashCanvasMathTest {
         assertTrue(texts.contains("S"))
         assertFalse(texts.contains("D"))
     }
+
+    @Test
+    fun testPhoneFullScreenProfileClampingAndParity() {
+        val p169 = DashScreenProfile.phoneFullScreen()
+        assertEquals("phone_full", p169.id)
+        assertEquals(960.0, p169.width, 0.001)
+        assertEquals(540.0, p169.height, 0.001)
+        assertEquals(KeepoutAnchor.NONE, p169.floatingAnchor)
+        assertNull(p169.floatingKeepout)
+        assertEquals(12.0, p169.leftInset, 0.001)
+        assertEquals(12.0, p169.rightInset, 0.001)
+        assertEquals(8.0, p169.topInset, 0.001)
+        assertEquals(10.0, p169.bottomInset, 0.001)
+        assertEquals(p169, DashScreenProfile.fromKey("phone"))
+        assertEquals(p169, DashScreenProfile.fromKey("phone_full"))
+
+        val pNotch = DashScreenProfile.phoneFullScreen(
+            aspectRatio = 19.5 / 9.0,
+            leftSafeFraction = 0.07,
+            rightSafeFraction = 0.02,
+            topSafeFraction = 0.0,
+            bottomSafeFraction = 0.05
+        )
+        assertEquals(1170.0, pNotch.width, 0.001)
+        assertEquals(540.0, pNotch.height, 0.001)
+        assertEquals(0, pNotch.width.toInt() % 2)
+        assertEquals(82.0, pNotch.leftInset, 0.001)
+        assertEquals(23.0, pNotch.rightInset, 0.001)
+        assertEquals(27.0, pNotch.bottomInset, 0.001)
+        assertNull(pNotch.floatingKeepout)
+
+        val pClamped = DashScreenProfile.phoneFullScreen(
+            aspectRatio = 4.5,
+            leftSafeFraction = 0.5,
+            rightSafeFraction = Double.NaN,
+            topSafeFraction = -1.0,
+            bottomSafeFraction = 0.5
+        )
+        assertEquals(1216.0, pClamped.width, 0.001)
+        assertEquals(540.0, pClamped.height, 0.001)
+        assertEquals(12.0, pClamped.rightInset, 0.001)
+        assertEquals(960.0, DashScreenProfile.phoneFullScreen(aspectRatio = Double.NaN).width, 0.001)
+    }
 }
