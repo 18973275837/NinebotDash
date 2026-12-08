@@ -45,6 +45,7 @@ fun dispatchGeneratedTheme(
         DashboardTheme.HAJIMIAO -> drawHajimiaoTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.BIG_FISH -> drawBigFishTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.CLAUDE_NOBLE -> drawClaudeNobleTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
+        DashboardTheme.PAPAYA_720 -> drawPapaya720Theme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
     }
 }
 
@@ -103,5 +104,6 @@ fun dispatchGeneratedNitroEffect(
         DashboardTheme.HAJIMIAO -> drawDefaultNitroEffect(canvas = canvas, ctx = ctx)
         DashboardTheme.BIG_FISH -> drawDefaultNitroEffect(canvas = canvas, ctx = ctx)
         DashboardTheme.CLAUDE_NOBLE -> drawDefaultNitroEffect(canvas = canvas, ctx = ctx)
+        DashboardTheme.PAPAYA_720 -> drawDefaultNitroEffect(canvas = canvas, ctx = ctx)
     }
 }

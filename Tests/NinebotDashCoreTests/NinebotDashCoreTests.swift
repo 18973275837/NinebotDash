@@ -189,6 +189,25 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertLessThanOrEqual(prev, 45.05)
     }
 
+    func testSwitchToSlowerSpeedSourceDropsImmediately() {
+        for fallback in [TelemetrySource.gpsIMU, .vehicleBLE] {
+            let animator = DisplayTelemetryAnimator()
+            let dt = 1.0 / 30
+            func step(_ speed: Double, source: TelemetrySource) -> Double {
+                animator.step(target: TelemetrySnapshot(speedKmh: speed, telemetrySource: source), dt: dt).speedKmh
+            }
+            _ = step(10, source: .externalController)
+            var previous = step(30, source: .externalController)
+            for _ in 0..<40 {
+                let speed = step(12, source: fallback)
+                XCTAssertLessThanOrEqual(speed, previous + 0.0001)
+                XCTAssertGreaterThanOrEqual(speed, 12 - 0.0001)
+                previous = speed
+            }
+            XCTAssertEqual(previous, 12, accuracy: 0.01)
+        }
+    }
+
     func testBLEUltraLowLatencySpeedTrackingAndInstantStop() {
         let animator = DisplayTelemetryAnimator()
         let dt = 1.0 / 30.0
@@ -7830,7 +7849,10 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(DashboardTheme.gearShift.capabilities.requiresNinebotBLE)
         XCTAssertTrue(DashboardTheme.motoSport.capabilities.usesGear)
         XCTAssertFalse(DashboardTheme.motoSport.capabilities.requiresNinebotBLE)
-        let gearAwareThemes: Set<DashboardTheme> = [.gearShift, .motoSport]
+        let gearAwareThemes: Set<DashboardTheme> = [.gearShift, .motoSport, .studio4580012345, .papaya720]
+        for theme in gearAwareThemes {
+            XCTAssertTrue(theme.capabilities.usesGear)
+        }
         for theme in DashboardTheme.allCases where !gearAwareThemes.contains(theme) {
             XCTAssertFalse(theme.capabilities.usesGear, "\(theme.rawValue) does not render gear and must stay usesGear=false")
         }
@@ -8033,6 +8055,102 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(ctx3.fx.previousGearLabel, "X1")
         XCTAssertEqual(ctx3.fx.activeGearLabel, "A")
         XCTAssertEqual(ctx3.fx.gearShiftDirection, -1)
+    }
+
+    func testCommunitySportsThemesShowVehicleModeIndependentlyOfWatts() {
+        for theme in [DashboardTheme.studio4580012345, .papaya720] {
+            let canvas = StubGearDashCanvas()
+            canvas.screen = .fourThreeInch
+            func showsMode(_ s: TelemetrySnapshot, _ label: String) -> Bool {
+                canvas.recordedGearLabels.removeAll()
+                dispatchRegisteredTheme(theme: theme, canvas: canvas, powerFX: PowerFXState(),
+                                        reactiveFX: ReactiveThemeState(), snapshot: s)
+                return canvas.recordedGearLabels.contains(label)
+            }
+            var s = TelemetrySnapshot(speedKmh: 0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 1650,
+                                      bleConnected: true, vehicleGear: VehicleGearReading.fromNinebotRaw(2))
+            XCTAssertTrue(showsMode(s, "D"))
+            s.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
+            XCTAssertTrue(showsMode(s, "S"))
+            s.vehicleMainPowerOn = false
+            XCTAssertTrue(showsMode(s, "P"))
+            s.vehicleMainPowerOn = true
+            s.vehicleGear = VehicleGearReading.fromExternalControllerRaw(2)
+            XCTAssertTrue(showsMode(s, s.vehicleGear.label))
+            XCTAssertFalse(showsMode(TelemetrySnapshot(telemetrySource: .gpsIMU), "P"))
+            XCTAssertTrue(canvas.recordedGearLabels.isEmpty)
+        }
+    }
+
+    func testSportsThemesDrawCurrentSpeedBesideKmh() {
+        let canvas = StubGearDashCanvas()
+        canvas.screen = .fourThreeInch
+        for theme in [DashboardTheme.motoSport, .studio4580012345, .papaya720] {
+            let fx = ReactiveThemeState()
+            let power = PowerFXState()
+            var s = TelemetrySnapshot(maxSpeedKmh: 125, avgSpeedKmh: 37, vehiclePowerWatts: 1650)
+            let samples: [(TelemetrySource, Double, String)] = [
+                (.externalController, 48.49, "48"), (.externalController, 48.5, "49"),
+                (.vehicleBLE, 99.5, "100"), (.gpsIMU, 7, "7"), (.gpsIMU, -0.3, "0")
+            ]
+            for (source, speed, expected) in samples {
+                s.telemetrySource = source
+                s.speedKmh = speed
+                s.timestamp = s.timestamp.addingTimeInterval(0.033)
+                canvas.recordedTexts.removeAll()
+                dispatchRegisteredTheme(theme: theme, canvas: canvas, powerFX: power, reactiveFX: fx, snapshot: s)
+                let labels = canvas.recordedTexts
+                XCTAssertTrue(zip(labels, labels.dropFirst()).contains { $0.0 == expected && $0.1 == "km/h" },
+                              "\(theme.rawValue) expected \(expected) km/h for \(source)")
+            }
+        }
+    }
+
+    func testPapaya720PowerAndOptionalWheelReadings() throws {
+        let canvas = StubGearDashCanvas()
+        canvas.screen = .fourThreeInch
+        let state = ReactiveThemeState()
+        let power = PowerFXState()
+        func render(_ snapshot: TelemetrySnapshot) -> [String] {
+            canvas.recordedTexts.removeAll()
+            dispatchRegisteredTheme(theme: .papaya720, canvas: canvas, powerFX: power, reactiveFX: state, snapshot: snapshot)
+            return canvas.recordedTexts
+        }
+
+        let start = Date(timeIntervalSinceReferenceDate: 50_000)
+        var s = TelemetrySnapshot(speedKmh: 48, maxSpeedKmh: 62, telemetrySource: .externalController,
+                                  vehiclePowerWatts: 650, vehicleBatteryPercent: 76, vehicleBatteryVoltage: 73.9,
+                                  timestamp: start, tirePressure: TirePressureReading(frontPressureBar: 2.3, frontTemperatureC: 25, rearTemperatureC: 32))
+        let drive = render(s)
+        XCTAssertEqual(state.virtualPowerGear, 1)
+        XCTAssertEqual(state.powerDialNeedleFrac, 0.65, accuracy: 0.001)
+        XCTAssertTrue(["×100 W", "48", "km/h", "2.3", "F 25°C", "32°C", "R", "76%", "73.9V"].allSatisfy(drive.contains))
+
+        s.vehiclePowerWatts = 1_650
+        for step in 1...90 {
+            s.timestamp = start.addingTimeInterval(Double(step) / 30)
+            _ = render(s)
+        }
+        XCTAssertEqual(state.virtualPowerGear, 2)
+        XCTAssertEqual(state.powerDialNeedleFrac, 0.65, accuracy: 0.02)
+        s.vehiclePowerWatts = -240
+        var braking: [String] = []
+        for step in 91...120 {
+            s.timestamp = start.addingTimeInterval(Double(step) / 30)
+            braking = render(s)
+        }
+        XCTAssertTrue(braking.contains("REG"))
+
+        var phone = TelemetrySnapshot(speedKmh: 32, maxSpeedKmh: 62, longitudinalG: -0.23,
+                                      batteryLevel: 0.99, timestamp: start.addingTimeInterval(10))
+        let gps = render(phone)
+        XCTAssertTrue(["×0.1 G", "-0.23G", "MAX km/h", "62"].allSatisfy(gps.contains))
+        XCTAssertFalse(gps.contains("99%"))
+        phone.vehicleBatteryPercent = 70
+        phone.batteryIsEstimated = true
+        let pack = render(phone)
+        XCTAssertTrue(pack.contains("~70%"))
+        XCTAssertFalse(pack.contains("MAX km/h"))
     }
 
     func testGialloThemeVirtualGearHysteresisRegenGpsAndClockFallbacks() throws {
@@ -8478,6 +8596,7 @@ final class NinebotDashCoreTests: XCTestCase {
 
 private final class StubGearDashCanvas: DashCanvas {
     var screen: DashScreenProfile = .fiveInch
+    var recordedGearLabels: [String] = []
     var recordedTexts: [String] = []
     func save() {}
     func restore() {}
@@ -8504,6 +8623,7 @@ private final class StubGearDashCanvas: DashCanvas {
     func drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: [DashColor], locations: [Double]) {}
     func drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Bool, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {
         recordedTexts.append(text)
+        if skew == 0.14 && glowColor != nil { recordedGearLabels.append(text) }
     }
     func drawGradientText(text: String, x: Double, y: Double, size: Double, colors: [DashColor], glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Bool) {}
     func drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Bool) {}
