@@ -1113,6 +1113,14 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(DashboardTheme.gearShift.capabilities.requiresNinebotBLE)
         XCTAssertFalse(DashboardTheme.gearShift.compatibility.supports(brand: .zeeho))
         XCTAssertTrue(DashboardTheme.gearShift.compatibility.supports(brand: .ninebot))
+        XCTAssertTrue(DashboardTheme.freedom.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.freedom.capabilities.usesGear)
+        XCTAssertTrue(DashboardTheme.freedom.capabilities.hasCustomNitroEffect)
+        XCTAssertTrue(DashboardTheme.freedom.capabilities.nitroOpaqueTakeover)
+        XCTAssertFalse(DashboardTheme.freedom.capabilities.requiresNinebotBLE)
+        XCTAssertTrue(DashboardTheme.freedom.compatibility.supportsAllBrands)
+        XCTAssertTrue(DashboardTheme.freedom.compatibility.supportsAllScreens)
+        XCTAssertEqual(DashboardTheme.fromSaved("freedom"), .freedom)
         XCTAssertFalse(DashboardTheme.navHud.capabilities.usesFullScreenMap)
         XCTAssertFalse(DashboardTheme.hyperdrive.isContinuousDynamic)
         XCTAssertFalse(DashboardTheme.apexDial.isContinuousDynamic)
@@ -1127,7 +1135,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(DashboardTheme.bigFish.tier, .community)
         XCTAssertEqual(DashboardTheme.claudeNoble.tier, .community)
         XCTAssertNil(DashboardTheme.fromSaved(""))
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 15)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 16)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -4771,7 +4779,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(stageMirrored.workRect.maxY, 540.0 - 34.0, accuracy: 0.01, "Bottom dock inset must lift lower slots automatically")
 
         // 3. Auto-Registry & Full Matrix Pixel Audit: All Registered Themes x Declared Screen Topologies x (Cruise + GPS-Only + Nav+TPMS)
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 15)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 16)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -4790,7 +4798,7 @@ final class NinebotDashCoreTests: XCTestCase {
             XCTAssertTrue(theme.capabilities.supportsNavigation, "\(theme.rawValue) must support pluggable navigation")
             XCTAssertTrue(theme.capabilities.usesMapBackdrop, "\(theme.rawValue) must advertise map backdrop support")
             if theme.tier == .official {
-                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel || theme == .firefly || theme == .auroraChord || theme == .pureMap || theme == .gearShift)
+                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel || theme == .firefly || theme == .auroraChord || theme == .pureMap || theme == .gearShift || theme == .freedom)
             }
             XCTAssertLessThanOrEqual(theme.styleTags.count, 3, "\(theme.rawValue) may declare at most 3 style tags")
             XCTAssertEqual(Set(theme.styleTags).count, theme.styleTags.count, "\(theme.rawValue) styleTags must be unique")
@@ -6202,10 +6210,16 @@ final class NinebotDashCoreTests: XCTestCase {
     }
 
     func testPluggableNitroEffectDispatchDefaultAndCustomOverride() throws {
-        // 1. Themes without `// nitroEntry:` default to Fancy's built-in Nitro effect and opaque Stage-3 skip
+        // 1. Themes declaring `// nitroEntry:` opt into custom Nitro effects; others default to built-in Nitro
+        let customNitroThemes: Set<DashboardTheme> = [.freedom]
         for theme in DashboardTheme.allCases {
-            XCTAssertFalse(theme.capabilities.hasCustomNitroEffect, "\(theme.rawValue) has no nitroEntry and must use default Nitro")
-            XCTAssertFalse(theme.capabilities.nitroOpaqueTakeover)
+            if customNitroThemes.contains(theme) {
+                XCTAssertTrue(theme.capabilities.hasCustomNitroEffect, "\(theme.rawValue) declares custom nitroEntry")
+                XCTAssertTrue(theme.capabilities.nitroOpaqueTakeover, "\(theme.rawValue) declares nitroOpaqueTakeover")
+            } else {
+                XCTAssertFalse(theme.capabilities.hasCustomNitroEffect, "\(theme.rawValue) has no nitroEntry and must use default Nitro")
+                XCTAssertFalse(theme.capabilities.nitroOpaqueTakeover)
+            }
         }
 
         let fx = NitroOverlayFXState()
@@ -7849,7 +7863,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(DashboardTheme.gearShift.capabilities.requiresNinebotBLE)
         XCTAssertTrue(DashboardTheme.motoSport.capabilities.usesGear)
         XCTAssertFalse(DashboardTheme.motoSport.capabilities.requiresNinebotBLE)
-        let gearAwareThemes: Set<DashboardTheme> = [.gearShift, .motoSport, .studio4580012345, .papaya720]
+        let gearAwareThemes: Set<DashboardTheme> = [.gearShift, .motoSport, .freedom, .studio4580012345, .papaya720]
         for theme in gearAwareThemes {
             XCTAssertTrue(theme.capabilities.usesGear)
         }
@@ -8665,6 +8679,195 @@ final class NinebotDashCoreTests: XCTestCase {
             )
             XCTAssertEqual(CVPixelBufferGetWidth(pb), 1170)
             XCTAssertEqual(CVPixelBufferGetHeight(pb), 540)
+        }
+    }
+
+    func testFreedomGundamThemeBootShiftOverdriveRegenAndCustomNitro() throws {
+        // 1. Capabilities & compatibility contract
+        let caps = DashboardTheme.freedom.capabilities
+        XCTAssertTrue(caps.isReactiveLayout)
+        XCTAssertTrue(caps.supportsNavigation)
+        XCTAssertTrue(caps.usesMapBackdrop)
+        XCTAssertTrue(caps.isContinuousDynamic)
+        XCTAssertTrue(caps.usesGear)
+        XCTAssertFalse(caps.requiresNinebotBLE)
+        XCTAssertTrue(caps.hasCustomNitroEffect)
+        XCTAssertTrue(caps.nitroOpaqueTakeover)
+
+        // 2. ZAFT G.U.N.D.A.M. Complex Boot Sequence: static snap skips boot; continuous start triggers 2.48s boot
+        let baseT = 1_700_120_000.0
+        let canvas = StubGearDashCanvas()
+        let pfx = PowerFXState()
+        let rfx = ReactiveThemeState()
+        var snap = TelemetrySnapshot(
+            speedKmh: 0.0, maxSpeedKmh: 56.0, avgSpeedKmh: 28.0, tripDistanceKm: 8.4,
+            hasGPSFix: true, longitudinalG: 0.0,
+            telemetrySource: .vehicleBLE, vehiclePowerWatts: 0.0, peakPowerWatts: 2800.0,
+            vehicleBatteryPercent: 86, vehicleBatteryVoltage: 78.2,
+            batterySourceKind: .vehicleBLE, batteryNominalVoltage: 72,
+            vehicleRangeKm: 52.0, vehicleMainPowerOn: true, bleConnected: true,
+            timestamp: Date(timeIntervalSince1970: baseT), isSimulated: false, dashboardConnected: true,
+            maxScaleKmh: 80.0,
+            tirePressure: TirePressureReading(frontPressureBar: 2.4, frontTemperatureC: 26, rearPressureBar: 2.5, rearTemperatureC: 29),
+            vehicleGear: VehicleGearReading.fromNinebotRaw(2)
+        )
+
+        // Static first frame (didSnap == true) renders live HUD immediately (not black boot frame)
+        drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
+        XCTAssertFalse(rfx.freedomFX.bootActive)
+
+        // First live continuous frame at low speed initiates ZAFT G.U.N.D.A.M. Complex boot sequence
+        snap.timestamp = Date(timeIntervalSince1970: baseT + 0.05)
+        canvas.recordedTexts.removeAll()
+        drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
+        XCTAssertTrue(rfx.freedomFX.bootActive)
+        XCTAssertTrue(canvas.recordedTexts.contains { $0.contains("ZAFT INTEGRATED OS") })
+
+        // Mid-boot Stage B displays `G.U.N.D.A.M.` engage card & completes cleanly after 2.48s
+        for step in 2...52 {
+            snap.timestamp = Date(timeIntervalSince1970: baseT + Double(step) * 0.05)
+            drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
+        }
+        XCTAssertFalse(rfx.freedomFX.bootActive, "ZAFT boot sequence must finish cleanly after ~2.48s")
+        XCTAssertLessThan(rfx.freedomFX.syncBannerElapsed, 1.0, "Post-boot wake sync bar must trigger")
+
+        // 3. Gear shift cut-in (`D -> S`) + Full Burst overdrive + Deuterion regen + Standby lock
+        snap.speedKmh = 62.0
+        snap.vehiclePowerWatts = 2900.0
+        snap.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
+        canvas.recordedTexts.removeAll()
+        for step in 53...60 {
+            snap.timestamp = Date(timeIntervalSince1970: baseT + Double(step) * 0.05)
+            drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
+        }
+        XCTAssertGreaterThan(rfx.freedomFX.overdriveMix, 0.70, "High power must ramp Full Burst overdriveMix")
+        XCTAssertTrue(canvas.recordedTexts.contains { $0.contains("战术切档") }, "Gear shift cut-in modal must render")
+
+        // Deuterion regen braking
+        snap.speedKmh = 34.0
+        snap.vehiclePowerWatts = -850.0
+        for step in 61...70 {
+            snap.timestamp = Date(timeIntervalSince1970: baseT + Double(step) * 0.05)
+            drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
+        }
+        XCTAssertGreaterThan(rfx.freedomFX.regenMix, 0.30, "Negative power must activate Deuterion regen ripple")
+
+        // Standby lock when vehicleMainPowerOn == false, then wake triggers ZAFT boot again
+        snap.speedKmh = 0.0
+        snap.vehiclePowerWatts = 0.0
+        snap.vehicleMainPowerOn = false
+        for step in 71...84 {
+            snap.timestamp = Date(timeIntervalSince1970: baseT + Double(step) * 0.05)
+            drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
+        }
+        XCTAssertGreaterThan(rfx.freedomFX.standbyMix, 0.80)
+        snap.vehicleMainPowerOn = true
+        snap.timestamp = Date(timeIntervalSince1970: baseT + 85.0 * 0.05)
+        drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
+        XCTAssertTrue(rfx.freedomFX.bootActive, "Powering main power OFF -> ON must re-run ZAFT boot sequence")
+
+        // 4. Mid-ride live switch safety (speed >= 8 km/h never blocks screen with boot terminal)
+        let rfxMid = ReactiveThemeState()
+        let pfxMid = PowerFXState()
+        var fastSnap = snap
+        fastSnap.speedKmh = 46.0
+        fastSnap.isSimulated = false
+        fastSnap.timestamp = Date(timeIntervalSince1970: baseT)
+        drawFreedomGundamTheme(canvas: canvas, powerFX: pfxMid, reactiveFX: rfxMid, s: fastSnap)
+        fastSnap.timestamp = Date(timeIntervalSince1970: baseT + 0.05)
+        drawFreedomGundamTheme(canvas: canvas, powerFX: pfxMid, reactiveFX: rfxMid, s: fastSnap)
+        XCTAssertFalse(rfxMid.freedomFX.bootActive, "Live switch at 46 km/h must skip blocking boot terminal for safety")
+        XCTAssertLessThan(rfxMid.freedomFX.psSweepElapsed, 0.5, "Live switch at speed should trigger quick PS Armor sweep")
+
+        // 5. Custom SEED Nitro Effect (`drawFreedomNitroEffect`) + opaque Stage-3 base-theme skip + full pixel render
+        let nitroFX = NitroOverlayFXState()
+        var nitroSnap = snap
+        nitroSnap.speedKmh = 68.0
+        nitroSnap.vehiclePowerWatts = 3100.0
+        nitroSnap.nitro = NitroReading(
+            isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+            levelPercent: 84.0, intensity: 1.0, isFactorySource: false,
+            colorId: "purple", strobeDelaySec: 2.0
+        )
+        stepNitroOverlayFX(fx: nitroFX, s: nitroSnap, themeKey: DashboardTheme.freedom.rawValue)
+        XCTAssertTrue(shouldSkipBaseThemeForNitro(theme: .freedom, nitroFX: nitroFX))
+
+        let renderer = DashboardRenderer()
+        for profile in [DashScreenProfile.fiveInch, .fourThreeInch, .sevenInch, .cleanFullScreen, .topLeftKeepout] {
+            let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: nitroSnap, theme: .freedom, screenProfile: profile))
+            XCTAssertEqual(CVPixelBufferGetWidth(pb), Int(profile.width))
+            XCTAssertEqual(CVPixelBufferGetHeight(pb), Int(profile.height))
+        }
+
+        // Optional visual audit hook (only writes files when FREEDOM_DUMP_FX_DIR env var is explicitly set)
+        if let dumpDir = ProcessInfo.processInfo.environment["FREEDOM_DUMP_FX_DIR"], !dumpDir.isEmpty {
+            try FileManager.default.createDirectory(atPath: dumpDir, withIntermediateDirectories: true)
+            func saveFrame(_ name: String, _ r: DashboardRenderer, _ s: TelemetrySnapshot, _ p: DashScreenProfile = .fiveInch) throws {
+                let pb = try XCTUnwrap(r.renderPixelBuffer(snapshot: s, theme: .freedom, screenProfile: p))
+                let cg = try XCTUnwrap(r.makeCGImage(from: pb))
+                let jpg = try XCTUnwrap(r.encodeJPEG(from: cg, quality: 0.92))
+                try jpg.write(to: URL(fileURLWithPath: "\(dumpDir)/\(name).jpg"))
+            }
+            let rSeq = DashboardRenderer()
+            var seq = snap
+            seq.speedKmh = 0.0
+            seq.vehiclePowerWatts = 0.0
+            seq.vehicleMainPowerOn = true
+            seq.vehicleGear = VehicleGearReading.fromNinebotRaw(2)
+            seq.nitro = NitroReading(isEnabled: true, hasTank: true, isOpen: true, isActive: false, levelPercent: 80.0, colorId: "purple")
+            seq.timestamp = Date(timeIntervalSince1970: baseT)
+            _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
+            // Advance 1.05s into ZAFT Boot Stage A
+            for k in 1...21 {
+                seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
+                _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            try saveFrame("01_zaft_boot_stageA_5inch", rSeq, seq, .fiveInch)
+            // Also capture cleanFullScreen Stage A
+            let rClean = DashboardRenderer()
+            var cSeq = seq
+            cSeq.timestamp = Date(timeIntervalSince1970: baseT)
+            _ = rClean.renderPixelBuffer(snapshot: cSeq, theme: .freedom, screenProfile: .cleanFullScreen)
+            for k in 1...21 {
+                cSeq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
+                _ = rClean.renderPixelBuffer(snapshot: cSeq, theme: .freedom, screenProfile: .cleanFullScreen)
+            }
+            try saveFrame("02_zaft_boot_stageA_clean", rClean, cSeq, .cleanFullScreen)
+            // Advance to 1.90s into ZAFT Boot Stage B ("G.U.N.D.A.M. 起動" + PS color sweep!)
+            for k in 22...38 {
+                seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
+                _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            try saveFrame("03_zaft_boot_stageB_engage", rSeq, seq, .fiveInch)
+            // Finish boot -> Wake Sync Bar at 2.75s
+            for k in 39...55 {
+                seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
+                _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            try saveFrame("04_wake_sync_bar", rSeq, seq, .fiveInch)
+            // Finish sync bar then shift gear D -> S -> capture Gear Shift Cut-In + Crimson Hex Wave!
+            seq.speedKmh = 46.0
+            seq.vehiclePowerWatts = 1480.0
+            for k in 56...85 {
+                seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
+                _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            seq.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
+            for k in 86...91 {
+                seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
+                _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            seq.timestamp = Date(timeIntervalSince1970: baseT + 92.0 * 0.05)
+            try saveFrame("05_gear_shift_cutin_wave", rSeq, seq, .fiveInch)
+            // Standby Lock (vehicleMainPowerOn = false)
+            seq.speedKmh = 0.0
+            seq.vehiclePowerWatts = 0.0
+            seq.vehicleMainPowerOn = false
+            for k in 93...125 {
+                seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
+                _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            try saveFrame("06_standby_lock", rSeq, seq, .fiveInch)
         }
     }
 }

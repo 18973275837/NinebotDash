@@ -171,6 +171,9 @@ class ReactiveThemeState {
     // Dedicated Live2D animation bus for FireflyTheme
     var fireflyFX: FireflyFXState = FireflyFXState()
 
+    // Dedicated ZAFT boot / HiMAT wing / Full Burst / Hex wave animation bus for FreedomGundamTheme
+    var freedomFX: FreedomFXState = FreedomFXState()
+
     // Per-renderer damped power/G dial & mechanical virtual-gear tachometer kinematics
     var powerDialWattsSmooth: Double = 0.0
     var powerDialGSmooth: Double = 0.0
