@@ -8694,7 +8694,8 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(caps.hasCustomNitroEffect)
         XCTAssertTrue(caps.nitroOpaqueTakeover)
 
-        // 2. ZAFT G.U.N.D.A.M. Complex Boot Sequence: static snap skips boot; continuous start triggers 2.48s boot
+        // 2a. Un-cast preview / simulated riding (`dashboardConnected == false`) must NEVER trigger SEED OS boot,
+        //     even across live frames and long >2s pauses (such as returning from Stage-3 opaque Nitro).
         let baseT = 1_700_120_000.0
         let canvas = StubGearDashCanvas()
         let pfx = PowerFXState()
@@ -8706,77 +8707,112 @@ final class NinebotDashCoreTests: XCTestCase {
             vehicleBatteryPercent: 86, vehicleBatteryVoltage: 78.2,
             batterySourceKind: .vehicleBLE, batteryNominalVoltage: 72,
             vehicleRangeKm: 52.0, vehicleMainPowerOn: true, bleConnected: true,
-            timestamp: Date(timeIntervalSince1970: baseT), isSimulated: false, dashboardConnected: true,
+            timestamp: Date(timeIntervalSince1970: baseT - 20.0), isSimulated: true, dashboardConnected: false,
             maxScaleKmh: 80.0,
             tirePressure: TirePressureReading(frontPressureBar: 2.4, frontTemperatureC: 26, rearPressureBar: 2.5, rearTemperatureC: 29),
             vehicleGear: VehicleGearReading.fromNinebotRaw(2)
         )
-
-        // Static first frame (didSnap == true) renders live HUD immediately (not black boot frame)
         drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
-        XCTAssertFalse(rfx.freedomFX.bootActive)
+        XCTAssertFalse(rfx.freedomFX.bootActive, "Cold start without casting must not boot")
+        snap.timestamp = Date(timeIntervalSince1970: baseT - 19.95)
+        drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
+        XCTAssertFalse(rfx.freedomFX.bootActive, "Simulated riding without casting must NOT trigger SEED OS boot")
+        snap.timestamp = Date(timeIntervalSince1970: baseT - 11.0)
+        drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
+        snap.timestamp = Date(timeIntervalSince1970: baseT - 10.95)
+        drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
+        XCTAssertFalse(rfx.freedomFX.bootActive, "Returning after >2s gap without casting must NOT trigger boot")
 
-        // First live continuous frame at low speed initiates ZAFT G.U.N.D.A.M. Complex boot sequence
-        snap.timestamp = Date(timeIntervalSince1970: baseT + 0.20)
+        // 2b. Moment casting connects (`dashboardConnected`: false -> true) MUST trigger SEED OS boot immediately!
+        snap.isSimulated = false
+        snap.dashboardConnected = true
+        snap.timestamp = Date(timeIntervalSince1970: baseT - 10.90)
         canvas.recordedTexts.removeAll()
         drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
-        XCTAssertTrue(rfx.freedomFX.bootActive)
+        XCTAssertTrue(rfx.freedomFX.bootActive, "Casting transition false -> true must trigger SEED OS boot immediately")
+        XCTAssertTrue(canvas.recordedTexts.contains { $0.contains("MOBILE SUIT NEO OPERATION SYSTEM") }, "Boot Phase 1 must display SEED OS title")
+
+        // Also verify fresh renderer while already casting (`dashboardConnected == true`):
+        // Static first frame (gallery thumbnail) skips boot; immediate live second frame triggers 2.85s boot!
+        let pfxCast = PowerFXState()
+        let rfxCast = ReactiveThemeState()
+        snap.timestamp = Date(timeIntervalSince1970: baseT)
+        drawFreedomGundamTheme(canvas: canvas, powerFX: pfxCast, reactiveFX: rfxCast, s: snap)
+        XCTAssertFalse(rfxCast.freedomFX.bootActive, "Single-frame static gallery snapshot skips boot")
+        snap.timestamp = Date(timeIntervalSince1970: baseT + 0.20)
+        canvas.recordedTexts.removeAll()
+        drawFreedomGundamTheme(canvas: canvas, powerFX: pfxCast, reactiveFX: rfxCast, s: snap)
+        XCTAssertTrue(rfxCast.freedomFX.bootActive, "First live continuous frame while casting must trigger SEED OS boot")
         XCTAssertTrue(canvas.recordedTexts.contains { $0.contains("MOBILE SUIT NEO OPERATION SYSTEM") }, "Boot Phase 1 must display SEED OS title")
 
         // Advance through Phase 2 (G.U.N.D.A.M sweep) -> Phase 3 (`G.U.N.D.A.M Complex` white top banner) -> Phase 4 iris -> complete at 2.85s
         var sawComplexBanner = false
         for step in 5...62 {
             snap.timestamp = Date(timeIntervalSince1970: baseT + Double(step) * 0.05)
-            drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
+            drawFreedomGundamTheme(canvas: canvas, powerFX: pfxCast, reactiveFX: rfxCast, s: snap)
             if canvas.recordedTexts.contains(where: { $0.contains("G.U.N.D.A.M Complex") }) {
                 sawComplexBanner = true
             }
         }
         XCTAssertTrue(sawComplexBanner, "Boot Phase 3 must slam `G.U.N.D.A.M Complex` white top banner")
-        XCTAssertFalse(rfx.freedomFX.bootActive, "SEED OS boot sequence must finish cleanly after ~2.85s")
-        XCTAssertLessThan(rfx.freedomFX.syncBannerElapsed, 1.0, "Post-boot optical lock confirmation strip must trigger")
+        XCTAssertFalse(rfxCast.freedomFX.bootActive, "SEED OS boot sequence must finish cleanly after ~2.85s")
+        XCTAssertLessThan(rfxCast.freedomFX.syncBannerElapsed, 1.0, "Post-boot optical lock confirmation strip must trigger")
 
-        // 3. Gear shift ZAFT OS sub-monitor (`D -> S`) + Full Burst overdrive + Deuterion regen + Standby lock
+        // 2c. While casting stays connected (`dashboardConnected == true`), returning from a +8.0s Stage-3 opaque Nitro takeover
+        //     must NEVER re-trigger SEED OS boot!
+        snap.isSimulated = true
+        snap.speedKmh = 52.0
+        snap.timestamp = Date(timeIntervalSince1970: baseT + 12.0)
+        drawFreedomGundamTheme(canvas: canvas, powerFX: pfxCast, reactiveFX: rfxCast, s: snap)
+        XCTAssertFalse(rfxCast.freedomFX.bootActive, "Long gap (+8s after Nitro) while casting must not re-trigger boot")
+        snap.timestamp = Date(timeIntervalSince1970: baseT + 12.05)
+        drawFreedomGundamTheme(canvas: canvas, powerFX: pfxCast, reactiveFX: rfxCast, s: snap)
+        XCTAssertFalse(rfxCast.freedomFX.bootActive, "Frame right after +8s Nitro gap while casting must not re-trigger boot")
+        snap.isSimulated = false
+
+        // 3. Gear shift (`D -> S`) + Full Burst overdrive + Standby lock (and NO regen text)
         snap.speedKmh = 62.0
         snap.vehiclePowerWatts = 2900.0
         snap.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
         canvas.recordedTexts.removeAll()
-        for step in 63...70 {
+        for step in 242...250 {
             snap.timestamp = Date(timeIntervalSince1970: baseT + Double(step) * 0.05)
-            drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
+            drawFreedomGundamTheme(canvas: canvas, powerFX: pfxCast, reactiveFX: rfxCast, s: snap)
         }
-        XCTAssertGreaterThan(rfx.freedomFX.overdriveMix, 0.70, "High power must ramp Full Burst overdriveMix")
-        XCTAssertTrue(canvas.recordedTexts.contains { $0.contains("MODE SHIFT") }, "Gear shift ZAFT OS sub-monitor must render")
+        XCTAssertGreaterThan(rfxCast.freedomFX.overdriveMix, 0.70, "High power must ramp Full Burst overdriveMix")
+        XCTAssertTrue(canvas.recordedTexts.contains { $0.contains("MODE SHIFT") }, "Gear shift sub-monitor must render")
 
-        // Deuterion regen braking
+        // Negative watts must NOT render removed DEUTERION RECHARGE banner
         snap.speedKmh = 34.0
         snap.vehiclePowerWatts = -850.0
-        for step in 71...80 {
+        canvas.recordedTexts.removeAll()
+        for step in 251...260 {
             snap.timestamp = Date(timeIntervalSince1970: baseT + Double(step) * 0.05)
-            drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
+            drawFreedomGundamTheme(canvas: canvas, powerFX: pfxCast, reactiveFX: rfxCast, s: snap)
         }
-        XCTAssertGreaterThan(rfx.freedomFX.regenMix, 0.30, "Negative power must activate Deuterion regen ripple")
+        XCTAssertFalse(canvas.recordedTexts.contains { $0.contains("DEUTERION RECHARGE") }, "Charging/regen banner must be removed in V4")
 
-        // Standby lock when vehicleMainPowerOn == false, then wake triggers SEED OS boot again
+        // Standby lock when vehicleMainPowerOn == false, then wake triggers SEED OS boot again while casting
         snap.speedKmh = 0.0
         snap.vehiclePowerWatts = 0.0
         snap.vehicleMainPowerOn = false
-        for step in 81...94 {
+        for step in 261...274 {
             snap.timestamp = Date(timeIntervalSince1970: baseT + Double(step) * 0.05)
-            drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
+            drawFreedomGundamTheme(canvas: canvas, powerFX: pfxCast, reactiveFX: rfxCast, s: snap)
         }
-        XCTAssertGreaterThan(rfx.freedomFX.standbyMix, 0.80)
+        XCTAssertGreaterThan(rfxCast.freedomFX.standbyMix, 0.80)
         snap.vehicleMainPowerOn = true
-        snap.timestamp = Date(timeIntervalSince1970: baseT + 95.0 * 0.05)
-        drawFreedomGundamTheme(canvas: canvas, powerFX: pfx, reactiveFX: rfx, s: snap)
-        XCTAssertTrue(rfx.freedomFX.bootActive, "Powering main power OFF -> ON must re-run SEED OS boot sequence")
+        snap.timestamp = Date(timeIntervalSince1970: baseT + 275.0 * 0.05)
+        drawFreedomGundamTheme(canvas: canvas, powerFX: pfxCast, reactiveFX: rfxCast, s: snap)
+        XCTAssertTrue(rfxCast.freedomFX.bootActive, "Powering main power OFF -> ON while casting must re-run SEED OS boot sequence")
 
-        // 4. Mid-ride live switch safety (speed >= 8 km/h never blocks screen with boot terminal)
+        // 4. Mid-ride live switch safety (speed >= 8 km/h while casting never blocks screen with boot terminal)
         let rfxMid = ReactiveThemeState()
         let pfxMid = PowerFXState()
         var fastSnap = snap
         fastSnap.speedKmh = 46.0
         fastSnap.isSimulated = false
+        fastSnap.dashboardConnected = true
         fastSnap.timestamp = Date(timeIntervalSince1970: baseT)
         drawFreedomGundamTheme(canvas: canvas, powerFX: pfxMid, reactiveFX: rfxMid, s: fastSnap)
         fastSnap.timestamp = Date(timeIntervalSince1970: baseT + 0.05)
@@ -8870,41 +8906,41 @@ final class NinebotDashCoreTests: XCTestCase {
             try saveFrame("07_cruise_clean_full", rFull, fSnap, .cleanFullScreen)
             let rZeeho = DashboardRenderer()
             try saveFrame("07b_cruise_zeeho_62", rZeeho, fSnap, .zeehoSixTwoInch)
-            // Gear Shift D -> S (anamorphic light flash + MODE SHIFT whisper)
+            // Gear Shift D -> S (crimson eye flare + MODE SHIFT whisper)
             seq.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
             for k in 116...120 {
                 seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
             }
             seq.timestamp = Date(timeIntervalSince1970: baseT + 121.0 * 0.05)
-            try saveFrame("08_gear_shift_flash", rSeq, seq, .fiveInch)
+            try saveFrame("08_gear_shift_S_crimson", rSeq, seq, .fiveInch)
+            // Gear Shift S -> E (emerald eye flare verifying gear-colored eye ignition!)
+            seq.vehicleGear = VehicleGearReading.fromNinebotRaw(1)
+            for k in 122...126 {
+                seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
+                _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            seq.timestamp = Date(timeIntervalSince1970: baseT + 127.0 * 0.05)
+            try saveFrame("08b_gear_shift_E_emerald", rSeq, seq, .fiveInch)
             // Full Burst Overdrive (2950W + X2 gear)
             seq.speedKmh = 68.0
             seq.vehiclePowerWatts = 2950.0
             seq.vehicleGear = VehicleGearReading.fromNinebotRaw(4)
-            for k in 122...155 {
+            for k in 128...165 {
                 seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
             }
             try saveFrame("09_full_burst_overdrive", rSeq, seq, .fiveInch)
-            // Deuterion Beam Recharge (-880W)
-            seq.speedKmh = 36.0
-            seq.vehiclePowerWatts = -880.0
-            for k in 156...180 {
-                seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
-                _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
-            }
-            try saveFrame("10_deuterion_regen", rSeq, seq, .fiveInch)
             // Phase Shift Armor Deactivated Standby
             seq.speedKmh = 0.0
             seq.vehiclePowerWatts = 0.0
             seq.vehicleMainPowerOn = false
-            for k in 181...210 {
+            for k in 166...196 {
                 seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
             }
-            try saveFrame("11_standby_lock", rSeq, seq, .fiveInch)
-            // First-Person Cockpit "五彩大炮" Nitro Sequence: Beat 1 Multi-Lock -> Beat 2 Rainbow Cannon Sweep A & B!
+            try saveFrame("10_standby_lock", rSeq, seq, .fiveInch)
+            // First-Person Cockpit "五彩大炮" Void Lock-On -> Continuous Sustained Laser Barrage!
             let rNitroSeq = DashboardRenderer()
             var nSeq = nitroSnap
             nSeq.nitro = NitroReading(
@@ -8912,35 +8948,35 @@ final class NinebotDashCoreTests: XCTestCase {
                 levelPercent: 84.0, intensity: 1.0, isFactorySource: false,
                 colorId: "purple", strobeDelaySec: 0.0
             )
-            // Prime inactive -> active transition so entryElapsed starts cleanly at 0.0s
+            // Prime inactive -> active transition so effectTime starts cleanly at 0.0s
             var nPrime = nSeq
             nPrime.nitro.isActive = false
             nPrime.timestamp = Date(timeIntervalSince1970: baseT + 300.0)
             _ = rNitroSeq.renderPixelBuffer(snapshot: nPrime, theme: .freedom, screenProfile: .fiveInch)
-            // Step to t=+0.50s (Beat 1: Multi-Lock Cascade `TGT 01..07` snapping in!)
-            for k in 1...10 {
+            // Step to t=+0.28s (Phase 1: Warm Amber FCS Dial + Green Triangulation Lines + Crimson `[ (Y) ]` Void Locks!)
+            for k in 1...5 {
                 nSeq.timestamp = Date(timeIntervalSince1970: baseT + 300.0 + Double(k) * 0.05)
                 _ = rNitroSeq.renderPixelBuffer(snapshot: nSeq, theme: .freedom, screenProfile: .fiveInch)
             }
-            nSeq.timestamp = Date(timeIntervalSince1970: baseT + 300.55)
-            try saveFrame("12_nitro_1_multilock_5inch", rNitroSeq, nSeq, .fiveInch)
-            // Step to t=+1.05s (Beat 2A: All 5 Rainbow Cannons firing & sweeping early!)
-            for k in 12...21 {
+            nSeq.timestamp = Date(timeIntervalSince1970: baseT + 300.28)
+            try saveFrame("11_nitro_1_void_lock_5inch", rNitroSeq, nSeq, .fiveInch)
+            // Step to t=+1.10s (Phase 2A: All 5 Rainbow Cannons continuously firing + Golden Railgun Lightning!)
+            for k in 7...21 {
                 nSeq.timestamp = Date(timeIntervalSince1970: baseT + 300.0 + Double(k) * 0.05)
                 _ = rNitroSeq.renderPixelBuffer(snapshot: nSeq, theme: .freedom, screenProfile: .fiveInch)
             }
             nSeq.timestamp = Date(timeIntervalSince1970: baseT + 301.10)
-            try saveFrame("13_nitro_2_rainbow_sweep_5inch", rNitroSeq, nSeq, .fiveInch)
-            // Step to t=+1.55s (Beat 2B: Rainbow Beams sweeping across targets with chain plasma explosions!)
-            for k in 23...31 {
+            try saveFrame("12_nitro_2_sustained_lasers_5inch", rNitroSeq, nSeq, .fiveInch)
+            // Step to t=+3.60s (Phase 2B: Proves non-looping sustained lasers locked onto void reticles long after 2.6s!)
+            for k in 23...71 {
                 nSeq.timestamp = Date(timeIntervalSince1970: baseT + 300.0 + Double(k) * 0.05)
                 _ = rNitroSeq.renderPixelBuffer(snapshot: nSeq, theme: .freedom, screenProfile: .fiveInch)
             }
-            nSeq.timestamp = Date(timeIntervalSince1970: baseT + 301.60)
-            try saveFrame("14_nitro_3_rainbow_impact_5inch", rNitroSeq, nSeq, .fiveInch)
+            nSeq.timestamp = Date(timeIntervalSince1970: baseT + 303.60)
+            try saveFrame("13_nitro_3_sustained_lasers_hold_5inch", rNitroSeq, nSeq, .fiveInch)
             // Full-width Rainbow Cannon Nitro snapshot
             let rNitroFull = DashboardRenderer()
-            try saveFrame("15_nitro_rainbow_clean_full", rNitroFull, nitroSnap, .cleanFullScreen)
+            try saveFrame("14_nitro_clean_full", rNitroFull, nitroSnap, .cleanFullScreen)
             // Navigation Mounted on 5-inch (verify zero overlap between Nav, Floating Speed, and 3/4 Freedom Gundam)
             let rNav = DashboardRenderer()
             var navSnap = fSnap
@@ -8951,7 +8987,7 @@ final class NinebotDashCoreTests: XCTestCase {
                 nextRoadName: "滨海大道"
             )
             navSnap.timestamp = Date(timeIntervalSince1970: baseT + 200.0)
-            try saveFrame("16_nav_5inch", rNav, navSnap, .fiveInch)
+            try saveFrame("15_nav_5inch", rNav, navSnap, .fiveInch)
         }
     }
 }
