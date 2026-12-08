@@ -389,6 +389,26 @@ class NinebotDashCoreTest {
     }
 
     @Test
+    fun testSwitchToSlowerSpeedSourceDropsImmediately() {
+        for (fallback in listOf(TelemetrySource.GPS_IMU, TelemetrySource.VEHICLE_BLE)) {
+            val animator = DisplayTelemetryAnimator()
+            val dt = 1.0 / 30.0
+            fun step(speed: Double, source: TelemetrySource): Double =
+                animator.step(TelemetrySnapshot(speedKmh = speed, telemetrySource = source), dt).speedKmh
+
+            step(10.0, TelemetrySource.EXTERNAL_CONTROLLER)
+            var previous = step(30.0, TelemetrySource.EXTERNAL_CONTROLLER)
+            repeat(40) {
+                val speed = step(12.0, fallback)
+                assertTrue("Expected monotonic drop without upward overshoot ($speed <= $previous)", speed <= previous + 0.0001)
+                assertTrue("Expected no undershoot below target ($speed >= 12.0)", speed >= 12.0 - 0.0001)
+                previous = speed
+            }
+            assertEquals(12.0, previous, 0.01)
+        }
+    }
+
+    @Test
     fun testV2PreCommAndAuthHandshakeAndRejections() {
         val snData = VEC_SN.toByteArray(Charsets.US_ASCII)
         val key16 = NinebotHex.decodeOrNull(VEC_BLE_KEY_HEX_16)!!
