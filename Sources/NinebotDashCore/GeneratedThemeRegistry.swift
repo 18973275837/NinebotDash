@@ -37,6 +37,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
     case bigFish = "bigfish"
     case claudeNoble = "claudenoble"
     case papaya720 = "papaya720"
+    case outProud = "outproud"
 
     public var id: String { rawValue }
 
@@ -80,6 +81,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .bigFish: return .community
         case .claudeNoble: return .community
         case .papaya720: return .community
+        case .outProud: return .community
         }
     }
 
@@ -119,6 +121,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .bigFish: return false
         case .claudeNoble: return false
         case .papaya720: return false
+        case .outProud: return false
         }
     }
 
@@ -154,6 +157,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .bigFish: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
         case .claudeNoble: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
         case .papaya720: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: true, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .outProud: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: true, hasCustomNitroEffect: true, nitroOpaqueTakeover: false)
         }
     }
 
@@ -189,6 +193,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .bigFish: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .claudeNoble: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .papaya720: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
+        case .outProud: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         }
     }
 
@@ -224,6 +229,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .bigFish: return [.scifi, .minimal]
         case .claudeNoble: return [.racing, .minimal]
         case .papaya720: return [.racing, .mechanical]
+        case .outProud: return [.minimal]
         }
     }
 
@@ -276,6 +282,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .bigFish: return "蓝色大肥鱼"
         case .claudeNoble: return "傲娇大小姐"
         case .papaya720: return "McLaren 720S"
+        case .outProud: return "OUT & PROUD"
         }
     }
 
@@ -310,6 +317,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .bigFish: return "深海鲸鱼娘"
         case .claudeNoble: return "暖橘贵族风"
         case .papaya720: return "720S"
+        case .outProud: return "多彩竞速"
         }
     }
 
@@ -344,6 +352,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .bigFish: return "三挡变阻器神圣进化 · 挥手摇尾扇耳 · 导航同屏"
         case .claudeNoble: return "三挡变阻器神圣进化 · 傲娇歪头圣女 · 导航同屏"
         case .papaya720: return "Silver dial · papaya gear · split telemetry gauge"
+        case .outProud: return "六色光谱 · 几何竞速 · 专属氮气特效"
         }
     }
 
@@ -379,6 +388,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .bigFish: return "二次元深海鲸鱼娘三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由元气挥手小鲸女仆丝滑蜕变为金叶花冠蓝白精灵裙与金冠白纱执深海星辉权杖大圣女，联动色温升温与三挡变阻器游标条。"
         case .claudeNoble: return "二次元暖橘贵族大小姐三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由叉腰傲娇大小姐丝滑蜕变为手挽金纹圣典浅笑淑女与白金头纱执黄金太阳权杖大圣女，联动色温升温与三挡变阻器游标条。"
         case .papaya720: return "A silver open dial frames speed and a papaya virtual gear. Live watts drive the needle in 1,000 W ranges. The side wings show trip and tyre telemetry and make room for navigation."
+        case .outProud: return "灵感源于多元文化与自由表达。以六色光谱、锐利的几何构成和竞速数字字体，融合高对比度遥测布局与专属动态特效，让每一次骑行都拥有鲜明的个性色彩。"
         }
     }
 
@@ -414,6 +424,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .bigFish: return "@JZSTAR01"
         case .claudeNoble: return "@JZSTAR01"
         case .papaya720: return "@chang797"
+        case .outProud: return "dowevip"
         }
     }
 
@@ -449,6 +460,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .bigFish: return "https://github.com/JZSTAR01"
         case .claudeNoble: return "https://github.com/JZSTAR01"
         case .papaya720: return "https://github.com/chang797"
+        case .outProud: return "https://github.com/dowevip"
         }
     }
 }
@@ -491,6 +503,7 @@ public func dispatchRegisteredTheme(
     case .bigFish: drawBigFishTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .claudeNoble: drawClaudeNobleTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .papaya720: drawPapaya720Theme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
+    case .outProud: drawOutProudTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     }
 }
 
@@ -555,5 +568,6 @@ public func dispatchRegisteredNitroEffect(
     case .bigFish: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
     case .claudeNoble: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
     case .papaya720: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .outProud: drawChromaticRush(canvas: canvas, ctx: ctx)
     }
 }

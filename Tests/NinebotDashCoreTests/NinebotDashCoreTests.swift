@@ -6265,11 +6265,11 @@ final class NinebotDashCoreTests: XCTestCase {
 
     func testPluggableNitroEffectDispatchDefaultAndCustomOverride() throws {
         // 1. Themes declaring `// nitroEntry:` opt into custom Nitro effects; others default to built-in Nitro
-        let customNitroThemes: Set<DashboardTheme> = [.freedom]
+        let customNitroThemes: Set<DashboardTheme> = [.freedom, .outProud]
         for theme in DashboardTheme.allCases {
             if customNitroThemes.contains(theme) {
                 XCTAssertTrue(theme.capabilities.hasCustomNitroEffect, "\(theme.rawValue) declares custom nitroEntry")
-                XCTAssertTrue(theme.capabilities.nitroOpaqueTakeover, "\(theme.rawValue) declares nitroOpaqueTakeover")
+                XCTAssertEqual(theme.capabilities.nitroOpaqueTakeover, theme == .freedom, theme.rawValue)
             } else {
                 XCTAssertFalse(theme.capabilities.hasCustomNitroEffect, "\(theme.rawValue) has no nitroEntry and must use default Nitro")
                 XCTAssertFalse(theme.capabilities.nitroOpaqueTakeover)
@@ -7917,7 +7917,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(DashboardTheme.gearShift.capabilities.requiresNinebotBLE)
         XCTAssertTrue(DashboardTheme.motoSport.capabilities.usesGear)
         XCTAssertFalse(DashboardTheme.motoSport.capabilities.requiresNinebotBLE)
-        let gearAwareThemes: Set<DashboardTheme> = [.gearShift, .motoSport, .freedom, .studio4580012345, .papaya720]
+        let gearAwareThemes: Set<DashboardTheme> = [.gearShift, .motoSport, .freedom, .studio4580012345, .papaya720, .outProud]
         for theme in gearAwareThemes {
             XCTAssertTrue(theme.capabilities.usesGear)
         }
