@@ -8120,11 +8120,11 @@ final class NinebotDashCoreTests: XCTestCase {
         let start = Date(timeIntervalSinceReferenceDate: 50_000)
         var s = TelemetrySnapshot(speedKmh: 48, maxSpeedKmh: 62, telemetrySource: .externalController,
                                   vehiclePowerWatts: 650, vehicleBatteryPercent: 76, vehicleBatteryVoltage: 73.9,
-                                  timestamp: start, tirePressure: TirePressureReading(frontPressureBar: 2.3, rearTemperatureC: 32))
+                                  timestamp: start, tirePressure: TirePressureReading(frontPressureBar: 2.3, frontTemperatureC: 25, rearTemperatureC: 32))
         let drive = render(s)
         XCTAssertEqual(state.virtualPowerGear, 1)
         XCTAssertEqual(state.powerDialNeedleFrac, 0.65, accuracy: 0.001)
-        XCTAssertTrue(["×100 W", "48", "km/h", "2.3", "F", "32°", "R", "76%", "73.9V"].allSatisfy(drive.contains))
+        XCTAssertTrue(["×100 W", "48", "km/h", "2.3", "F 25°C", "32°C", "R", "76%", "73.9V"].allSatisfy(drive.contains))
 
         s.vehiclePowerWatts = 1_650
         for step in 1...90 {
