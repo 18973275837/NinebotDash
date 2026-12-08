@@ -29,7 +29,7 @@ import com.zyfzsi.ninebotdash.renderer.*
 // name: 自由高达 · X10A
 // shortTag: 光翼壁纸·五彩大炮
 // subtitle: 3/4 电影级蓝粉火焰光翼壁纸 · 红粒排气 · 虚空锁定五彩大炮
-// description: ZGMF-X10A 自由高达电影级动态壁纸 V5：稳态 3/4 侧身光之翼构图，叠加蓝/粉硬件加色火焰向外翻涌扩散、胸口与肩部单调外排红色热能粒子扩散、跟随档位颜色常亮且切档炫光爆发的双目、柔和景深漂浮光斑、大字号无框机甲字排版、投屏瞬间触发的 SEED OS 四阶段开机自检，以及第一视角「虚空多重锁定 → 全程持续五彩大炮激光」氮气接管特效。（非商业同人致敬二创）
+// description: ZGMF-X10A 自由高达电影级动态壁纸 V7：稳态 3/4 侧身光之翼构图，60 FPS 连续径向蓝粉火焰流动叠加 1:1 原生机甲/黑翼遮罩、胸口与肩部单调外排红色热能粒子、跟随档位颜色常亮且切档炫光爆发的双目、柔和景深漂浮光斑、大字号无框机甲字排版、投屏瞬间触发的 SEED OS 四阶段开机自检，以及第一视角「氮气内从右往左虚空锁定 → 末尾绿圈收锁 → 加粗五彩大炮持续喷射」接管特效。（非商业同人致敬二创）
 // author: @Fancy
 // authorUrl: https://github.com/zyfzsi
 // appearance: dark
@@ -452,55 +452,85 @@ private fun fgDrawAnamorphicFlare(canvas: DashCanvas, cx: Double, cy: Double, ha
 
 // MARK: - Live-Wallpaper Layer: Pixel-Aligned Background Wing Flames + Red Exhaust Dispersion + Gear-Colored Eyes + Floating Bokeh
 
-/// Pixel-exact 6-phase cross-faded additive wing flames baked directly from `freedom_wallpaper.png`'s own size, mask & hub ray field!
+/// True 60 FPS sub-pixel continuous radial flame advection strictly confined by a 1:1 native wallpaper occluder cap!
 private fun fgDrawAlignedWingFlames(canvas: DashCanvas, m: DashScaleMetrics, camCx: Double, camCy: Double, drawW: Double, drawH: Double, ctx: DashThemeContext, fx: FreedomFXState, pal: FreedomPalette, psActive: Double) {
     if (psActive <= 0.03) {
         return
     }
     val rfx = ctx.fx
     val flameDrive = dClamp(rfx.speedFrac * 0.50 + rfx.loadOutFrac * 0.35 + fx.overdriveMix * 0.45, 0.0, 1.0)
-
-    // 1. Sub-pixel exact mapping of `freedom_wing_flow_0..5` (x=460..960 of 960x540 wallpaper!)
-    val flowX = camCx - (20.0 / 960.0) * drawW
-    val flowY = camCy
-    val flowW = drawW * (500.0 / 960.0)
-    val flowH = drawH
-
-    val flowNames: List<String> = listOf("freedom_wing_flow_0", "freedom_wing_flow_1", "freedom_wing_flow_2", "freedom_wing_flow_3", "freedom_wing_flow_4", "freedom_wing_flow_5")
-
-    val phase6 = dClamp(fx.wingCyclePhase * 6.0, 0.0, 5.999999)
-    var idx0 = 0
-    if (phase6 >= 5.0) {
-        idx0 = 5
-    } else if (phase6 >= 4.0) {
-        idx0 = 4
-    } else if (phase6 >= 3.0) {
-        idx0 = 3
-    } else if (phase6 >= 2.0) {
-        idx0 = 2
-    } else if (phase6 >= 1.0) {
-        idx0 = 1
-    }
-    val idx1 = (idx0 + 1) % 6
-    val frac = dClamp(phase6 - toDouble(idx0), 0.0, 1.0)
-
-    // In additive blending (`plusLighter` / `ADD`), weights `(1 - frac) * A` and `frac * A` produce
-    // exact linear interpolation in light space with zero midpoint brightness dip!
-    val totalAlpha = dClamp((0.68 + 0.28 * flameDrive) * psActive, 0.0, 0.96)
-    val a0 = totalAlpha * (1.0 - frac)
-    val a1 = totalAlpha * frac
-
-    if (a0 > 0.008) {
-        canvas.drawImage( name = flowNames[idx0], cx = flowX, cy = flowY, width = flowW, height = flowH, anchorX = 0.0, anchorY = 0.42, rotationDeg = 0.0, scaleX = 1.0, scaleY = 1.0, alpha = a0, additive = true )
-    }
-    if (a1 > 0.008) {
-        canvas.drawImage( name = flowNames[idx1], cx = flowX, cy = flowY, width = flowW, height = flowH, anchorX = 0.0, anchorY = 0.42, rotationDeg = 0.0, scaleX = 1.0, scaleY = 1.0, alpha = a1, additive = true )
-    }
-
-    // 2. 12 delicate outward fire micro-embers strictly aligned to the backpack hub `(0.585, 0.340)` open sectors
-    //    (upper blue `-56..-32 deg`, far-right pink `-4..+10 deg`, lower blue/pink `+38..+66 deg` — zero overlap on dark binder!)
     val hubX = camCx + (0.585 - 0.50) * drawW
     val hubY = camCy + (0.340 - 0.42) * drawH
+
+    // 1. 32 True 60 FPS continuously translating additive flame tongues aligned strictly to the 4 background wing flame sectors:
+    //    Sector 1 (0..9):   Upper Blue Wing (-67 .. -29 deg)
+    //    Sector 2 (10..17): Far-Right Crimson/Rose-Pink Thrusters (-7 .. +13 deg)
+    //    Sector 3 (18..27): Lower-Right Main Pink (+35..+45 deg) & Blue (+45..+53 deg) Wing
+    //    Sector 4 (28..31): Inner Lower Steep Blue Wing behind forearm (+60 .. +70 deg)
+    val tongueAngs: List<Double> = listOf(-66.0, -61.0, -56.0, -51.0, -46.0, -41.0, -37.0, -33.0, -30.0, -49.0, -7.0, -4.0, -1.0, 2.0, 5.0, 8.0, 11.0, 13.0, 35.0, 38.0, 40.5, 43.0, 45.0, 46.5, 48.0, 49.5, 51.0, 53.0, 60.5, 63.5, 66.5, 69.5)
+    val tonguePink: List<Int> = listOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    val tongueSector: List<Int> = listOf(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4)
+
+    for (k in 0 until 32) {
+        val baseDeg = tongueAngs[k] + (hashUnit(k, 8101) - 0.5) * 3.0
+        val ang = baseDeg * DASH_PI / 180.0
+        val ux = dCos(ang)
+        val uy = dSin(ang)
+        val nx = -uy
+        val ny = ux
+
+        val sec = tongueSector[k]
+        val rStartFrac: Double
+        val rTravelFrac: Double
+        if (sec == 1) {
+            rStartFrac = 0.085
+            rTravelFrac = 0.27 + 0.05 * flameDrive
+        } else if (sec == 2) {
+            rStartFrac = 0.225
+            rTravelFrac = 0.22 + 0.05 * flameDrive
+        } else if (sec == 3) {
+            rStartFrac = 0.115
+            rTravelFrac = 0.33 + 0.06 * flameDrive
+        } else {
+            rStartFrac = 0.110
+            rTravelFrac = 0.28 + 0.05 * flameDrive
+        }
+
+        val rateMul = if ((k % 2 == 0)) (0.86 + hashUnit(k, 8102) * 0.28) else (1.16 + hashUnit(k, 8102) * 0.34)
+        val phaseOff = hashUnit(k, 8103)
+        val p = dRem(fx.wingFlowAccum * rateMul + phaseOff, 1.0)
+        val rCur = (rStartFrac + (0.85 * p + 0.15 * p * p) * rTravelFrac) * drawW
+        val curl = dSin(p * 5.2 + phaseOff * 6.28318) * mPx(m, 3.8) * p
+        val curlDeg = dCos(p * 5.2 + phaseOff * 6.28318) * 2.2 * p
+
+        val cx = hubX + ux * rCur + nx * curl
+        val cy = hubY + uy * rCur + ny * curl
+
+        val scaleMul = 0.84 + hashUnit(k, 8104) * 0.42
+        val lenW = drawW * (0.14 + 0.09 * p) * scaleMul
+        val thickH = lenW * (0.34 + 0.10 * p)
+
+        val fadeIn = smoothstep(dClamp(p / 0.22, 0.0, 1.0))
+        val fadeOut = 1.0 - smoothstep(dClamp((p - 0.46) / 0.54, 0.0, 1.0))
+        val isPinkT = (tonguePink[k] == 1)
+        val baseGain = (if (isPinkT) 0.68 else 0.62) + 0.20 * flameDrive
+        val tAlpha = dClamp(baseGain * fadeIn * fadeOut * psActive, 0.0, 0.86)
+
+        if (tAlpha > 0.012) {
+            canvas.drawImage( name = if (isPinkT) "freedom_flame_pink" else "freedom_flame_blue", cx = cx, cy = cy, width = lenW, height = thickH, anchorX = 0.5, anchorY = 0.5, rotationDeg = baseDeg + curlDeg, scaleX = 1.0, scaleY = 1.0, alpha = tAlpha, additive = true )
+        }
+    }
+
+    // 2. 1:1 Native Wallpaper Occluder Cap (500x540 over x=460..960):
+    //    Restores pixel-exact armor shoulder, shoulder vent, forearm, dark charcoal mechanical wing binder & struts
+    //    while letting the 60 FPS continuous blue/pink flames flow strictly inside the background's exact wing channels!
+    val occX = camCx - (20.0 / 960.0) * drawW
+    val occY = camCy
+    val occW = drawW * (500.0 / 960.0)
+    val occH = drawH
+    canvas.drawImage( name = "freedom_wing_occluder", cx = occX, cy = occY, width = occW, height = occH, anchorX = 0.0, anchorY = 0.42, rotationDeg = 0.0, scaleX = 1.0, scaleY = 1.0, alpha = 1.0, additive = false )
+
+    // 3. 12 delicate outward fire micro-embers strictly aligned to the backpack hub `(0.585, 0.340)` open tips
     val sectorAngs: List<Double> = listOf(-54.0, -45.0, -36.0, -3.0, 4.0, 10.0, 38.0, 44.0, 50.0, 56.0, 61.0, 66.0)
     val sectorPink: List<Int> = listOf(0, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0)
     for (cIdx in 0 until 12) {
@@ -669,7 +699,7 @@ private fun fgDrawFreedomLiveWallpaper(canvas: DashCanvas, sp: DashScreenProfile
     val shVentX = camCx + (0.656 - 0.50) * drawW
     val shVentY = camCy + (0.366 - 0.42) * drawH
 
-    // 2. Pixel-Exact Background-Aligned 6-Phase Additive Wing Flames + Open-Tip Micro-Embers
+    // 2. True 60 FPS Continuous Radial Wing Flames + 1:1 Native Wallpaper Occluder Cap + Open-Tip Micro-Embers
     fgDrawAlignedWingFlames( canvas = canvas, m = m, camCx = camCx, camCy = camCy, drawW = drawW, drawH = drawH, ctx = ctx, fx = fx, pal = pal, psActive = psActive )
 
     // 3. Strictly Outward-Only Red Exhaust Dispersion on Chest & Shoulder Vents
@@ -1266,6 +1296,21 @@ private fun fgDrawSeedAmberFCSDial(canvas: DashCanvas, cx: Double, cy: Double, d
         canvas.drawLine( x1 = cx + dCos(rad1) * calR, y1 = cy + dSin(rad1) * calR, x2 = cx + dCos(rad1) * (calR - hookIn), y2 = cy + dSin(rad1) * (calR - hookIn), color = withAlpha(amber, 0.88 * alpha), width = lineW * 1.3, cap = DashLineCap.SQUARE )
     }
 
+    // Concentric inner amber C-caliper ring (left & right hooked C-arcs matching Kira's multi-lock visor HUD)
+    val innerCalR = dialR * 0.56
+    val innerHook = dialR * 0.055
+    val innerRot = -rotPhase * 8.0
+    for (side in 0 until 2) {
+        val cDeg = (if (side == 0) 180.0 else 0.0) + innerRot
+        val ia0 = cDeg - 44.0
+        val ia1 = cDeg + 44.0
+        canvas.drawArc( cx = cx, cy = cy, radius = innerCalR, startDeg = ia0, endDeg = ia1, color = withAlpha(amber, 0.74 * alpha), lineWidth = lineW * 1.25, cap = DashLineCap.BUTT )
+        val ir0 = ia0 * DASH_PI / 180.0
+        val ir1 = ia1 * DASH_PI / 180.0
+        canvas.drawLine( x1 = cx + dCos(ir0) * innerCalR, y1 = cy + dSin(ir0) * innerCalR, x2 = cx + dCos(ir0) * (innerCalR - innerHook), y2 = cy + dSin(ir0) * (innerCalR - innerHook), color = withAlpha(amber, 0.74 * alpha), width = lineW * 1.1, cap = DashLineCap.SQUARE )
+        canvas.drawLine( x1 = cx + dCos(ir1) * innerCalR, y1 = cy + dSin(ir1) * innerCalR, x2 = cx + dCos(ir1) * (innerCalR - innerHook), y2 = cy + dSin(ir1) * (innerCalR - innerHook), color = withAlpha(amber, 0.74 * alpha), width = lineW * 1.1, cap = DashLineCap.SQUARE )
+    }
+
     // 12-o'clock hollow amber trapezoid index pointer sitting above the top arc
     val topY = cy - dialR - lineW * 3.0
     val trapH = dClamp(dialR * 0.095, 6.0, 12.0)
@@ -1278,6 +1323,9 @@ private fun fgDrawSeedAmberFCSDial(canvas: DashCanvas, cx: Double, cy: Double, d
     ptr.lineTo(cx - botW, topY)
     ptr.close()
     canvas.strokePath(path = ptr, color = withAlpha(amber, 0.92 * alpha), lineWidth = lineW * 1.25)
+
+    // 6-o'clock subtle lower amber index tick
+    canvas.drawLine( x1 = cx, y1 = cy + innerCalR * 0.85, x2 = cx, y2 = cy + dialR * 0.98, color = withAlpha(amber, 0.65 * alpha), width = lineW * 1.2, cap = DashLineCap.SQUARE )
 }
 
 /// Iconic Gundam SEED ZAFT Neon-Crimson `[ (Y) ]` Bracketed Void Lock-On Reticle (zero target text clutter!).
@@ -1340,43 +1388,56 @@ private fun fgDrawSustainedRainbowLaser(canvas: DashCanvas, m: DashScaleMetrics,
     // Subtle high-frequency plasma output throb so continuous laser looks alive & torrential
     val throb = 1.0 + 0.09 * dSin(rawT * 34.0 + toDouble(seedBase) * 0.7)
     val wNear = muzzleHalfW * throb
-    val wFar = wNear * 0.42
+    val wFar = wNear * 0.56
+    val ux = dx / dist
+    val uy = dy / dist
+    val bloomBackX = muzzleX - ux * wNear * 1.45
+    val bloomBackY = muzzleY - uy * wNear * 1.45
+    val sheathBackX = muzzleX - ux * wNear * 0.48
+    val sheathBackY = muzzleY - uy * wNear * 0.48
 
-    // 1. Outer Atmospheric Plasma Bloom Cone (tapered perspective)
+    // 0. Blazing Muzzle Discharge Bloom right at the thickened weapon barrel mouth
+    canvas.drawRadialGlow( cx = muzzleX, cy = muzzleY, radius = wNear * 2.5, innerColor = withAlpha(outerCol, 0.72 * alpha), outerColor = withAlpha(outerCol, 0.0) )
+
+    // 1. Outer Atmospheric Plasma Bloom Cone (tapered smoothly into barrel mouth with zero flat edge!)
     val bloom = DashPath()
-    bloom.moveTo(muzzleX + nx * wNear * 2.15, muzzleY + ny * wNear * 2.15)
+    bloom.moveTo(bloomBackX + nx * wNear * 0.95, bloomBackY + ny * wNear * 0.95)
+    bloom.lineTo(muzzleX + nx * wNear * 2.15, muzzleY + ny * wNear * 2.15)
     bloom.lineTo(aimX + nx * wFar * 2.15, aimY + ny * wFar * 2.15)
     bloom.lineTo(aimX - nx * wFar * 2.15, aimY - ny * wFar * 2.15)
     bloom.lineTo(muzzleX - nx * wNear * 2.15, muzzleY - ny * wNear * 2.15)
+    bloom.lineTo(bloomBackX - nx * wNear * 0.95, bloomBackY - ny * wNear * 0.95)
     bloom.close()
-    canvas.fillPath(path = bloom, color = withAlpha(outerCol, 0.30 * alpha))
+    canvas.fillPath(path = bloom, color = withAlpha(outerCol, 0.34 * alpha))
 
-    // 2. Vivid Saturated Weapon Plasma Sheath
+    // 2. Vivid Saturated Weapon Plasma Sheath (tapered smoothly from barrel mouth)
     val sheath = DashPath()
-    sheath.moveTo(muzzleX + nx * wNear * 1.15, muzzleY + ny * wNear * 1.15)
-    sheath.lineTo(aimX + nx * wFar * 1.15, aimY + ny * wFar * 1.15)
-    sheath.lineTo(aimX - nx * wFar * 1.15, aimY - ny * wFar * 1.15)
-    sheath.lineTo(muzzleX - nx * wNear * 1.15, muzzleY - ny * wNear * 1.15)
+    sheath.moveTo(sheathBackX + nx * wNear * 0.72, sheathBackY + ny * wNear * 0.72)
+    sheath.lineTo(muzzleX + nx * wNear * 1.24, muzzleY + ny * wNear * 1.24)
+    sheath.lineTo(aimX + nx * wFar * 1.24, aimY + ny * wFar * 1.24)
+    sheath.lineTo(aimX - nx * wFar * 1.24, aimY - ny * wFar * 1.24)
+    sheath.lineTo(muzzleX - nx * wNear * 1.24, muzzleY - ny * wNear * 1.24)
+    sheath.lineTo(sheathBackX - nx * wNear * 0.72, sheathBackY - ny * wNear * 0.72)
     sheath.close()
-    canvas.fillPath(path = sheath, color = withAlpha(outerCol, 0.78 * alpha))
+    canvas.fillPath(path = sheath, color = withAlpha(outerCol, 0.82 * alpha))
 
     // 3. Mid-Halo Plasma Layer (e.g. Ice-Cyan core halo inside Crimson Balaena, or Mint-Lime inside Emerald Rifle)
     val midCone = DashPath()
-    midCone.moveTo(muzzleX + nx * wNear * 0.68, muzzleY + ny * wNear * 0.68)
-    midCone.lineTo(aimX + nx * wFar * 0.68, aimY + ny * wFar * 0.68)
-    midCone.lineTo(aimX - nx * wFar * 0.68, aimY - ny * wFar * 0.68)
-    midCone.lineTo(muzzleX - nx * wNear * 0.68, muzzleY - ny * wNear * 0.68)
+    midCone.moveTo(muzzleX + nx * wNear * 0.76, muzzleY + ny * wNear * 0.76)
+    midCone.lineTo(aimX + nx * wFar * 0.76, aimY + ny * wFar * 0.76)
+    midCone.lineTo(aimX - nx * wFar * 0.76, aimY - ny * wFar * 0.76)
+    midCone.lineTo(muzzleX - nx * wNear * 0.76, muzzleY - ny * wNear * 0.76)
     midCone.close()
-    canvas.fillPath(path = midCone, color = withAlpha(midCol, 0.90 * alpha))
+    canvas.fillPath(path = midCone, color = withAlpha(midCol, 0.92 * alpha))
 
     // 4. Searing Pure-White Inner Laser Core
     val coreCone = DashPath()
-    coreCone.moveTo(muzzleX + nx * wNear * 0.34, muzzleY + ny * wNear * 0.34)
-    coreCone.lineTo(aimX + nx * wFar * 0.34, aimY + ny * wFar * 0.34)
-    coreCone.lineTo(aimX - nx * wFar * 0.34, aimY - ny * wFar * 0.34)
-    coreCone.lineTo(muzzleX - nx * wNear * 0.34, muzzleY - ny * wNear * 0.34)
+    coreCone.moveTo(muzzleX + nx * wNear * 0.42, muzzleY + ny * wNear * 0.42)
+    coreCone.lineTo(aimX + nx * wFar * 0.42, aimY + ny * wFar * 0.42)
+    coreCone.lineTo(aimX - nx * wFar * 0.42, aimY - ny * wFar * 0.42)
+    coreCone.lineTo(muzzleX - nx * wNear * 0.42, muzzleY - ny * wNear * 0.42)
     coreCone.close()
-    canvas.fillPath(path = coreCone, color = withAlpha(rgba(255.0, 255.0, 255.0), 0.98 * alpha))
+    canvas.fillPath(path = coreCone, color = withAlpha(rgba(255.0, 255.0, 255.0), 0.99 * alpha))
 
     // 5. Four High-Speed Traveling Energy Pulses racing continuously down the beam (muzzle -> locked void point!)
     for (pIdx in 0 until 4) {
@@ -1388,8 +1449,8 @@ private fun fgDrawSustainedRainbowLaser(canvas: DashCanvas, m: DashScaleMetrics,
         val py1 = dLerp(muzzleY, aimY, u)
         val pw = dLerp(wNear, wFar, u)
         val pAlpha = dClamp(u * (1.05 - u) * 3.6, 0.0, 1.0) * alpha
-        canvas.drawLine( x1 = px0, y1 = py0, x2 = px1, y2 = py1, color = withAlpha(rgba(255.0, 255.0, 255.0), 0.92 * pAlpha), width = dMax(2.0, pw * 0.95), cap = DashLineCap.ROUND )
-        canvas.drawRadialGlow( cx = px1, cy = py1, radius = pw * 2.1, innerColor = withAlpha(lightenColor(midCol, 0.50), 0.65 * pAlpha), outerColor = withAlpha(outerCol, 0.0) )
+        canvas.drawLine( x1 = px0, y1 = py0, x2 = px1, y2 = py1, color = withAlpha(rgba(255.0, 255.0, 255.0), 0.94 * pAlpha), width = dMax(3.0, pw * 1.05), cap = DashLineCap.ROUND )
+        canvas.drawRadialGlow( cx = px1, cy = py1, radius = pw * 2.3, innerColor = withAlpha(lightenColor(midCol, 0.50), 0.68 * pAlpha), outerColor = withAlpha(outerCol, 0.0) )
     }
 
     // 6. Signature MMI-M15 Xiphias Railgun: 2 Intertwining Crackling Golden-Yellow Jagged Electric Lightning Bolts!
@@ -1404,7 +1465,7 @@ private fun fgDrawSustainedRainbowLaser(canvas: DashCanvas, m: DashScaleMetrics,
             for (seg in 1 until segCount) {
                 val f = toDouble(seg) / toDouble(segCount)
                 val env = dSin(f * DASH_PI)
-                val spread = dLerp(wNear * 2.55, wFar * 2.80, f) * env
+                val spread = dLerp(wNear * 2.35, wFar * 2.55, f) * env
                 val randSign = (hashUnit(seg + zapTick * 17 + boltIdx * 97, seedBase + 401) - 0.5) * 2.0
                 val spiralBias = dSin(f * DASH_PI * 4.0 + rawT * 18.0 + toDouble(boltIdx) * DASH_PI) * 0.45
                 val off = (randSign * 0.85 + spiralBias) * spread
@@ -1413,27 +1474,28 @@ private fun fgDrawSustainedRainbowLaser(canvas: DashCanvas, m: DashScaleMetrics,
                 boltPath.lineTo(lx, ly)
             }
             boltPath.lineTo(aimX, aimY)
-            canvas.strokePath( path = boltPath, color = withAlpha(goldBolt, 0.88 * alpha), lineWidth = mLine(m,if (boltIdx == 0) 3.2 else 2.1), cap = DashLineCap.ROUND, join = DashLineJoin.ROUND )
-            canvas.strokePath( path = boltPath, color = withAlpha(boltWhite, 0.92 * alpha), lineWidth = mLine(m,if (boltIdx == 0) 1.3 else 0.9), cap = DashLineCap.ROUND, join = DashLineJoin.ROUND )
+            canvas.strokePath( path = boltPath, color = withAlpha(goldBolt, 0.92 * alpha), lineWidth = mLine(m,if (boltIdx == 0) 4.6 else 3.1), cap = DashLineCap.ROUND, join = DashLineJoin.ROUND )
+            canvas.strokePath( path = boltPath, color = withAlpha(boltWhite, 0.95 * alpha), lineWidth = mLine(m,if (boltIdx == 0) 1.8 else 1.3), cap = DashLineCap.ROUND, join = DashLineJoin.ROUND )
         }
     }
 
     // 7. Continuous Sustained Focal Convergence Shimmer inside the Locked Void Reticle (NO destruction!)
     if (fireIgnite >= 0.85) {
         val shimmer = 0.84 + 0.16 * dSin(rawT * 28.0 + toDouble(seedBase))
-        val focalR = wFar * 4.4 * shimmer
+        val focalR = wFar * 3.8 * shimmer
         canvas.drawRadialGlow( cx = aimX, cy = aimY, radius = focalR, innerColor = withAlpha(rgba(255.0, 255.0, 255.0), 0.96 * alpha), outerColor = withAlpha(outerCol, 0.0) )
         // Crisp 4-ray continuous optical convergence cross-glint
-        val glintLen = wFar * 3.1 * shimmer
-        canvas.drawLine( x1 = aimX - glintLen, y1 = aimY, x2 = aimX + glintLen, y2 = aimY, color = withAlpha(rgba(255.0, 255.0, 255.0), 0.86 * alpha), width = mLine(m, 1.5), cap = DashLineCap.ROUND )
-        canvas.drawLine( x1 = aimX, y1 = aimY - glintLen * 0.72, x2 = aimX, y2 = aimY + glintLen * 0.72, color = withAlpha(lightenColor(midCol, 0.45), 0.82 * alpha), width = mLine(m, 1.3), cap = DashLineCap.ROUND )
+        val glintLen = wFar * 2.7 * shimmer
+        canvas.drawLine( x1 = aimX - glintLen, y1 = aimY, x2 = aimX + glintLen, y2 = aimY, color = withAlpha(rgba(255.0, 255.0, 255.0), 0.88 * alpha), width = mLine(m, 1.8), cap = DashLineCap.ROUND )
+        canvas.drawLine( x1 = aimX, y1 = aimY - glintLen * 0.72, x2 = aimX, y2 = aimY + glintLen * 0.72, color = withAlpha(lightenColor(midCol, 0.45), 0.84 * alpha), width = mLine(m, 1.5), cap = DashLineCap.ROUND )
     }
 }
 
 // MARK: - Custom Full-Bleed Nitro Effect (`nitroEntry: drawFreedomNitroEffect`)
-// 100% Anime-Faithful First-Person Cockpit POV ("五彩大炮" Void Lock-On -> Continuous Sustained Laser Barrage):
-//   Phase 1 (0.00..0.56s): Warm Amber-Gold SEED FCS Dial + Sweeping Neon-Green Triangulation Lines -> Neon-Crimson `[ (Y) ]` Void Locks!
-//   Phase 2 (0.52s..end):  All 5 Rainbow Cannons lock open & continuously pour sustained plasma lasers + crackling golden railgun lightning into the locked void reticles (NO target explosions, NO cycle resets!).
+// 100% Anime-Faithful First-Person Cockpit POV ("五彩大炮" Right-to-Left Lock-On -> Final Green Circle Lock-Down -> Thickened Continuous 5-Color Barrage):
+//   Stage 1 (pre-takeover): Edge charge rails & SEED crystal ignition ONLY (ZERO enemy target reticles outside Nitro!).
+//   Phase 1 (0.00..2.24s inside Nitro): Concentric Warm Amber SEED FCS Dial powers up -> Right-to-Left neon-green rim-spider acquisition (`0.78 -> 0.66 -> 0.50 -> 0.34 -> 0.22`) -> climax Final Double Green Circle locking down onto far-left target with amber bow-tie confirmation snap!
+//   Phase 2 (2.24s..end): All 5 thickened Rainbow Cannons erupt simultaneously & continuously sustain thick plasma lasers + crackling golden railgun lightning onto all 5 locked void coordinates!
 
 fun drawFreedomNitroEffect(canvas: DashCanvas, ctx: NitroEffectContext) {
     val fx = ctx.fx
@@ -1467,16 +1529,18 @@ fun drawFreedomNitroEffect(canvas: DashCanvas, ctx: NitroEffectContext) {
     }
 
     // Non-looping continuous takeover timeline:
-    // Lock-on sweeps in over 0.00..0.56s, then all 5 rainbow cannons sustain continuous lasers for the entire Nitro duration!
+    // Live Nitro plays full 2.24s Right-to-Left lock-on + final green circle lock-down before opening fire;
+    // static single-frame snapshots (`fx.didSnap == true`) jump directly to steady-state Full-Burst firing!
     val strobeHold = dClamp(ctx.s.nitro.strobeDelaySec, 0.0, 3.0)
-    val rawT = dMax(0.0, fx.effectTime - strobeHold)
-    val isFiring = (rawT >= 0.52)
-    val fireIgnite = if (isFiring) fgEaseOutQuart(dClamp((rawT - 0.52) / 0.15, 0.0, 1.0)) else 0.0
-    val chargeGlow = if (isFiring) 1.0 else smoothstep(dClamp(rawT / 0.52, 0.0, 1.0))
+    val rawT = if (fx.didSnap) 3.20 else dMax(0.0, fx.effectTime - strobeHold)
+    val fireStartT = 2.24
+    val isFiring = (rawT >= fireStartT)
+    val fireIgnite = if (isFiring) fgEaseOutQuart(dClamp((rawT - fireStartT) / 0.16, 0.0, 1.0)) else 0.0
+    val chargeGlow = if (isFiring) 1.0 else smoothstep(dClamp(rawT / fireStartT, 0.0, 1.0))
 
-    // 5 Void Lock-On Coordinates (upper/mid panoramic space field, 1-to-1 matched to the 5 rainbow cannons, clear of lower speed!)
-    val lockXs: List<Double> = listOf(0.26, 0.74, 0.32, 0.68, 0.49)
-    val lockYs: List<Double> = listOf(0.23, 0.23, 0.41, 0.41, 0.25)
+    // 5 Void Lock-On Coordinates ordered STRICTLY FROM RIGHT TO LEFT (x: 0.78 -> 0.66 -> 0.50 -> 0.34 -> 0.22)!
+    val lockXs: List<Double> = listOf(0.78, 0.66, 0.50, 0.34, 0.22)
+    val lockYs: List<Double> = listOf(0.24, 0.41, 0.23, 0.41, 0.24)
 
     canvas.save()
     canvas.setFontDesign(design = DashFontDesign.MECHA)
@@ -1509,9 +1573,15 @@ fun drawFreedomNitroEffect(canvas: DashCanvas, ctx: NitroEffectContext) {
             canvas.drawLine( x1 = cx + shakeX + dCos(ang) * r0, y1 = panCy + dSin(ang) * r0, x2 = cx + shakeX + dCos(ang) * r1, y2 = panCy + dSin(ang) * r1, color = withAlpha(col, 0.66 * sAlpha), width = mLine(m, 1.0 + phase * 1.8), cap = DashLineCap.ROUND )
         }
 
-        // 3. Central Warm Amber-Gold SEED Fire-Control Dial (bright during lock-on, sleek HUD background during firing)
-        val dialAlpha = (if (isFiring) 0.42 else 0.78) * voidAlpha
-        fgDrawSeedAmberFCSDial( canvas = canvas, cx = cx + shakeX, cy = panCy, dialR = dMin(w, h) * 0.255, rotPhase = dRem(rawT * 0.15, 1.0), alpha = dialAlpha, lineW = mLine(m, 1.35) )
+        // 3. Central Warm Amber-Gold SEED Fire-Control Dial + Initial FCS Power-Up Pulse Ring (`0.00 .. 0.36s`)
+        val dialR = dMin(w, h) * 0.265
+        val dialAlpha = (if (isFiring) 0.42 else 0.84) * voidAlpha
+        fgDrawSeedAmberFCSDial( canvas = canvas, cx = cx + shakeX, cy = panCy, dialR = dialR, rotPhase = dRem(rawT * 0.14, 1.0), alpha = dialAlpha, lineW = mLine(m, 1.35) )
+        if (rawT < 0.42) {
+            val pOpen = fgEaseOutCubic(dClamp(rawT / 0.38, 0.0, 1.0))
+            val ringA = (1.0 - smoothstep(dClamp((rawT - 0.16) / 0.26, 0.0, 1.0))) * 0.72 * voidAlpha
+            canvas.drawArc( cx = cx + shakeX, cy = panCy, radius = dialR * (0.14 + 0.84 * pOpen), startDeg = 0.0, endDeg = 360.0, color = withAlpha(rgba(255.0, 188.0, 74.0), ringA), lineWidth = mLine(m, 5.5 * (1.0 - 0.5 * pOpen)), cap = DashLineCap.BUTT )
+        }
 
         // Compute live locked void coordinates (gentle ±2.4pt organic tracking breath while lasers remain 100% locked onto them!)
         val t0X = lockXs[0] * w + shakeX + (if (isFiring) dSin(rawT * 2.6 + 0.4) * mWx(m, 2.4) else 0.0)
@@ -1527,38 +1597,127 @@ fun drawFreedomNitroEffect(canvas: DashCanvas, ctx: NitroEffectContext) {
         val liveXs: List<Double> = listOf(t0X, t1X, t2X, t3X, t4X)
         val liveYs: List<Double> = listOf(t0Y, t1Y, t2Y, t3Y, t4Y)
 
-        // 4. Sweeping Neon-Green Acquisition Circles + Long Triangulation Lines (0.00..0.68s) -> ZAFT Crimson `[ (Y) ]` Void Locks!
-        val lockR = mPx(m, 15.0)
-        val neonGreen = rgba(64.0, 255.0, 108.0)
-        for (i in 0 until 5) {
-            val t0 = toDouble(i) * 0.075
-            val tx = liveXs[i]
-            val ty = liveYs[i]
+        // 4. Right-to-Left Sequential Acquisition (`0.32s .. 1.52s`) + Climax Final Double Green Circle Lock-Down (`1.50s .. 2.22s`)!
+        val lockR = mPx(m, 17.5)
+        val neonGreen = rgba(68.0, 255.0, 114.0)
+        val iceBlueDot = rgba(130.0, 224.0, 255.0)
+        val raySpan = dMax(w, h) * 0.56
 
-            // Sweeping neon-green acquisition ring & long straight tangent/triangulation lines
-            if (rawT >= t0 && rawT < t0 + 0.36) {
-                val acqP = dClamp((rawT - t0) / 0.24, 0.0, 1.0)
-                val fadeG = if ((rawT < t0 + 0.22)) dClamp(acqP * 2.2, 0.0, 1.0) else dClamp(1.0 - (rawT - (t0 + 0.22)) / 0.14, 0.0, 1.0)
-                val scanR = lockR * (3.1 - 2.1 * fgEaseOutQuart(acqP))
-                val gAlpha = 0.88 * fadeG * voidAlpha
-
-                canvas.drawArc( cx = tx, cy = ty, radius = scanR, startDeg = 0.0, endDeg = 360.0, color = withAlpha(neonGreen, gAlpha), lineWidth = mLine(m, 1.5), cap = DashLineCap.BUTT )
-                val lineAng1 = (toDouble(i) * 34.0 + 18.0 + (1.0 - acqP) * 28.0) * DASH_PI / 180.0
-                val lineAng2 = lineAng1 + DASH_PI * 0.52
-                val span = dMax(w, h) * 0.55
-                canvas.drawLine( x1 = tx - dCos(lineAng1) * span, y1 = ty - dSin(lineAng1) * span, x2 = tx + dCos(lineAng1) * span, y2 = ty + dSin(lineAng1) * span, color = withAlpha(neonGreen, 0.48 * gAlpha), width = mLine(m, 1.15), cap = DashLineCap.BUTT )
-                canvas.drawLine( x1 = tx - dCos(lineAng2) * span * 0.72, y1 = ty - dSin(lineAng2) * span * 0.72, x2 = tx + dCos(lineAng2) * span * 0.72, y2 = ty + dSin(lineAng2) * span * 0.72, color = withAlpha(neonGreen, 0.38 * gAlpha), width = mLine(m, 1.05), cap = DashLineCap.BUTT )
-            }
-
-            // ZAFT Neon-Crimson `[ (Y) ]` Void Lock Bracket (snaps shut and stays locked continuously!)
-            if (rawT >= t0 + 0.10) {
-                val snapP = fgEaseOutQuart(dClamp((rawT - (t0 + 0.10)) / 0.16, 0.0, 1.0))
-                val curR = lockR * (1.45 - 0.45 * snapP)
-                fgDrawZaftCrimsonVoidLock( canvas = canvas, cx = tx, cy = ty, radius = curR, alpha = 0.96 * snapP * voidAlpha, lineW = mLine(m, 1.5) )
+        // 4a. Subtle glowing white-ice-blue void radar star dots before each point snaps locked (matching anime f_21/f_28)
+        if (voidAlpha > 0.35 && rawT >= 0.16 && !isFiring) {
+            val dotFade = smoothstep(dClamp((rawT - 0.16) / 0.16, 0.0, 1.0)) * voidAlpha
+            for (i in 0 until 5) {
+                val lockSnapT = if ((i < 4)) (0.32 + toDouble(i) * 0.30 + 0.20) else 1.98
+                if (rawT < lockSnapT + 0.06) {
+                    val dxPos = liveXs[i]
+                    val dyPos = liveYs[i]
+                    canvas.drawRadialGlow( cx = dxPos, cy = dyPos, radius = mPx(m, 8.0), innerColor = withAlpha(iceBlueDot, 0.65 * dotFade), outerColor = withAlpha(iceBlueDot, 0.0) )
+                    canvas.fillCircle( cx = dxPos, cy = dyPos, radius = mPx(m, 2.5), color = withAlpha(rgba(255.0, 255.0, 255.0), 0.96 * dotFade) )
+                }
             }
         }
 
-        // 5. Five Peripheral Freedom Weapon Muzzles & Continuous Sustained 5-Color Rainbow Lasers!
+        // 4b. Targets 0..3 (Right -> Mid-Right -> Center -> Mid-Left): contracting neon-green ring + 3 rim-anchored spider rays -> crimson `[ (Y) ]` lock!
+        for (i in 0 until 4) {
+            val t0 = 0.32 + toDouble(i) * 0.30
+            val tx = liveXs[i]
+            val ty = liveYs[i]
+
+            if (rawT >= t0 && rawT < t0 + 0.36) {
+                val acqP = dClamp((rawT - t0) / 0.24, 0.0, 1.0)
+                val fadeG = if ((rawT < t0 + 0.22)) dClamp(acqP * 2.4, 0.0, 1.0) else dClamp(1.0 - (rawT - (t0 + 0.22)) / 0.14, 0.0, 1.0)
+                val scanR = lockR * (2.9 - 1.88 * fgEaseOutQuart(acqP))
+                val gAlpha = 0.90 * fadeG * voidAlpha
+
+                canvas.drawArc( cx = tx, cy = ty, radius = scanR, startDeg = 0.0, endDeg = 360.0, color = withAlpha(neonGreen, gAlpha), lineWidth = mLine(m, 1.65), cap = DashLineCap.BUTT )
+                // 3 rim-anchored green spider-web triangulation lines starting from the outer edge of the green circle!
+                val baseAng = (toDouble(i) * 41.0 + 24.0 + (1.0 - acqP) * 32.0) * DASH_PI / 180.0
+                for (rIdx in 0 until 3) {
+                    val rAng = baseAng + toDouble(rIdx) * (DASH_PI * 2.0 / 3.0)
+                    val cosA = dCos(rAng)
+                    val sinA = dSin(rAng)
+                    canvas.drawLine( x1 = tx + cosA * scanR, y1 = ty + sinA * scanR, x2 = tx + cosA * (scanR + raySpan), y2 = ty + sinA * (scanR + raySpan), color = withAlpha(neonGreen, 0.56 * gAlpha), width = mLine(m, 1.25), cap = DashLineCap.BUTT )
+                }
+            }
+
+            // ZAFT Neon-Crimson `[ (Y) ]` Void Lock Bracket snaps shut and stays locked!
+            val snapStart = t0 + 0.20
+            if (rawT >= snapStart) {
+                val snapP = fgEaseOutQuart(dClamp((rawT - snapStart) / 0.16, 0.0, 1.0))
+                val curR = lockR * (1.45 - 0.45 * snapP)
+                fgDrawZaftCrimsonVoidLock( canvas = canvas, cx = tx, cy = ty, radius = curR, alpha = 0.96 * snapP * voidAlpha, lineW = mLine(m, 1.55) )
+            }
+        }
+
+        // 4c. Target 4 (Far-Left Final Target `(0.22, 0.24)`): Climax Double Neon-Green Lock-Down Circle (`1.50s .. 2.22s`) + `f_34` Amber Bow-Tie Confirm!
+        if (rawT >= 1.50 && rawT < 2.24) {
+            val finalP = dClamp((rawT - 1.50) / 0.52, 0.0, 1.0)
+            val easedP = fgEaseOutCubic(finalP)
+            val fadeInF = dClamp((rawT - 1.50) / 0.10, 0.0, 1.0)
+            val fadeOutF = if ((rawT < 2.06)) 1.0 else dClamp(1.0 - (rawT - 2.06) / 0.18, 0.0, 1.0)
+            val fgAlpha = fadeInF * fadeOutF * voidAlpha
+
+            // Primary high-visibility Neon-Green Lock-Down Circle sweeping down from ~102pt -> ~18pt!
+            val innerGreenR = lockR * (5.8 - 4.76 * easedP)
+            val outerGreenR = innerGreenR * 1.52
+
+            // Soft green optical ring halo behind the contracting circle
+            canvas.drawRadialGlow( cx = t4X, cy = t4Y, radius = innerGreenR * 1.28, innerColor = withAlpha(neonGreen, 0.22 * fgAlpha), outerColor = withAlpha(neonGreen, 0.0) )
+            // Secondary outer harmonic green circle
+            canvas.drawArc( cx = t4X, cy = t4Y, radius = outerGreenR, startDeg = 0.0, endDeg = 360.0, color = withAlpha(neonGreen, 0.46 * fgAlpha), lineWidth = mLine(m, 1.45), cap = DashLineCap.BUTT )
+            // Primary crisp contracting neon-green lock-down circle
+            canvas.drawArc( cx = t4X, cy = t4Y, radius = innerGreenR, startDeg = 0.0, endDeg = 360.0, color = withAlpha(neonGreen, 0.96 * fgAlpha), lineWidth = mLine(m, 2.35), cap = DashLineCap.BUTT )
+            // 3 bright rim-anchored neon-green spider-web rangefinder lines rotating & cinching down with the green circle
+            val fBaseAng = (-26.0 + (1.0 - easedP) * 48.0) * DASH_PI / 180.0
+            for (rIdx in 0 until 3) {
+                val rAng = fBaseAng + toDouble(rIdx) * (DASH_PI * 2.0 / 3.0)
+                val cosA = dCos(rAng)
+                val sinA = dSin(rAng)
+                canvas.drawLine( x1 = t4X + cosA * innerGreenR, y1 = t4Y + sinA * innerGreenR, x2 = t4X + cosA * (innerGreenR + raySpan * 1.15), y2 = t4Y + sinA * (innerGreenR + raySpan * 1.15), color = withAlpha(neonGreen, 0.78 * fgAlpha), width = mLine(m, 1.65), cap = DashLineCap.BUTT )
+            }
+
+            // Anime `f_34.jpg` Final Lock-Down Amber-Gold Square + Inward Bow-Tie Confirmation Snap (`1.96s .. 2.22s`)!
+            if (rawT >= 1.96 && rawT < 2.24) {
+                val cP = dClamp((rawT - 1.96) / 0.26, 0.0, 1.0)
+                val cAlpha = dClamp(cP * 4.5, 0.0, 1.0) * (1.0 - smoothstep(dClamp((cP - 0.45) / 0.55, 0.0, 1.0))) * voidAlpha
+                val amberSnap = rgba(255.0, 198.0, 56.0)
+                val boxHalf = lockR * (1.08 - 0.14 * cP)
+
+                // Center square frame around the final locked target
+                val cRect = DashRect(x = t4X - boxHalf, y = t4Y - boxHalf, width = boxHalf * 2.0, height = boxHalf * 2.0)
+                canvas.strokePath(path = fgChamferRectPath(rect = cRect, cut = 0.0), color = withAlpha(amberSnap, 0.95 * cAlpha), lineWidth = mLine(m, 1.65))
+
+                // Left & Right inward-pointing amber bow-tie confirmation wedges (`▶ [•] ◀`)
+                val wTipOffset = boxHalf * 1.08
+                val wOuter = boxHalf * 2.45
+                val wHalfH = boxHalf * 0.62
+                val leftWedge = DashPath()
+                leftWedge.moveTo(t4X - wTipOffset, t4Y)
+                leftWedge.lineTo(t4X - wOuter, t4Y - wHalfH)
+                leftWedge.lineTo(t4X - wOuter, t4Y + wHalfH)
+                leftWedge.close()
+                canvas.fillPath(path = leftWedge, color = withAlpha(amberSnap, 0.90 * cAlpha))
+
+                val rightWedge = DashPath()
+                rightWedge.moveTo(t4X + wTipOffset, t4Y)
+                rightWedge.lineTo(t4X + wOuter, t4Y - wHalfH)
+                rightWedge.lineTo(t4X + wOuter, t4Y + wHalfH)
+                rightWedge.close()
+                canvas.fillPath(path = rightWedge, color = withAlpha(amberSnap, 0.90 * cAlpha))
+
+                // Crisp green lock-confirm ring pulse
+                canvas.drawArc( cx = t4X, cy = t4Y, radius = lockR * (1.12 + 1.35 * fgEaseOutQuart(cP)), startDeg = 0.0, endDeg = 360.0, color = withAlpha(neonGreen, 0.85 * cAlpha), lineWidth = mLine(m, 2.0), cap = DashLineCap.BUTT )
+            }
+        }
+
+        // 5th ZAFT Crimson `[ (Y) ]` Void Lock Bracket snaps shut on the final far-left target at 1.98s and holds continuously!
+        if (rawT >= 1.98) {
+            val snapP = fgEaseOutQuart(dClamp((rawT - 1.98) / 0.16, 0.0, 1.0))
+            val curR = lockR * (1.42 - 0.42 * snapP)
+            fgDrawZaftCrimsonVoidLock( canvas = canvas, cx = t4X, cy = t4Y, radius = curR, alpha = 0.98 * snapP * voidAlpha, lineW = mLine(m, 1.60) )
+        }
+
+        // 5. Five Peripheral Freedom Weapon Muzzles & Thickened Continuous Sustained 5-Color Rainbow Lasers!
         val m1X = w * 0.06 + shakeX
         val m1Y = h * 0.11 + shakeY
         val m2X = w * 0.94 + shakeX
@@ -1572,39 +1731,39 @@ fun drawFreedomNitroEffect(canvas: DashCanvas, ctx: NitroEffectContext) {
 
         if (isFiring) {
             val beamA = dClamp(fireIgnite * 1.25, 0.0, 1.0) * voidAlpha
-            val hwHeavy = mPx(m, 11.5)
-            val hwRail = mPx(m, 7.6)
-            val hwRifle = mPx(m, 6.8)
+            val hwHeavy = mPx(m, 21.5)
+            val hwRail = mPx(m, 14.8)
+            val hwRifle = mPx(m, 13.6)
 
-            // Cannon 1 (Top-Left M100 Balaena): Crimson-Magenta sheath + Ice-Cyan halo + Pure-White core -> Lock 0
-            fgDrawSustainedRainbowLaser( canvas = canvas, m = m, muzzleX = m1X, muzzleY = m1Y, aimX = dLerp(m1X, t0X, fireIgnite), aimY = dLerp(m1Y, t0Y, fireIgnite), outerCol = rgba(255.0, 28.0, 74.0), midCol = rgba(78.0, 236.0, 255.0), muzzleHalfW = hwHeavy, hasGoldenLightning = false, rawT = rawT, fireIgnite = fireIgnite, seedBase = 6101, alpha = beamA )
+            // Cannon 1 (Top-Left M100 Balaena): Crimson-Magenta sheath + Ice-Cyan halo + Pure-White core -> Lock 4 (Far-Left Upper)
+            fgDrawSustainedRainbowLaser( canvas = canvas, m = m, muzzleX = m1X, muzzleY = m1Y, aimX = dLerp(m1X, t4X, fireIgnite), aimY = dLerp(m1Y, t4Y, fireIgnite), outerCol = rgba(255.0, 28.0, 74.0), midCol = rgba(78.0, 236.0, 255.0), muzzleHalfW = hwHeavy, hasGoldenLightning = false, rawT = rawT, fireIgnite = fireIgnite, seedBase = 6101, alpha = beamA )
 
-            // Cannon 2 (Top-Right M100 Balaena): Crimson-Magenta sheath + Ice-Cyan halo + Pure-White core -> Lock 1
-            fgDrawSustainedRainbowLaser( canvas = canvas, m = m, muzzleX = m2X, muzzleY = m2Y, aimX = dLerp(m2X, t1X, fireIgnite), aimY = dLerp(m2Y, t1Y, fireIgnite), outerCol = rgba(255.0, 34.0, 96.0), midCol = rgba(78.0, 236.0, 255.0), muzzleHalfW = hwHeavy, hasGoldenLightning = false, rawT = rawT, fireIgnite = fireIgnite, seedBase = 6202, alpha = beamA )
+            // Cannon 2 (Top-Right M100 Balaena): Crimson-Magenta sheath + Ice-Cyan halo + Pure-White core -> Lock 0 (Far-Right Upper)
+            fgDrawSustainedRainbowLaser( canvas = canvas, m = m, muzzleX = m2X, muzzleY = m2Y, aimX = dLerp(m2X, t0X, fireIgnite), aimY = dLerp(m2Y, t0Y, fireIgnite), outerCol = rgba(255.0, 34.0, 96.0), midCol = rgba(78.0, 236.0, 255.0), muzzleHalfW = hwHeavy, hasGoldenLightning = false, rawT = rawT, fireIgnite = fireIgnite, seedBase = 6202, alpha = beamA )
 
-            // Cannon 3 (Lower-Left MMI-M15 Xiphias Railgun): Pale-Gold/Silver core + Crackling Golden Lightning -> Lock 2
-            fgDrawSustainedRainbowLaser( canvas = canvas, m = m, muzzleX = m3X, muzzleY = m3Y, aimX = dLerp(m3X, t2X, fireIgnite), aimY = dLerp(m3Y, t2Y, fireIgnite), outerCol = rgba(255.0, 206.0, 64.0), midCol = rgba(255.0, 240.0, 175.0), muzzleHalfW = hwRail, hasGoldenLightning = true, rawT = rawT, fireIgnite = fireIgnite, seedBase = 6303, alpha = beamA )
+            // Cannon 3 (Lower-Left MMI-M15 Xiphias Railgun): Pale-Gold/Silver core + Thick Crackling Golden Lightning -> Lock 3 (Mid-Left Lower)
+            fgDrawSustainedRainbowLaser( canvas = canvas, m = m, muzzleX = m3X, muzzleY = m3Y, aimX = dLerp(m3X, t3X, fireIgnite), aimY = dLerp(m3Y, t3Y, fireIgnite), outerCol = rgba(255.0, 206.0, 64.0), midCol = rgba(255.0, 240.0, 175.0), muzzleHalfW = hwRail, hasGoldenLightning = true, rawT = rawT, fireIgnite = fireIgnite, seedBase = 6303, alpha = beamA )
 
-            // Cannon 4 (Lower-Right MMI-M15 Xiphias Railgun): Pale-Gold/Silver core + Crackling Golden Lightning -> Lock 3
-            fgDrawSustainedRainbowLaser( canvas = canvas, m = m, muzzleX = m4X, muzzleY = m4Y, aimX = dLerp(m4X, t3X, fireIgnite), aimY = dLerp(m4Y, t3Y, fireIgnite), outerCol = rgba(255.0, 206.0, 64.0), midCol = rgba(255.0, 240.0, 175.0), muzzleHalfW = hwRail, hasGoldenLightning = true, rawT = rawT, fireIgnite = fireIgnite, seedBase = 6404, alpha = beamA )
+            // Cannon 4 (Lower-Right MMI-M15 Xiphias Railgun): Pale-Gold/Silver core + Thick Crackling Golden Lightning -> Lock 1 (Mid-Right Lower)
+            fgDrawSustainedRainbowLaser( canvas = canvas, m = m, muzzleX = m4X, muzzleY = m4Y, aimX = dLerp(m4X, t1X, fireIgnite), aimY = dLerp(m4Y, t1Y, fireIgnite), outerCol = rgba(255.0, 206.0, 64.0), midCol = rgba(255.0, 240.0, 175.0), muzzleHalfW = hwRail, hasGoldenLightning = true, rawT = rawT, fireIgnite = fireIgnite, seedBase = 6404, alpha = beamA )
 
-            // Cannon 5 (Right-Flank MA-M20 Lupus Beam Rifle): Neon Emerald-Lime Green -> Lock 4
-            fgDrawSustainedRainbowLaser( canvas = canvas, m = m, muzzleX = m5X, muzzleY = m5Y, aimX = dLerp(m5X, t4X, fireIgnite), aimY = dLerp(m5Y, t4Y, fireIgnite), outerCol = rgba(42.0, 255.0, 96.0), midCol = rgba(156.0, 255.0, 178.0), muzzleHalfW = hwRifle, hasGoldenLightning = false, rawT = rawT, fireIgnite = fireIgnite, seedBase = 6505, alpha = beamA )
+            // Cannon 5 (Right-Flank MA-M20 Lupus Beam Rifle): Thick Neon Emerald-Lime Green -> Lock 2 (Center Upper)
+            fgDrawSustainedRainbowLaser( canvas = canvas, m = m, muzzleX = m5X, muzzleY = m5Y, aimX = dLerp(m5X, t2X, fireIgnite), aimY = dLerp(m5Y, t2Y, fireIgnite), outerCol = rgba(42.0, 255.0, 96.0), midCol = rgba(156.0, 255.0, 178.0), muzzleHalfW = hwRifle, hasGoldenLightning = false, rawT = rawT, fireIgnite = fireIgnite, seedBase = 6505, alpha = beamA )
 
             // Re-stroke crimson `[ (Y) ]` void lock brackets cleanly above the laser convergence shimmer so lock stays crisp!
             for (i in 0 until 5) {
-                fgDrawZaftCrimsonVoidLock( canvas = canvas, cx = liveXs[i], cy = liveYs[i], radius = lockR, alpha = 0.90 * voidAlpha, lineW = mLine(m, 1.45) )
+                fgDrawZaftCrimsonVoidLock( canvas = canvas, cx = liveXs[i], cy = liveYs[i], radius = lockR, alpha = 0.90 * voidAlpha, lineW = mLine(m, 1.55) )
             }
         }
 
-        // 6. Five First-Person Peripheral Freedom Weapon Barrels protruding from screen edges!
-        val bW = mPx(m, 11.0)
-        val bLw = mLine(m, 1.3)
+        // 6. Five Thickened First-Person Peripheral Freedom Weapon Barrels protruding from screen edges!
+        val bW = mPx(m, 15.5)
+        val bLw = mLine(m, 1.45)
         fgDrawFirstPersonCannonBarrel(canvas = canvas, baseX = -mWx(m, 18.0), baseY = -mHy(m, 12.0), muzzleX = m1X, muzzleY = m1Y, halfWidth = bW, accentCol = rgba(255.0, 38.0, 94.0), chargeGlow = chargeGlow, alpha = voidAlpha, lineW = bLw)
         fgDrawFirstPersonCannonBarrel(canvas = canvas, baseX = w + mWx(m, 18.0), baseY = -mHy(m, 12.0), muzzleX = m2X, muzzleY = m2Y, halfWidth = bW, accentCol = pal.plasmaCyan, chargeGlow = chargeGlow, alpha = voidAlpha, lineW = bLw)
         fgDrawFirstPersonCannonBarrel(canvas = canvas, baseX = -mWx(m, 18.0), baseY = h * 0.92, muzzleX = m3X, muzzleY = m3Y, halfWidth = bW * 0.85, accentCol = pal.vfinGold, chargeGlow = chargeGlow, alpha = voidAlpha, lineW = bLw)
         fgDrawFirstPersonCannonBarrel(canvas = canvas, baseX = w + mWx(m, 18.0), baseY = h * 0.92, muzzleX = m4X, muzzleY = m4Y, halfWidth = bW * 0.85, accentCol = pal.vfinGold, chargeGlow = chargeGlow, alpha = voidAlpha, lineW = bLw)
-        fgDrawFirstPersonCannonBarrel(canvas = canvas, baseX = w * 0.91, baseY = h + mHy(m, 16.0), muzzleX = m5X, muzzleY = m5Y, halfWidth = bW * 0.72, accentCol = rgba(42.0, 255.0, 96.0), chargeGlow = chargeGlow, alpha = voidAlpha, lineW = bLw)
+        fgDrawFirstPersonCannonBarrel(canvas = canvas, baseX = w * 0.91, baseY = h + mHy(m, 16.0), muzzleX = m5X, muzzleY = m5Y, halfWidth = bW * 0.74, accentCol = rgba(42.0, 255.0, 96.0), chargeGlow = chargeGlow, alpha = voidAlpha, lineW = bLw)
 
         // 7. Panoramic First-Person Top Fire-Control Whisper Status
         val statusText = if (isFiring) "HiMAT FULL BURST // SUSTAINED BARRAGE" else "MULTI LOCK-ON // VOID COORDINATES"
@@ -1638,7 +1797,7 @@ fun drawFreedomNitroEffect(canvas: DashCanvas, ctx: NitroEffectContext) {
     }
 
     // =========================================================================
-    // STAGE 1 & PRE-TAKEOVER: Edge Charge Rails + Early ZAFT Void Locks + SEED Crystal Flash
+    // STAGE 1 & PRE-TAKEOVER: Edge Charge Rails + SEED Crystal Flash ONLY (ZERO outside-Nitro target reticles!)
     // =========================================================================
     val strobeOn = fx.strobePhase < 0.48
     val pulseMix = dClamp((if (strobeOn) stMix else 0.0) + edgeSteady * 0.92, 0.0, 1.0)
@@ -1650,15 +1809,6 @@ fun drawFreedomNitroEffect(canvas: DashCanvas, ctx: NitroEffectContext) {
 
         canvas.fillLinearGradient( rect = DashRect(x = w - bloomW, y = 0.0, width = bloomW, height = h), x1 = w, y1 = cy, x2 = w - bloomW, y2 = cy, colors = listOf(withAlpha(pal.plasmaCyan, 0.68 * pulseMix), withAlpha(secondaryBeam, 0.22 * pulseMix), withAlpha(secondaryBeam, 0.0)), locations = listOf(0.0, 0.36, 1.0) )
         canvas.fillRect(rect = DashRect(x = w - coreW, y = 0.0, width = coreW, height = h), color = withAlpha(lightenColor(pal.plasmaCyan, 0.50), 0.92 * pulseMix))
-    }
-
-    // Early Stage-1 ZAFT Void-Lock Preview Reticles snapping right onto the live wallpaper before full takeover!
-    if (stMix > 0.05 && voidAlpha < 0.55) {
-        val preA = stMix * (1.0 - voidAlpha)
-        val preR = mPx(m, 14.5)
-        for (i in 0 until 5) {
-            fgDrawZaftCrimsonVoidLock( canvas = canvas, cx = lockXs[i] * w, cy = lockYs[i] * h, radius = preR, alpha = 0.85 * preA, lineW = mLine(m, 1.45) )
-        }
     }
 
     // Brief SEED Crystal Awakening Flash on Nitro ignition

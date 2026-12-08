@@ -8832,7 +8832,85 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertFalse(rfxMid.freedomFX.bootActive, "Live switch at 46 km/h must skip blocking boot terminal for safety")
         XCTAssertLessThan(rfxMid.freedomFX.psSweepElapsed, 0.5, "Live switch at speed should trigger quick PS Armor sweep")
 
-        // 5. Custom SEED Nitro Effect (`drawFreedomNitroEffect`) + opaque Stage-3 base-theme skip + full pixel render
+        // 5. Custom SEED Nitro Effect (`drawFreedomNitroEffect`):
+        //    - Stage-1 pre-takeover (strobeDelaySec=2.0) MUST show ZERO outside-Nitro enemy targets!
+        //    - Stage-3 takeover MUST lock strictly Right -> Left -> Final Green Circle Lock-Down (~1.75s) -> Thickened Sustained Full Burst (>=2.24s)!
+        let nitroCanvas = StubGearDashCanvas()
+        let nitroSeqFX = NitroOverlayFXState()
+        var stage1Snap = snap
+        stage1Snap.speedKmh = 68.0
+        stage1Snap.vehiclePowerWatts = 3100.0
+        stage1Snap.nitro = NitroReading(
+            isEnabled: true, hasTank: true, isOpen: true, isActive: false,
+            levelPercent: 84.0, intensity: 1.0, isFactorySource: false,
+            colorId: "purple", strobeDelaySec: 2.0
+        )
+        stage1Snap.timestamp = Date(timeIntervalSince1970: baseT + 400.0)
+        stepNitroOverlayFX(fx: nitroSeqFX, s: stage1Snap, themeKey: DashboardTheme.freedom.rawValue)
+        stage1Snap.nitro.isActive = true
+        for step in 1...30 {
+            stage1Snap.timestamp = Date(timeIntervalSince1970: baseT + 400.0 + Double(step) * 0.05)
+            stepNitroOverlayFX(fx: nitroSeqFX, s: stage1Snap, themeKey: DashboardTheme.freedom.rawValue)
+            if step == 10 || step == 30 {
+                // t = 0.50s and 1.50s inside 2.0s Stage-1 pre-strobe (`takeoverMix == 0.0`)
+                XCTAssertEqual(nitroSeqFX.takeoverMix, 0.0, accuracy: 1e-6)
+                nitroCanvas.recordedTexts.removeAll()
+                nitroCanvas.recordedArcs.removeAll()
+                let nCtx = makeNitroEffectContext(canvas: nitroCanvas, nitroFX: nitroSeqFX, powerFX: pfxCast, reactiveFX: rfxCast, s: stage1Snap, isLightTheme: false)
+                drawFreedomNitroEffect(canvas: nitroCanvas, ctx: nCtx)
+                let hasCrimsonTarget = nitroCanvas.recordedArcs.contains { $0.color.r > 240.0 && $0.color.g < 60.0 && $0.color.b < 90.0 }
+                XCTAssertFalse(hasCrimsonTarget, "Stage-1 pre-takeover outside Nitro must draw ZERO enemy target reticles")
+                XCTAssertFalse(nitroCanvas.recordedTexts.contains { $0.contains("MULTI LOCK-ON") }, "Stage-1 pre-takeover must not show cockpit lock-on HUD")
+            }
+        }
+
+        // Immediate takeover (strobeDelaySec=0.0): verify Right -> Left order, Final Green Circle Lock-Down, and Sustained Firing!
+        let lockSeqFX = NitroOverlayFXState()
+        var lockSnap = stage1Snap
+        lockSnap.nitro.strobeDelaySec = 0.0
+        lockSnap.nitro.isActive = false
+        lockSnap.timestamp = Date(timeIntervalSince1970: baseT + 500.0)
+        stepNitroOverlayFX(fx: lockSeqFX, s: lockSnap, themeKey: DashboardTheme.freedom.rawValue)
+        lockSnap.nitro.isActive = true
+        let wFive = DashScreenProfile.fiveInch.width
+        for step in 1...100 {
+            lockSnap.timestamp = Date(timeIntervalSince1970: baseT + 500.0 + Double(step) * 0.05)
+            stepNitroOverlayFX(fx: lockSeqFX, s: lockSnap, themeKey: DashboardTheme.freedom.rawValue)
+            if step == 12 {
+                // t = 0.60s: early lock-on -> far-right locked, far-left NOT locked yet!
+                nitroCanvas.recordedTexts.removeAll()
+                nitroCanvas.recordedArcs.removeAll()
+                let nCtx = makeNitroEffectContext(canvas: nitroCanvas, nitroFX: lockSeqFX, powerFX: pfxCast, reactiveFX: rfxCast, s: lockSnap, isLightTheme: false)
+                drawFreedomNitroEffect(canvas: nitroCanvas, ctx: nCtx)
+                XCTAssertTrue(nitroCanvas.recordedTexts.contains { $0.contains("MULTI LOCK-ON") })
+                let rightLocked = nitroCanvas.recordedArcs.contains { $0.color.r > 240.0 && $0.color.g < 60.0 && $0.cx > wFive * 0.70 }
+                let leftLocked = nitroCanvas.recordedArcs.contains { $0.color.r > 240.0 && $0.color.g < 60.0 && $0.cx < wFive * 0.30 }
+                XCTAssertTrue(rightLocked, "Right-to-Left lock-on must acquire far-right target first by 0.60s")
+                XCTAssertFalse(leftLocked, "Right-to-Left lock-on must NOT acquire far-left target yet at 0.60s")
+            } else if step == 35 {
+                // t = 1.75s: Climax Final Green Circle Lock-Down actively contracting on far-left target before firing!
+                nitroCanvas.recordedTexts.removeAll()
+                nitroCanvas.recordedArcs.removeAll()
+                let nCtx = makeNitroEffectContext(canvas: nitroCanvas, nitroFX: lockSeqFX, powerFX: pfxCast, reactiveFX: rfxCast, s: lockSnap, isLightTheme: false)
+                drawFreedomNitroEffect(canvas: nitroCanvas, ctx: nCtx)
+                let hasFinalGreenCircle = nitroCanvas.recordedArcs.contains {
+                    $0.color.g > 235.0 && $0.color.r < 100.0 && $0.cx < wFive * 0.30 && $0.radius > 16.0
+                }
+                XCTAssertTrue(hasFinalGreenCircle, "Final green circle must actively contract on far-left target at 1.75s")
+                XCTAssertFalse(nitroCanvas.recordedTexts.contains { $0.contains("HiMAT FULL BURST") }, "Cannons must wait until final green lock-down completes at 2.24s")
+            } else if step == 51 || step == 100 {
+                // t = 2.55s and 5.00s: Sustained Full Burst firing with all 5 crimson void locks held!
+                nitroCanvas.recordedTexts.removeAll()
+                nitroCanvas.recordedArcs.removeAll()
+                let nCtx = makeNitroEffectContext(canvas: nitroCanvas, nitroFX: lockSeqFX, powerFX: pfxCast, reactiveFX: rfxCast, s: lockSnap, isLightTheme: false)
+                drawFreedomNitroEffect(canvas: nitroCanvas, ctx: nCtx)
+                XCTAssertTrue(nitroCanvas.recordedTexts.contains { $0.contains("HiMAT FULL BURST") })
+                let farRightHeld = nitroCanvas.recordedArcs.contains { $0.color.r > 240.0 && $0.color.g < 60.0 && $0.cx > wFive * 0.70 }
+                let farLeftHeld = nitroCanvas.recordedArcs.contains { $0.color.r > 240.0 && $0.color.g < 60.0 && $0.cx < wFive * 0.30 }
+                XCTAssertTrue(farRightHeld && farLeftHeld, "All 5 right-to-left void locks must stay continuously locked during sustained firing")
+            }
+        }
+
         let nitroFX = NitroOverlayFXState()
         var nitroSnap = snap
         nitroSnap.speedKmh = 68.0
@@ -8904,7 +8982,7 @@ final class NinebotDashCoreTests: XCTestCase {
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
             }
             try saveFrame("05_seed_boot_phase4_iris_5inch", rSeq, seq, .fiveInch)
-            // Live Cruise (5inch, cleanFullScreen, zeehoSixTwoInch)
+            // Live Cruise + 3-step Wing Flame Continuous Motion Strip (0.08s spacing -> proves smooth continuous flow & zero bleed!)
             seq.speedKmh = 58.0
             seq.vehiclePowerWatts = 1480.0
             for k in 51...115 {
@@ -8912,6 +8990,11 @@ final class NinebotDashCoreTests: XCTestCase {
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
             }
             try saveFrame("06_cruise_5inch", rSeq, seq, .fiveInch)
+            try saveFrame("06a_wing_t0", rSeq, seq, .fiveInch)
+            seq.timestamp = Date(timeIntervalSince1970: baseT + 115.0 * 0.05 + 0.08)
+            try saveFrame("06b_wing_t1", rSeq, seq, .fiveInch)
+            seq.timestamp = Date(timeIntervalSince1970: baseT + 115.0 * 0.05 + 0.16)
+            try saveFrame("06c_wing_t2", rSeq, seq, .fiveInch)
             let rFull = DashboardRenderer()
             var fSnap = seq
             fSnap.timestamp = Date(timeIntervalSince1970: baseT + 100.0)
@@ -8963,7 +9046,30 @@ final class NinebotDashCoreTests: XCTestCase {
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
             }
             try saveFrame("10_standby_lock", rSeq, seq, .fiveInch)
-            // First-Person Cockpit "五彩大炮" Void Lock-On -> Continuous Sustained Laser Barrage!
+            // First-Person Cockpit "五彩大炮" V7 Choreography:
+            //   11a: Stage-1 pre-strobe (strobeDelaySec=2.0, t=0.80s) -> ZERO enemy targets outside Nitro!
+            //   11b: Right-to-Left mid-lock (rawT=1.02s)
+            //   11c: Climax Final Double Green Circle Lock-Down on far-left target (rawT=1.78s)
+            //   11d: Anime f_34 Amber Bow-Tie Lock Confirm Snap (rawT=2.04s)
+            //   12:  Thickened 5-Color Rainbow Cannons firing (rawT=2.65s)
+            //   13:  Thickened 5-Color Rainbow Cannons sustained hold (rawT=5.20s)
+            let rStage1 = DashboardRenderer()
+            var s1Seq = nitroSnap
+            s1Seq.nitro = NitroReading(
+                isEnabled: true, hasTank: true, isOpen: true, isActive: false,
+                levelPercent: 84.0, intensity: 1.0, isFactorySource: false,
+                colorId: "purple", strobeDelaySec: 2.0
+            )
+            s1Seq.timestamp = Date(timeIntervalSince1970: baseT + 280.0)
+            _ = rStage1.renderPixelBuffer(snapshot: s1Seq, theme: .freedom, screenProfile: .fiveInch)
+            s1Seq.nitro.isActive = true
+            for k in 1...15 {
+                s1Seq.timestamp = Date(timeIntervalSince1970: baseT + 280.0 + Double(k) * 0.05)
+                _ = rStage1.renderPixelBuffer(snapshot: s1Seq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            s1Seq.timestamp = Date(timeIntervalSince1970: baseT + 280.80)
+            try saveFrame("11a_nitro_stage1_clean_no_targets_5inch", rStage1, s1Seq, .fiveInch)
+
             let rNitroSeq = DashboardRenderer()
             var nSeq = nitroSnap
             nSeq.nitro = NitroReading(
@@ -8976,28 +9082,42 @@ final class NinebotDashCoreTests: XCTestCase {
             nPrime.nitro.isActive = false
             nPrime.timestamp = Date(timeIntervalSince1970: baseT + 300.0)
             _ = rNitroSeq.renderPixelBuffer(snapshot: nPrime, theme: .freedom, screenProfile: .fiveInch)
-            // Step to t=+0.28s (Phase 1: Warm Amber FCS Dial + Green Triangulation Lines + Crimson `[ (Y) ]` Void Locks!)
-            for k in 1...5 {
+            // Step to rawT = 1.02s (Right-to-Left mid-lock: far-right & mid-right locked, center acquiring, left untouched!)
+            for k in 1...20 {
                 nSeq.timestamp = Date(timeIntervalSince1970: baseT + 300.0 + Double(k) * 0.05)
                 _ = rNitroSeq.renderPixelBuffer(snapshot: nSeq, theme: .freedom, screenProfile: .fiveInch)
             }
-            nSeq.timestamp = Date(timeIntervalSince1970: baseT + 300.28)
-            try saveFrame("11_nitro_1_void_lock_5inch", rNitroSeq, nSeq, .fiveInch)
-            // Step to t=+1.10s (Phase 2A: All 5 Rainbow Cannons continuously firing + Golden Railgun Lightning!)
-            for k in 7...21 {
+            nSeq.timestamp = Date(timeIntervalSince1970: baseT + 301.02)
+            try saveFrame("11b_nitro_lock_right_to_left_mid_5inch", rNitroSeq, nSeq, .fiveInch)
+            // Step to rawT = 1.78s (Climax Final Double Neon-Green Circle locking down on far-left target!)
+            for k in 21...35 {
                 nSeq.timestamp = Date(timeIntervalSince1970: baseT + 300.0 + Double(k) * 0.05)
                 _ = rNitroSeq.renderPixelBuffer(snapshot: nSeq, theme: .freedom, screenProfile: .fiveInch)
             }
-            nSeq.timestamp = Date(timeIntervalSince1970: baseT + 301.10)
-            try saveFrame("12_nitro_2_sustained_lasers_5inch", rNitroSeq, nSeq, .fiveInch)
-            // Step to t=+3.60s (Phase 2B: Proves non-looping sustained lasers locked onto void reticles long after 2.6s!)
-            for k in 23...71 {
+            nSeq.timestamp = Date(timeIntervalSince1970: baseT + 301.78)
+            try saveFrame("11c_nitro_final_green_circle_lockdown_5inch", rNitroSeq, nSeq, .fiveInch)
+            // Step to rawT = 2.04s (Anime f_34 Amber Bow-Tie Confirmation Snap + 5th Crimson Lock!)
+            for k in 36...40 {
                 nSeq.timestamp = Date(timeIntervalSince1970: baseT + 300.0 + Double(k) * 0.05)
                 _ = rNitroSeq.renderPixelBuffer(snapshot: nSeq, theme: .freedom, screenProfile: .fiveInch)
             }
-            nSeq.timestamp = Date(timeIntervalSince1970: baseT + 303.60)
-            try saveFrame("13_nitro_3_sustained_lasers_hold_5inch", rNitroSeq, nSeq, .fiveInch)
-            // Full-width Rainbow Cannon Nitro snapshot
+            nSeq.timestamp = Date(timeIntervalSince1970: baseT + 302.04)
+            try saveFrame("11d_nitro_final_lock_confirm_5inch", rNitroSeq, nSeq, .fiveInch)
+            // Step to rawT = 2.65s (All 5 Thickened Rainbow Cannons continuously firing + Thick Golden Railgun Lightning!)
+            for k in 41...52 {
+                nSeq.timestamp = Date(timeIntervalSince1970: baseT + 300.0 + Double(k) * 0.05)
+                _ = rNitroSeq.renderPixelBuffer(snapshot: nSeq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            nSeq.timestamp = Date(timeIntervalSince1970: baseT + 302.65)
+            try saveFrame("12_nitro_thick_5color_lasers_5inch", rNitroSeq, nSeq, .fiveInch)
+            // Step to rawT = 5.20s (Sustained hold long after ignition!)
+            for k in 53...103 {
+                nSeq.timestamp = Date(timeIntervalSince1970: baseT + 300.0 + Double(k) * 0.05)
+                _ = rNitroSeq.renderPixelBuffer(snapshot: nSeq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            nSeq.timestamp = Date(timeIntervalSince1970: baseT + 305.20)
+            try saveFrame("13_nitro_thick_5color_hold_5inch", rNitroSeq, nSeq, .fiveInch)
+            // Full-width Rainbow Cannon Nitro static snapshot (`fx.didSnap == true` -> instant Full Burst!)
             let rNitroFull = DashboardRenderer()
             try saveFrame("14_nitro_clean_full", rNitroFull, nitroSnap, .cleanFullScreen)
             // Navigation Mounted on 5-inch (verify zero overlap between Nav, Floating Speed, and 3/4 Freedom Gundam)
@@ -9019,6 +9139,7 @@ private final class StubGearDashCanvas: DashCanvas {
     var screen: DashScreenProfile = .fiveInch
     var recordedGearLabels: [String] = []
     var recordedTexts: [String] = []
+    var recordedArcs: [(cx: Double, cy: Double, radius: Double, color: DashColor)] = []
     func save() {}
     func restore() {}
     func translate(dx: Double, dy: Double) {}
@@ -9035,7 +9156,9 @@ private final class StubGearDashCanvas: DashCanvas {
     func strokePath(path: DashPath, color: DashColor, lineWidth: Double, cap: DashLineCap, join: DashLineJoin, dash: [Double]?) {}
     func fillCircle(cx: Double, cy: Double, radius: Double, color: DashColor) {}
     func drawLine(x1: Double, y1: Double, x2: Double, y2: Double, color: DashColor, width: Double, cap: DashLineCap) {}
-    func drawArc(cx: Double, cy: Double, radius: Double, startDeg: Double, endDeg: Double, color: DashColor, lineWidth: Double, cap: DashLineCap) {}
+    func drawArc(cx: Double, cy: Double, radius: Double, startDeg: Double, endDeg: Double, color: DashColor, lineWidth: Double, cap: DashLineCap) {
+        recordedArcs.append((cx: cx, cy: cy, radius: radius, color: color))
+    }
     func drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
     func drawSolidCard(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
     func drawGlassCard(rect: DashRect) {}
