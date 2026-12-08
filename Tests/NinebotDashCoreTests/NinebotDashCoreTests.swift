@@ -189,6 +189,25 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertLessThanOrEqual(prev, 45.05)
     }
 
+    func testSwitchToSlowerSpeedSourceDropsImmediately() {
+        for fallback in [TelemetrySource.gpsIMU, .vehicleBLE] {
+            let animator = DisplayTelemetryAnimator()
+            let dt = 1.0 / 30
+            func step(_ speed: Double, source: TelemetrySource) -> Double {
+                animator.step(target: TelemetrySnapshot(speedKmh: speed, telemetrySource: source), dt: dt).speedKmh
+            }
+            _ = step(10, source: .externalController)
+            var previous = step(30, source: .externalController)
+            for _ in 0..<40 {
+                let speed = step(12, source: fallback)
+                XCTAssertLessThanOrEqual(speed, previous + 0.0001)
+                XCTAssertGreaterThanOrEqual(speed, 12 - 0.0001)
+                previous = speed
+            }
+            XCTAssertEqual(previous, 12, accuracy: 0.01)
+        }
+    }
+
     func testBLEUltraLowLatencySpeedTrackingAndInstantStop() {
         let animator = DisplayTelemetryAnimator()
         let dt = 1.0 / 30.0
@@ -8033,6 +8052,30 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(ctx3.fx.previousGearLabel, "X1")
         XCTAssertEqual(ctx3.fx.activeGearLabel, "A")
         XCTAssertEqual(ctx3.fx.gearShiftDirection, -1)
+    }
+
+    func testSportsThemesDrawCurrentSpeedBesideKmh() {
+        let canvas = StubGearDashCanvas()
+        canvas.screen = .fourThreeInch
+        for theme in [DashboardTheme.motoSport, .studio4580012345, .papaya720] {
+            let fx = ReactiveThemeState()
+            let power = PowerFXState()
+            var s = TelemetrySnapshot(maxSpeedKmh: 125, avgSpeedKmh: 37, vehiclePowerWatts: 1650)
+            let samples: [(TelemetrySource, Double, String)] = [
+                (.externalController, 48.49, "48"), (.externalController, 48.5, "49"),
+                (.vehicleBLE, 99.5, "100"), (.gpsIMU, 7, "7"), (.gpsIMU, -0.3, "0")
+            ]
+            for (source, speed, expected) in samples {
+                s.telemetrySource = source
+                s.speedKmh = speed
+                s.timestamp = s.timestamp.addingTimeInterval(0.033)
+                canvas.recordedTexts.removeAll()
+                dispatchRegisteredTheme(theme: theme, canvas: canvas, powerFX: power, reactiveFX: fx, snapshot: s)
+                let labels = canvas.recordedTexts
+                XCTAssertTrue(zip(labels, labels.dropFirst()).contains { $0.0 == expected && $0.1 == "km/h" },
+                              "\(theme.rawValue) expected \(expected) km/h for \(source)")
+            }
+        }
     }
 
     func testPapaya720PowerAndOptionalWheelReadings() throws {

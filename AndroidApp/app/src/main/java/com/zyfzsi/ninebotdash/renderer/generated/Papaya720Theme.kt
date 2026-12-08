@@ -167,7 +167,7 @@ private fun draw720PowerDial(canvas: DashCanvas, ctx: DashThemeContext, pal: Das
         gearText = "REG"
         gearColor = pal.accentRegen
     }
-    val speedText = "${iMax(0, roundInt(ctx.s.speedKmh))}"
+    val speedText = dashboardSpeedText(ctx.s)
     val speedSize = if (strLen(speedText) < 3) 55.0 else 45.0
     canvas.drawText(text = scaleText, x = 0.0, y = -35.0, size = 10.0, weight = DashFontWeight.SEMIBOLD, color = pal.textSecondary, align = DashTextAlign.CENTER)
     canvas.save()

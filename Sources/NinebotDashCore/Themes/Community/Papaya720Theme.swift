@@ -160,7 +160,7 @@ private func draw720PowerDial(_ canvas: DashCanvas, _ ctx: DashThemeContext, _ p
         gearText = "REG"
         gearColor = pal.accentRegen
     }
-    let speedText = "\(iMax(0, roundInt(ctx.s.speedKmh)))"
+    let speedText = dashboardSpeedText(ctx.s)
     let speedSize = strLen(speedText) < 3 ? 55.0 : 45.0
     canvas.drawText(text: scaleText, x: 0.0, y: -35.0, size: 10.0, weight: DashFontWeight.semibold, color: pal.textSecondary, align: DashTextAlign.center)
     canvas.save()

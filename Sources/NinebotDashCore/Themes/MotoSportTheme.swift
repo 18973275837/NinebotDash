@@ -159,7 +159,7 @@ public func drawMotoSportTheme(
         ? dMin(heroR.minX + heroR.width * 0.44, gaugeCx - gaugeR - mWx(m, 64.0))
         : dMin(heroR.minX + heroR.width * (isSmallScreen ? 0.632 : 0.618), gaugeCx - gaugeR - mWx(m, isSmallScreen ? 78.0 : 88.0))
     let speedCy = divY + mHy(m, isCompactHero ? 82.0 : 91.0)
-    let speedText = "\(iMax(0, roundInt(s.speedKmh)))"
+    let speedText = dashboardSpeedText(s)
     let speedBasePt = isCompactHero
         ? (strLen(speedText) >= 3 ? 108.0 : 138.0)
         : (isSmallScreen
@@ -859,8 +859,7 @@ private func drawMotoHeroSpeed(
 ) {
     let m = ctx.metrics
     let s = ctx.s
-    let displaySpeed = iMax(0, roundInt(s.speedKmh))
-    let text = "\(displaySpeed)"
+    let text = dashboardSpeedText(s)
     let isSmallScreen = ctx.screen.width <= 520.0
     let basePt = compact
         ? (strLen(text) >= 3 ? 108.0 : 138.0)

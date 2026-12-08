@@ -55,6 +55,11 @@ fun computeScaleMetrics(screen: DashScreenProfile): DashScaleMetrics {
     return DashScaleMetrics( widthScale = ws, heightScale = hs, geomScale = gs, fontScale = fs, isCompactScreen = compact, isWideScreen = wide )
 }
 
+/// Current speed for the main dashboard readout, in whole km/h.
+fun dashboardSpeedText(snapshot: TelemetrySnapshot): String {
+    return "${iMax(0, roundInt(snapshot.speedKmh))}"
+}
+
 /// Scales a reference 848x480 geometric dimension proportionally without aspect distortion.
 fun mPx(m: DashScaleMetrics, v: Double): Double {
     return v * m.geomScale
