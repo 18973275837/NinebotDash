@@ -15,9 +15,9 @@ public let DASH_WIDTH: Double = 848.0
 public let DASH_HEIGHT: Double = 480.0
 public let DASH_PI: Double = 3.141592653589793
 
-public let NINEBOT_TOP_BAR = DashRect(x: 0.0, y: 0.0, width: 848.0, height: 48.0)
-public let NINEBOT_RIGHT_BOX = DashRect(x: 616.0, y: 48.0, width: 228.0, height: 220.0)
-public let NINEBOT_LEFT_NAV_BOX = DashRect(x: 4.0, y: 48.0, width: 228.0, height: 220.0)
+public let NINEBOT_TOP_BAR = DashRect(x: 0.0, y: 0.0, width: 848.0, height: 44.0)
+public let NINEBOT_RIGHT_BOX = DashRect(x: 642.0, y: 44.0, width: 202.0, height: 216.0)
+public let NINEBOT_LEFT_NAV_BOX = DashRect(x: 4.0, y: 44.0, width: 202.0, height: 216.0)
 
 public struct DashColor: Equatable, Sendable {
     public let r: Double
@@ -144,14 +144,14 @@ public struct DashScreenProfile: Equatable, Sendable {
         return brandOK && sizeOK
     }
 
-    /// Reference Ninebot 5-inch TFT (`848x480`, top status bar `0..48` + upper-right floating box `616..844 x 48..268`).
+    /// Reference Ninebot 5-inch TFT (`848x480`, top status bar `0..44` + upper-right floating box `642..844 x 44..260`).
     public static let fiveInch = DashScreenProfile(
         id: "5inch",
         displayName: "九号 5 寸 (848×480)",
         width: 848.0,
         height: 480.0,
         physicalInches: 5.0,
-        topInset: 48.0,
+        topInset: 44.0,
         floatingAnchor: .topRight,
         floatingKeepout: NINEBOT_RIGHT_BOX,
         brand: .ninebot,

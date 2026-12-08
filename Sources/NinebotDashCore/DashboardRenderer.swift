@@ -39,11 +39,11 @@ public final class DashboardRenderer {
     /// of the heaviest Live2D theme without thrashing, while evicting older themes on switch).
     public static let defaultSpriteCacheByteLimit = 28 * 1024 * 1024
 
-    /// Known Ninebot 5-inch native overlay regions measured on real hardware (848x480).
-    public static let ninebotTopStatusBarZone = CGRect(x: 0, y: 0, width: 848, height: 48)
-    public static let ninebotTopLeftZone = CGRect(x: 0, y: 0, width: 214, height: 48)
-    public static let ninebotTopRightBarZone = CGRect(x: 562, y: 0, width: 286, height: 48)
-    public static let ninebotRightFloatingBox = CGRect(x: 616, y: 48, width: 228, height: 220)
+    /// Known Ninebot 5-inch native overlay regions measured on real hardware (848x480 video centered in 854x480 panel).
+    public static let ninebotTopStatusBarZone = CGRect(x: 0, y: 0, width: 848, height: 44)
+    public static let ninebotTopLeftZone = CGRect(x: 0, y: 0, width: 244, height: 44)
+    public static let ninebotTopRightBarZone = CGRect(x: 590, y: 0, width: 258, height: 44)
+    public static let ninebotRightFloatingBox = CGRect(x: 642, y: 44, width: 202, height: 216)
 
     private struct PoolSizeKey: Hashable {
         let width: Int

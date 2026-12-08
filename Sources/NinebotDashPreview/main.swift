@@ -1281,14 +1281,14 @@ if CommandLine.arguments.contains("--self-test") {
                 let base = CVPixelBufferGetBaseAddress(navPB)!.assumingMemoryBound(to: UInt8.self)
                 let bpr = CVPixelBufferGetBytesPerRow(navPB)
                 var keepoutLeaks = 0
-                for y in 0..<48 {
+                for y in 0..<44 {
                     for x in 0..<848 {
                         let o = y * bpr + x * 4
                         if base[o] != 0 || base[o + 1] != 0 || base[o + 2] != 0 { keepoutLeaks += 1 }
                     }
                 }
-                for y in 48..<268 {
-                    for x in 616..<844 {
+                for y in 44..<260 {
+                    for x in 642..<844 {
                         let o = y * bpr + x * 4
                         if base[o] != 0 || base[o + 1] != 0 || base[o + 2] != 0 { keepoutLeaks += 1 }
                     }

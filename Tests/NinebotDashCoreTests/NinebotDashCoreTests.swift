@@ -1488,10 +1488,10 @@ final class NinebotDashCoreTests: XCTestCase {
             let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
             let bpr = CVPixelBufferGetBytesPerRow(pb)
             var lit = 0
-            for y in stride(from: 0, to: 268, by: 2) {
+            for y in stride(from: 0, to: 260, by: 2) {
                 for x in stride(from: 0, to: 848, by: 2) {
-                    let inTop = y < 48
-                    let inBox = x >= 616 && x < 844 && y >= 48
+                    let inTop = y < 44
+                    let inBox = x >= 642 && x < 844 && y >= 44
                     guard inTop || inBox else { continue }
                     let o = y * bpr + x * 4
                     if Int(base[o]) + Int(base[o + 1]) + Int(base[o + 2]) > 12 { lit += 1 }
@@ -1562,10 +1562,10 @@ final class NinebotDashCoreTests: XCTestCase {
             let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
             let bpr = CVPixelBufferGetBytesPerRow(pb)
             var lit = 0
-            for y in stride(from: 0, to: 268, by: 2) {
+            for y in stride(from: 0, to: 260, by: 2) {
                 for x in stride(from: 0, to: 848, by: 2) {
-                    let inTop = y < 48
-                    let inBox = x >= 616 && x < 844 && y >= 48
+                    let inTop = y < 44
+                    let inBox = x >= 642 && x < 844 && y >= 44
                     guard inTop || inBox else { continue }
                     let o = y * bpr + x * 4
                     if Int(base[o]) + Int(base[o + 1]) + Int(base[o + 2]) > 12 { lit += 1 }
@@ -1635,10 +1635,10 @@ final class NinebotDashCoreTests: XCTestCase {
             let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
             let bpr = CVPixelBufferGetBytesPerRow(pb)
             var lit = 0
-            for y in stride(from: 0, to: 268, by: 2) {
+            for y in stride(from: 0, to: 260, by: 2) {
                 for x in stride(from: 0, to: 848, by: 2) {
-                    let inTop = y < 48
-                    let inBox = x >= 616 && x < 844 && y >= 48
+                    let inTop = y < 44
+                    let inBox = x >= 642 && x < 844 && y >= 44
                     guard inTop || inBox else { continue }
                     let o = y * bpr + x * 4
                     if Int(base[o]) + Int(base[o + 1]) + Int(base[o + 2]) > 12 { lit += 1 }
@@ -1735,10 +1735,10 @@ final class NinebotDashCoreTests: XCTestCase {
             let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
             let bpr = CVPixelBufferGetBytesPerRow(pb)
             var lit = 0
-            for y in stride(from: 0, to: 268, by: 2) {
+            for y in stride(from: 0, to: 260, by: 2) {
                 for x in stride(from: 0, to: 848, by: 2) {
-                    let inTop = y < 48
-                    let inBox = x >= 616 && x < 844 && y >= 48
+                    let inTop = y < 44
+                    let inBox = x >= 642 && x < 844 && y >= 44
                     guard inTop || inBox else { continue }
                     let o = y * bpr + x * 4
                     if Int(base[o]) + Int(base[o + 1]) + Int(base[o + 2]) > 12 { lit += 1 }
@@ -1781,10 +1781,10 @@ final class NinebotDashCoreTests: XCTestCase {
         let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pbRegen)).assumingMemoryBound(to: UInt8.self)
         let bpr = CVPixelBufferGetBytesPerRow(pbRegen)
         var keepoutLit = 0
-        for y in stride(from: 0, to: 268, by: 2) {
+        for y in stride(from: 0, to: 260, by: 2) {
             for x in stride(from: 0, to: 848, by: 2) {
-                let inTop = y < 48
-                let inBox = x >= 616 && x < 844 && y >= 48
+                let inTop = y < 44
+                let inBox = x >= 642 && x < 844 && y >= 44
                 guard inTop || inBox else { continue }
                 let o = y * bpr + x * 4
                 if Int(base[o]) + Int(base[o + 1]) + Int(base[o + 2]) > 12 {
@@ -3340,8 +3340,8 @@ final class NinebotDashCoreTests: XCTestCase {
         let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
         let bpr = CVPixelBufferGetBytesPerRow(pb)
 
-        // Top forbidden bar (0..848 x 0..48) must be strictly pure black (0 non-black pixels)
-        for y in 0..<48 {
+        // Top forbidden bar (0..848 x 0..44) must be strictly pure black (0 non-black pixels)
+        for y in 0..<44 {
             for x in 0..<848 {
                 let off = y * bpr + x * 4
                 XCTAssertEqual(base[off], 0, "Top bar pixel (\(x),\(y)) B non-zero")
@@ -3349,19 +3349,19 @@ final class NinebotDashCoreTests: XCTestCase {
                 XCTAssertEqual(base[off + 2], 0, "Top bar pixel (\(x),\(y)) R non-zero")
             }
         }
-        // Right forbidden floating box (616..844 x 48..268) must be strictly pure black
-        for y in 48..<268 {
-            for x in 616..<844 {
+        // Right forbidden floating box (642..844 x 44..260) must be strictly pure black
+        for y in 44..<260 {
+            for x in 642..<844 {
                 let off = y * bpr + x * 4
                 XCTAssertEqual(base[off], 0, "Right box pixel (\(x),\(y)) B non-zero")
                 XCTAssertEqual(base[off + 1], 0, "Right box pixel (\(x),\(y)) G non-zero")
                 XCTAssertEqual(base[off + 2], 0, "Right box pixel (\(x),\(y)) R non-zero")
             }
         }
-        // Left symmetric navigation box (4..232 x 48..268) must have rich drawn content
+        // Left symmetric navigation box (4..206 x 44..260) must have rich drawn content
         var litLeftPixels = 0
-        for y in 48..<268 {
-            for x in 4..<232 {
+        for y in 44..<260 {
+            for x in 4..<206 {
                 let off = y * bpr + x * 4
                 if base[off] > 20 || base[off + 1] > 20 || base[off + 2] > 20 {
                     litLeftPixels += 1
@@ -3417,21 +3417,21 @@ final class NinebotDashCoreTests: XCTestCase {
         defer { CVPixelBufferUnlockBaseAddress(simplePB, .readOnly) }
         let simpleBase = try XCTUnwrap(CVPixelBufferGetBaseAddress(simplePB)).assumingMemoryBound(to: UInt8.self)
         let simpleBpr = CVPixelBufferGetBytesPerRow(simplePB)
-        for y in 0..<48 {
+        for y in 0..<44 {
             for x in 0..<848 {
                 let off = y * simpleBpr + x * 4
                 XCTAssertEqual(simpleBase[off] | simpleBase[off + 1] | simpleBase[off + 2], 0)
             }
         }
-        for y in 48..<268 {
-            for x in 616..<844 {
+        for y in 44..<260 {
+            for x in 642..<844 {
                 let off = y * simpleBpr + x * 4
                 XCTAssertEqual(simpleBase[off] | simpleBase[off + 1] | simpleBase[off + 2], 0)
             }
         }
         var litSimpleLeft = 0
-        for y in 52..<264 {
-            for x in 8..<228 {
+        for y in 48..<256 {
+            for x in 8..<202 {
                 let off = y * simpleBpr + x * 4
                 if simpleBase[off] > 25 || simpleBase[off + 1] > 25 || simpleBase[off + 2] > 25 {
                     litSimpleLeft += 1
@@ -3488,14 +3488,14 @@ final class NinebotDashCoreTests: XCTestCase {
         let mapBase = try XCTUnwrap(CVPixelBufferGetBaseAddress(mapPB)).assumingMemoryBound(to: UInt8.self)
         let mapBpr = CVPixelBufferGetBytesPerRow(mapPB)
         // Top keepout and right keepout remain strictly 0 non-black pixels even with rotated 512x512 backdrop
-        for y in 0..<48 {
+        for y in 0..<44 {
             for x in 0..<848 {
                 let off = y * mapBpr + x * 4
                 XCTAssertEqual(mapBase[off] | mapBase[off + 1] | mapBase[off + 2], 0)
             }
         }
-        for y in 48..<268 {
-            for x in 616..<844 {
+        for y in 44..<260 {
+            for x in 642..<844 {
                 let off = y * mapBpr + x * 4
                 XCTAssertEqual(mapBase[off] | mapBase[off + 1] | mapBase[off + 2], 0)
             }
@@ -4820,8 +4820,14 @@ final class NinebotDashCoreTests: XCTestCase {
         let ctxFullNav = beginReactiveThemeFrame(themeKey: "blade", canvas: canvas5, state: fx, powerFX: pfx, s: navSnap)
         let stageFullNav = resolveResponsiveStage(ctx: ctxFullNav, policy: .expandHeroWhenNoNav)
         XCTAssertTrue(stageFullNav.navSlot.isVisible)
+        XCTAssertEqual(DashScreenProfile.fiveInch.topInset, 44.0, accuracy: 0.01)
+        XCTAssertEqual(DashScreenProfile.fiveInch.floatingKeepout, DashRect(x: 642.0, y: 44.0, width: 202.0, height: 216.0))
+        XCTAssertEqual(NINEBOT_TOP_BAR, DashRect(x: 0.0, y: 0.0, width: 848.0, height: 44.0))
+        XCTAssertEqual(NINEBOT_LEFT_NAV_BOX, DashRect(x: 4.0, y: 44.0, width: 202.0, height: 216.0))
         XCTAssertEqual(stageFullNav.navSlot.rect.x, 4.0, accuracy: 0.5)
-        XCTAssertEqual(stageFullNav.navSlot.rect.width, 228.0, accuracy: 0.5)
+        XCTAssertEqual(stageFullNav.navSlot.rect.y, 44.0, accuracy: 0.5)
+        XCTAssertEqual(stageFullNav.navSlot.rect.width, 202.0, accuracy: 0.5)
+        XCTAssertEqual(stageFullNav.navSlot.rect.height, 216.0, accuracy: 0.5)
         XCTAssertGreaterThan(stageFullNav.upperHeroSlot.rect.minX, stageFullNav.navSlot.rect.maxX)
 
         // 2. Future Vehicle Model with Top-Left Native Keepout + Bottom Dock -> Automatic Right-Side Nav Mirroring!

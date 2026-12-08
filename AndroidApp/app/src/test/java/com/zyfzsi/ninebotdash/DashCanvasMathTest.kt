@@ -140,6 +140,11 @@ class DashCanvasMathTest {
             supportsAllScreens = false
         )
         assertTrue(DashScreenProfile.FIVE_INCH.isCoveredBy(ninebot5Only))
+        assertEquals(44.0, DashScreenProfile.FIVE_INCH.topInset, 0.001)
+        assertEquals(DashRect(0.0, 0.0, 848.0, 44.0), NINEBOT_TOP_BAR)
+        assertEquals(DashRect(642.0, 44.0, 202.0, 216.0), NINEBOT_RIGHT_BOX)
+        assertEquals(DashRect(4.0, 44.0, 202.0, 216.0), NINEBOT_LEFT_NAV_BOX)
+        assertEquals(NINEBOT_RIGHT_BOX, DashScreenProfile.FIVE_INCH.floatingKeepout)
         assertFalse(DashScreenProfile.FOUR_THREE_INCH.isCoveredBy(ninebot5Only))
         assertFalse(DashScreenProfile.CLEAN_FULL_SCREEN.isCoveredBy(ninebot5Only))
         assertFalse(DashScreenProfile.ULTRA_WIDE_SIDE_BAR.isCoveredBy(ninebot5Only))

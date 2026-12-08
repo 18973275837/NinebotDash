@@ -26,9 +26,9 @@ const val DASH_WIDTH: Double = 848.0
 const val DASH_HEIGHT: Double = 480.0
 const val DASH_PI: Double = 3.141592653589793
 
-val NINEBOT_TOP_BAR = DashRect(x = 0.0, y = 0.0, width = 848.0, height = 48.0)
-val NINEBOT_RIGHT_BOX = DashRect(x = 616.0, y = 48.0, width = 228.0, height = 220.0)
-val NINEBOT_LEFT_NAV_BOX = DashRect(x = 4.0, y = 48.0, width = 228.0, height = 220.0)
+val NINEBOT_TOP_BAR = DashRect(x = 0.0, y = 0.0, width = 848.0, height = 44.0)
+val NINEBOT_RIGHT_BOX = DashRect(x = 642.0, y = 44.0, width = 202.0, height = 216.0)
+val NINEBOT_LEFT_NAV_BOX = DashRect(x = 4.0, y = 44.0, width = 202.0, height = 216.0)
 
 data class DashColor(
     val r: Double,
@@ -96,7 +96,7 @@ data class DashScreenProfile(
             width = 848.0,
             height = 480.0,
             physicalInches = 5.0,
-            topInset = 48.0,
+            topInset = 44.0,
             floatingAnchor = KeepoutAnchor.TOP_RIGHT,
             floatingKeepout = NINEBOT_RIGHT_BOX,
             brand = DashboardBrand.NINEBOT,
