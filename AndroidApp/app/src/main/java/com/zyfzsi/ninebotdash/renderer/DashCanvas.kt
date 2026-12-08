@@ -289,6 +289,12 @@ enum class DashFontWeight {
     HEAVY
 }
 
+enum class DashFontDesign {
+    STANDARD,
+    MECHA,
+    SERIF_OS
+}
+
 enum class DashTextAlign {
     LEFT,
     CENTER,
@@ -369,6 +375,7 @@ interface DashCanvas {
     }
     fun setShadow(blur: Double, color: DashColor)
     fun clearShadow()
+    fun setFontDesign(design: DashFontDesign) {}
     fun fillRect(rect: DashRect, color: DashColor)
     fun fillPath(path: DashPath, color: DashColor)
     fun strokePath(

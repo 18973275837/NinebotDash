@@ -80,7 +80,7 @@ class DashCanvasMathTest {
 
     @Test
     fun allAutoRegisteredThemesDrawAcrossDeclaredScreenProfilesWithoutThrowing() {
-        assertEquals(15, DashboardTheme.officialThemes.size)
+        assertEquals(16, DashboardTheme.officialThemes.size)
         assertEquals(ThemeTier.COMMUNITY, DashboardTheme.HAJIMIAO.tier)
         assertEquals(ThemeTier.COMMUNITY, DashboardTheme.BIG_FISH.tier)
         assertEquals(ThemeTier.COMMUNITY, DashboardTheme.CLAUDE_NOBLE.tier)
@@ -110,7 +110,8 @@ class DashCanvasMathTest {
                         theme == DashboardTheme.FIREFLY ||
                         theme == DashboardTheme.AURORA_CHORD ||
                         theme == DashboardTheme.PURE_MAP ||
-                        theme == DashboardTheme.GEAR_SHIFT,
+                        theme == DashboardTheme.GEAR_SHIFT ||
+                        theme == DashboardTheme.FREEDOM,
                     theme.isContinuousDynamic
                 )
             }
@@ -476,9 +477,15 @@ class DashCanvasMathTest {
 
     @Test
     fun pluggableNitroEffectDispatchAndActiveMixChannels() {
+        val customNitroThemes = setOf(DashboardTheme.FREEDOM)
         for (theme in DashboardTheme.entries) {
-            assertFalse("${theme.rawValue} without nitroEntry must default to built-in Nitro", theme.capabilities.hasCustomNitroEffect)
-            assertFalse(theme.capabilities.nitroOpaqueTakeover)
+            if (theme in customNitroThemes) {
+                assertTrue("${theme.rawValue} declares custom nitroEntry", theme.capabilities.hasCustomNitroEffect)
+                assertTrue("${theme.rawValue} declares nitroOpaqueTakeover", theme.capabilities.nitroOpaqueTakeover)
+            } else {
+                assertFalse("${theme.rawValue} without nitroEntry must default to built-in Nitro", theme.capabilities.hasCustomNitroEffect)
+                assertFalse(theme.capabilities.nitroOpaqueTakeover)
+            }
         }
 
         val fx = NitroOverlayFXState()
@@ -523,6 +530,7 @@ class DashCanvasMathTest {
         assertEquals(1.0, fxStatic.activeMix, 1e-6)
         assertEquals(1.0, fxStatic.takeoverMix, 1e-6)
         assertTrue(shouldSkipBaseThemeForNitro(DashboardTheme.CYBER_SPORT, fxStatic))
+        assertTrue(shouldSkipBaseThemeForNitro(DashboardTheme.FREEDOM, fxStatic))
 
         // Verify dispatchGeneratedNitroEffect skips drawing when idle and draws default Nitro when active
         var drawOps = 0

@@ -343,6 +343,12 @@ public enum DashFontWeight: String, Sendable, Hashable {
     case heavy
 }
 
+public enum DashFontDesign: String, Sendable, Hashable {
+    case standard
+    case mecha
+    case serifOS
+}
+
 public enum DashTextAlign: String, Sendable, Hashable {
     case left
     case center
@@ -417,6 +423,7 @@ public protocol DashCanvas: AnyObject {
     func clipOutNinebotKeepouts()
     func setShadow(blur: Double, color: DashColor)
     func clearShadow()
+    func setFontDesign(design: DashFontDesign)
     func fillRect(rect: DashRect, color: DashColor)
     func fillPath(path: DashPath, color: DashColor)
     func strokePath(path: DashPath, color: DashColor, lineWidth: Double, cap: DashLineCap, join: DashLineJoin, dash: [Double]?)
@@ -476,6 +483,8 @@ public extension DashCanvas {
     func clipOutNinebotKeepouts() {
         clipOutKeepouts()
     }
+
+    func setFontDesign(design: DashFontDesign) {}
 
     func clipPath(path: DashPath) {
         clipPath(path: path, evenOdd: false)
