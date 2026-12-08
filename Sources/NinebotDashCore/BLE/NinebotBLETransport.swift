@@ -439,6 +439,11 @@ public final class MockNinebotV2VehicleResponder {
         _ = lock.withLock { dropRegisters.insert(key) }
     }
 
+    public func restoreRegister(board: UInt8, register: UInt8) {
+        let key = (UInt16(board) << 8) | UInt16(register)
+        _ = lock.withLock { dropRegisters.remove(key) }
+    }
+
     public func attach(to transport: MockBLETransport) {
         transport.onWriteHook = { [weak self, weak transport] wire in
             guard let self, let transport else { return }

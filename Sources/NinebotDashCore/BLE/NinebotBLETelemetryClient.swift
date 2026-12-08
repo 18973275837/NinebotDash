@@ -61,6 +61,9 @@ public final class NinebotBLETelemetryClient {
         public var requestTimeoutSec: TimeInterval
         public var pollIntervalSec: TimeInterval
         public var backgroundStandbyPollIntervalSec: TimeInterval
+        public var externalControllerYieldPollIntervalSec: TimeInterval
+        public var tirePressureRefreshIntervalSec: TimeInterval
+        public var tirePressureRetryCooldownSec: TimeInterval
         public var registerCooldownSec: TimeInterval
         public var maxRegisterCooldownSec: TimeInterval
         public var maxConsecutiveTimeouts: Int
@@ -76,6 +79,9 @@ public final class NinebotBLETelemetryClient {
             requestTimeoutSec: 0.45,
             pollIntervalSec: 0.040,
             backgroundStandbyPollIntervalSec: 2.0,
+            externalControllerYieldPollIntervalSec: 1.2,
+            tirePressureRefreshIntervalSec: 30.0,
+            tirePressureRetryCooldownSec: 8.0,
             registerCooldownSec: 15.0,
             maxRegisterCooldownSec: 300.0,
             maxConsecutiveTimeouts: 4,
@@ -92,6 +98,9 @@ public final class NinebotBLETelemetryClient {
             requestTimeoutSec: TimeInterval = 0.45,
             pollIntervalSec: TimeInterval = 0.040,
             backgroundStandbyPollIntervalSec: TimeInterval = 2.0,
+            externalControllerYieldPollIntervalSec: TimeInterval = 1.2,
+            tirePressureRefreshIntervalSec: TimeInterval = 30.0,
+            tirePressureRetryCooldownSec: TimeInterval = 8.0,
             registerCooldownSec: TimeInterval = 15.0,
             maxRegisterCooldownSec: TimeInterval = 300.0,
             maxConsecutiveTimeouts: Int = 4,
@@ -106,6 +115,9 @@ public final class NinebotBLETelemetryClient {
             self.requestTimeoutSec = requestTimeoutSec
             self.pollIntervalSec = pollIntervalSec
             self.backgroundStandbyPollIntervalSec = max(pollIntervalSec, backgroundStandbyPollIntervalSec)
+            self.externalControllerYieldPollIntervalSec = max(pollIntervalSec, externalControllerYieldPollIntervalSec)
+            self.tirePressureRefreshIntervalSec = max(pollIntervalSec, tirePressureRefreshIntervalSec)
+            self.tirePressureRetryCooldownSec = max(pollIntervalSec, tirePressureRetryCooldownSec)
             self.registerCooldownSec = registerCooldownSec
             self.maxRegisterCooldownSec = max(registerCooldownSec, maxRegisterCooldownSec)
             self.maxConsecutiveTimeouts = maxConsecutiveTimeouts
@@ -225,10 +237,14 @@ public final class NinebotBLETelemetryClient {
     private var reconnectAttempt = 0
     private var highFreqStep = 0
     private var lowFreqIndex = 0
+    private var yieldLowFreqIndex = 0
+    private var yieldLastPolledOverlay = false
     private var pollsSinceLastLowFreq = 0
     private var externalControllerYieldMode = false
     private var backgroundStandbyMode = false
     private var standbyPollStep = 0
+    private var hasEverReceivedTireSamples = false
+    private var consecutiveEmptyTireReads = 0
     private var nitroPollingEnabled = false
     private var lastNosPollUptime: TimeInterval = 0
     private var consecutiveZeroNosReads: Int = 0
@@ -309,7 +325,8 @@ public final class NinebotBLETelemetryClient {
             guard let self, self.externalControllerYieldMode != enabled else { return }
             self.externalControllerYieldMode = enabled
             if enabled {
-                self.emitLog("外接控制器已接管车速与功率，九号蓝牙自动降频保活（保留自动开屏、锁车状态与原车电量/续航）")
+                self.yieldLastPolledOverlay = false
+                self.emitLog("外接控制器已接管车速与功率，九号蓝牙自动降频保活（保留自动开屏、锁车状态、原厂胎压与原车电量/续航）")
             } else {
                 self.emitLog("外接控制器已离线或关闭车速接管，九号蓝牙恢复高频遥测轮询")
                 if !self.backgroundStandbyMode && self.userWantsConnection && self.session?.isAuthenticated == true && self.inFlight == nil {
@@ -337,6 +354,11 @@ public final class NinebotBLETelemetryClient {
                     }
                 }
             } else {
+                // Clear stale TPMS cooldown/fail state left over from power-off standby so auto-cast wake probes immediately.
+                self.perFieldCooldownUntil.removeValue(forKey: .tirePressure)
+                self.perFieldFailCounts[.tirePressure] = 0
+                self.consecutiveEmptyTireReads = 0
+                self.yieldLastPolledOverlay = false
                 if isAuthed {
                     self.emitLog("回到前台或开始推流，九号蓝牙已恢复正常遥测轮询")
                     if self.inFlight == nil {
@@ -361,6 +383,12 @@ public final class NinebotBLETelemetryClient {
     private let lowFreqOrder: [NinebotTelemetryField] = [
         .battery, .voltage, .disStatus, .remainingRange, .estimatedRange,
         .tripDistance, .tripDuration, .tirePressure, .tripMaxSpeed, .tripAvgSpeed, .mainPower
+    ]
+
+    /// Focused low-frequency rotation while an external controller owns live speed/power/trip metrics:
+    /// skips controller-owned trip statistics so lock state, battery/voltage, factory TPMS, and range stay fresh.
+    private let yieldLowFreqOrder: [NinebotTelemetryField] = [
+        .disStatus, .battery, .voltage, .tirePressure, .remainingRange, .estimatedRange, .mainPower
     ]
 
     private var _state: NinebotBLEConnectionState = .disconnected
@@ -465,6 +493,10 @@ public final class NinebotBLETelemetryClient {
             self.everSucceededFields.removeAll()
             self.voltageProbeIndex = 0
             self.lockedVoltageCandidateIndex = nil
+            self.yieldLowFreqIndex = 0
+            self.yieldLastPolledOverlay = false
+            self.hasEverReceivedTireSamples = false
+            self.consecutiveEmptyTireReads = 0
             self.lastGearPollUptime = 0
             self.lastGearChangeUptime = 0
             self.lastKnownSpeedKmh = 0
@@ -560,6 +592,10 @@ public final class NinebotBLETelemetryClient {
             self.everSucceededFields.removeAll()
             self.voltageProbeIndex = 0
             self.lockedVoltageCandidateIndex = nil
+            self.yieldLowFreqIndex = 0
+            self.yieldLastPolledOverlay = false
+            self.hasEverReceivedTireSamples = false
+            self.consecutiveEmptyTireReads = 0
             self.lastSpeedSuccessUptime = 0
             self.speedWindowStart = 0
             self.speedWindowCount = 0
@@ -662,6 +698,10 @@ public final class NinebotBLETelemetryClient {
             self.lastNosPollUptime = 0
             self.consecutiveZeroNosReads = 0
             self.loggedFactoryNosDetected = false
+            self.yieldLowFreqIndex = 0
+            self.yieldLastPolledOverlay = false
+            self.hasEverReceivedTireSamples = false
+            self.consecutiveEmptyTireReads = 0
             self.lastGearPollUptime = 0
             self.lastGearChangeUptime = 0
             self.lastKnownSpeedKmh = 0
@@ -951,6 +991,11 @@ public final class NinebotBLETelemetryClient {
         lastSpeedSuccessUptime = 0
         speedWindowStart = 0
         speedWindowCount = 0
+        yieldLastPolledOverlay = false
+        hasEverReceivedTireSamples = false
+        consecutiveEmptyTireReads = 0
+        perFieldCooldownUntil.removeValue(forKey: .tirePressure)
+        perFieldFailCounts[.tirePressure] = 0
         lastGearPollUptime = 0
         lastGearChangeUptime = 0
         lastKnownSpeedKmh = 0
@@ -1282,8 +1327,36 @@ public final class NinebotBLETelemetryClient {
 
             let nowUptime = ProcessInfo.processInfo.systemUptime
             let hadPriorTireSamples = stateLock.withLock { _telemetry.tirePressure.hasSamples }
+            var preservedTransientEmptyTire = false
             var updatedTelemetry: VehicleBLETelemetry?
             let decodedOK = stateLock.withLock { () -> Bool in
+                if current.field == .tirePressure {
+                    guard let decoded = TirePressureReading.decode(resp.payload) else {
+                        _failedReads += 1
+                        if !hasEverReceivedTireSamples || (perFieldFailCounts[.tirePressure] ?? 0) >= 1 {
+                            _telemetry.clearField(.tirePressure)
+                            updatedTelemetry = _telemetry
+                        }
+                        return false
+                    }
+                    _successfulReads += 1
+                    if decoded.hasSamples {
+                        _telemetry.tirePressure = decoded
+                        _telemetry.lastTireUpdatedUptime = nowUptime
+                        _telemetry.lastUpdatedAt = Date()
+                        updatedTelemetry = _telemetry
+                    } else if hasEverReceivedTireSamples && hadPriorTireSamples && consecutiveEmptyTireReads == 0 {
+                        // Preserve last valid TPMS reading across a single transient all-zero frame;
+                        // a fast follow-up poll confirms whether sensors actually went offline.
+                        preservedTransientEmptyTire = true
+                    } else {
+                        _telemetry.tirePressure = decoded
+                        _telemetry.lastTireUpdatedUptime = nowUptime
+                        _telemetry.lastUpdatedAt = Date()
+                        updatedTelemetry = _telemetry
+                    }
+                    return true
+                }
                 let ok = _telemetry.applyDecodedPayload(
                     resp.payload,
                     for: current.field,
@@ -1307,11 +1380,27 @@ public final class NinebotBLETelemetryClient {
             if decodedOK {
                 perFieldFailCounts[current.field] = 0
                 if current.field == .tirePressure {
-                    // TPMS sensors report slowly; poll every 30s so 5-6 Hz speed/power stays uncontested.
-                    perFieldCooldownUntil[.tirePressure] = nowUptime + 30.0
                     let hasNow = stateLock.withLock { _telemetry.tirePressure.hasSamples }
-                    if hasNow && !hadPriorTireSamples {
-                        emitLog("原厂胎压与胎温 (0x04:0x8A) 已收到有效回包")
+                    if hasNow && !preservedTransientEmptyTire {
+                        hasEverReceivedTireSamples = true
+                        consecutiveEmptyTireReads = 0
+                        // TPMS sensors report slowly; poll every 30s so 5-6 Hz speed/power stays uncontested.
+                        perFieldCooldownUntil[.tirePressure] = nowUptime + timing.tirePressureRefreshIntervalSec
+                        if !hadPriorTireSamples {
+                            emitLog("原厂胎压与胎温 (0x04:0x8A) 已收到有效回包")
+                        }
+                    } else {
+                        consecutiveEmptyTireReads = min(consecutiveEmptyTireReads + 1, 100)
+                        let emptyCooldown: TimeInterval
+                        if preservedTransientEmptyTire || (!hasEverReceivedTireSamples && consecutiveEmptyTireReads <= 3) {
+                            // Cold-boot grace window & single transient-zero recheck
+                            emptyCooldown = timing.tirePressureRetryCooldownSec
+                        } else if consecutiveEmptyTireReads >= 6 {
+                            emptyCooldown = max(60.0, timing.tirePressureRefreshIntervalSec * 2.0)
+                        } else {
+                            emptyCooldown = timing.tirePressureRefreshIntervalSec
+                        }
+                        perFieldCooldownUntil[.tirePressure] = nowUptime + emptyCooldown
                     }
                 } else {
                     perFieldCooldownUntil.removeValue(forKey: current.field)
@@ -1376,12 +1465,30 @@ public final class NinebotBLETelemetryClient {
                 }
             } else if current.field == .voltage {
                 advanceVoltageProbeCandidateOnQueue(reason: "返回值不在主电瓶区间 (25V..115V)")
+            } else if current.field == .tirePressure {
+                let fails = (perFieldFailCounts[.tirePressure] ?? 0) + 1
+                perFieldFailCounts[.tirePressure] = fails
+                let cd: TimeInterval
+                if hasEverReceivedTireSamples {
+                    cd = fails == 1
+                        ? timing.tirePressureRetryCooldownSec
+                        : min(60.0, timing.registerCooldownSec * pow(2.0, Double(min(fails - 2, 2))))
+                } else {
+                    cd = fails == 1
+                        ? timing.registerCooldownSec
+                        : (fails == 2 ? max(60.0, timing.registerCooldownSec) : min(timing.maxRegisterCooldownSec, 300.0))
+                }
+                perFieldCooldownUntil[.tirePressure] = nowUptime + cd
+                if !hasEverReceivedTireSamples || fails >= 2 {
+                    emitLog("寄存器 \(current.field.displayName) 返回无效值或长度不足（\(resp.payload.count)B），已降级显示 --")
+                } else {
+                    emitLog("原厂胎压回包异常（\(resp.payload.count)B），保留当前读数并在 \(Int(cd))s 后重试")
+                }
             } else {
                 let fails = (perFieldFailCounts[current.field] ?? 0) + 1
                 perFieldFailCounts[current.field] = fails
-                if current.field == .tirePressure || fails >= 2 {
-                    let cd = current.field == .tirePressure ? (fails == 1 ? 60.0 : 300.0) : timing.registerCooldownSec
-                    perFieldCooldownUntil[current.field] = nowUptime + cd
+                if fails >= 2 {
+                    perFieldCooldownUntil[current.field] = nowUptime + timing.registerCooldownSec
                 }
                 emitLog("寄存器 \(current.field.displayName) 返回无效值或长度不足（\(resp.payload.count)B），已降级显示 --")
             }
@@ -1420,7 +1527,7 @@ public final class NinebotBLETelemetryClient {
             if backgroundStandbyMode && !hasPendingTFT {
                 interval = max(timing.pollIntervalSec, timing.backgroundStandbyPollIntervalSec)
             } else if externalControllerYieldMode && !hasPendingTFT {
-                interval = max(timing.pollIntervalSec, 1.2)
+                interval = max(timing.pollIntervalSec, timing.externalControllerYieldPollIntervalSec)
             } else {
                 interval = timing.pollIntervalSec
             }
@@ -1930,24 +2037,59 @@ public final class NinebotBLETelemetryClient {
 
         if externalControllerYieldMode {
             // Yield BLE radio airtime to the external motor controller: skip high-frequency
-            // speed/power reads and only cycle low-frequency vehicle metadata (battery, voltage,
-            // range, DIS lock/power state, main power, gear, and optional factory NOS).
-            if nitroPollingEnabled && isReady(.nos) && (lastNosPollUptime == 0 || now - lastNosPollUptime >= 1.2) {
-                lastNosPollUptime = now
-                return .nos
+            // speed/power and controller-owned trip reads while fairly cycling essential vehicle
+            // metadata (DIS lock/power, battery, voltage, factory TPMS, range, main power) alongside
+            // optional NOS / gear overlays so overlays can NEVER starve low-frequency metadata.
+            func nextReadyYieldLowFreq() -> (index: Int, field: NinebotTelemetryField)? {
+                for offset in 0..<yieldLowFreqOrder.count {
+                    let idx = (yieldLowFreqIndex + offset) % yieldLowFreqOrder.count
+                    let candidate = yieldLowFreqOrder[idx]
+                    if isReady(candidate) {
+                        return (idx, candidate)
+                    }
+                }
+                return nil
             }
-            if gearPollingMode != .off && isReady(.gear) && (lastGearPollUptime == 0 || now - lastGearPollUptime >= 2.4) {
+
+            let baseYieldInterval = timing.externalControllerYieldPollIntervalSec
+            let nosInterval = (!loggedFactoryNosDetected && consecutiveZeroNosReads >= 6)
+                ? max(5.0, baseYieldInterval * 4.0)
+                : max(baseYieldInterval * 2.0, timing.pollIntervalSec)
+            let gearInterval = max(baseYieldInterval * 2.0, timing.pollIntervalSec)
+
+            let readyLowFreq = nextReadyYieldLowFreq()
+            if yieldLastPolledOverlay, let chosen = readyLowFreq {
+                yieldLastPolledOverlay = false
+                yieldLowFreqIndex = (chosen.index + 1) % yieldLowFreqOrder.count
+                pollsSinceLastLowFreq = 0
+                return chosen.field
+            }
+            let nosDue = nitroPollingEnabled && isReady(.nos) && (lastNosPollUptime == 0 || now - lastNosPollUptime >= nosInterval)
+            let gearDue = gearPollingMode != .off && isReady(.gear) && (lastGearPollUptime == 0 || now - lastGearPollUptime >= gearInterval)
+            if nosDue && gearDue {
+                if lastGearPollUptime < lastNosPollUptime {
+                    lastGearPollUptime = now
+                    yieldLastPolledOverlay = true
+                    return .gear
+                } else {
+                    lastNosPollUptime = now
+                    yieldLastPolledOverlay = true
+                    return .nos
+                }
+            } else if nosDue {
+                lastNosPollUptime = now
+                yieldLastPolledOverlay = true
+                return .nos
+            } else if gearDue {
                 lastGearPollUptime = now
+                yieldLastPolledOverlay = true
                 return .gear
             }
-            for offset in 0..<lowFreqOrder.count {
-                let idx = (lowFreqIndex + offset) % lowFreqOrder.count
-                let candidate = lowFreqOrder[idx]
-                if isReady(candidate) {
-                    lowFreqIndex = (idx + 1) % lowFreqOrder.count
-                    pollsSinceLastLowFreq = 0
-                    return candidate
-                }
+            if let chosen = readyLowFreq {
+                yieldLastPolledOverlay = false
+                yieldLowFreqIndex = (chosen.index + 1) % yieldLowFreqOrder.count
+                pollsSinceLastLowFreq = 0
+                return chosen.field
             }
             return nil
         }
@@ -2119,16 +2261,43 @@ public final class NinebotBLETelemetryClient {
             if fieldFails == 2 {
                 emitLog("实时车速寄存器偶发超时，保持高优先重试（不降级冷却）")
             }
-        } else if current.field == .tirePressure || fieldFails >= 2 {
+        } else if current.field == .tirePressure {
             let cooldown: TimeInterval
-            if current.field == .tirePressure {
-                cooldown = fieldFails == 1 ? max(60.0, timing.registerCooldownSec) : min(timing.maxRegisterCooldownSec, 300.0)
+            let shouldClear: Bool
+            if hasEverReceivedTireSamples {
+                if fieldFails == 1 {
+                    cooldown = timing.tirePressureRetryCooldownSec
+                    shouldClear = false
+                } else {
+                    let expPower = Double(min(fieldFails - 2, 2))
+                    cooldown = min(60.0, timing.registerCooldownSec * pow(2.0, expPower))
+                    shouldClear = fieldFails >= 3
+                }
             } else {
-                // Exponential cooldown backoff (e.g. 15s -> 30s -> 60s -> 120s -> 240s -> 300s)
-                // so unsupported registers on a given model stop stalling the serial bus.
-                let expPower = Double(min(fieldFails - 2, 5))
-                cooldown = min(timing.maxRegisterCooldownSec, timing.registerCooldownSec * pow(2.0, expPower))
+                if fieldFails == 1 {
+                    cooldown = timing.registerCooldownSec
+                } else if fieldFails == 2 {
+                    cooldown = max(60.0, timing.registerCooldownSec)
+                } else {
+                    cooldown = min(timing.maxRegisterCooldownSec, 300.0)
+                }
+                shouldClear = true
             }
+            perFieldCooldownUntil[.tirePressure] = ProcessInfo.processInfo.systemUptime + cooldown
+            if shouldClear {
+                degradedSnap = stateLock.withLock {
+                    _telemetry.clearField(.tirePressure)
+                    return _telemetry
+                }
+                emitLog("寄存器 \(current.field.displayName) (0x\(String(format: "%02X", current.spec.board)):0x\(String(format: "%02X", current.spec.register))) 连续超时，已降级为 -- 并冷却 \(Int(cooldown))s")
+            } else {
+                emitLog("原厂胎压偶发超时（第 \(fieldFails) 次），保留当前读数并在 \(Int(cooldown))s 后重试")
+            }
+        } else if fieldFails >= 2 {
+            // Exponential cooldown backoff (e.g. 15s -> 30s -> 60s -> 120s -> 240s -> 300s)
+            // so unsupported registers on a given model stop stalling the serial bus.
+            let expPower = Double(min(fieldFails - 2, 5))
+            let cooldown = min(timing.maxRegisterCooldownSec, timing.registerCooldownSec * pow(2.0, expPower))
             perFieldCooldownUntil[current.field] = ProcessInfo.processInfo.systemUptime + cooldown
             if current.field == .voltage {
                 voltageProbeIndex = 0
@@ -2238,6 +2407,11 @@ public final class NinebotBLETelemetryClient {
         lastSpeedSuccessUptime = 0
         speedWindowStart = 0
         speedWindowCount = 0
+        yieldLastPolledOverlay = false
+        hasEverReceivedTireSamples = false
+        consecutiveEmptyTireReads = 0
+        perFieldCooldownUntil.removeValue(forKey: .tirePressure)
+        perFieldFailCounts[.tirePressure] = 0
         lastGearPollUptime = 0
         lastGearChangeUptime = 0
         lastKnownSpeedKmh = 0

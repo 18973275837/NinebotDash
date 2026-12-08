@@ -402,6 +402,11 @@ class MockNinebotV2VehicleResponder(
         synchronized(lock) { dropRegisters.add(key) }
     }
 
+    fun restoreRegister(board: Int, register: Int) {
+        val key = ((board and 0xFF) shl 8) or (register and 0xFF)
+        synchronized(lock) { dropRegisters.remove(key) }
+    }
+
     fun attach(transport: MockBLETransport) {
         transport.onWriteHook = { wire -> handleIncomingWire(wire, transport) }
     }

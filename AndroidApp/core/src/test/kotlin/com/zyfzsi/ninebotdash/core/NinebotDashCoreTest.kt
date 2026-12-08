@@ -3468,6 +3468,146 @@ class NinebotDashCoreTest {
     }
 
     @Test
+    fun testExternalControllerYieldModePreservesTPMSWithoutNosStarvationOrTransientDrop() {
+        // 1. Regression for Issue #85: Yield mode + active NOS + active gear must NEVER starve TPMS (0x04:0x8A)
+        val transport = MockBLETransport()
+        val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16)
+        vehicle.setRegisterUInt16LE(0x01, 0xB2, 0)
+        vehicle.setRegisterUInt16LE(0x01, 0xB5, 82)
+        vehicle.setRegisterUInt16LE(0x01, 0x33, 7420)
+        vehicle.setRegisterUInt16LE(0x01, 0x5E, 0x0132) // 50% NOS open
+        vehicle.setRegisterUInt16LE(0x01, 0x09, 2)      // Gear D
+        vehicle.setRawRegister(0x04, 0x8A, byteArrayOf(1, 0, 130.toByte(), 120, 70, 65, 0, 0, 0, 0)) // F=2.4 R=2.6
+        vehicle.attach(transport)
+
+        val fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0,
+            requestTimeoutSec = 0.05,
+            pollIntervalSec = 0.01,
+            backgroundStandbyPollIntervalSec = 0.05,
+            externalControllerYieldPollIntervalSec = 0.015,
+            tirePressureRefreshIntervalSec = 0.06,
+            tirePressureRetryCooldownSec = 0.16,
+            registerCooldownSec = 0.40,
+            maxRegisterCooldownSec = 2.0,
+            maxConsecutiveTimeouts = 4,
+            maxConsecutiveMACErrors = 2,
+            reconnectBaseDelaySec = 0.1,
+            reconnectMaxDelaySec = 0.2
+        )
+        val client = NinebotBLETelemetryClient(transport, fastTiming)
+        client.setExternalControllerYieldMode(true)
+        client.setNitroPollingEnabled(true)
+        client.setGearPollingMode(NinebotGearPollingMode.STANDARD)
+        client.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+
+        val d1 = System.currentTimeMillis() + 2500L
+        while (System.currentTimeMillis() < d1 && !(client.telemetry.tirePressure.hasSamples &&
+                client.telemetry.nosPercent == 50 &&
+                client.telemetry.gearRaw == 2 &&
+                client.telemetry.batteryPercent == 82)
+        ) {
+            Thread.sleep(10)
+        }
+        client.syncBarrier()
+        assertTrue(client.telemetry.tirePressure.hasSamples)
+        assertEquals(2.4, client.telemetry.tirePressure.frontPressureBar ?: -1.0, 0.001)
+        assertEquals(2.6, client.telemetry.tirePressure.rearPressureBar ?: -1.0, 0.001)
+        assertEquals(50, client.telemetry.nosPercent)
+        assertEquals(2, client.telemetry.gearRaw)
+        val readReqs = vehicle.auditedRequests.filter { !it.isHandshake && it.command == 0x01 }
+        assertFalse(readReqs.any { it.board == 0x01 && (it.register == 0x26 || it.register == 0xBD) })
+        assertFalse(readReqs.any { it.board == 0x01 && (it.register == 0xB9 || it.register == 0xBA) })
+
+        // 2. Single transient TPMS timeout must preserve existing reading and recover on fast retry cooldown
+        val failsBefore = client.readStats.second
+        vehicle.dropRegister(0x04, 0x8A)
+        val dTimeout = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < dTimeout && client.readStats.second <= failsBefore) {
+            Thread.sleep(10)
+        }
+        assertTrue(client.readStats.second > failsBefore)
+        assertTrue(client.telemetry.tirePressure.hasSamples)
+        assertEquals(2.4, client.telemetry.tirePressure.frontPressureBar ?: -1.0, 0.001)
+
+        vehicle.setRawRegister(0x04, 0x8A, byteArrayOf(1, 0, 135.toByte(), 125, 72, 66, 0, 0, 0, 0)) // F=2.5 R=2.7
+        vehicle.restoreRegister(0x04, 0x8A)
+        val dRecover = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < dRecover && kotlin.math.abs((client.telemetry.tirePressure.frontPressureBar ?: 0.0) - 2.5) > 0.005) {
+            Thread.sleep(10)
+        }
+        assertEquals(2.5, client.telemetry.tirePressure.frontPressureBar ?: -1.0, 0.001)
+        assertEquals(2.7, client.telemetry.tirePressure.rearPressureBar ?: -1.0, 0.001)
+
+        // Single transient all-zero TPMS payload must also preserve existing reading until verified
+        val tpReqsBeforeZero = vehicle.auditedRequests.count { !it.isHandshake && it.board == 0x04 && it.register == 0x8A }
+        vehicle.setRawRegister(0x04, 0x8A, ByteArray(10))
+        val dZero = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < dZero &&
+            vehicle.auditedRequests.count { !it.isHandshake && it.board == 0x04 && it.register == 0x8A } <= tpReqsBeforeZero
+        ) {
+            Thread.sleep(10)
+        }
+        client.syncBarrier()
+        assertEquals(2.5, client.telemetry.tirePressure.frontPressureBar ?: -1.0, 0.001)
+        client.shutdown()
+
+        // 3. Cold-boot all-zero TPMS fast retry + standby wake clears stale TPMS cooldown immediately
+        val t2 = MockBLETransport()
+        val v2 = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16)
+        v2.setRegisterUInt16LE(0x01, 0xB2, 0)
+        v2.setRegisterUInt16LE(0x01, 0xB5, 80)
+        v2.setRegisterUInt16LE(0x01, 0x33, 7300)
+        v2.setRawRegister(0x04, 0x8A, ByteArray(10))
+        v2.attach(t2)
+
+        val longRefreshTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0,
+            requestTimeoutSec = 0.05,
+            pollIntervalSec = 0.01,
+            backgroundStandbyPollIntervalSec = 0.05,
+            externalControllerYieldPollIntervalSec = 0.015,
+            tirePressureRefreshIntervalSec = 5.0,
+            tirePressureRetryCooldownSec = 0.04,
+            registerCooldownSec = 0.2,
+            maxRegisterCooldownSec = 2.0,
+            maxConsecutiveTimeouts = 4,
+            maxConsecutiveMACErrors = 2,
+            reconnectBaseDelaySec = 0.1,
+            reconnectMaxDelaySec = 0.2
+        )
+        val c2 = NinebotBLETelemetryClient(t2, longRefreshTiming)
+        c2.setExternalControllerYieldMode(true)
+        c2.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+
+        val dFirstZero = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < dFirstZero &&
+            v2.auditedRequests.none { !it.isHandshake && it.board == 0x04 && it.register == 0x8A }
+        ) {
+            Thread.sleep(10)
+        }
+        assertTrue(v2.auditedRequests.any { !it.isHandshake && it.board == 0x04 && it.register == 0x8A })
+
+        v2.setRawRegister(0x04, 0x8A, byteArrayOf(1, 0, 125, 115, 68, 63, 0, 0, 0, 0)) // F=2.3 R=2.5
+        val dWakeSample = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < dWakeSample && kotlin.math.abs((c2.telemetry.tirePressure.frontPressureBar ?: 0.0) - 2.3) > 0.005) {
+            Thread.sleep(10)
+        }
+        assertEquals(2.3, c2.telemetry.tirePressure.frontPressureBar ?: -1.0, 0.001)
+
+        v2.setRawRegister(0x04, 0x8A, byteArrayOf(1, 0, 120, 110, 66, 61, 0, 0, 0, 0)) // F=2.2 R=2.4
+        c2.setBackgroundStandbyMode(true)
+        c2.syncBarrier()
+        c2.setBackgroundStandbyMode(false)
+        val dStandbyWake = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < dStandbyWake && kotlin.math.abs((c2.telemetry.tirePressure.frontPressureBar ?: 0.0) - 2.2) > 0.005) {
+            Thread.sleep(10)
+        }
+        assertEquals(2.2, c2.telemetry.tirePressure.frontPressureBar ?: -1.0, 0.001)
+        c2.shutdown()
+    }
+
+    @Test
     fun testFactoryTPMSRealVehicleSentinelGuardsAndGen2TripSync() {
         assertNull(TirePressureReading.decode(byteArrayOf(0, 0, 130.toByte(), 120, 70, 65)))
         val emptyTp = TirePressureReading.decode(ByteArray(10))!!

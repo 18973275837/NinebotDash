@@ -4756,6 +4756,150 @@ final class NinebotDashCoreTests: XCTestCase {
         nbClient.syncBarrier()
     }
 
+    func testExternalControllerYieldModePreservesTPMSWithoutNosStarvationOrTransientDrop() throws {
+        // 1. Regression for Issue #85: Yield mode + active NOS + active gear must NEVER starve TPMS (0x04:0x8A)
+        let transport = MockBLETransport()
+        let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        vehicle.setRegister(board: 0x01, register: 0xB2, uint16LE: 0)      // unlocked / powered on
+        vehicle.setRegister(board: 0x01, register: 0xB5, uint16LE: 82)     // 82% battery
+        vehicle.setRegister(board: 0x01, register: 0x33, uint16LE: 7420)   // 74.20V
+        vehicle.setRegister(board: 0x01, register: 0x5E, uint16LE: 0x0132) // 50% NOS open
+        vehicle.setRegister(board: 0x01, register: 0x09, uint16LE: 2)      // Gear D
+        vehicle.setRawRegister(board: 0x04, register: 0x8A, data: Data([1, 0, 130, 120, 70, 65, 0, 0, 0, 0])) // F=2.4 R=2.6
+        vehicle.attach(to: transport)
+
+        let fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.05,
+            pollIntervalSec: 0.01,
+            backgroundStandbyPollIntervalSec: 0.05,
+            externalControllerYieldPollIntervalSec: 0.015,
+            tirePressureRefreshIntervalSec: 0.06,
+            tirePressureRetryCooldownSec: 0.16,
+            registerCooldownSec: 0.40,
+            maxRegisterCooldownSec: 2.0,
+            maxConsecutiveTimeouts: 4,
+            maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.1,
+            reconnectMaxDelaySec: 0.2
+        )
+        let client = NinebotBLETelemetryClient(transport: transport, timing: fastTiming)
+        client.setExternalControllerYieldMode(true)
+        client.setNitroPollingEnabled(true)
+        client.setGearPollingMode(.standard)
+        client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+
+        let d1 = Date().addingTimeInterval(2.5)
+        while Date() < d1 && !(client.telemetry.tirePressure.hasSamples
+            && client.telemetry.nosPercent == 50
+            && client.telemetry.gearRaw == 2
+            && client.telemetry.batteryPercent == 82) {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        client.syncBarrier()
+        XCTAssertTrue(client.telemetry.tirePressure.hasSamples, "TPMS must not be starved by NOS/gear in external-controller yield mode")
+        XCTAssertEqual(client.telemetry.tirePressure.frontPressureBar ?? -1, 2.4, accuracy: 0.001)
+        XCTAssertEqual(client.telemetry.tirePressure.rearPressureBar ?? -1, 2.6, accuracy: 0.001)
+        XCTAssertEqual(client.telemetry.nosPercent, 50)
+        XCTAssertEqual(client.telemetry.gearRaw, 2)
+        let readReqs = vehicle.auditedRequests.filter { !$0.isHandshake && $0.command == 0x01 }
+        XCTAssertFalse(readReqs.contains { $0.board == 0x01 && ($0.register == 0x26 || $0.register == 0xBD) },
+                       "Yield mode must keep skipping Ninebot speed/power")
+        XCTAssertFalse(readReqs.contains { $0.board == 0x01 && ($0.register == 0xB9 || $0.register == 0xBA) },
+                       "Yield mode must skip controller-owned trip distance/duration registers")
+
+        // 2. Single transient TPMS timeout must preserve existing reading and recover on fast retry cooldown
+        let failsBefore = client.readStats.fail
+        vehicle.dropRegister(board: 0x04, register: 0x8A)
+        let dTimeout = Date().addingTimeInterval(1.5)
+        while Date() < dTimeout && client.readStats.fail <= failsBefore {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertGreaterThan(client.readStats.fail, failsBefore, "Expected simulated TPMS timeout")
+        XCTAssertTrue(client.telemetry.tirePressure.hasSamples, "Single transient TPMS timeout must not clear confirmed readings")
+        XCTAssertEqual(client.telemetry.tirePressure.frontPressureBar ?? -1, 2.4, accuracy: 0.001)
+
+        // Restore with updated values (F=2.5, R=2.7) and confirm recovery
+        vehicle.setRawRegister(board: 0x04, register: 0x8A, data: Data([1, 0, 135, 125, 72, 66, 0, 0, 0, 0]))
+        vehicle.restoreRegister(board: 0x04, register: 0x8A)
+        let dRecover = Date().addingTimeInterval(2.0)
+        while Date() < dRecover && abs((client.telemetry.tirePressure.frontPressureBar ?? 0) - 2.5) > 0.005 {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertEqual(client.telemetry.tirePressure.frontPressureBar ?? -1, 2.5, accuracy: 0.001)
+        XCTAssertEqual(client.telemetry.tirePressure.rearPressureBar ?? -1, 2.7, accuracy: 0.001)
+
+        // Single transient all-zero TPMS payload must also preserve existing reading until verified
+        let tpReqsBeforeZero = vehicle.auditedRequests.filter { !$0.isHandshake && $0.board == 0x04 && $0.register == 0x8A }.count
+        vehicle.setRawRegister(board: 0x04, register: 0x8A, data: Data(repeating: 0, count: 10))
+        let dZero = Date().addingTimeInterval(1.5)
+        while Date() < dZero && vehicle.auditedRequests.filter({ !$0.isHandshake && $0.board == 0x04 && $0.register == 0x8A }).count <= tpReqsBeforeZero {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        client.syncBarrier()
+        XCTAssertEqual(client.telemetry.tirePressure.frontPressureBar ?? -1, 2.5, accuracy: 0.001,
+                       "Single transient all-zero TPMS reply must not wipe confirmed readings")
+
+        client.disconnect()
+        client.syncBarrier()
+
+        // 3. Cold-boot all-zero TPMS fast retry + standby wake clears stale TPMS cooldown immediately
+        let t2 = MockBLETransport()
+        let v2 = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        v2.setRegister(board: 0x01, register: 0xB2, uint16LE: 0)
+        v2.setRegister(board: 0x01, register: 0xB5, uint16LE: 80)
+        v2.setRegister(board: 0x01, register: 0x33, uint16LE: 7300)
+        v2.setRawRegister(board: 0x04, register: 0x8A, data: Data(repeating: 0, count: 10))
+        v2.attach(to: t2)
+
+        let longRefreshTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.05,
+            pollIntervalSec: 0.01,
+            backgroundStandbyPollIntervalSec: 0.05,
+            externalControllerYieldPollIntervalSec: 0.015,
+            tirePressureRefreshIntervalSec: 5.0,
+            tirePressureRetryCooldownSec: 0.04,
+            registerCooldownSec: 0.2,
+            maxRegisterCooldownSec: 2.0,
+            maxConsecutiveTimeouts: 4,
+            maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.1,
+            reconnectMaxDelaySec: 0.2
+        )
+        let c2 = NinebotBLETelemetryClient(transport: t2, timing: longRefreshTiming)
+        c2.setExternalControllerYieldMode(true)
+        c2.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+
+        let dFirstZero = Date().addingTimeInterval(1.5)
+        while Date() < dFirstZero && v2.auditedRequests.filter({ !$0.isHandshake && $0.board == 0x04 && $0.register == 0x8A }).isEmpty {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertFalse(v2.auditedRequests.filter { !$0.isHandshake && $0.board == 0x04 && $0.register == 0x8A }.isEmpty)
+
+        // Sensor wakes up right after initial cold-boot all-zero frame -> must pick up well under 5.0s refresh interval
+        v2.setRawRegister(board: 0x04, register: 0x8A, data: Data([1, 0, 125, 115, 68, 63, 0, 0, 0, 0])) // F=2.3 R=2.5
+        let dWakeSample = Date().addingTimeInterval(1.5)
+        while Date() < dWakeSample && abs((c2.telemetry.tirePressure.frontPressureBar ?? 0) - 2.3) > 0.005 {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertEqual(c2.telemetry.tirePressure.frontPressureBar ?? -1, 2.3, accuracy: 0.001)
+
+        // Leaving background standby clears the 5.0s TPMS cooldown so auto-cast wake refreshes immediately
+        v2.setRawRegister(board: 0x04, register: 0x8A, data: Data([1, 0, 120, 110, 66, 61, 0, 0, 0, 0])) // F=2.2 R=2.4
+        c2.setBackgroundStandbyMode(true)
+        c2.syncBarrier()
+        c2.setBackgroundStandbyMode(false)
+        let dStandbyWake = Date().addingTimeInterval(1.5)
+        while Date() < dStandbyWake && abs((c2.telemetry.tirePressure.frontPressureBar ?? 0) - 2.2) > 0.005 {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertEqual(c2.telemetry.tirePressure.frontPressureBar ?? -1, 2.2, accuracy: 0.001)
+
+        c2.disconnect()
+        c2.syncBarrier()
+    }
+
     func testReactiveMultiScreenKeepoutMirroringAndComponentHotPlug() throws {
         final class TopologyProbeCanvas: DashCanvas {
             var screen: DashScreenProfile
