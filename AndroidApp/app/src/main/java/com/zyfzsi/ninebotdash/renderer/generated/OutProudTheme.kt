@@ -365,10 +365,9 @@ private fun proudBattery(canvas: DashCanvas, r: DashRect, ctx: DashThemeContext,
         }
         val valueX = icon.maxX + iconW * 0.26
         val value = ctx.battery.percentText
-        val fitWidth = r.maxX - cut * 0.82 - valueX
-        val size = dMin(h * 0.80, fitWidth / (0.68 * toDouble(strLen(value))))
-        // The narrow right-hand plate needs room for the slant of a trailing percent glyph.
-        val fitted = if (besideKeepout) dMin(size, (fitWidth - mWx(m, 10.0)) / (0.83 * toDouble(strLen(value)))) else size
+        val fitWidth = r.maxX - cut * 0.96 - valueX - mWx(m,if (besideKeepout) 10.0 else 4.0)
+        // Reserve room for wide trailing `%` and optional `~` / 3-digit values against the slanted right edge.
+        val fitted = dMin(h * 0.80, fitWidth / (0.78 * toDouble(strLen(value)) + 0.22))
         canvas.drawText(text = value, x = valueX, y = plate.midY, size = fitted, weight = DashFontWeight.HEAVY, color = pal.bgPrimary, align = DashTextAlign.LEFT, monoDigits = true, skew = 0.13)
     }
     val detailY = if (ctx.battery.percent != null) r.y + r.height * 0.85 else r.midY

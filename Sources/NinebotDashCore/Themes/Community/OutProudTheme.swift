@@ -351,10 +351,9 @@ private func proudBattery(canvas: DashCanvas, r: DashRect, ctx: DashThemeContext
         }
         let valueX = icon.maxX + iconW * 0.26
         let value = ctx.battery.percentText
-        let fitWidth = r.maxX - cut * 0.82 - valueX
-        let size = dMin(h * 0.80, fitWidth / (0.68 * toDouble(strLen(value))))
-        // The narrow right-hand plate needs room for the slant of a trailing percent glyph.
-        let fitted = besideKeepout ? dMin(size, (fitWidth - mWx(m, 10.0)) / (0.83 * toDouble(strLen(value)))) : size
+        let fitWidth = r.maxX - cut * 0.96 - valueX - mWx(m, besideKeepout ? 10.0 : 4.0)
+        // Reserve room for wide trailing `%` and optional `~` / 3-digit values against the slanted right edge.
+        let fitted = dMin(h * 0.80, fitWidth / (0.78 * toDouble(strLen(value)) + 0.22))
         canvas.drawText(text: value, x: valueX, y: plate.midY, size: fitted, weight: DashFontWeight.heavy, color: pal.bgPrimary, align: DashTextAlign.left, monoDigits: true, skew: 0.13)
     }
     let detailY = ctx.battery.percent != nil ? r.y + r.height * 0.85 : r.midY

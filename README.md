@@ -176,6 +176,7 @@ NinebotDash 已在 iOS / Android 双端内置独立的 **「仪表主题画廊�
 | **11. 蓝色大肥鱼**<br>`bigfish` | <img src="assets/community/bigfish/preview.jpg" alt="蓝色大肥鱼" width="220" /> | 深海鲸鱼娘三挡滑动变阻器动态座舱：随车速或峰值满把由挥手小鲸女仆平滑进化为精灵裙与执深海星辉权杖大圣女，多级骨骼眨眼与三挡游标联动。 | [@JZSTAR01](https://github.com/JZSTAR01) |
 | **12. 傲娇大小姐**<br>`claudenoble` | <img src="assets/community/claudenoble/preview.jpg" alt="傲娇大小姐" width="220" /> | 暖橘贵族大小姐三挡滑动变阻器动态座舱：随车速或峰值满把由叉腰傲娇大小姐平滑进化为手挽圣典淑女与执太阳权杖白金头纱大圣女，联动色温升温与三挡游标条。 | [@JZSTAR01](https://github.com/JZSTAR01) |
 | **13. McLaren 720S**<br>`papaya720` | <img src="assets/community/papaya720/preview.jpg" alt="McLaren 720S" width="220" /> | 银环开放式表盘居中呈现实时大车速、骑行档位标识与木瓜橙虚拟挡位，每格 100 W、每 1000 W 进挡（支持动能回收与纯手机测速自动切纵向 G 值）；左右翼分别排布单次/均速与胎压胎温、电量/极速圆环，支持全尺寸屏幕与导航热插拔让位。 | [@chang797](https://github.com/chang797) |
+| **14. OUT & PROUD**<br>`outproud` | <img src="assets/community/outproud/preview.jpg" alt="OUT & PROUD" width="220" /> | 六色光谱几何竞速风格：自带矢量斜切大车速、分段彩色功率/动能回收/纵向 G 计量条、实车档位与共享胎压底栏，并内置专属 `CHROMATIC RUSH` 叠加式氮气特效，支持全尺寸屏幕与导航热插拔让位。 | [dowevip](https://github.com/dowevip) |
 
 欢迎开发者与设计爱好者通过 GitHub PR 为 NinebotDash 创作自定义仪表盘！审核合并后将随下一个正式版双端同步发布：
 
