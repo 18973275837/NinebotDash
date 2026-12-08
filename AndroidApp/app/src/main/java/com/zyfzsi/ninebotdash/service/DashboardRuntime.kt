@@ -3351,7 +3351,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
         checks.put("themes", themeResults)
 
-        // 2. Real hardware MediaCodec H.264 Baseline encoding (SPS + PPS + IDR)
+        // 2. Real hardware MediaCodec H.264 Baseline encoding (SPS + PPS + IDR + sustained 6-frame output)
         val encJson = JSONObject()
         try {
             val encoder = AndroidH264Encoder(width = 848, height = 480, fps = 15, bitrate = 700_000)
@@ -3361,15 +3361,24 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     encodedFrame = encoder.encodeBitmap(sampleBmp, 66_666L, forceKeyframe = true)
                 }
                 val bitrateUpdated = encoder.updateBitrate(500_000)
-                val secondFrame = encoder.encodeBitmap(sampleBmp, 133_333L, forceKeyframe = false)
+                var secondFrame: com.zyfzsi.ninebotdash.stream.EncodedH264Frame? = null
+                var sustainedFrames = if (encodedFrame != null) 1 else 0
+                for (idx in 2 until 8) {
+                    val f = encoder.encodeBitmap(sampleBmp, idx * 66_666L, forceKeyframe = false)
+                    if (f != null) {
+                        if (secondFrame == null) secondFrame = f
+                        sustainedFrames += 1
+                    }
+                }
                 val hasSps = encodedFrame != null && AnnexBHelper.containsNalType(7, encodedFrame.annexB)
                 val hasPps = encodedFrame != null && AnnexBHelper.containsNalType(8, encodedFrame.annexB)
                 val hasIdr = encodedFrame != null && AnnexBHelper.containsNalType(5, encodedFrame.annexB)
-                val encOk = hasSps && hasPps && hasIdr && (encodedFrame?.annexB?.size ?: 0) > 500
+                val encOk = hasSps && hasPps && hasIdr && (encodedFrame?.annexB?.size ?: 0) > 500 && sustainedFrames >= 5
                 encJson.put("ok", encOk)
                 encJson.put("codec", encoder.activeCodecDescription)
                 encJson.put("keyframeBytes", encodedFrame?.annexB?.size ?: 0)
                 encJson.put("secondFrameBytes", secondFrame?.annexB?.size ?: 0)
+                encJson.put("sustainedFrames", sustainedFrames)
                 encJson.put("hasSps", hasSps)
                 encJson.put("hasPps", hasPps)
                 encJson.put("hasIdr", hasIdr)
