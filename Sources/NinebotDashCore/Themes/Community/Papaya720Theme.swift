@@ -267,11 +267,11 @@ private func draw720WheelGauge(_ canvas: DashCanvas, _ pressure: Double?, _ temp
         value = fmt1(p)
         fraction = p / 4.0
         if let t = temperature {
-            wheelLabel += " " + fmt0(t) + "°"
+            wheelLabel += " " + fmt0(t) + "°C"
         }
     } else {
         guard let t = temperature else { return }
-        value = fmt0(t) + "°"
+        value = fmt0(t) + "°C"
         fraction = (t + 20.0) / 120.0
     }
     let sweep = (end - start) * dClamp(fraction, 0.0, 1.0)

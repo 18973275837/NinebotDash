@@ -283,11 +283,11 @@ private fun draw720WheelGauge(canvas: DashCanvas, pressure: Double?, temperature
         val _opt6 = temperature
         if (_opt6 != null) {
             val t = _opt6
-            wheelLabel += " " + fmt0(t) + "°"
+            wheelLabel += " " + fmt0(t) + "°C"
         }
     } else {
         val t = temperature ?: return
-        value = fmt0(t) + "°"
+        value = fmt0(t) + "°C"
         fraction = (t + 20.0) / 120.0
     }
     val sweep = (end - start) * dClamp(fraction, 0.0, 1.0)
