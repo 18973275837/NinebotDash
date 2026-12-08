@@ -27,9 +27,9 @@ import com.zyfzsi.ninebotdash.renderer.*
 // tier: official
 // order: 145
 // name: 自由高达 · X10A
-// shortTag: SEED 全弹爆发
-// subtitle: SEED OS 经典开机 · 分层自由高达机甲 · 机甲字体与多重锁定氮气
-// description: ZGMF-X10A 自由高达战备座舱 V2：还原经典 ZAFT G.U.N.D.A.M. Complex 四阶段开机自检，搭载高精度分层自由高达本体与独立展开十翼贴图、高达切角机甲字体、SEED 环形游标光学瞄准环、全弹爆发五色光束齐射、氘核动能回充汇流及专属 SEED 爆种碎裂氮气特效。（非商业同人致敬二创）
+// shortTag: 光翼壁纸·五彩大炮
+// subtitle: 3/4 电影级光翼动态壁纸 · 常驻炫光粒子 · 第一视角五彩大炮氮气
+// description: ZGMF-X10A 自由高达电影级动态壁纸 V3：采用高张力 3/4 侧身光之翼 3D CG 满幅壁纸构图，叠加常驻光之翼呼吸辉光、变形宽银幕双目炫光、三层景深光斑与战火余烬流光、极简无框高达机甲字排版、经典 SEED OS 四阶段开机自检，以及第一视角驾驶舱「多重锁定 → 五彩大炮齐射扫射」氮气全屏接管特效。（非商业同人致敬二创）
 // author: @Fancy
 // authorUrl: https://github.com/zyfzsi
 // appearance: dark
@@ -45,27 +45,8 @@ import com.zyfzsi.ninebotdash.renderer.*
 // continuousDynamic: true
 // usesGear: true
 
-// MARK: - Official Dynamic Theme: ZGMF-X10A FREEDOM GUNDAM V2 (Authentic Gundam SEED Cockpit)
+// MARK: - Official Dynamic Theme: ZGMF-X10A FREEDOM GUNDAM V3 (Live Wallpaper + 1st-Person Rainbow Cannon Nitro)
 // Auto-synced to Android Kotlin via `Tools/sync_themes.py`.
-//
-// Core Interactive Choreography (100% Authentic Gundam SEED / ZGMF-X10A Visual Grammar):
-//   1) Faithful 4-Phase Gundam SEED OS Boot Sequence (0.00 .. 2.85s):
-//      - Phase 1 (0.00..0.55s): Deep indigo radial rays + ZAFT crest + `MOBILE SUIT NEO OPERATION SYSTEM`
-//      - Phase 2 (0.55..1.85s): Yellow double-line OS frame + translucent royal-blue glass + faint ZAFT watermark +
-//        Serif red `G U N D A M` with left-to-right clipRect sweep converting dark lowercase into glowing neon-red ALL-CAPS
-//      - Phase 3 (1.85..2.35s): Solid white top banner slam `G.U.N.D.A.M Complex` + glowing red `COMPLEX`
-//      - Phase 4 (2.35..2.85s): Panoramic emerald/amber notched circular reticle iris open + golden core flash
-//   2) Layered High-Detail ZGMF-X10A Freedom Gundam Mecha Rig (`freedom_wing_l`, `freedom_wing_r`, `freedom_body`):
-//      - Placed heroically & unobstructed in the right-center stage (never covered by giant speed digits)
-//      - Independent HiMAT left/right wing flare driven by speed, gear mode, and reactor output + additive plasma bloom
-//      - Subtle thruster hover, G-force body tilt, twin emerald eye glow, and Phase-Shift-Down gunmetal standby fold
-//   3) Authentic Gundam SEED Avionics HUD (ChakraPetch-Bold Mecha Typography):
-//      - SEED circular notched optical reticle with stepped rectangular caliper teeth & cardinal `+` crosshairs
-//      - Left-center primary `.mecha` speedometer with optical speed caliper arc
-//      - Chamfered rectangular ZAFT OS-MODE gear plate + stepped Hyper-Deuterion reactor gauge
-//      - Bottom Spec v3.3 TPMS (`17pt`, no `bar`) + ZAFT Optical Azimuth Compass Tape + TRIP
-//      - Royal-blue ZAFT OS sub-monitor on gear shift, 5-color Full Burst beam rays + circular Multi-Lock-On reticles,
-//        inward Deuterion recharge rings, and full-bleed SEED crystal shatter + HiMAT blazing rig Nitro takeover!
 
 // MARK: - Stateful Motion Bus
 
@@ -85,7 +66,7 @@ class FreedomFXState {
     var wingSpread: Double = 0.45
     var overdriveMix: Double = 0.0
     var regenMix: Double = 0.0
-    var eyeGlow: Double = 0.68
+    var eyeGlow: Double = 0.72
 
     // Strictly dt-integrated continuous phases
     var animTime: Double = 0.0
@@ -99,21 +80,19 @@ class FreedomFXState {
 
 private data class FreedomPalette(
     val spaceDeep: DashColor,
-    val spaceNavy: DashColor,
     val zaftBlue: DashColor,
     val zaftIndigo: DashColor,
     val osYellow: DashColor,
     val osCrimson: DashColor,
-    val panelFill: DashColor,
-    val panelStroke: DashColor,
     val armorWhite: DashColor,
     val royalBlue: DashColor,
     val plasmaCyan: DashColor,
+    val wingMagenta: DashColor,
     val vfinGold: DashColor,
+    val emberOrange: DashColor,
     val wingRed: DashColor,
     val opticMint: DashColor,
     val seedViolet: DashColor,
-    val gunmetal: DashColor,
     val slateMuted: DashColor,
     val textSub: DashColor
 )
@@ -129,11 +108,11 @@ private data class FreedomModeDomain(
 )
 
 private fun fgMakePalette(): FreedomPalette {
-    return FreedomPalette( spaceDeep = rgba(4.0, 8.0, 20.0), spaceNavy = rgba(10.0, 22.0, 52.0), zaftBlue = rgba(34.0, 52.0, 166.0), zaftIndigo = rgba(10.0, 16.0, 52.0), osYellow = rgba(246.0, 230.0, 68.0), osCrimson = rgba(255.0, 34.0, 54.0), panelFill = rgba(8.0, 16.0, 36.0, 0.82), panelStroke = rgba(58.0, 174.0, 255.0, 0.56), armorWhite = rgba(244.0, 249.0, 255.0), royalBlue = rgba(36.0, 128.0, 255.0), plasmaCyan = rgba(46.0, 228.0, 255.0), vfinGold = rgba(255.0, 204.0, 62.0), wingRed = rgba(255.0, 54.0, 76.0), opticMint = rgba(48.0, 244.0, 168.0), seedViolet = rgba(168.0, 92.0, 255.0), gunmetal = rgba(24.0, 30.0, 40.0), slateMuted = rgba(132.0, 150.0, 182.0), textSub = rgba(186.0, 214.0, 246.0) )
+    return FreedomPalette( spaceDeep = rgba(4.0, 9.0, 22.0), zaftBlue = rgba(34.0, 52.0, 166.0), zaftIndigo = rgba(10.0, 16.0, 52.0), osYellow = rgba(246.0, 230.0, 68.0), osCrimson = rgba(255.0, 34.0, 54.0), armorWhite = rgba(246.0, 250.0, 255.0), royalBlue = rgba(44.0, 136.0, 255.0), plasmaCyan = rgba(58.0, 232.0, 255.0), wingMagenta = rgba(255.0, 64.0, 148.0), vfinGold = rgba(255.0, 208.0, 72.0), emberOrange = rgba(255.0, 152.0, 64.0), wingRed = rgba(255.0, 58.0, 82.0), opticMint = rgba(54.0, 246.0, 172.0), seedViolet = rgba(168.0, 94.0, 255.0), slateMuted = rgba(148.0, 166.0, 198.0), textSub = rgba(204.0, 224.0, 252.0) )
 }
 
 private fun fgToDashPalette(p: FreedomPalette, accent: DashColor): DashThemePalette {
-    return DashThemePalette( isDark = true, bgPrimary = p.spaceDeep, surfaceFill = p.panelFill, surfaceStroke = withAlpha(accent, 0.56), trackFill = rgba(255.0, 255.0, 255.0, 0.10), textPrimary = p.armorWhite, textSecondary = p.textSub, textMuted = p.slateMuted, accentPrimary = accent, accentSecondary = p.plasmaCyan, accentWarn = p.vfinGold, accentDanger = p.wingRed, accentRegen = p.opticMint )
+    return DashThemePalette( isDark = true, bgPrimary = p.spaceDeep, surfaceFill = rgba(8.0, 16.0, 38.0, 0.78), surfaceStroke = withAlpha(accent, 0.48), trackFill = rgba(255.0, 255.0, 255.0, 0.12), textPrimary = p.armorWhite, textSecondary = p.textSub, textMuted = p.slateMuted, accentPrimary = accent, accentSecondary = p.plasmaCyan, accentWarn = p.vfinGold, accentDanger = p.wingRed, accentRegen = p.opticMint )
 }
 
 private fun fgResolveModeDomain(label: String, speedKmh: Double, hasGear: Boolean): FreedomModeDomain {
@@ -144,28 +123,26 @@ private fun fgResolveModeDomain(label: String, speedKmh: Double, hasGear: Boolea
         key = "X2"
     } else if (speedKmh >= 34.0) {
         key = "S"
-    } else if (speedKmh >= 12.0) {
-        key = "D"
     } else {
         key = "D"
     }
 
     if (key == "A" || key == "N") {
-        return FreedomModeDomain( key = key, code = "OS-00", englishTag = "DOCK ASSIST", chineseTag = "格纳助力", primary = rgba(176.0, 212.0, 248.0), secondary = rgba(96.0, 174.0, 255.0), wingBaseSpread = 0.18 )
+        return FreedomModeDomain( key = key, code = "OS-00", englishTag = "ASSIST", chineseTag = "格纳助力", primary = rgba(186.0, 218.0, 252.0), secondary = rgba(96.0, 174.0, 255.0), wingBaseSpread = 0.22 )
     } else if (key == "R") {
-        return FreedomModeDomain( key = key, code = "OS-R0", englishTag = "REVERSE", chineseTag = "倒车姿态", primary = rgba(255.0, 196.0, 62.0), secondary = rgba(255.0, 128.0, 56.0), wingBaseSpread = 0.22 )
+        return FreedomModeDomain( key = key, code = "OS-R0", englishTag = "REVERSE", chineseTag = "倒车姿态", primary = rgba(255.0, 198.0, 68.0), secondary = rgba(255.0, 128.0, 56.0), wingBaseSpread = 0.25 )
     } else if (key == "E" || key == "1") {
-        return FreedomModeDomain( key = key, code = "OS-01", englishTag = "CRUISE ECO", chineseTag = "巡航节能", primary = rgba(48.0, 244.0, 168.0), secondary = rgba(46.0, 224.0, 238.0), wingBaseSpread = 0.30 )
+        return FreedomModeDomain( key = key, code = "OS-01", englishTag = "CRUISE", chineseTag = "巡航节能", primary = rgba(54.0, 246.0, 172.0), secondary = rgba(54.0, 228.0, 242.0), wingBaseSpread = 0.34 )
     } else if (key == "D" || key == "2") {
-        return FreedomModeDomain( key = key, code = "OS-02", englishTag = "FREEDOM", chineseTag = "自由巡航", primary = rgba(46.0, 156.0, 255.0), secondary = rgba(46.0, 228.0, 255.0), wingBaseSpread = 0.50 )
+        return FreedomModeDomain( key = key, code = "OS-02", englishTag = "FREEDOM", chineseTag = "自由巡航", primary = rgba(68.0, 212.0, 255.0), secondary = rgba(52.0, 144.0, 255.0), wingBaseSpread = 0.52 )
     } else if (key == "S" || key == "3") {
-        return FreedomModeDomain( key = key, code = "OS-03", englishTag = "HiMAT", chineseTag = "高机动", primary = rgba(255.0, 74.0, 88.0), secondary = rgba(255.0, 204.0, 62.0), wingBaseSpread = 0.80 )
+        return FreedomModeDomain( key = key, code = "OS-03", englishTag = "HiMAT", chineseTag = "高机动", primary = rgba(255.0, 82.0, 118.0), secondary = rgba(255.0, 206.0, 68.0), wingBaseSpread = 0.80 )
     } else if (key == "4" || key == "X1") {
-        return FreedomModeDomain( key = key, code = "OS-04", englishTag = "MULTI LOCK", chineseTag = "多重锁定", primary = rgba(168.0, 92.0, 255.0), secondary = rgba(48.0, 228.0, 255.0), wingBaseSpread = 0.90 )
+        return FreedomModeDomain( key = key, code = "OS-04", englishTag = "MULTI LOCK", chineseTag = "多重锁定", primary = rgba(182.0, 112.0, 255.0), secondary = rgba(58.0, 232.0, 255.0), wingBaseSpread = 0.90 )
     } else if (key == "X2") {
-        return FreedomModeDomain( key = key, code = "OS-05", englishTag = "FULL BURST", chineseTag = "全弹发射", primary = rgba(255.0, 204.0, 62.0), secondary = rgba(255.0, 56.0, 82.0), wingBaseSpread = 1.00 )
+        return FreedomModeDomain( key = key, code = "OS-05", englishTag = "FULL BURST", chineseTag = "全弹发射", primary = rgba(255.0, 208.0, 72.0), secondary = rgba(255.0, 64.0, 132.0), wingBaseSpread = 1.00 )
     } else {
-        return FreedomModeDomain( key = key, code = "OS-03", englishTag = "HiMAT", chineseTag = "高机动", primary = rgba(255.0, 120.0, 58.0), secondary = rgba(255.0, 204.0, 62.0), wingBaseSpread = 0.74 )
+        return FreedomModeDomain( key = key, code = "OS-03", englishTag = "HiMAT", chineseTag = "高机动", primary = rgba(255.0, 124.0, 68.0), secondary = rgba(255.0, 208.0, 72.0), wingBaseSpread = 0.74 )
     }
 }
 
@@ -221,11 +198,11 @@ fun stepFreedomFX(fx: FreedomFXState, ctx: DashThemeContext) {
     val targetOverdrive = if (isOverdriveNow) 1.0 else 0.0
     val targetRegen = if (isRegenNow) dClamp(dMax(rfx.loadRegenFrac * 1.35, 0.35), 0.0, 1.0) else 0.0
     val targetStandby = if (isStandby) 1.0 else 0.0
-    val targetEye = if (isStandby) 0.14 else dClamp(0.62 + rfx.speedFrac * 0.24 + rfx.loadOutFrac * 0.22, 0.48, 1.0)
+    val targetEye = if (isStandby) 0.16 else dClamp(0.66 + rfx.speedFrac * 0.22 + rfx.loadOutFrac * 0.22, 0.52, 1.0)
 
     if (isFirstOrJump) {
         // Static single-frame snapshot / gallery preview / first frame before live clock:
-        // render the crisp live Freedom Gundam cockpit immediately (never a blank boot screen).
+        // render the crisp live Freedom Gundam dynamic wallpaper immediately.
         fx.hasBootedOnce = false
         fx.bootActive = false
         fx.bootElapsedSec = 99.0
@@ -259,7 +236,7 @@ fun stepFreedomFX(fx: FreedomFXState, ctx: DashThemeContext) {
             fx.bootActive = true
             fx.bootElapsedSec = 0.0
         } else {
-            // Mid-ride live theme switch: never obscure speed; run non-blocking optical sweep
+            // Mid-ride live theme switch: never obscure speed; run brief non-blocking optical flare sweep
             fx.bootActive = false
             fx.bootElapsedSec = 99.0
             fx.psSweepElapsed = 0.0
@@ -284,7 +261,6 @@ fun stepFreedomFX(fx: FreedomFXState, ctx: DashThemeContext) {
         fx.psSweepElapsed += dt
     }
 
-    // Post-standstill wake optical sync strip
     if (s.speedKmh < 0.8) {
         fx.hadStandstill = true
     } else if (fx.hadStandstill && s.speedKmh >= 2.4 && !fx.bootActive) {
@@ -304,14 +280,14 @@ fun stepFreedomFX(fx: FreedomFXState, ctx: DashThemeContext) {
     fx.eyeGlow = reactiveExpEase(fx.eyeGlow, targetEye, dt, 0.14)
 
     fx.animTime += dt
-    fx.scanPhase = dRem(fx.scanPhase + dt * (0.24 + rfx.speedFrac * 0.36), 1.0)
+    fx.scanPhase = dRem(fx.scanPhase + dt * (0.24 + rfx.speedFrac * 0.42), 1.0)
     fx.scrollPhase = dRem(fx.scrollPhase + dt * (0.30 + fx.overdriveMix * 0.48), 1.0)
     fx.regenWavePhase = dRem(fx.regenWavePhase + dt * (0.70 + fx.regenMix * 0.80), 1.0)
     fx.lockPhase = dRem(fx.lockPhase + dt * (0.28 + rfx.speedFrac * 0.24 + fx.overdriveMix * 0.46), 1.0)
-    fx.wingBreath = dRem(fx.wingBreath + dt * (0.24 + rfx.speedFrac * 0.32), 1.0)
+    fx.wingBreath = dRem(fx.wingBreath + dt * (0.22 + rfx.speedFrac * 0.30), 1.0)
 }
 
-// MARK: - Authentic Gundam SEED Aerospace Geometry Helpers (Zero Hexagons / Zero Zebra Tape)
+// MARK: - Precision Gundam Optical Geometry & Minimal Icons
 
 private fun fgChamferRectPath(rect: DashRect, cut: Double): DashPath {
     val c = dMin(cut, dMin(rect.width * 0.40, rect.height * 0.40))
@@ -333,1023 +309,424 @@ private fun fgDrawCrosshairPlus(canvas: DashCanvas, cx: Double, cy: Double, arm:
     canvas.drawLine(x1 = cx, y1 = cy - arm, x2 = cx, y2 = cy + arm, color = color, width = lineW, cap = DashLineCap.SQUARE)
 }
 
-/// Authentic Gundam SEED Notched Circular Optical Reticle (matches 00:08–00:11 of SEED OS reference):
-/// Concentric emerald-mint & amber-gold circular rings with stepped rectangular inward/outward caliper teeth
-/// and crisp `+` optical crosshairs.
+/// Authentic Gundam SEED Notched Circular Optical Reticle (used for SEED OS Boot Phase 4 & 1st-Person Multi-Lock-On!).
 private fun fgDrawSeedOpticalReticle(canvas: DashCanvas, cx: Double, cy: Double, radius: Double, rotPhase: Double, outerCol: DashColor, innerCol: DashColor, crossCol: DashColor, alpha: Double, lineW: Double, detailed: Boolean) {
-    if (alpha <= 0.02 || radius < 8.0) {
+    if (alpha <= 0.02 || radius < 7.0) {
         return
     }
     val rotDeg = rotPhase * 360.0
     val counterDeg = -rotPhase * 216.0
 
-    // Outer segmented emerald-mint circular ring (4 precision quadrant arcs)
     val rOut = radius
     for (i in 0 until 4) {
         val a0 = rotDeg + toDouble(i) * 90.0 + 10.0
         val a1 = a0 + 70.0
-        canvas.drawArc( cx = cx, cy = cy, radius = rOut, startDeg = a0, endDeg = a1, color = withAlpha(outerCol, 0.42 * alpha), lineWidth = lineW * 1.15, cap = DashLineCap.BUTT )
+        canvas.drawArc( cx = cx, cy = cy, radius = rOut, startDeg = a0, endDeg = a1, color = withAlpha(outerCol, 0.72 * alpha), lineWidth = lineW * 1.15, cap = DashLineCap.BUTT )
     }
 
-    // Stepped rectangular caliper teeth hugging the outer ring (12 inward/outward notches)
     val toothCount = if (detailed) 12 else 8
-    val toothLen = radius * (if (detailed) 0.075 else 0.11)
+    val toothLen = radius * (if (detailed) 0.08 else 0.14)
     for (i in 0 until toothCount) {
         val deg = rotDeg + toDouble(i) * (360.0 / toDouble(toothCount))
         val rad = deg * DASH_PI / 180.0
-        val isMajor = (i % 3 == 0)
+        val isMajor = (i % 2 == 0)
         val r0 = if (isMajor) (rOut - toothLen * 1.15) else (rOut - toothLen * 0.55)
-        val r1 = if (isMajor) (rOut + toothLen * 0.72) else (rOut + toothLen * 0.25)
-        canvas.drawLine( x1 = cx + dCos(rad) * r0, y1 = cy + dSin(rad) * r0, x2 = cx + dCos(rad) * r1, y2 = cy + dSin(rad) * r1, color = withAlpha(if (isMajor) outerCol else innerCol, (if (isMajor) 0.68 else 0.36) * alpha), width = if (isMajor) (lineW * 1.5) else lineW, cap = DashLineCap.BUTT )
+        val r1 = if (isMajor) (rOut + toothLen * 0.70) else (rOut + toothLen * 0.25)
+        canvas.drawLine( x1 = cx + dCos(rad) * r0, y1 = cy + dSin(rad) * r0, x2 = cx + dCos(rad) * r1, y2 = cy + dSin(rad) * r1, color = withAlpha(if (isMajor) outerCol else innerCol, (if (isMajor) 0.85 else 0.45) * alpha), width = if (isMajor) (lineW * 1.45) else lineW, cap = DashLineCap.BUTT )
     }
 
-    // Inner counter-rotating amber-gold stepped arc ring
-    val rIn = radius * 0.74
+    val rIn = radius * 0.72
     for (i in 0 until 4) {
         val a0 = counterDeg + toDouble(i) * 90.0 + 16.0
         val a1 = a0 + 54.0
-        canvas.drawArc( cx = cx, cy = cy, radius = rIn, startDeg = a0, endDeg = a1, color = withAlpha(innerCol, 0.50 * alpha), lineWidth = lineW * 1.35, cap = DashLineCap.BUTT )
-        // Stepped rectangular caliper block at arc start
-        val bRad = (a0 + 27.0) * DASH_PI / 180.0
-        canvas.drawLine( x1 = cx + dCos(bRad) * (rIn - radius * 0.05), y1 = cy + dSin(bRad) * (rIn - radius * 0.05), x2 = cx + dCos(bRad) * (rIn + radius * 0.04), y2 = cy + dSin(bRad) * (rIn + radius * 0.04), color = withAlpha(innerCol, 0.64 * alpha), width = lineW * 2.2, cap = DashLineCap.BUTT )
+        canvas.drawArc( cx = cx, cy = cy, radius = rIn, startDeg = a0, endDeg = a1, color = withAlpha(innerCol, 0.74 * alpha), lineWidth = lineW * 1.30, cap = DashLineCap.BUTT )
     }
 
-    // Faint innermost calibration ring + cardinal `+` optical crosshairs
-    if (detailed) {
-        canvas.drawArc( cx = cx, cy = cy, radius = radius * 0.52, startDeg = 0.0, endDeg = 360.0, color = withAlpha(outerCol, 0.18 * alpha), lineWidth = lineW * 0.75, cap = DashLineCap.BUTT )
-        val plusR = radius * 1.12
-        val arm = dClamp(radius * 0.048, 3.0, 8.0)
-        fgDrawCrosshairPlus(canvas = canvas, cx = cx - plusR, cy = cy, arm = arm, color = withAlpha(crossCol, 0.58 * alpha), lineW = lineW)
-        fgDrawCrosshairPlus(canvas = canvas, cx = cx + plusR, cy = cy, arm = arm, color = withAlpha(crossCol, 0.58 * alpha), lineW = lineW)
-        fgDrawCrosshairPlus(canvas = canvas, cx = cx, cy = cy - plusR * 0.82, arm = arm, color = withAlpha(crossCol, 0.52 * alpha), lineW = lineW)
-        fgDrawCrosshairPlus(canvas = canvas, cx = cx, cy = cy + plusR * 0.82, arm = arm, color = withAlpha(crossCol, 0.52 * alpha), lineW = lineW)
-    } else {
-        fgDrawCrosshairPlus( canvas = canvas, cx = cx, cy = cy, arm = dClamp(radius * 0.24, 3.5, 8.0), color = withAlpha(crossCol, 0.84 * alpha), lineW = lineW * 1.15 )
-    }
+    fgDrawCrosshairPlus( canvas = canvas, cx = cx, cy = cy, arm = dClamp(radius * (if (detailed) 0.12 else 0.26), 3.5, 10.0), color = withAlpha(crossCol, 0.92 * alpha), lineW = lineW * 1.15 )
 }
 
-/// Sleek Gundam SEED Double-Hairline Tactical Frame (thin yellow or cyan/gold double border like SEED OS monitor).
-private fun fgDrawSeedDoubleFrame(canvas: DashCanvas, rect: DashRect, fillCol: DashColor, outerCol: DashColor, innerCol: DashColor, cut: Double, lineW: Double, alpha: Double) {
-    val outer = fgChamferRectPath(rect = rect, cut = cut)
-    canvas.fillPath(path = outer, color = withAlpha(fillCol, fillCol.a * alpha))
-    canvas.strokePath(path = outer, color = withAlpha(outerCol, 0.90 * alpha), lineWidth = lineW * 1.2)
-
-    val inset = dMax(2.5, lineW * 2.3)
-    if (rect.width > inset * 4.0 && rect.height > inset * 4.0) {
-        val innerRect = rect.insetBy(dx = inset, dy = inset)
-        val inner = fgChamferRectPath(rect = innerRect, cut = dMax(1.5, cut - inset * 0.6))
-        canvas.strokePath(path = inner, color = withAlpha(innerCol, 0.48 * alpha), lineWidth = lineW * 0.75)
-    }
-}
-
-/// Sleek Gundam Aerospace Divider Rail with precision double hairlines & end ticks.
-private fun fgDrawAerospaceRail(canvas: DashCanvas, x0: Double, x1: Double, y: Double, accent: DashColor, alpha: Double, lineW: Double) {
-    if (alpha <= 0.02 || x1 - x0 < 30.0) {
-        return
-    }
-    val span = x1 - x0
-    canvas.drawLine(x1 = x0, y1 = y, x2 = x1, y2 = y, color = withAlpha(accent, 0.38 * alpha), width = lineW)
-    canvas.drawLine(x1 = x0, y1 = y, x2 = x0 + span * 0.16, y2 = y, color = withAlpha(accent, 0.86 * alpha), width = lineW * 1.7)
-    canvas.drawLine(x1 = x1 - span * 0.16, y1 = y, x2 = x1, y2 = y, color = withAlpha(accent, 0.86 * alpha), width = lineW * 1.7)
-    val tickH = lineW * 2.8
-    canvas.drawLine(x1 = x0, y1 = y - tickH * 0.5, x2 = x0, y2 = y + tickH * 0.5, color = withAlpha(accent, 0.85 * alpha), width = lineW * 1.3)
-    canvas.drawLine(x1 = x1, y1 = y - tickH * 0.5, x2 = x1, y2 = y + tickH * 0.5, color = withAlpha(accent, 0.85 * alpha), width = lineW * 1.3)
-}
-
-// MARK: - Bespoke Gundam Vector Micro-Icons (Pure Gundam SEED Hardware)
-
-/// Neutron Jammer Canceller (NJC) Nuclear Core Icon (double containment ring + 4 cardinal flux bars).
+/// Minimalist Nuclear Core Micro-Icon for bottom whisper bar.
 private fun fgDrawNuclearCoreIcon(canvas: DashCanvas, cx: Double, cy: Double, r: Double, color: DashColor, alpha: Double, lineW: Double) {
     canvas.drawArc(cx = cx, cy = cy, radius = r, startDeg = 0.0, endDeg = 360.0, color = withAlpha(color, 0.88 * alpha), lineWidth = lineW, cap = DashLineCap.BUTT)
     canvas.fillCircle(cx = cx, cy = cy, radius = r * 0.34, color = withAlpha(lightenColor(color, 0.35), 0.96 * alpha))
     for (i in 0 until 4) {
         val ang = (toDouble(i) * 90.0 + 45.0) * DASH_PI / 180.0
-        canvas.drawLine( x1 = cx + dCos(ang) * r * 0.56, y1 = cy + dSin(ang) * r * 0.56, x2 = cx + dCos(ang) * r * 1.22, y2 = cy + dSin(ang) * r * 1.22, color = withAlpha(color, 0.90 * alpha), width = lineW * 1.15, cap = DashLineCap.SQUARE )
+        canvas.drawLine( x1 = cx + dCos(ang) * r * 0.56, y1 = cy + dSin(ang) * r * 0.56, x2 = cx + dCos(ang) * r * 1.20, y2 = cy + dSin(ang) * r * 1.20, color = withAlpha(color, 0.90 * alpha), width = lineW * 1.1, cap = DashLineCap.SQUARE )
     }
 }
 
-/// Vernier Thruster Bell Icon (Freedom backpack thruster nozzle + ion plume).
-private fun fgDrawVernierIcon(canvas: DashCanvas, cx: Double, cy: Double, r: Double, color: DashColor, alpha: Double, lineW: Double) {
-    val bell = DashPath()
-    bell.moveTo(cx - r * 0.55, cy - r * 0.82)
-    bell.lineTo(cx + r * 0.55, cy - r * 0.82)
-    bell.lineTo(cx + r * 0.92, cy + r * 0.26)
-    bell.lineTo(cx - r * 0.92, cy + r * 0.26)
-    bell.close()
-    canvas.fillPath(path = bell, color = withAlpha(color, 0.24 * alpha))
-    canvas.strokePath(path = bell, color = withAlpha(color, 0.90 * alpha), lineWidth = lineW)
-    canvas.drawLine(x1 = cx, y1 = cy + r * 0.38, x2 = cx, y2 = cy + r * 1.05, color = withAlpha(lightenColor(color, 0.35), 0.95 * alpha), width = lineW * 1.3)
-    canvas.drawLine(x1 = cx - r * 0.44, y1 = cy + r * 0.38, x2 = cx - r * 0.62, y2 = cy + r * 0.86, color = withAlpha(color, 0.72 * alpha), width = lineW)
-    canvas.drawLine(x1 = cx + r * 0.44, y1 = cy + r * 0.38, x2 = cx + r * 0.62, y2 = cy + r * 0.86, color = withAlpha(color, 0.72 * alpha), width = lineW)
-}
-
-/// SEED Factor Diamond Crystal Micro-Icon.
-private fun fgDrawSeedCrystalIcon(canvas: DashCanvas, cx: Double, cy: Double, r: Double, color: DashColor, highlight: Boolean, alpha: Double, lineW: Double) {
-    val d = DashPath()
-    d.moveTo(cx, cy - r)
-    d.lineTo(cx + r * 0.68, cy)
-    d.lineTo(cx, cy + r)
-    d.lineTo(cx - r * 0.68, cy)
-    d.close()
-    canvas.fillPath(path = d, color = withAlpha(color, (if (highlight) 0.58 else 0.26) * alpha))
-    canvas.strokePath(path = d, color = withAlpha(lightenColor(color, 0.30), 0.95 * alpha), lineWidth = lineW)
-    if (highlight) {
-        canvas.drawLine(x1 = cx - r * 1.18, y1 = cy, x2 = cx + r * 1.18, y2 = cy, color = withAlpha(lightenColor(color, 0.50), 0.78 * alpha), width = lineW * 0.9)
+/// Piercing Cinema Anamorphic Horizontal Lens Flare (like Freedom Ascension key art!).
+private fun fgDrawAnamorphicFlare(canvas: DashCanvas, cx: Double, cy: Double, halfSpan: Double, coreRadius: Double, coreCol: DashColor, streakCol: DashColor, alpha: Double) {
+    if (alpha <= 0.02 || halfSpan < 4.0) {
+        return
     }
+    // Outer soft optical bloom
+    canvas.drawRadialGlow( cx = cx, cy = cy, radius = coreRadius * 2.4, innerColor = withAlpha(streakCol, 0.44 * alpha), outerColor = withAlpha(streakCol, 0.0) )
+    // Wide horizontal anamorphic cyan/gold streak (left + right symmetric falloff)
+    val streakH = dMax(2.2, coreRadius * 0.42)
+    val leftRect = DashRect(x = cx - halfSpan, y = cy - streakH * 0.5, width = halfSpan, height = streakH)
+    canvas.fillLinearGradient( rect = leftRect, x1 = cx - halfSpan, y1 = cy, x2 = cx, y2 = cy, colors = listOf(withAlpha(streakCol, 0.0), withAlpha(streakCol, 0.55 * alpha), withAlpha(coreCol, 0.92 * alpha)), locations = listOf(0.0, 0.65, 1.0) )
+    val rightRect = DashRect(x = cx, y = cy - streakH * 0.5, width = halfSpan, height = streakH)
+    canvas.fillLinearGradient( rect = rightRect, x1 = cx, y1 = cy, x2 = cx + halfSpan, y2 = cy, colors = listOf(withAlpha(coreCol, 0.92 * alpha), withAlpha(streakCol, 0.55 * alpha), withAlpha(streakCol, 0.0)), locations = listOf(0.0, 0.35, 1.0) )
+    // Crisp razor-thin white central optical spike
+    val thinSpan = halfSpan * 0.62
+    canvas.drawLine( x1 = cx - thinSpan, y1 = cy, x2 = cx + thinSpan, y2 = cy, color = withAlpha(rgba(255.0, 255.0, 255.0), 0.78 * alpha), width = dMax(1.0, coreRadius * 0.14), cap = DashLineCap.ROUND )
+    // Radiant pure-white sensor core
+    canvas.drawRadialGlow( cx = cx, cy = cy, radius = coreRadius, innerColor = withAlpha(rgba(255.0, 255.0, 255.0), 0.95 * alpha), outerColor = withAlpha(coreCol, 0.0) )
 }
 
-/// ZAFT Orbital Comm Radar Bars Icon.
-private fun fgDrawZaftSignalIcon(canvas: DashCanvas, x: Double, cy: Double, h: Double, activeBars: Int, color: DashColor, alpha: Double) {
-    val bw = h * 0.22
-    val gap = h * 0.16
-    for (i in 0 until 4) {
-        val frac = 0.34 + 0.22 * toDouble(i)
-        val bh = h * frac
-        val bx = x + toDouble(i) * (bw + gap)
-        val by = cy + h * 0.5 - bh
-        val lit = i < activeBars
-        canvas.fillRect( rect = DashRect(x = bx, y = by, width = bw, height = bh), color = if (lit) withAlpha(color, 0.92 * alpha) else rgba(255.0, 255.0, 255.0, 0.16 * alpha))
-    }
-}
+// MARK: - Live-Wallpaper Layer: 3D-CG Freedom Gundam + Always-On Wallpaper Engine VFX
 
-// MARK: - Full-Bleed Cosmic Era Backdrop & 5-Color Freedom Full-Burst Beam Convergence
-
-private fun fgDrawCosmicEraBackdrop(canvas: DashCanvas, sp: DashScreenProfile, m: DashScaleMetrics, pal: FreedomPalette, mechaCx: Double, mechaCy: Double, accent: DashColor, overdriveMix: Double, psFactor: Double, animTime: Double) {
+private fun fgDrawFreedomLiveWallpaper(canvas: DashCanvas, sp: DashScreenProfile, m: DashScaleMetrics, ctx: DashThemeContext, fx: FreedomFXState, pal: FreedomPalette) {
     val w = sp.width
     val h = sp.height
+    val s = ctx.s
+    val rfx = ctx.fx
+    val breath = dSin(fx.wingBreath * DASH_PI * 2.0)
+    val psActive = 1.0 - fx.standbyMix * 0.80
 
-    // 1. Deep Cosmic Era Space Gradient (shifts subtly toward crimson-indigo under Full Burst, gunmetal in Standby)
-    val topCol = fgDesaturatePS(mixColor(pal.spaceNavy, rgba(46.0, 12.0, 28.0), overdriveMix * 0.78), psFactor)
-    val botCol = fgDesaturatePS(mixColor(pal.spaceDeep, rgba(16.0, 5.0, 14.0), overdriveMix * 0.70), psFactor)
-    canvas.fillLinearGradient( rect = DashRect(x = 0.0, y = 0.0, width = w, height = h), x1 = w * 0.5, y1 = 0.0, x2 = w * 0.5, y2 = h, colors = listOf(topCol, botCol), locations = listOf(0.0, 1.0) )
+    // 1. Dynamic Cinema Camera (`cover` aspect-fill -> zero letterbox on 5", 7", 4.3", ZEEHO 6.2", AE3!)
+    val zoom = 1.038 + 0.026 * rfx.speedFrac + 0.022 * fx.overdriveMix + 0.008 * breath
+    val coverScale = dMax(w / 960.0, h / 540.0) * zoom
+    val drawW = 960.0 * coverScale
+    val drawH = 540.0 * coverScale
 
-    // 2. Luminous Aura behind Freedom Gundam Mecha Stage
-    val auraR = dMax(w, h) * 0.44
-    val auraCol = fgDesaturatePS(mixColor(pal.royalBlue, pal.wingRed, overdriveMix * 0.65), psFactor)
-    canvas.drawRadialGradient( cx = mechaCx, cy = mechaCy, radius = auraR, colors = listOf(withAlpha(lightenColor(auraCol, 0.25), (0.34 + 0.18 * overdriveMix) * (0.45 + 0.55 * psFactor)), withAlpha(pal.plasmaCyan, 0.10 * psFactor), withAlpha(botCol, 0.0)), locations = listOf(0.0, 0.46, 1.0) )
+    val gShift = dClamp(s.longitudinalG, -0.8, 0.8) * (1.0 - fx.standbyMix)
+    val camCx = w * 0.50 + dSin(fx.animTime * 0.68) * mWx(m, 4.2) - gShift * mWx(m, 8.5)
+    val camCy = h * 0.42 + breath * mHy(m, 3.0)
 
-    // 3. Subtle Cosmic Era Orbital Atmospheric Horizon Rim
-    val planetR = dMax(w, h) * 1.15
-    canvas.drawArc( cx = mechaCx + w * 0.12, cy = h + planetR * 0.84, radius = planetR, startDeg = 220.0, endDeg = 320.0, color = withAlpha(fgDesaturatePS(pal.plasmaCyan, psFactor), 0.22), lineWidth = mLine(m, 2.2), cap = DashLineCap.ROUND )
+    // Base 3D-CG studio wallpaper (`960x540`)
+    canvas.drawImage( name = "freedom_wallpaper", cx = camCx, cy = camCy, width = drawW, height = drawH, anchorX = 0.50, anchorY = 0.42, rotationDeg = 0.0, scaleX = 1.0, scaleY = 1.0, alpha = 1.0, additive = false )
 
-    // 4. Deterministic Starlight Field (36 crisp Cosmic Era stars with gentle twinkle)
-    for (i in 0 until 36) {
-        val sx = hashUnit(i, 7101) * w
-        val sy = hashUnit(i, 7202) * h
-        val size = 0.8 + hashUnit(i, 7303) * 1.35
-        val tw = 0.55 + 0.45 * dSin(animTime * (1.2 + hashUnit(i, 7404) * 2.2) + toDouble(i) * 1.7)
-        val sCol = if ((i % 5 == 0)) pal.plasmaCyan else (if ((i % 7 == 0)) pal.vfinGold else pal.armorWhite)
-        canvas.fillCircle( cx = sx, cy = sy, radius = mPx(m, size), color = withAlpha(fgDesaturatePS(sCol, psFactor), (0.18 + 0.36 * tw)) )
-    }
+    // Exact mapped feature anchors on screen (matching `process_freedom_v3_wallpaper.py` sub-pixel output!)
+    val eyeSx = camCx + (0.4236 - 0.50) * drawW
+    val eyeSy = camCy + (0.3505 - 0.42) * drawH
+    val camSx = camCx + (0.3886 - 0.50) * drawW
+    val camSy = camCy + (0.2633 - 0.42) * drawH
+    val wingRootX = camCx + (0.58 - 0.50) * drawW
+    val wingRootY = camCy + (0.38 - 0.42) * drawH
+    val chestX = camCx + (0.46 - 0.50) * drawW
+    val chestY = camCy + (0.54 - 0.42) * drawH
 
-    // 5. Full Burst 5-Color Beam Convergence Rays behind Freedom Gundam when Overdrive engages!
-    if (overdriveMix > 0.04) {
-        val beamAlpha = smoothstep(overdriveMix)
-        val maxBeamR = dMax(w, h) * 0.82
-        val beamAngles: List<Double> = listOf(-154.0, -138.0, -32.0, -18.0, 14.0, 28.0, 148.0, 162.0)
-        val beamCols: List<DashColor> = listOf(pal.plasmaCyan, pal.wingRed, pal.vfinGold, pal.plasmaCyan, pal.opticMint, pal.vfinGold, pal.wingRed, pal.plasmaCyan)
+    // 2. Always-On VFX 1: Living Additive Wings-of-Light Surge (`freedom_wing_glow`, plusLighter)
+    val wingPulse = 0.5 + 0.5 * dSin(fx.animTime * 3.1)
+    val glowAlpha = dClamp( (0.28 + 0.34 * rfx.speedFrac + 0.28 * rfx.loadOutFrac + 0.38 * fx.overdriveMix + 0.14 * wingPulse + 0.25 * rfx.gearShiftPulse) * psActive, 0.08, 0.96 )
+    canvas.drawImage( name = "freedom_wing_glow", cx = camCx, cy = camCy, width = drawW, height = drawH, anchorX = 0.50, anchorY = 0.42, rotationDeg = 0.0, scaleX = 1.0, scaleY = 1.0, alpha = glowAlpha, additive = true )
+
+    // 3. Always-On VFX 2: Sleek Wispy Volumetric Wing-of-Light Energy Streams fanning out-right
+    val ribbonIntensity = (0.34 + 0.38 * rfx.speedFrac + 0.36 * fx.overdriveMix) * psActive
+    if (ribbonIntensity > 0.05) {
+        val rayAngles: List<Double> = listOf(-34.0, -22.0, -10.0, 2.0, 14.0, 28.0, 42.0, 56.0)
+        val rayLen = dMax(w, h) * 0.62
         for (i in 0 until 8) {
-            val jitter = dSin(animTime * 9.0 + toDouble(i) * 1.4) * 1.4
-            val rad = (beamAngles[i] + jitter) * DASH_PI / 180.0
-            val bx0 = mechaCx + dCos(rad) * mPx(m, 28.0)
-            val by0 = mechaCy + dSin(rad) * mPx(m, 28.0)
-            val bx1 = mechaCx + dCos(rad) * maxBeamR
-            val by1 = mechaCy + dSin(rad) * maxBeamR
-            val c = beamCols[i]
-            canvas.drawLine( x1 = bx0, y1 = by0, x2 = bx1, y2 = by1, color = withAlpha(c, 0.34 * beamAlpha), width = mLine(m, 9.0), cap = DashLineCap.ROUND )
-            canvas.drawLine( x1 = bx0, y1 = by0, x2 = bx1, y2 = by1, color = withAlpha(lightenColor(c, 0.62), 0.72 * beamAlpha), width = mLine(m, 2.4), cap = DashLineCap.ROUND )
-        }
-    }
-}
-
-/// Deuterion Beam Recharge FX: Concentric emerald optical rings & luminous particles converging into Freedom's chest reactor.
-private fun fgDrawDeuterionRechargeFX(canvas: DashCanvas, cx: Double, cy: Double, maxR: Double, regenMix: Double, regenPhase: Double, pal: FreedomPalette, m: DashScaleMetrics) {
-    if (regenMix <= 0.03) {
-        return
-    }
-    val a = smoothstep(regenMix)
-    // Soft emerald chest reactor absorption glow
-    canvas.drawRadialGlow( cx = cx, cy = cy, radius = maxR * 0.44, innerColor = withAlpha(pal.opticMint, 0.36 * a), outerColor = withAlpha(pal.opticMint, 0.0) )
-
-    // 3. Contracting emerald optical rings (crisp Deuterion beam convergence!)
-    for (i in 0 until 3) {
-        val p = dRem(regenPhase + toDouble(i) * 0.333, 1.0)
-        val r = maxR * (1.0 - p * 0.84)
-        val ringA = dClamp(p * (1.0 - p) * 4.2, 0.0, 1.0) * a
-        if (r > 12.0 && ringA > 0.02) {
-            canvas.drawArc( cx = cx, cy = cy, radius = r, startDeg = 0.0, endDeg = 360.0, color = withAlpha(pal.opticMint, 0.78 * ringA), lineWidth = mLine(m, 1.8 + 1.4 * p), cap = DashLineCap.BUTT )
-            // Subtle stepped caliper ticks along each inward Deuterion ring
-            for (t in 0 until 4) {
-                val rad = (toDouble(t) * 90.0 + p * 60.0) * DASH_PI / 180.0
-                canvas.drawLine( x1 = cx + dCos(rad) * (r - 5.0), y1 = cy + dSin(rad) * (r - 5.0), x2 = cx + dCos(rad) * (r + 5.0), y2 = cy + dSin(rad) * (r + 5.0), color = withAlpha(lightenColor(pal.opticMint, 0.35), 0.72 * ringA), width = mLine(m, 2.0), cap = DashLineCap.BUTT )
-            }
+            val phase = dRem(fx.scanPhase * 1.15 + toDouble(i) * 0.17, 1.0)
+            val wave = dSin(fx.animTime * 2.4 + toDouble(i) * 1.1) * 1.8
+            val rad = (rayAngles[i] + wave) * DASH_PI / 180.0
+            val rStart = mPx(m, 22.0) + phase * rayLen * 0.28
+            val rEnd = rStart + rayLen * (0.32 + 0.32 * phase)
+            val ra = dClamp(phase * (1.0 - phase) * 3.8, 0.0, 1.0) * ribbonIntensity
+            val col = if ((i % 3 == 0)) pal.wingMagenta else (if ((i % 2 == 0)) pal.plasmaCyan else pal.royalBlue)
+            canvas.drawLine( x1 = wingRootX + dCos(rad) * rStart, y1 = wingRootY + dSin(rad) * rStart, x2 = wingRootX + dCos(rad) * rEnd, y2 = wingRootY + dSin(rad) * rEnd, color = withAlpha(col, 0.22 * ra), width = mLine(m, 4.6 + 2.4 * fx.overdriveMix), cap = DashLineCap.ROUND )
+            canvas.drawLine( x1 = wingRootX + dCos(rad) * rStart, y1 = wingRootY + dSin(rad) * rStart, x2 = wingRootX + dCos(rad) * (rStart + (rEnd - rStart) * 0.68), y2 = wingRootY + dSin(rad) * (rStart + (rEnd - rStart) * 0.68), color = withAlpha(lightenColor(col, 0.65), 0.58 * ra), width = mLine(m, 1.25), cap = DashLineCap.ROUND )
         }
     }
 
-    // 20 inward-converging Deuterion beam energy streams
-    for (i in 0 until 20) {
-        val ang = hashUnit(i, 9101) * DASH_PI * 2.0
-        val p = dRem(regenPhase * 1.2 + hashUnit(i, 9102), 1.0)
-        val r0 = maxR * (1.0 - p * 0.86)
-        val r1 = dMax(8.0, r0 - maxR * 0.13)
-        val pa = dClamp(p * (1.08 - p) * 3.4, 0.0, 1.0) * a
-        canvas.drawLine( x1 = cx + dCos(ang) * r0, y1 = cy + dSin(ang) * r0, x2 = cx + dCos(ang) * r1, y2 = cy + dSin(ang) * r1, color = withAlpha(if (i % 3 == 0) pal.armorWhite else pal.opticMint, 0.90 * pa), width = mLine(m, 2.2), cap = DashLineCap.ROUND )
+    // 4. Deuterion Recharge Inward Emerald Aurora Stream (when regen braking!)
+    if (fx.regenMix > 0.04) {
+        val rg = smoothstep(fx.regenMix)
+        canvas.drawRadialGlow( cx = chestX, cy = chestY, radius = mPx(m, 110.0), innerColor = withAlpha(pal.opticMint, 0.42 * rg), outerColor = withAlpha(pal.opticMint, 0.0) )
+        for (i in 0 until 18) {
+            val ang = hashUnit(i, 9201) * DASH_PI * 2.0
+            val p = dRem(fx.regenWavePhase * 1.15 + hashUnit(i, 9202), 1.0)
+            val maxR = dMax(w, h) * 0.46
+            val r0 = maxR * (1.0 - p * 0.88)
+            val r1 = dMax(8.0, r0 - maxR * 0.12)
+            val pa = dClamp(p * (1.05 - p) * 3.6, 0.0, 1.0) * rg
+            canvas.drawLine( x1 = chestX + dCos(ang) * r0, y1 = chestY + dSin(ang) * r0, x2 = chestX + dCos(ang) * r1, y2 = chestY + dSin(ang) * r1, color = withAlpha(if (i % 3 == 0) pal.armorWhite else pal.opticMint, 0.86 * pa), width = mLine(m, 2.2), cap = DashLineCap.ROUND )
+        }
+    }
+
+    // 5. Always-On VFX 3: Piercing Anamorphic Cinema Eye & Forehead Camera Lens Flare!
+    val eyeIntensity = dClamp(fx.eyeGlow + rfx.gearShiftPulse * 0.75 + fx.overdriveMix * 0.55, 0.14, 1.45) * (1.0 - fx.standbyMix * 0.84)
+    val eyeHalfSpan = mWx(m, 34.0 + 48.0 * eyeIntensity + 44.0 * rfx.gearShiftPulse + 32.0 * fx.overdriveMix)
+    val eyeStreakCol = if (fx.overdriveMix > 0.35) mixColor(pal.plasmaCyan, pal.vfinGold, fx.overdriveMix * 0.75) else (if (fx.regenMix > 0.35) pal.opticMint else pal.plasmaCyan)
+    fgDrawAnamorphicFlare( canvas = canvas, cx = eyeSx, cy = eyeSy, halfSpan = eyeHalfSpan, coreRadius = mPx(m, 9.0 + 5.0 * eyeIntensity), coreCol = pal.opticMint, streakCol = eyeStreakCol, alpha = dClamp(0.62 + 0.36 * eyeIntensity, 0.0, 1.0) * (1.0 - fx.standbyMix * 0.78) )
+    // Forehead main camera emerald glint
+    fgDrawAnamorphicFlare( canvas = canvas, cx = camSx, cy = camSy, halfSpan = eyeHalfSpan * 0.42, coreRadius = mPx(m, 5.5 + 3.0 * eyeIntensity), coreCol = pal.opticMint, streakCol = pal.plasmaCyan, alpha = dClamp(0.45 + 0.30 * eyeIntensity, 0.0, 0.90) * (1.0 - fx.standbyMix * 0.82) )
+
+    // 6. Always-On VFX 4: 3-Layer Wallpaper Engine Ambient Particles (Bokeh + Golden Embers + Space Debris)
+    // Layer A: 14 soft out-of-focus cinematic bokeh light orbs drifting gently upward-right (like Ref 2)
+    val speedMul = (1.0 + rfx.speedFrac * 1.4 + fx.overdriveMix * 1.2) * (1.0 - fx.standbyMix * 0.72)
+    for (i in 0 until 14) {
+        val bx0 = hashUnit(i, 3101)
+        val by0 = hashUnit(i, 3102)
+        val spF = 0.032 + hashUnit(i, 3103) * 0.045
+        val t = dRem(by0 - fx.animTime * spF * (0.65 + 0.35 * speedMul) + 100.0, 1.0)
+        val px = dRem(bx0 + fx.animTime * spF * 0.32 + dSin(fx.animTime * 0.9 + toDouble(i)) * 0.015 + 100.0, 1.0) * w
+        val py = t * h
+        val br = mPx(m, 5.5 + hashUnit(i, 3104) * 13.5)
+        val edgeFade = dClamp(t * (1.0 - t) * 5.0, 0.0, 1.0)
+        val bCol: DashColor
+        if (fx.regenMix > 0.45) {
+            bCol = pal.opticMint
+        } else if (i % 4 == 0) {
+            bCol = pal.wingMagenta
+        } else if (i % 3 == 0) {
+            bCol = pal.plasmaCyan
+        } else {
+            bCol = pal.armorWhite
+        }
+        canvas.drawRadialGlow( cx = px, cy = py, radius = br, innerColor = withAlpha(bCol, (0.28 + 0.16 * rfx.speedFrac) * edgeFade * psActive), outerColor = withAlpha(bCol, 0.0) )
+    }
+
+    // Layer B: 26 glowing warm golden-orange & plasma-cyan battlefield ember sparks streaming diagonally (like Ref 1)
+    for (i in 0 until 26) {
+        val sx0 = hashUnit(i, 3201)
+        val sy0 = hashUnit(i, 3202)
+        val spd = 0.09 + hashUnit(i, 3203) * 0.16
+        val u = dRem(sy0 - fx.animTime * spd * speedMul + 200.0, 1.0)
+        val vx = -0.38 - hashUnit(i, 3204) * 0.24
+        val px = dRem(sx0 + (1.0 - u) * vx + 200.0, 1.0) * w
+        val py = u * h
+        val tailLen = mPx(m, (5.0 + 11.0 * rfx.speedFrac + 10.0 * fx.overdriveMix) * (0.6 + hashUnit(i, 3205) * 0.8))
+        val fade = dClamp(u * (1.0 - u) * 5.2, 0.0, 1.0)
+        val sCol: DashColor
+        if (fx.regenMix > 0.45) {
+            sCol = if ((i % 2 == 0)) pal.opticMint else pal.armorWhite
+        } else if (i % 3 == 0) {
+            sCol = pal.plasmaCyan
+        } else if (i % 5 == 0) {
+            sCol = pal.wingMagenta
+        } else {
+            sCol = if ((i % 2 == 0)) pal.vfinGold else pal.emberOrange
+        }
+        val sAlpha = (0.48 + 0.36 * fx.overdriveMix) * fade * psActive
+        canvas.drawLine( x1 = px, y1 = py, x2 = px - vx * tailLen * 1.15, y2 = py + tailLen, color = withAlpha(sCol, sAlpha), width = mLine(m, 1.3 + hashUnit(i, 3206) * 1.1), cap = DashLineCap.ROUND )
+        canvas.fillCircle( cx = px, cy = py, radius = mPx(m, 1.3 + hashUnit(i, 3206) * 0.9), color = withAlpha(lightenColor(sCol, 0.55), 0.92 * sAlpha) )
+    }
+
+    // 7. Phase Shift Down Nocturnal Hangar Veil (when vehicleMainPowerOn == false)
+    if (fx.standbyMix > 0.02) {
+        canvas.fillRect( rect = DashRect(x = 0.0, y = 0.0, width = w, height = h), color = rgba(4.0, 8.0, 20.0, 0.62 * smoothstep(fx.standbyMix)) )
     }
 }
 
-// MARK: - Layered Studio-Grade ZGMF-X10A Freedom Gundam Sprite Rig (`drawImage`)
+// MARK: - Minimalist Wallpaper Floating Typography Modules (ZERO Boxes / ZERO Wireframe Clutter)
 
-private fun fgDrawFreedomMechaRig(canvas: DashCanvas, cx: Double, cy: Double, bodyH: Double, wingSpread: Double, breathPhase: Double, gLean: Double, plasmaCharge: Double, overdriveMix: Double, shiftPulse: Double, eyeGlow: Double, standbyMix: Double, alpha: Double, pal: FreedomPalette) {
-    if (alpha <= 0.02 || bodyH < 40.0) {
-        return
-    }
-    val bodyW = bodyH * (420.0 / 405.0)
-    val wingScale = 0.92 + 0.14 * wingSpread + 0.05 * shiftPulse + 0.06 * overdriveMix
-    val wingH = bodyH * 1.36 * wingScale
-    val wingW = wingH * (368.0 / 420.0)
-
-    val breath = dSin(breathPhase * DASH_PI * 2.0)
-    val hoverY = breath * bodyH * 0.015 * (1.0 - standbyMix * 0.8)
-    val baseCy = cy + hoverY
-    val bodyRotDeg = -dClamp(gLean, -0.8, 0.8) * 2.4 * (1.0 - standbyMix)
-
-    // Wing articulation angle: folded back (-13 deg) in standby/eco, heroic spread (0 deg) in cruise, blazing HiMAT (+12 deg) in Full Burst!
-    val flareDeg = dLerp(-13.5, 11.5, dClamp(wingSpread, 0.0, 1.0)) + breath * 1.4 + shiftPulse * 4.8 + overdriveMix * 3.5
-
-    // Exact shoulder-socket offsets matching verified composite (`freedom_wing_l` anchor 0.86/0.72, `freedom_wing_r` anchor 0.14/0.72)
-    val mountDx = bodyH * 0.138
-    val mountDy = bodyH * 0.050
-    val rigAlpha = alpha * (1.0 - standbyMix * 0.42)
-    val bloomPower = dClamp((plasmaCharge - 0.18) / 0.82, 0.0, 1.0) * 0.52 + overdriveMix * 0.56 + shiftPulse * 0.42
-    val activeBloom = dClamp(bloomPower, 0.0, 0.92) * (1.0 - standbyMix * 0.90) * alpha
-
-    // 1. Left HiMAT 5-Blade Wing Binder (+ additive Wing-of-Light plasma bloom when energized)
-    canvas.drawImage( name = "freedom_wing_l", cx = cx - mountDx, cy = baseCy + mountDy, width = wingW, height = wingH, anchorX = 0.86, anchorY = 0.72, rotationDeg = -flareDeg + bodyRotDeg * 0.55, scaleX = 1.0, scaleY = 1.0, alpha = rigAlpha, additive = false )
-    if (activeBloom > 0.04) {
-        canvas.drawImage( name = "freedom_wing_l", cx = cx - mountDx, cy = baseCy + mountDy, width = wingW * 1.03, height = wingH * 1.03, anchorX = 0.86, anchorY = 0.72, rotationDeg = -flareDeg - 1.0 + bodyRotDeg * 0.55, scaleX = 1.0, scaleY = 1.0, alpha = activeBloom * 0.65, additive = true )
-    }
-
-    // 2. Right HiMAT 5-Blade Wing Binder (+ additive plasma bloom)
-    canvas.drawImage( name = "freedom_wing_r", cx = cx + mountDx, cy = baseCy + mountDy, width = wingW, height = wingH, anchorX = 0.14, anchorY = 0.72, rotationDeg = flareDeg + bodyRotDeg * 0.55, scaleX = 1.0, scaleY = 1.0, alpha = rigAlpha, additive = false )
-    if (activeBloom > 0.04) {
-        canvas.drawImage( name = "freedom_wing_r", cx = cx + mountDx, cy = baseCy + mountDy, width = wingW * 1.03, height = wingH * 1.03, anchorX = 0.14, anchorY = 0.72, rotationDeg = flareDeg + 1.0 + bodyRotDeg * 0.55, scaleX = 1.0, scaleY = 1.0, alpha = activeBloom * 0.65, additive = true )
-    }
-
-    // 3. Freedom Gundam Hero Bust & Shoulders (`freedom_body`)
-    canvas.drawImage( name = "freedom_body", cx = cx, cy = baseCy, width = bodyW, height = bodyH, anchorX = 0.50, anchorY = 0.50, rotationDeg = bodyRotDeg, scaleX = 1.0, scaleY = 1.0, alpha = rigAlpha, additive = false )
-
-    // 4. Living Twin Emerald Gundam Eyes & Forehead Main Camera Optical Glow
-    val sensorGlow = dClamp(eyeGlow, 0.0, 1.0) * (1.0 - standbyMix * 0.86) * alpha
-    if (sensorGlow > 0.05) {
-        val eyeY = baseCy - bodyH * 0.165
-        val eyeDx = bodyH * 0.036
-        val eyeR = bodyH * 0.055
-        canvas.drawRadialGlow( cx = cx - eyeDx, cy = eyeY, radius = eyeR, innerColor = withAlpha(pal.opticMint, 0.55 * sensorGlow), outerColor = withAlpha(pal.opticMint, 0.0) )
-        canvas.drawRadialGlow( cx = cx + eyeDx, cy = eyeY, radius = eyeR, innerColor = withAlpha(pal.opticMint, 0.55 * sensorGlow), outerColor = withAlpha(pal.opticMint, 0.0) )
-        // Forehead emerald main camera sensor glint
-        canvas.drawRadialGlow( cx = cx, cy = baseCy - bodyH * 0.258, radius = bodyH * 0.046, innerColor = withAlpha(lightenColor(pal.opticMint, 0.35), 0.58 * sensorGlow), outerColor = withAlpha(pal.opticMint, 0.0) )
-    }
-}
-
-// MARK: - HUD Module: Top Aerospace Header Rail
-
-private fun fgDrawHeaderStrip(canvas: DashCanvas, rect: DashRect, ctx: DashThemeContext, pal: FreedomPalette, domain: FreedomModeDomain, isStandby: Boolean, psFactor: Double, alpha: Double) {
-    if (alpha <= 0.02 || rect.width < 110.0 || rect.height < 12.0) {
+private fun fgDrawMinimalTopWhisper(canvas: DashCanvas, headerRect: DashRect, ctx: DashThemeContext, pal: FreedomPalette, hasNavLeft: Boolean, isStandby: Boolean, psFactor: Double, alpha: Double) {
+    if (alpha <= 0.02 || headerRect.width < 100.0) {
         return
     }
     val m = ctx.metrics
     val s = ctx.s
-    val cy = rect.midY
+    val y = headerRect.minY + mHy(m, 11.0)
     val info = sourceIndicator(s = s, darkStyle = true)
 
-    val showLeftCluster = rect.width >= 260.0
-    if (showLeftCluster) {
-        canvas.drawText( text = snapshotClockText(s), x = rect.minX + mWx(m, 2.0), y = cy, size = mSp(m, 11.5), weight = DashFontWeight.BOLD, color = withAlpha(fgDesaturatePS(pal.vfinGold, psFactor), 0.94 * alpha), align = DashTextAlign.LEFT, monoDigits = true )
-        val bars = if (s.bleConnected) 4 else (if (s.hasGPSFix) 3 else (if (s.isSimulated) 4 else 1))
-        fgDrawZaftSignalIcon( canvas = canvas, x = rect.minX + mWx(m, 48.0), cy = cy, h = mHy(m, 10.5), activeBars = bars, color = fgDesaturatePS(pal.opticMint, psFactor), alpha = alpha )
-        if (rect.width >= 390.0) {
-            canvas.drawText( text = "ZGMF-X10A · FREEDOM", x = rect.minX + mWx(m, 76.0), y = cy, size = mSp(m, 10.5), weight = DashFontWeight.BOLD, color = withAlpha(pal.armorWhite, 0.88 * alpha), align = DashTextAlign.LEFT, kern = 1.0 )
-        }
-    }
-
-    // Right status indicator: PS Armor Active / Standby + Telemetry Source
-    val psStatus = if (isStandby) "PS-DOWN" else "PS-ACTIVE"
-    val psCol = fgDesaturatePS(if (isStandby) pal.slateMuted else pal.opticMint, psFactor)
-    canvas.drawText( text = info.label, x = rect.maxX - mWx(m, 2.0), y = cy, size = mSp(m, 10.0), weight = DashFontWeight.BOLD, color = withAlpha(fgDesaturatePS(info.color, psFactor), 0.92 * alpha), align = DashTextAlign.RIGHT )
-    if (rect.width >= 210.0) {
-        val dotX = rect.maxX - mWx(m, 70.0)
-        canvas.drawText( text = psStatus, x = dotX, y = cy, size = mSp(m, 9.8), weight = DashFontWeight.BOLD, color = withAlpha(psCol, 0.88 * alpha), align = DashTextAlign.RIGHT, kern = 0.6 )
+    // Keep status whisper cleanly anchored in the dark-cobalt upper-left sky (leaves right Wings of Light 100% pure!)
+    if (!hasNavLeft && headerRect.width >= 200.0) {
+        val titleTag = if (isStandby) "ZGMF-X10A · STANDBY" else "ZGMF-X10A · FREEDOM"
+        canvas.drawText( text = titleTag, x = headerRect.minX + mWx(m, 6.0), y = y, size = mSp(m, 10.0), weight = DashFontWeight.BOLD, color = withAlpha(pal.armorWhite, 0.76 * alpha), align = DashTextAlign.LEFT, glowColor = rgba(4.0, 10.0, 26.0, 0.80 * alpha), kern = 1.4 )
+        canvas.drawText( text = "·  ${info.label}", x = headerRect.minX + mWx(m, 168.0), y = y, size = mSp(m, 9.6), weight = DashFontWeight.BOLD, color = withAlpha(fgDesaturatePS(info.color, psFactor), 0.90 * alpha), align = DashTextAlign.LEFT, glowColor = rgba(4.0, 10.0, 26.0, 0.85 * alpha) )
+    } else {
+        canvas.drawText( text = info.label, x = headerRect.minX + mWx(m, 4.0), y = y, size = mSp(m, 9.8), weight = DashFontWeight.BOLD, color = withAlpha(fgDesaturatePS(info.color, psFactor), 0.90 * alpha), align = DashTextAlign.LEFT, glowColor = rgba(4.0, 10.0, 26.0, 0.85 * alpha) )
     }
 }
 
-// MARK: - HUD Module: Nuclear Core & Range / SEED NOS Deck (Strict Spec v3.3)
+private fun fgDrawWallpaperSpeedSignature(canvas: DashCanvas, anchorX: Double, speedY: Double, maxWidth: Double, ctx: DashThemeContext, fx: FreedomFXState, pal: FreedomPalette, domain: FreedomModeDomain, psFactor: Double, compactNav: Double, alpha: Double) {
+    if (alpha <= 0.02) {
+        return
+    }
+    val m = ctx.metrics
+    val s = ctx.s
+    val speedInt = iClamp(roundInt(dMax(0.0, s.speedKmh)), 0, 999)
+    val speedStr = "${speedInt}"
 
-private fun fgDrawLeftCoreDeck(canvas: DashCanvas, rect: DashRect, ctx: DashThemeContext, pal: FreedomPalette, accent: DashColor, psFactor: Double, alpha: Double, compact: Boolean) {
-    if (alpha <= 0.02 || rect.width < 76.0 || rect.height < 64.0) {
+    val baseSz = dLerp(mSp(m, 92.0), mSp(m, 62.0), compactNav)
+    val speedSz = dClamp(dMin(baseSz, maxWidth * 0.56), mSp(m, 44.0), mSp(m, 114.0))
+
+    // Edge-less subtle atmospheric backdrop glow so white digits stay razor-legible on any lighting
+    canvas.drawRadialGradient( cx = anchorX + speedSz * 0.85, cy = speedY + mHy(m, 8.0), radius = speedSz * 1.45, colors = listOf(rgba(4.0, 10.0, 28.0, 0.46 * alpha), rgba(4.0, 10.0, 28.0, 0.0)), locations = listOf(0.0, 1.0) )
+
+    // Sleek frameless micro-overline when Full Burst or Regen activates
+    val overY = speedY - speedSz * 0.56 - mHy(m, 6.0)
+    if (fx.overdriveMix > 0.14) {
+        val oa = smoothstep(fx.overdriveMix) * alpha
+        canvas.drawText( text = "FULL BURST // HIGH OUTPUT", x = anchorX, y = overY, size = mSp(m, 9.5), weight = DashFontWeight.HEAVY, color = withAlpha(pal.vfinGold, 0.96 * oa), align = DashTextAlign.LEFT, glowColor = withAlpha(pal.wingRed, 0.65 * oa), kern = 1.4 )
+    } else if (fx.regenMix > 0.20) {
+        val ra = smoothstep(fx.regenMix) * alpha
+        canvas.drawText( text = "DEUTERION RECHARGE", x = anchorX, y = overY, size = mSp(m, 9.5), weight = DashFontWeight.HEAVY, color = withAlpha(pal.opticMint, 0.95 * ra), align = DashTextAlign.LEFT, glowColor = withAlpha(pal.opticMint, 0.45 * ra), kern = 1.4 )
+    }
+
+    // Colossal frameless ChakraPetch-Bold Speedometer (no leading `000` ghost clutter!)
+    val activeAccent = fgDesaturatePS(if (fx.regenMix > 0.35) pal.opticMint else mixColor(domain.primary, pal.vfinGold, fx.overdriveMix * 0.85), psFactor )
+    canvas.drawText( text = speedStr, x = anchorX, y = speedY, size = speedSz, weight = DashFontWeight.HEAVY, color = withAlpha(pal.armorWhite, 0.98 * alpha), align = DashTextAlign.LEFT, monoDigits = true, glowColor = withAlpha(activeAccent, (0.42 + 0.38 * fx.overdriveMix) * alpha), skew = -0.07, kern = -1.2 )
+
+    // Clean `KM/H` right beside digit baseline
+    val digitCount = strLen(speedStr)
+    val unitX = anchorX + speedSz * (if (digitCount >= 3) 1.74 else (if (digitCount == 2) 1.18 else 0.64))
+    val unitY = speedY + speedSz * 0.24
+    canvas.drawText( text = "KM/H", x = unitX, y = unitY, size = dClamp(speedSz * 0.165, mSp(m, 11.0), mSp(m, 16.0)), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSub, 0.88 * alpha), align = DashTextAlign.LEFT, glowColor = rgba(4.0, 10.0, 26.0, 0.72 * alpha), kern = 1.0 )
+
+    // Slim Glowing Wing-of-Light Accent Underline (replaces bulky stepped reactor grid!)
+    val lineY = speedY + speedSz * 0.46 + mHy(m, 8.0)
+    val lineW = dClamp(maxWidth * 0.86, mWx(m, 116.0), mWx(m, 178.0))
+    val lineH = mHy(m, 2.8)
+    canvas.fillRect( rect = DashRect(x = anchorX, y = lineY, width = lineW, height = lineH), color = rgba(255.0, 255.0, 255.0, 0.18 * alpha) )
+    val fillFrac = if (fx.regenMix > 0.25) dClamp(ctx.fx.loadRegenFrac, 0.18, 1.0) else dClamp(dMax(ctx.fx.speedFrac, ctx.fx.loadOutFrac), 0.08, 1.0)
+    val litW = lineW * fillFrac
+    canvas.fillLinearGradient( rect = DashRect(x = anchorX, y = lineY, width = litW, height = lineH), x1 = anchorX, y1 = lineY, x2 = anchorX + litW, y2 = lineY, colors = listOf(withAlpha(activeAccent, 0.96 * alpha), withAlpha(lightenColor(activeAccent, 0.42), 0.98 * alpha)), locations = listOf(0.0, 1.0) )
+    // Bright plasma tip spark at end of underline
+    canvas.drawRadialGlow( cx = anchorX + litW, cy = lineY + lineH * 0.5, radius = mPx(m, 7.0), innerColor = withAlpha(pal.armorWhite, 0.88 * alpha), outerColor = withAlpha(activeAccent, 0.0) )
+
+    // Frameless Mode & Live Power / G-Force Whisper directly below the accent underline
+    val subY = lineY + mHy(m, 16.0)
+    val shiftSec = ctx.fx.gearShiftElapsedSec
+    val isShifting = (shiftSec >= 0.0 && shiftSec < 0.95)
+    val pwrText: String
+    val pwrCol: DashColor
+    if (ctx.signals.hasPower) {
+        val wVal = s.vehiclePowerWatts ?: ctx.fx.lastValidPowerWatts
+        val isReg = wVal < -40.0
+        pwrText = if (isReg) "${fmt1(wVal / 1000.0)} kW CHG" else "${fmt1(wVal / 1000.0)} kW"
+        pwrCol = fgDesaturatePS(if (isReg) pal.opticMint else (if (fx.overdriveMix > 0.35) pal.vfinGold else pal.armorWhite), psFactor)
+    } else {
+        val g = s.longitudinalG
+        pwrText = "${if (dAbs(g) < 0.03) "0.00" else fmtSigned2(g)} G"
+        pwrCol = fgDesaturatePS(if (g < -0.05) pal.opticMint else pal.armorWhite, psFactor)
+    }
+
+    if (isShifting) {
+        val inT = fgEaseOutQuart(dClamp(shiftSec / 0.14, 0.0, 1.0))
+        val outT = 1.0 - smoothstep(dClamp((shiftSec - 0.65) / 0.30, 0.0, 1.0))
+        val shA = inT * outT * alpha
+        val prevG = if (strLen(ctx.fx.previousGearLabel) > 0) ctx.fx.previousGearLabel else "D"
+        // Sleek horizontal anamorphic flash behind the mode-shift line (subtle glow so text pops razor-sharp!)
+        fgDrawAnamorphicFlare( canvas = canvas, cx = anchorX + lineW * 0.42, cy = subY, halfSpan = lineW * (0.55 + 0.35 * inT), coreRadius = mPx(m, 7.0), coreCol = domain.primary, streakCol = pal.vfinGold, alpha = shA * 0.42 )
+        canvas.drawText( text = "MODE SHIFT  ${prevG} >>> ${domain.key} · ${domain.englishTag}", x = anchorX, y = subY, size = mSp(m, 11.6), weight = DashFontWeight.HEAVY, color = withAlpha(pal.armorWhite, 0.98 * alpha), align = DashTextAlign.LEFT, glowColor = withAlpha(domain.primary, 0.78 * alpha), kern = 0.8 )
+    } else {
+        val modeStr = "${domain.key}  ${domain.englishTag}"
+        canvas.drawText( text = modeStr, x = anchorX, y = subY, size = mSp(m, 12.2), weight = DashFontWeight.HEAVY, color = withAlpha(fgDesaturatePS(domain.primary, psFactor), 0.96 * alpha), align = DashTextAlign.LEFT, glowColor = withAlpha(domain.primary, 0.42 * alpha), kern = 0.8 )
+        canvas.drawText( text = pwrText, x = anchorX + lineW, y = subY, size = mSp(m, 12.2), weight = DashFontWeight.BOLD, color = withAlpha(pwrCol, 0.94 * alpha), align = DashTextAlign.RIGHT, monoDigits = true, glowColor = rgba(4.0, 10.0, 26.0, 0.72 * alpha) )
+    }
+}
+
+/// Frameless Single-Row Bottom Whisper Strip (Spec v3.3 Battery/Voltage + Spec v3.3 17pt TPMS without "bar" + TRIP).
+private fun fgDrawMinimalBottomStrip(canvas: DashCanvas, rect: DashRect, ctx: DashThemeContext, pal: FreedomPalette, psFactor: Double, alpha: Double) {
+    if (alpha <= 0.02 || rect.width < 120.0) {
         return
     }
     val m = ctx.metrics
     val s = ctx.s
     val bat = ctx.battery
-    val padX = mWx(m, 4.0)
-    val x0 = rect.minX + padX
-    val usableW = dMax(64.0, rect.width - padX * 2.0)
+    val cy = rect.midY
 
-    // 1. Nuclear Core / Battery (strictly never leak phone battery when !bat.hasData)
-    val topY = rect.minY + mHy(m, 8.0)
+    // Left: Nuclear Battery % + Voltage (strictly never leaks phone battery when !bat.hasData) + Range + SEED NOS
     val pctVal = bat.percent
-    val batColor: DashColor
+    val batCol: DashColor
     val _opt1 = pctVal
     if (_opt1 != null) {
         val p = _opt1
-        batColor = if (p <= 15) pal.wingRed else pal.vfinGold
+        batCol = if (p <= 15) pal.wingRed else (if (p <= 28) pal.vfinGold else pal.opticMint)
     } else {
-        batColor = pal.plasmaCyan
+        batCol = pal.plasmaCyan
     }
-    val cBat = fgDesaturatePS(batColor, psFactor)
+    val cBat = fgDesaturatePS(batCol, psFactor)
 
-    fgDrawNuclearCoreIcon( canvas = canvas, cx = x0 + mPx(m, 5.5), cy = topY, r = mPx(m, 5.0), color = cBat, alpha = alpha, lineW = mLine(m, 1.1) )
-    canvas.drawText( text = if (bat.hasData) (if (compact) "核能 CORE" else "核能电池 NUCLEAR") else "电源 CORE", x = x0 + mPx(m, 14.0), y = topY, size = mSp(m,if (compact) 8.8 else 9.6), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSub, 0.86 * alpha), align = DashTextAlign.LEFT )
+    val lx = rect.minX + mWx(m, 6.0)
+    fgDrawNuclearCoreIcon(canvas = canvas, cx = lx + mPx(m, 5.0), cy = cy, r = mPx(m, 5.0), color = cBat, alpha = alpha, lineW = mLine(m, 1.1))
 
-    val bigY = topY + mHy(m,if (compact) 22.0 else 26.0)
-    val batMainStr: String
-    val batUnitStr: String
+    val batStr: String
     val _opt2 = pctVal
     if (_opt2 != null) {
         val p = _opt2
-        batMainStr = "${p}"
-        batUnitStr = "%"
-    } else {
         val _opt3 = bat.voltageText
         if (_opt3 != null) {
             val vt = _opt3
-            batMainStr = vt
-            batUnitStr = ""
+            batStr = "${p}%  ${vt}"
         } else {
-            batMainStr = "--"
-            batUnitStr = ""
+            batStr = "${p}%"
         }
-    }
-
-    val numSz = mSp(m,if (compact) 27.0 else 34.0)
-    canvas.drawText( text = batMainStr, x = x0, y = bigY, size = numSz, weight = DashFontWeight.HEAVY, color = withAlpha(cBat, 0.96 * alpha), align = DashTextAlign.LEFT, monoDigits = true, glowColor = withAlpha(cBat, 0.30 * alpha) )
-    if (strLen(batUnitStr) > 0) {
-        val unitX = x0 + numSz * (if (strLen(batMainStr) >= 3) 1.88 else (if (strLen(batMainStr) == 2) 1.28 else 0.72))
-        canvas.drawText( text = batUnitStr, x = unitX, y = bigY + mHy(m, 4.0), size = mSp(m,if (compact) 12.5 else 15.0), weight = DashFontWeight.BOLD, color = withAlpha(cBat, 0.84 * alpha), align = DashTextAlign.LEFT )
-    }
-    if (pctVal != null) {
+    } else {
         val _opt4 = bat.voltageText
         if (_opt4 != null) {
             val vt = _opt4
-            canvas.drawText( text = vt, x = x0 + usableW, y = bigY + mHy(m, 4.0), size = mSp(m,if (compact) 9.5 else 10.5), weight = DashFontWeight.BOLD, color = withAlpha(pal.plasmaCyan, 0.86 * alpha), align = DashTextAlign.RIGHT, monoDigits = true )
-        }
-    }
-
-    // 10-cell precision rectangular Gundam armor charge bar (no slanted EVA wedges)
-    val barY = bigY + mHy(m,if (compact) 17.0 else 21.0)
-    val barH = mHy(m,if (compact) 8.0 else 10.0)
-    val cells = 10
-    val gap = mWx(m, 2.2)
-    val cellW = dMax(2.5, (usableW - gap * toDouble(cells - 1)) / toDouble(cells))
-    val exactBat = dClamp(ctx.fx.batFrac, 0.0, 1.0) * toDouble(cells)
-    val barLitCol = fgDesaturatePS(if (ctx.fx.batFrac <= 0.16) pal.wingRed else (if (ctx.fx.batFrac <= 0.30) pal.vfinGold else pal.opticMint), psFactor )
-    for (i in 0 until cells) {
-        val cx = x0 + toDouble(i) * (cellW + gap)
-        val fill = dClamp(exactBat - toDouble(i), 0.0, 1.0)
-        val rCell = DashRect(x = cx, y = barY, width = cellW, height = barH)
-        if (fill > 0.04) {
-            canvas.fillRect(rect = rCell, color = withAlpha(barLitCol, (0.36 + 0.64 * fill) * alpha))
+            batStr = vt
         } else {
-            canvas.fillRect(rect = rCell, color = rgba(255.0, 255.0, 255.0, 0.10 * alpha))
+            batStr = "--"
         }
     }
 
-    // 2. Range / Trip Readout with Vernier Thruster Icon
-    val rngY = barY + barH + mHy(m,if (compact) 16.0 else 20.0)
-    fgDrawVernierIcon( canvas = canvas, cx = x0 + mPx(m, 5.0), cy = rngY, r = mPx(m, 4.8), color = fgDesaturatePS(pal.plasmaCyan, psFactor), alpha = alpha, lineW = mLine(m, 1.1) )
-    val rngLabel: String
-    val rngVal: String
-    val _opt5 = s.vehicleRangeKm
-    if (_opt5 != null) {
-        val rng = _opt5
-        rngLabel = "续航"
-        rngVal = "${fmt0(dMax(0.0, rng))} km"
-    } else {
-        rngLabel = "里程"
-        rngVal = "${fmt1(dMax(0.0, s.displayedTripDistanceKm))} km"
-    }
-    canvas.drawText( text = rngLabel, x = x0 + mPx(m, 14.0), y = rngY, size = mSp(m,if (compact) 9.8 else 11.0), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSub, 0.82 * alpha), align = DashTextAlign.LEFT )
-    canvas.drawText( text = rngVal, x = x0 + usableW, y = rngY, size = mSp(m,if (compact) 12.8 else 15.0), weight = DashFontWeight.HEAVY, color = withAlpha(pal.armorWhite, 0.96 * alpha), align = DashTextAlign.RIGHT, monoDigits = true )
+    val batX = lx + mPx(m, 15.0)
+    canvas.drawText( text = batStr, x = batX, y = cy, size = mSp(m, 13.0), weight = DashFontWeight.HEAVY, color = withAlpha(cBat, 0.96 * alpha), align = DashTextAlign.LEFT, monoDigits = true, glowColor = rgba(4.0, 10.0, 26.0, 0.75 * alpha) )
 
-    // 3. SEED NOS Charge Tank (when available) OR Peak/Avg Speed
-    val nosY = rngY + mHy(m,if (compact) 20.0 else 24.0)
-    if (nosY + mHy(m, 14.0) <= rect.maxY + mHy(m, 6.0)) {
-        if (hasNitroTankWidget(s = s)) {
-            val nosOpen = s.nitro.isOpen
-            val nosHigh = nosOpen && (s.nitro.isActive || s.nitro.levelPercent >= 99.5)
-            val nosCol = fgDesaturatePS(if (nosOpen) (if (nosHigh) pal.plasmaCyan else pal.seedViolet) else pal.slateMuted, psFactor)
-            fgDrawSeedCrystalIcon( canvas = canvas, cx = x0 + mPx(m, 5.0), cy = nosY, r = mPx(m, 5.0), color = nosCol, highlight = nosHigh, alpha = alpha, lineW = mLine(m, 1.0) )
-            canvas.drawText( text = "SEED", x = x0 + mPx(m, 14.0), y = nosY, size = mSp(m,if (compact) 9.2 else 10.2), weight = DashFontWeight.BOLD, color = withAlpha(nosCol, 0.94 * alpha), align = DashTextAlign.LEFT )
-            canvas.drawText( text = "${iClamp(roundInt(s.nitro.levelPercent), 0, 100)}%", x = x0 + usableW, y = nosY, size = mSp(m,if (compact) 12.0 else 13.5), weight = DashFontWeight.HEAVY, color = withAlpha(if (nosOpen) pal.armorWhite else pal.slateMuted, 0.94 * alpha), align = DashTextAlign.RIGHT, monoDigits = true )
-            val nBarY = nosY + mHy(m, 10.0)
-            val nBarH = mHy(m, 6.0)
-            val exactNos = dClamp(s.nitro.levelPercent / 100.0, 0.0, 1.0) * toDouble(cells)
-            for (i in 0 until cells) {
-                val cx = x0 + toDouble(i) * (cellW + gap)
-                val fill = dClamp(exactNos - toDouble(i), 0.0, 1.0)
-                val rCell = DashRect(x = cx, y = nBarY, width = cellW, height = nBarH)
-                if (fill > 0.04) {
-                    val t = toDouble(i + 1) / toDouble(cells)
-                    val segC = fgDesaturatePS(if (nosOpen) mixColor(pal.seedViolet, pal.plasmaCyan, t) else pal.slateMuted, psFactor)
-                    canvas.fillRect(rect = rCell, color = withAlpha(segC, (0.36 + 0.64 * fill) * alpha))
-                } else {
-                    canvas.fillRect(rect = rCell, color = rgba(255.0, 255.0, 255.0, 0.09 * alpha))
-                }
-            }
+    // Range & SEED NOS compact whisper right after battery (on non-tiny screens)
+    if (rect.width >= 440.0) {
+        val auxX = batX + mWx(m,if (strLen(batStr) >= 8) 104.0 else 62.0)
+        var auxText = ""
+        val _opt5 = s.vehicleRangeKm
+        if (_opt5 != null) {
+            val rng = _opt5
+            auxText = "续航 ${fmt0(dMax(0.0, rng))} km"
         } else {
-            fgDrawSeedCrystalIcon( canvas = canvas, cx = x0 + mPx(m, 5.0), cy = nosY, r = mPx(m, 4.6), color = fgDesaturatePS(accent, psFactor), highlight = false, alpha = alpha * 0.85, lineW = mLine(m, 1.0) )
-            canvas.drawText( text = "极速", x = x0 + mPx(m, 14.0), y = nosY, size = mSp(m,if (compact) 9.5 else 10.2), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSub, 0.80 * alpha), align = DashTextAlign.LEFT )
-            canvas.drawText( text = "${fmt1(dMax(0.0, s.maxSpeedKmh))}", x = x0 + usableW, y = nosY, size = mSp(m,if (compact) 12.2 else 13.5), weight = DashFontWeight.HEAVY, color = withAlpha(fgDesaturatePS(pal.vfinGold, psFactor), 0.94 * alpha), align = DashTextAlign.RIGHT, monoDigits = true )
-            val avgY = nosY + mHy(m, 15.0)
-            if (avgY + mHy(m, 6.0) <= rect.maxY + mHy(m, 6.0)) {
-                canvas.drawText( text = "均速", x = x0 + mPx(m, 14.0), y = avgY, size = mSp(m,if (compact) 9.5 else 10.2), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSub, 0.72 * alpha), align = DashTextAlign.LEFT )
-                canvas.drawText( text = "${fmt1(dMax(0.0, s.avgSpeedKmh))}", x = x0 + usableW, y = avgY, size = mSp(m,if (compact) 12.0 else 13.0), weight = DashFontWeight.BOLD, color = withAlpha(pal.plasmaCyan, 0.90 * alpha), align = DashTextAlign.RIGHT, monoDigits = true )
-            }
+            auxText = "极速 ${fmt0(dMax(0.0, s.maxSpeedKmh))}"
         }
-    }
-}
-
-// MARK: - HUD Module: Primary Mecha Flight Speedometer (ChakraPetch-Bold + SEED Optical Speed Caliper)
-
-private fun fgDrawHeroSpeedometer(canvas: DashCanvas, rect: DashRect, ctx: DashThemeContext, pal: FreedomPalette, accent: DashColor, overdriveMix: Double, psFactor: Double, alpha: Double, compactMode: Boolean) {
-    if (alpha <= 0.02 || rect.width < 74.0 || rect.height < 60.0) {
-        return
-    }
-    val m = ctx.metrics
-    val speedInt = iClamp(roundInt(dMax(0.0, ctx.s.speedKmh)), 0, 999)
-    val speedStr = "${speedInt}"
-    val digits = strLen(speedStr)
-    val leadZeros = if (digits == 1) "00" else (if (digits == 2) "0" else "")
-
-    // Subtle dark readability backing glow (keeps ChakraPetch numerals razor sharp without boxing)
-    canvas.drawRadialGradient( cx = rect.midX, cy = rect.midY, radius = dMax(rect.width, rect.height) * 0.62, colors = listOf(rgba(4.0, 10.0, 24.0, 0.52 * alpha), rgba(4.0, 10.0, 24.0, 0.0)), locations = listOf(0.0, 1.0) )
-
-    // Left-edge Gundam SEED Optical Velocity Caliper Bracket & Live Speed Bar
-    val barX = rect.minX + mWx(m, 4.0)
-    val barTop = rect.minY + rect.height * 0.14
-    val barBot = rect.maxY - rect.height * 0.14
-    val barH = dMax(24.0, barBot - barTop)
-    val speedFrac = dClamp(ctx.fx.speedFrac, 0.0, 1.0)
-    val calCol = fgDesaturatePS(if (overdriveMix > 0.35) pal.wingRed else (if (speedFrac > 0.72) pal.vfinGold else accent), psFactor )
-
-    canvas.drawLine(x1 = barX, y1 = barTop, x2 = barX, y2 = barBot, color = rgba(255.0, 255.0, 255.0, 0.16 * alpha), width = mLine(m, 2.2))
-    val litH = barH * speedFrac
-    if (litH > 1.5) {
-        canvas.drawLine( x1 = barX, y1 = barBot, x2 = barX, y2 = barBot - litH, color = withAlpha(calCol, 0.94 * alpha), width = mLine(m, 3.0), cap = DashLineCap.BUTT )
-    }
-    // Caliper horizontal graduation ticks (6 steps)
-    for (i in 0..5) {
-        val ty = barBot - barH * (toDouble(i) / 5.0)
-        val isMaj = (i == 0 || i == 5 || i == 3)
-        canvas.drawLine( x1 = barX + mWx(m, 2.0), y1 = ty, x2 = barX + mWx(m,if (isMaj) 9.0 else 5.5), y2 = ty, color = withAlpha(if (isMaj) calCol else pal.textSub, (if (isMaj) 0.85 else 0.42) * alpha), width = mLine(m,if (isMaj) 1.4 else 1.0) )
-    }
-
-    // Top micro avionics header (`VELOCITY // X10A`)
-    val topTagY = rect.minY + mHy(m,if (compactMode) 12.0 else 18.0)
-    canvas.drawText( text = if (overdriveMix > 0.4) "FULL BURST VELOCITY" else "VELOCITY // X10A", x = rect.midX + mWx(m, 4.0), y = topTagY, size = mSp(m,if (compactMode) 8.8 else 10.2), weight = DashFontWeight.BOLD, color = withAlpha(fgDesaturatePS(mixColor(pal.plasmaCyan, pal.vfinGold, overdriveMix), psFactor), 0.86 * alpha), align = DashTextAlign.CENTER, kern = 1.2 )
-
-    // Colossal ChakraPetch-Bold 3-Digit Speedometer (sharp mecha chamfer numerals!)
-    val maxFontByH = rect.height * (if (compactMode) 0.54 else 0.56)
-    val maxFontByW = rect.width * (if (compactMode) 0.46 else 0.45)
-    val speedSize = dClamp(dMin(maxFontByH, maxFontByW), mSp(m, 44.0), mSp(m, 128.0))
-    val speedY = rect.minY + rect.height * 0.52
-
-    val charAdv = speedSize * 0.58
-    val rightAnchorX = rect.midX + charAdv * 1.48 + mWx(m, 4.0)
-
-    if (strLen(leadZeros) > 0) {
-        val ghostRightX = rightAnchorX - toDouble(digits) * charAdv
-        canvas.drawText( text = leadZeros, x = ghostRightX, y = speedY, size = speedSize, weight = DashFontWeight.HEAVY, color = withAlpha(pal.armorWhite, (0.11 + 0.04 * overdriveMix) * alpha), align = DashTextAlign.RIGHT, monoDigits = true, skew = -0.08, kern = -1.0 )
-    }
-
-    val coreGlow = fgDesaturatePS(mixColor(accent, pal.wingRed, overdriveMix * 0.80), psFactor)
-    val numColor = mixColor(pal.armorWhite, rgba(255.0, 246.0, 232.0), overdriveMix * 0.55)
-    canvas.drawText( text = speedStr, x = rightAnchorX, y = speedY, size = speedSize, weight = DashFontWeight.HEAVY, color = withAlpha(numColor, 0.98 * alpha), align = DashTextAlign.RIGHT, monoDigits = true, glowColor = withAlpha(coreGlow, (0.40 + 0.36 * overdriveMix) * alpha), skew = -0.08, kern = -1.0 )
-
-    // Bottom unit bar: `KM/H` + `时速` + horizontal precision accent rule
-    val unitY = dMin(rect.maxY - mHy(m, 10.0), speedY + speedSize * 0.50 + mHy(m, 8.0))
-    val unitSz = mSp(m,if (compactMode) 12.0 else 14.0)
-    canvas.drawText( text = "KM/H", x = rect.midX - mWx(m, 2.0), y = unitY, size = unitSz, weight = DashFontWeight.HEAVY, color = withAlpha(pal.armorWhite, 0.92 * alpha), align = DashTextAlign.RIGHT, kern = 1.2 )
-    canvas.drawText( text = "时速", x = rect.midX + mWx(m, 8.0), y = unitY, size = unitSz * 0.86, weight = DashFontWeight.BOLD, color = withAlpha(calCol, 0.92 * alpha), align = DashTextAlign.LEFT )
-}
-
-// MARK: - HUD Module: Chamfered Rectangular ZAFT OS-MODE Badge (Zero Hexagons!)
-
-private fun fgDrawModePlateBadge(canvas: DashCanvas, rect: DashRect, domain: FreedomModeDomain, shiftPulse: Double, psFactor: Double, alpha: Double, m: DashScaleMetrics) {
-    if (alpha <= 0.02 || rect.width < 46.0 || rect.height < 36.0) {
-        return
-    }
-    val col = fgDesaturatePS(domain.primary, psFactor)
-    val cut = mPx(m, 7.0)
-    val pulseScale = 1.0 + 0.04 * shiftPulse
-    val drawRect = DashRect( x = rect.midX - rect.width * 0.5 * pulseScale, y = rect.midY - rect.height * 0.5 * pulseScale, width = rect.width * pulseScale, height = rect.height * pulseScale )
-
-    fgDrawSeedDoubleFrame( canvas = canvas, rect = drawRect, fillCol = mixColor(rgba(10.0, 20.0, 48.0, 0.84), withAlpha(col, 0.30), 0.25 + 0.35 * shiftPulse), outerCol = col, innerCol = lightenColor(col, 0.36), cut = cut, lineW = mLine(m, 1.3), alpha = alpha )
-
-    // Left vertical mode status bar inside the plate
-    val barW = mWx(m, 3.5)
-    canvas.fillRect( rect = DashRect(x = drawRect.minX + mWx(m, 5.5), y = drawRect.minY + mHy(m, 6.0), width = barW, height = dMax(8.0, drawRect.height - mHy(m, 12.0))), color = withAlpha(col, 0.92 * alpha) )
-
-    val isWide = drawRect.width >= drawRect.height * 1.45
-    if (isWide) {
-        // Horizontal plate (Ninebot keepout Mid Command Deck): Gear letter on left + OS code & tag on right
-        val letterX = drawRect.minX + drawRect.width * 0.30
-        val letterSz = dClamp(drawRect.height * 0.64, mSp(m, 20.0), mSp(m, 34.0))
-        canvas.drawText( text = domain.key, x = letterX, y = drawRect.midY, size = letterSz, weight = DashFontWeight.HEAVY, color = withAlpha(lightenColor(col, 0.28), 0.98 * alpha), align = DashTextAlign.CENTER, glowColor = withAlpha(col, 0.45 * alpha) )
-        val infoX = drawRect.minX + drawRect.width * 0.50
-        canvas.drawText( text = domain.code, x = infoX, y = drawRect.midY - mHy(m, 9.0), size = mSp(m, 8.8), weight = DashFontWeight.BOLD, color = withAlpha(col, 0.92 * alpha), align = DashTextAlign.LEFT, monoDigits = true )
-        canvas.drawText( text = domain.englishTag, x = infoX, y = drawRect.midY + mHy(m, 7.0), size = mSp(m, 10.0), weight = DashFontWeight.HEAVY, color = withAlpha(rgba(242.0, 248.0, 255.0), 0.94 * alpha), align = DashTextAlign.LEFT )
-    } else {
-        // Vertical plate (Full-Width Right Column): OS code top, large gear key center, tag bottom
-        canvas.drawText( text = domain.code, x = drawRect.midX, y = drawRect.minY + mHy(m, 11.0), size = mSp(m, 8.8), weight = DashFontWeight.BOLD, color = withAlpha(col, 0.90 * alpha), align = DashTextAlign.CENTER, monoDigits = true )
-        val letterSz = dClamp(drawRect.height * 0.46, mSp(m, 22.0), mSp(m, 40.0))
-        canvas.drawText( text = domain.key, x = drawRect.midX, y = drawRect.midY + mHy(m, 1.0), size = letterSz, weight = DashFontWeight.HEAVY, color = withAlpha(lightenColor(col, 0.30), 0.98 * alpha), align = DashTextAlign.CENTER, glowColor = withAlpha(col, 0.48 * alpha) )
-        canvas.drawText( text = domain.englishTag, x = drawRect.midX, y = drawRect.maxY - mHy(m, 10.0), size = mSp(m, 8.8), weight = DashFontWeight.BOLD, color = withAlpha(rgba(242.0, 248.0, 255.0), 0.92 * alpha), align = DashTextAlign.CENTER )
-    }
-}
-
-// MARK: - HUD Module: Stepped Hyper-Deuterion Reactor Bar (Horizontal & Vertical)
-
-private fun fgDrawReactorBarHorizontal(canvas: DashCanvas, rect: DashRect, outFrac: Double, regenFrac: Double, holdFrac: Double, pal: FreedomPalette, psFactor: Double, alpha: Double, m: DashScaleMetrics) {
-    if (alpha <= 0.02 || rect.width < 60.0 || rect.height < 22.0) {
-        return
-    }
-    val headerY = rect.minY + mHy(m, 6.0)
-    canvas.drawText( text = "HYPER-DEUTERION REACTOR", x = rect.minX, y = headerY, size = mSp(m, 8.8), weight = DashFontWeight.BOLD, color = withAlpha(fgDesaturatePS(pal.plasmaCyan, psFactor), 0.86 * alpha), align = DashTextAlign.LEFT, kern = 0.8 )
-    canvas.drawText( text = if (regenFrac > 0.04) "CHG // 动能回充" else "OUT // 核能推进", x = rect.maxX, y = headerY, size = mSp(m, 8.8), weight = DashFontWeight.BOLD, color = withAlpha(fgDesaturatePS(if (regenFrac > 0.04) pal.opticMint else pal.vfinGold, psFactor), 0.88 * alpha), align = DashTextAlign.RIGHT )
-
-    val barY = headerY + mHy(m, 10.0)
-    val barH = dClamp(rect.maxY - barY - mHy(m, 4.0), mHy(m, 12.0), mHy(m, 22.0))
-    val totalSegs = 24
-    val regenSegs = 5
-    val outSegs = totalSegs - regenSegs
-    val gap = mWx(m, 2.5)
-    val segW = dMax(3.0, (rect.width - gap * toDouble(totalSegs - 1)) / toDouble(totalSegs))
-
-    val exactRegen = dClamp(regenFrac, 0.0, 1.0) * toDouble(regenSegs)
-    val exactOut = dClamp(outFrac, 0.0, 1.0) * toDouble(outSegs)
-    val holdIdx = iClamp(roundInt(dClamp(holdFrac, 0.0, 1.0) * toDouble(outSegs)) - 1, -1, outSegs - 1)
-
-    for (i in 0 until totalSegs) {
-        val sx = rect.minX + toDouble(i) * (segW + gap)
-        val isRegenSide = (i < regenSegs)
-        val stepH = if (isRegenSide) barH * (0.64 + 0.36 * (toDouble(i + 1) / toDouble(regenSegs))) else barH * (0.68 + 0.32 * (toDouble(i - regenSegs + 1) / toDouble(outSegs)))
-        val sy = barY + (barH - stepH)
-        val rSeg = DashRect(x = sx, y = sy, width = segW, height = stepH)
-
-        if (isRegenSide) {
-            val revIdx = regenSegs - 1 - i
-            val fill = dClamp(exactRegen - toDouble(revIdx), 0.0, 1.0)
-            if (fill > 0.04) {
-                canvas.fillRect(rect = rSeg, color = withAlpha(fgDesaturatePS(pal.opticMint, psFactor), (0.40 + 0.60 * fill) * alpha))
-            } else {
-                canvas.fillRect(rect = rSeg, color = rgba(48.0, 244.0, 168.0, 0.12 * alpha))
-            }
-        } else {
-            val outIdx = i - regenSegs
-            val t = toDouble(outIdx + 1) / toDouble(outSegs)
-            val rawCol: DashColor
-            if (t > 0.80) {
-                rawCol = pal.wingRed
-            } else if (t > 0.56) {
-                rawCol = pal.vfinGold
-            } else {
-                rawCol = mixColor(pal.royalBlue, pal.plasmaCyan, t / 0.56)
-            }
-            val segCol = fgDesaturatePS(rawCol, psFactor)
-            val fill = dClamp(exactOut - toDouble(outIdx), 0.0, 1.0)
-            if (fill > 0.04) {
-                canvas.fillRect(rect = rSeg, color = withAlpha(segCol, (0.40 + 0.60 * fill) * alpha))
-            } else if (outIdx == holdIdx && holdFrac > 0.08) {
-                canvas.fillRect(rect = rSeg, color = withAlpha(pal.armorWhite, 0.82 * alpha))
-            } else {
-                canvas.fillRect(rect = rSeg, color = rgba(255.0, 255.0, 255.0, 0.09 * alpha))
-            }
+        if (hasNitroTankWidget(s = s) && rect.width >= 560.0) {
+            auxText = "${auxText}  ·  SEED ${iClamp(roundInt(s.nitro.levelPercent), 0, 100)}%"
         }
+        canvas.drawText( text = auxText, x = auxX, y = cy, size = mSp(m, 10.8), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSub, 0.86 * alpha), align = DashTextAlign.LEFT, monoDigits = true, glowColor = rgba(4.0, 10.0, 26.0, 0.72 * alpha) )
     }
 
-    // Precision divider tick between Regen & Output
-    val zeroX = rect.minX + toDouble(regenSegs) * (segW + gap) - gap * 0.5
-    canvas.drawLine( x1 = zeroX, y1 = barY - mHy(m, 2.0), x2 = zeroX, y2 = barY + barH + mHy(m, 2.0), color = withAlpha(pal.armorWhite, 0.78 * alpha), width = mLine(m, 1.4) )
-}
-
-private fun fgDrawReactorColumnVertical(canvas: DashCanvas, rect: DashRect, outFrac: Double, regenFrac: Double, holdFrac: Double, pal: FreedomPalette, psFactor: Double, alpha: Double, m: DashScaleMetrics) {
-    if (alpha <= 0.02 || rect.width < 12.0 || rect.height < 60.0) {
-        return
-    }
-    val totalSegs = 22
-    val regenSegs = 5
-    val outSegs = totalSegs - regenSegs
-    val gap = mHy(m, 2.4)
-    val segH = dMax(3.0, (rect.height - gap * toDouble(totalSegs - 1)) / toDouble(totalSegs))
-
-    val exactRegen = dClamp(regenFrac, 0.0, 1.0) * toDouble(regenSegs)
-    val exactOut = dClamp(outFrac, 0.0, 1.0) * toDouble(outSegs)
-    val holdIdx = iClamp(roundInt(dClamp(holdFrac, 0.0, 1.0) * toDouble(outSegs)) - 1, -1, outSegs - 1)
-
-    for (i in 0 until totalSegs) {
-        // Bottom -> Top
-        val sy = rect.maxY - segH - toDouble(i) * (segH + gap)
-        val rSeg = DashRect(x = rect.minX, y = sy, width = rect.width, height = segH)
-        if (i < regenSegs) {
-            val revIdx = regenSegs - 1 - i
-            val fill = dClamp(exactRegen - toDouble(revIdx), 0.0, 1.0)
-            if (fill > 0.04) {
-                canvas.fillRect(rect = rSeg, color = withAlpha(fgDesaturatePS(pal.opticMint, psFactor), (0.40 + 0.60 * fill) * alpha))
-            } else {
-                canvas.fillRect(rect = rSeg, color = rgba(48.0, 244.0, 168.0, 0.13 * alpha))
-            }
-        } else {
-            val outIdx = i - regenSegs
-            val t = toDouble(outIdx + 1) / toDouble(outSegs)
-            val rawCol = if (t > 0.80) pal.wingRed else (if (t > 0.56) pal.vfinGold else mixColor(pal.royalBlue, pal.plasmaCyan, t / 0.56))
-            val segCol = fgDesaturatePS(rawCol, psFactor)
-            val fill = dClamp(exactOut - toDouble(outIdx), 0.0, 1.0)
-            if (fill > 0.04) {
-                canvas.fillRect(rect = rSeg, color = withAlpha(segCol, (0.42 + 0.58 * fill) * alpha))
-            } else if (outIdx == holdIdx && holdFrac > 0.08) {
-                canvas.fillRect(rect = rSeg, color = withAlpha(pal.armorWhite, 0.85 * alpha))
-            } else {
-                canvas.fillRect(rect = rSeg, color = rgba(255.0, 255.0, 255.0, 0.09 * alpha))
-            }
-        }
-    }
-
-    val zeroY = rect.maxY - toDouble(regenSegs) * (segH + gap) + gap * 0.5
-    canvas.drawLine( x1 = rect.minX - mWx(m, 3.0), y1 = zeroY, x2 = rect.maxX + mWx(m, 3.0), y2 = zeroY, color = withAlpha(pal.armorWhite, 0.80 * alpha), width = mLine(m, 1.4) )
-}
-
-// MARK: - HUD Module: Power / G-Force Readout
-
-private fun fgDrawPowerReadoutCompact(canvas: DashCanvas, rect: DashRect, ctx: DashThemeContext, pal: FreedomPalette, psFactor: Double, alpha: Double, align: DashTextAlign) {
-    if (alpha <= 0.02 || rect.width < 56.0) {
-        return
-    }
-    val m = ctx.metrics
-    val s = ctx.s
-    val hasP = ctx.signals.hasPower
-    val ax = if (align == DashTextAlign.CENTER) rect.midX else (if (align == DashTextAlign.RIGHT) rect.maxX else rect.minX)
-    val valSz = dClamp(rect.height * 0.40, mSp(m, 17.0), mSp(m, 26.0))
-    val centerY = rect.midY
-    val topY = dMax(rect.minY + mHy(m, 5.0), centerY - valSz * 0.72 - mHy(m, 6.0))
-    val botY = dMin(rect.maxY - mHy(m, 5.0), centerY + valSz * 0.68 + mHy(m, 6.0))
-
-    if (hasP) {
-        val w = s.vehiclePowerWatts ?: ctx.fx.lastValidPowerWatts
-        val isReg = w < -40.0
-        val kw = w / 1000.0
-        val valStr = fmt1(kw)
-        val peakKw = dMax(s.peakPowerWatts, dMax(0.0, w)) / 1000.0
-        val valCol = fgDesaturatePS(if (isReg) pal.opticMint else (if (ctx.fx.loadOutFrac >= 0.78) pal.wingRed else pal.armorWhite), psFactor )
-        val tagCol = fgDesaturatePS(if (isReg) pal.opticMint else pal.vfinGold, psFactor)
-
-        canvas.drawText( text = if (isReg) "回充 CHG" else "输出 OUT", x = ax, y = topY, size = mSp(m, 9.0), weight = DashFontWeight.BOLD, color = withAlpha(tagCol, 0.90 * alpha), align = align )
-        canvas.drawText( text = "${valStr} kW", x = ax, y = centerY, size = valSz, weight = DashFontWeight.HEAVY, color = withAlpha(valCol, 0.98 * alpha), align = align, monoDigits = true, glowColor = withAlpha(if (isReg) pal.opticMint else pal.plasmaCyan, 0.34 * alpha) )
-        canvas.drawText( text = "PEAK ${fmt1(peakKw)} kW", x = ax, y = botY, size = mSp(m, 9.2), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSub, 0.78 * alpha), align = align, monoDigits = true )
-    } else {
-        val g = s.longitudinalG
-        val isBrk = g < -0.05
-        val valStr = if (dAbs(g) < 0.03) "0.00" else fmtSigned2(g)
-        val valCol = fgDesaturatePS(if (isBrk) pal.opticMint else pal.armorWhite, psFactor)
-
-        canvas.drawText( text = if (isBrk) "减速 G-BRK" else "过载 G-ACC", x = ax, y = topY, size = mSp(m, 9.0), weight = DashFontWeight.BOLD, color = withAlpha(fgDesaturatePS(pal.plasmaCyan, psFactor), 0.90 * alpha), align = align )
-        canvas.drawText( text = "${valStr} G", x = ax, y = centerY, size = valSz * 0.94, weight = DashFontWeight.HEAVY, color = withAlpha(valCol, 0.98 * alpha), align = align, monoDigits = true, glowColor = withAlpha(pal.plasmaCyan, 0.30 * alpha) )
-        canvas.drawText( text = "PEAK ${fmt2(ctx.fx.gPeak)} G", x = ax, y = botY, size = mSp(m, 9.2), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSub, 0.78 * alpha), align = align, monoDigits = true )
-    }
-}
-
-// MARK: - HUD Module: Bottom Telemetry Deck (Spec v3.3 TPMS + ZAFT Optical Compass Tape + TRIP)
-
-private fun fgDrawTireArmorBadge(canvas: DashCanvas, x: Double, cy: Double, tag: String, bar: Double?, tempC: Double?, pal: FreedomPalette, psFactor: Double, alpha: Double, m: DashScaleMetrics) {
-    val boxW = mWx(m, 20.0)
-    val boxH = mHy(m, 26.0)
-    val boxRect = DashRect(x = x, y = cy - boxH * 0.5, width = boxW, height = boxH)
-    var warn = false
-    var barStr = "--"
-    val _opt6 = bar
-    if (_opt6 != null) {
-        val b = _opt6
-        if (b < 1.8 || b > 3.2) {
-            warn = true
-        }
-        barStr = fmt1(b)
-    }
-    var tmpStr = "--°C"
-    val _opt7 = tempC
-    if (_opt7 != null) {
-        val t = _opt7
-        if (t > 58.0) {
-            warn = true
-        }
-        tmpStr = "${fmt0(t)}°C"
-    }
-    val frameCol = fgDesaturatePS(if (warn) pal.wingRed else pal.vfinGold, psFactor)
-
-    val boxPath = fgChamferRectPath(rect = boxRect, cut = mPx(m, 4.0))
-    canvas.fillPath(path = boxPath, color = rgba(8.0, 16.0, 34.0, 0.78 * alpha))
-    canvas.strokePath(path = boxPath, color = withAlpha(frameCol, 0.86 * alpha), lineWidth = mLine(m, 1.25))
-    canvas.drawText( text = tag, x = boxRect.midX, y = boxRect.midY, size = mSp(m, 11.0), weight = DashFontWeight.HEAVY, color = withAlpha(frameCol, 0.96 * alpha), align = DashTextAlign.CENTER )
-
-    val tx = boxRect.maxX + mWx(m, 8.0)
-    // Spec v3.3: TPMS pressure MUST use 16..19pt and omit "bar"
-    canvas.drawText( text = barStr, x = tx, y = cy - mHy(m, 6.0), size = mSp(m, 17.0), weight = DashFontWeight.HEAVY, color = withAlpha(if (warn) pal.wingRed else pal.armorWhite, 0.96 * alpha), align = DashTextAlign.LEFT, monoDigits = true )
-    canvas.drawText( text = tmpStr, x = tx, y = cy + mHy(m, 9.0), size = mSp(m, 9.8), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSub, 0.80 * alpha), align = DashTextAlign.LEFT, monoDigits = true )
-}
-
-/// Authentic ZAFT Cockpit Optical Azimuth & Heading Tape (replaces EVA sine-wave monitor!).
-private fun fgDrawZaftCompassTape(canvas: DashCanvas, rect: DashRect, ctx: DashThemeContext, pal: FreedomPalette, accent: DashColor, psFactor: Double, alpha: Double) {
-    if (alpha <= 0.02 || rect.width < 80.0 || rect.height < 20.0) {
-        return
-    }
-    val m = ctx.metrics
-    val s = ctx.s
-    val frameCol = fgDesaturatePS(accent, psFactor)
-    val mintCol = fgDesaturatePS(pal.opticMint, psFactor)
-    val goldCol = fgDesaturatePS(pal.vfinGold, psFactor)
-
-    val frame = fgChamferRectPath(rect = rect, cut = mPx(m, 5.0))
-    canvas.fillPath(path = frame, color = rgba(6.0, 14.0, 32.0, 0.78 * alpha))
-    canvas.strokePath(path = frame, color = withAlpha(frameCol, 0.50 * alpha), lineWidth = mLine(m, 1.1))
-
-    // Clip sliding heading tape neatly inside the frame
-    canvas.save()
-    canvas.clipRect(rect = rect.insetBy(dx = mWx(m, 3.0), dy = 1.0))
-
-    val hdgRaw = dRem(s.headingDegrees, 360.0)
-    val hdg = if (hdgRaw < 0.0) (hdgRaw + 360.0) else hdgRaw
-    val pxPerDeg = rect.width / 120.0
-    val baseDeg = floorInt(hdg / 15.0) * 15
-    val tickBaseY = rect.maxY - mHy(m, 4.0)
-
-    val hdgBoxW = mWx(m, 46.0)
-    val hdgBoxH = mHy(m, 14.0)
-
-    for (step in -5..5) {
-        val degVal = baseDeg + step * 15
-        val diff = toDouble(degVal) - hdg
-        val tx = rect.midX + diff * pxPerDeg
-        if (tx >= rect.minX - 10.0 && tx <= rect.maxX + 10.0) {
-            val normDeg = ((degVal % 360) + 360) % 360
-            val isCardinal = (normDeg % 90 == 0)
-            val isInter = (normDeg % 45 == 0)
-            val tickH = mHy(m,if (isCardinal) 9.0 else (if (isInter) 6.5 else 4.2))
-            canvas.drawLine( x1 = tx, y1 = tickBaseY - tickH, x2 = tx, y2 = tickBaseY, color = withAlpha(if (isCardinal) goldCol else mintCol, (if (isCardinal) 0.90 else 0.45) * alpha), width = mLine(m,if (isCardinal) 1.5 else 1.0) )
-            // Keep cardinal/intercardinal text cleanly outside the central digital degree badge
-            if (isInter && dAbs(tx - rect.midX) >= hdgBoxW * 0.64) {
-                val lbl: String
-                if (normDeg == 0) {
-                    lbl = "N"
-                } else if (normDeg == 45) {
-                    lbl = "NE"
-                } else if (normDeg == 90) {
-                    lbl = "E"
-                } else if (normDeg == 135) {
-                    lbl = "SE"
-                } else if (normDeg == 180) {
-                    lbl = "S"
-                } else if (normDeg == 225) {
-                    lbl = "SW"
-                } else if (normDeg == 270) {
-                    lbl = "W"
-                } else {
-                    lbl = "NW"
-                }
-                canvas.drawText( text = lbl, x = tx, y = rect.minY + mHy(m, 9.5), size = mSp(m,if (isCardinal) 9.5 else 8.2), weight = DashFontWeight.BOLD, color = withAlpha(if (isCardinal) pal.armorWhite else pal.textSub, (if (isCardinal) 0.92 else 0.72) * alpha), align = DashTextAlign.CENTER )
-            }
-        }
-    }
-
-    // Center optical caret + digital heading badge
-    val caret = DashPath()
-    val cw = mWx(m, 4.2)
-    val ch = mHy(m, 4.5)
-    caret.moveTo(rect.midX - cw, rect.minY + 1.5)
-    caret.lineTo(rect.midX + cw, rect.minY + 1.5)
-    caret.lineTo(rect.midX, rect.minY + 1.5 + ch)
-    caret.close()
-    canvas.fillPath(path = caret, color = withAlpha(goldCol, 0.96 * alpha))
-
-    val hdgBox = DashRect(x = rect.midX - hdgBoxW * 0.5, y = rect.midY - hdgBoxH * 0.5 + mHy(m, 1.0), width = hdgBoxW, height = hdgBoxH)
-    canvas.fillRect(rect = hdgBox, color = rgba(6.0, 14.0, 32.0, 0.92 * alpha))
-    canvas.strokePath(path = fgChamferRectPath(rect = hdgBox, cut = 2.5), color = withAlpha(mintCol, 0.72 * alpha), lineWidth = 1.0)
-    canvas.drawText( text = "${fmtDeg3(hdg)}°", x = rect.midX, y = rect.midY, size = mSp(m, 9.5), weight = DashFontWeight.HEAVY, color = withAlpha(mintCol, 0.96 * alpha), align = DashTextAlign.CENTER, monoDigits = true )
-
-    canvas.restore()
-}
-
-private fun fgDrawBottomDeck(canvas: DashCanvas, rect: DashRect, ctx: DashThemeContext, pal: FreedomPalette, accent: DashColor, psFactor: Double, alpha: Double) {
-    if (alpha <= 0.02 || rect.width < 120.0 || rect.height < 26.0) {
-        return
-    }
-    val m = ctx.metrics
-    val s = ctx.s
-    val cy = rect.midY
-
-    // Left Zone: Armor TPMS badges (or clean GPS fallback Max/Avg when no TPMS)
-    if (ctx.fx.tireMix > 0.05) {
+    // Center-Right (only when TPMS has samples): Frameless Spec v3.3 TPMS (`17pt` pressure, ZERO "bar" text!)
+    if (ctx.fx.tireMix > 0.05 && rect.width >= 360.0) {
         val t = ctx.effectiveTires
         val tAlpha = alpha * dClamp(ctx.fx.tireMix, 0.0, 1.0)
-        fgDrawTireArmorBadge( canvas = canvas, x = rect.minX, cy = cy, tag = "前", bar = t.frontPressureBar, tempC = t.frontTemperatureC, pal = pal, psFactor = psFactor, alpha = tAlpha, m = m )
-        fgDrawTireArmorBadge( canvas = canvas, x = rect.minX + mWx(m, 108.0), cy = cy, tag = "后", bar = t.rearPressureBar, tempC = t.rearTemperatureC, pal = pal, psFactor = psFactor, alpha = tAlpha, m = m )
-    } else {
-        val slot1 = resolveMetricSlot(blePrimary = MetricKind.MAX_SPEED, gpsFallback = MetricKind.MAX_SPEED, ctx = ctx, pal = fgToDashPalette(pal, accent = accent))
-        val slot2 = resolveMetricSlot(blePrimary = MetricKind.AVG_SPEED, gpsFallback = MetricKind.AVG_SPEED, ctx = ctx, pal = fgToDashPalette(pal, accent = accent))
-        canvas.drawText( text = slot1.label, x = rect.minX, y = cy - mHy(m, 7.5), size = mSp(m, 9.0), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSub, 0.78 * alpha), align = DashTextAlign.LEFT )
-        canvas.drawText( text = "${slot1.value} ${slot1.unit}", x = rect.minX, y = cy + mHy(m, 7.0), size = mSp(m, 12.8), weight = DashFontWeight.HEAVY, color = withAlpha(fgDesaturatePS(pal.vfinGold, psFactor), 0.94 * alpha), align = DashTextAlign.LEFT, monoDigits = true )
-        val x2 = rect.minX + mWx(m, 108.0)
-        canvas.drawText( text = slot2.label, x = x2, y = cy - mHy(m, 7.5), size = mSp(m, 9.0), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSub, 0.78 * alpha), align = DashTextAlign.LEFT )
-        canvas.drawText( text = "${slot2.value} ${slot2.unit}", x = x2, y = cy + mHy(m, 7.0), size = mSp(m, 12.8), weight = DashFontWeight.HEAVY, color = withAlpha(fgDesaturatePS(pal.plasmaCyan, psFactor), 0.94 * alpha), align = DashTextAlign.LEFT, monoDigits = true )
-    }
+        val tx0 = rect.midX + mWx(m, 12.0)
 
-    // Center Zone: ZAFT Optical Azimuth Compass Tape
-    val tapeW = dClamp(rect.width * 0.28, mWx(m, 118.0), mWx(m, 236.0))
-    val tapeH = dClamp(rect.height * 0.72, mHy(m, 22.0), mHy(m, 34.0))
-    val tapeRect = DashRect(x = rect.midX - tapeW * 0.5, y = cy - tapeH * 0.5, width = tapeW, height = tapeH)
-    fgDrawZaftCompassTape( canvas = canvas, rect = tapeRect, ctx = ctx, pal = pal, accent = accent, psFactor = psFactor, alpha = alpha )
+        var fWarn = false
+        var fBarStr = "--"
+        val _opt6 = t.frontPressureBar
+        if (_opt6 != null) {
+            val b = _opt6
+            if (b < 1.8 || b > 3.2) {
+                fWarn = true
+            }
+            fBarStr = fmt1(b)
+        }
+        var rWarn = false
+        var rBarStr = "--"
+        val _opt7 = t.rearPressureBar
+        if (_opt7 != null) {
+            val b = _opt7
+            if (b < 1.8 || b > 3.2) {
+                rWarn = true
+            }
+            rBarStr = fmt1(b)
+        }
 
-    // Right Zone: Trip Distance + Duration (plus battery compact label when Nav hides Left Core Deck)
-    val tripKm = fmt1(dMax(0.0, s.displayedTripDistanceKm))
-    val isCompact = m.isCompactScreen || rect.width < 520.0
-    if (!isCompact) {
-        canvas.drawText( text = "TRIP", x = rect.maxX - mWx(m, 110.0), y = cy - mHy(m, 5.0), size = mSp(m, 9.2), weight = DashFontWeight.HEAVY, color = withAlpha(fgDesaturatePS(pal.vfinGold, psFactor), 0.84 * alpha), align = DashTextAlign.RIGHT )
-    }
-    canvas.drawText( text = if (isCompact) "TRIP ${tripKm}km" else "${tripKm} km", x = rect.maxX, y = cy - mHy(m, 6.0), size = mSp(m,if (isCompact) 12.5 else 15.0), weight = DashFontWeight.HEAVY, color = withAlpha(pal.armorWhite, 0.96 * alpha), align = DashTextAlign.RIGHT, monoDigits = true )
-    val subRight: String
-    if (ctx.fx.navMix > 0.35 && ctx.battery.hasData) {
-        subRight = "${ctx.battery.compactLabel} · ${s.formattedDuration}"
-    } else {
-        subRight = "${s.formattedDuration} · ${snapshotClockText(s)}"
-    }
-    canvas.drawText( text = subRight, x = rect.maxX, y = cy + mHy(m, 9.0), size = mSp(m, 9.2), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSub, 0.78 * alpha), align = DashTextAlign.RIGHT, monoDigits = true )
-}
+        canvas.drawText( text = "前", x = tx0, y = cy, size = mSp(m, 10.5), weight = DashFontWeight.BOLD, color = withAlpha(fgDesaturatePS(if (fWarn) pal.wingRed else pal.vfinGold, psFactor), 0.90 * tAlpha), align = DashTextAlign.LEFT )
+        canvas.drawText( text = fBarStr, x = tx0 + mWx(m, 14.0), y = cy, size = mSp(m, 17.0), weight = DashFontWeight.HEAVY, color = withAlpha(if (fWarn) pal.wingRed else pal.armorWhite, 0.96 * tAlpha), align = DashTextAlign.LEFT, monoDigits = true, glowColor = rgba(4.0, 10.0, 26.0, 0.75 * tAlpha) )
+        val _opt8 = t.frontTemperatureC
+        if (_opt8 != null) {
+            val ft = _opt8
+            canvas.drawText( text = "${fmt0(ft)}°C", x = tx0 + mWx(m, 48.0), y = cy + mHy(m, 1.0), size = mSp(m, 9.5), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSub, 0.78 * tAlpha), align = DashTextAlign.LEFT, monoDigits = true )
+        }
 
-// MARK: - Tactical State Overlay 1: Full Burst Multi-Lock-On (Zero Zebra Stripes!)
-
-private fun fgDrawSeedTelemetryBar(canvas: DashCanvas, rect: DashRect, label: String, accentCol: DashColor, textCol: DashColor, scrollPhase: Double, alpha: Double, m: DashScaleMetrics) {
-    if (alpha <= 0.02 || rect.width < 80.0 || rect.height < 14.0) {
-        return
-    }
-    canvas.fillRect(rect = rect, color = rgba(10.0, 8.0, 24.0, 0.86 * alpha))
-    val lw = mLine(m, 1.3)
-    // Crisp aerospace double-hairline border
-    canvas.drawLine(x1 = rect.minX, y1 = rect.minY + 1.0, x2 = rect.maxX, y2 = rect.minY + 1.0, color = withAlpha(accentCol, 0.92 * alpha), width = lw)
-    canvas.drawLine(x1 = rect.minX, y1 = rect.maxY - 1.0, x2 = rect.maxX, y2 = rect.maxY - 1.0, color = withAlpha(accentCol, 0.92 * alpha), width = lw)
-
-    // Subtle moving optical pulse pips on left & right wings of the bar
-    val pipSpan = rect.width * 0.14
-    for (i in 0 until 4) {
-        val p = dRem(scrollPhase + toDouble(i) * 0.25, 1.0)
-        val lx = rect.minX + mWx(m, 10.0) + p * pipSpan
-        val rx = rect.maxX - mWx(m, 10.0) - p * pipSpan
-        val pa = dClamp(p * (1.0 - p) * 4.0, 0.0, 1.0) * alpha
-        canvas.fillRect(rect = DashRect(x = lx, y = rect.midY - 2.0, width = mWx(m, 6.0), height = 4.0), color = withAlpha(accentCol, 0.85 * pa))
-        canvas.fillRect(rect = DashRect(x = rx - mWx(m, 6.0), y = rect.midY - 2.0, width = mWx(m, 6.0), height = 4.0), color = withAlpha(accentCol, 0.85 * pa))
-    }
-
-    canvas.drawText( text = label, x = rect.midX, y = rect.midY, size = dClamp(rect.height * 0.48, mSp(m, 9.5), mSp(m, 13.5)), weight = DashFontWeight.HEAVY, color = withAlpha(textCol, 0.96 * alpha), align = DashTextAlign.CENTER, glowColor = withAlpha(accentCol, 0.42 * alpha), kern = 1.6 )
-}
-
-private fun fgDrawMultiLockTarget(canvas: DashCanvas, cx: Double, cy: Double, radius: Double, rotPhase: Double, label: String, labelLeft: Boolean, ringCol: DashColor, crossCol: DashColor, alpha: Double, lineW: Double, fontSz: Double) {
-    if (alpha <= 0.02 || radius < 8.0) {
-        return
-    }
-    fgDrawSeedOpticalReticle( canvas = canvas, cx = cx, cy = cy, radius = radius, rotPhase = rotPhase, outerCol = ringCol, innerCol = lightenColor(ringCol, 0.30), crossCol = crossCol, alpha = alpha, lineW = lineW, detailed = false )
-    val tx = if (labelLeft) (cx - radius - 8.0) else (cx + radius + 8.0)
-    canvas.drawText( text = label, x = tx, y = cy, size = fontSz, weight = DashFontWeight.BOLD, color = withAlpha(ringCol, 0.94 * alpha), align = if (labelLeft) DashTextAlign.RIGHT else DashTextAlign.LEFT, monoDigits = true )
-}
-
-private fun fgDrawFullBurstOverlay(canvas: DashCanvas, workRect: DashRect, topBarBounds: DashRect, mechaCx: Double, mechaBodyH: Double, fx: FreedomFXState, pal: FreedomPalette, m: DashScaleMetrics) {
-    if (fx.overdriveMix <= 0.04) {
-        return
-    }
-    val a = smoothstep(fx.overdriveMix)
-
-    // Sleek thin-rule aerospace alert bars (replacing header/bottom safely during Full Burst)
-    fgDrawSeedTelemetryBar( canvas = canvas, rect = topBarBounds, label = "MULTI LOCK-ON // ZGMF-X10A FULL BURST", accentCol = pal.vfinGold, textCol = pal.vfinGold, scrollPhase = fx.scrollPhase, alpha = a * 0.96, m = m )
-
-    val botH = dClamp(workRect.height * 0.068, mHy(m, 20.0), mHy(m, 28.0))
-    val botBar = DashRect(x = workRect.minX + mWx(m, 12.0), y = workRect.maxY - botH - mHy(m, 2.0), width = workRect.width - mWx(m, 24.0), height = botH)
-    fgDrawSeedTelemetryBar( canvas = canvas, rect = botBar, label = "M100 BALAENA + MMI-M15 XIPHIAS // HIGH OUTPUT", accentCol = pal.wingRed, textCol = pal.armorWhite, scrollPhase = dRem(1.0 - fx.scrollPhase, 1.0), alpha = a * 0.94, m = m )
-
-    // 4 Circular SEED Multi-Lock-On Calipers:
-    // Top pair symmetrically frames Freedom Gundam's head (zero collision with Left Core Deck!),
-    // Bottom pair anchors cleanly in lower-left & lower-right corners where TPMS/TRIP yield.
-    val r = mPx(m, 16.0)
-    val lw = mLine(m, 1.4)
-    val fz = mSp(m, 8.8)
-    val topDx = dClamp(mechaBodyH * 0.54, mWx(m, 64.0), mWx(m, 124.0))
-    val xT1 = dClamp(mechaCx - topDx, topBarBounds.minX + mWx(m, 190.0), topBarBounds.maxX - mWx(m, 130.0))
-    val xT2 = dClamp(mechaCx + topDx, xT1 + mWx(m, 84.0), topBarBounds.maxX - mWx(m, 28.0))
-    val xL = workRect.minX + mWx(m, 38.0)
-    val yT = topBarBounds.maxY + mHy(m, 24.0)
-    val yB = botBar.minY - mHy(m, 24.0)
-    fgDrawMultiLockTarget(canvas = canvas, cx = xT1, cy = yT, radius = r, rotPhase = fx.lockPhase, label = "TGT 01", labelLeft = false, ringCol = pal.opticMint, crossCol = pal.wingRed, alpha = a * 0.90, lineW = lw, fontSz = fz)
-    fgDrawMultiLockTarget(canvas = canvas, cx = xT2, cy = yT, radius = r, rotPhase = dRem(fx.lockPhase + 0.25, 1.0), label = "TGT 02", labelLeft = true, ringCol = pal.vfinGold, crossCol = pal.wingRed, alpha = a * 0.90, lineW = lw, fontSz = fz)
-    fgDrawMultiLockTarget(canvas = canvas, cx = xL, cy = yB, radius = r, rotPhase = dRem(fx.lockPhase + 0.50, 1.0), label = "TGT 03", labelLeft = false, ringCol = pal.plasmaCyan, crossCol = pal.wingRed, alpha = a * 0.90, lineW = lw, fontSz = fz)
-    fgDrawMultiLockTarget(canvas = canvas, cx = workRect.maxX - mWx(m, 38.0), cy = yB, radius = r, rotPhase = dRem(fx.lockPhase + 0.75, 1.0), label = "TGT 04", labelLeft = true, ringCol = pal.wingRed, crossCol = pal.vfinGold, alpha = a * 0.90, lineW = lw, fontSz = fz)
-}
-
-// MARK: - Tactical State Overlay 2: Gear Shift ZAFT Royal-Blue OS Sub-Monitor + Optical Pulse
-
-private fun fgDrawGearShiftOverlay(canvas: DashCanvas, safeRect: DashRect, mechaCx: Double, mechaCy: Double, ctx: DashThemeContext, pal: FreedomPalette) {
-    val elapsed = ctx.fx.gearShiftElapsedSec
-    if (elapsed < 0.0 || elapsed >= 0.95) {
-        return
-    }
-    val m = ctx.metrics
-    val targetDomain = fgResolveModeDomain(label = ctx.effectiveGear.label, speedKmh = ctx.s.speedKmh, hasGear = true)
-    val prevLabel = if (strLen(ctx.fx.previousGearLabel) > 0) ctx.fx.previousGearLabel else "D"
-    val inT = fgEaseOutQuart(dClamp(elapsed / 0.14, 0.0, 1.0))
-    val outT = 1.0 - smoothstep(dClamp((elapsed - 0.66) / 0.29, 0.0, 1.0))
-    val alpha = inT * outT
-    if (alpha <= 0.02) {
-        return
-    }
-
-    // 1. Expanding SEED Notched Circular Lock Ring around Freedom Gundam
-    val waveT = fgEaseOutCubic(dClamp(elapsed / 0.75, 0.0, 1.0))
-    val waveR = dMin(safeRect.width, safeRect.height) * (0.18 + 0.62 * waveT)
-    fgDrawSeedOpticalReticle( canvas = canvas, cx = mechaCx, cy = mechaCy, radius = waveR, rotPhase = waveT * 0.35, outerCol = targetDomain.primary, innerCol = pal.osYellow, crossCol = pal.osCrimson, alpha = alpha * (1.0 - waveT * 0.65), lineW = mLine(m, 1.8), detailed = false )
-
-    // 2. Royal-Blue Translucent ZAFT OS Sub-Monitor anchored in lower command zone (keeps Speedometer & Gundam unobstructed!)
-    val boxW = dClamp(safeRect.width * 0.56, mWx(m, 204.0), mWx(m, 312.0))
-    val boxH = dClamp(safeRect.height * 0.28, mHy(m, 62.0), mHy(m, 86.0))
-    val slideY = (1.0 - inT) * mHy(m, 14.0)
-    val baseBoxY = dMin(safeRect.maxY - boxH - mHy(m, 6.0), safeRect.midY + safeRect.height * 0.17)
-    val box = DashRect(x = safeRect.midX - boxW * 0.5, y = baseBoxY + slideY, width = boxW, height = boxH)
-
-    fgDrawSeedDoubleFrame( canvas = canvas, rect = box, fillCol = withAlpha(pal.zaftBlue, 0.90), outerCol = pal.osYellow, innerCol = pal.plasmaCyan, cut = mPx(m, 7.0), lineW = mLine(m, 1.4), alpha = alpha )
-
-    // Crisp top header strip
-    val hdrH = mHy(m, 16.0)
-    canvas.fillRect( rect = DashRect(x = box.minX + mWx(m, 6.0), y = box.minY + mHy(m, 4.0), width = box.width - mWx(m, 12.0), height = hdrH), color = withAlpha(pal.armorWhite, 0.92 * alpha) )
-    canvas.drawText( text = "TACTICAL OS // MODE SHIFT", x = box.midX, y = box.minY + mHy(m, 4.0) + hdrH * 0.5, size = mSp(m, 9.2), weight = DashFontWeight.HEAVY, color = withAlpha(pal.osCrimson, 0.98 * alpha), align = DashTextAlign.CENTER, kern = 1.2 )
-
-    // Gear transition `PREV >>> NEXT`
-    val midY = box.minY + hdrH + (box.height - hdrH) * 0.43
-    canvas.drawText( text = prevLabel, x = box.midX - mWx(m, 48.0), y = midY, size = mSp(m, 22.0), weight = DashFontWeight.BOLD, color = withAlpha(pal.armorWhite, 0.54 * alpha), align = DashTextAlign.CENTER )
-    canvas.drawText( text = ">>>", x = box.midX - mWx(m, 8.0), y = midY, size = mSp(m, 14.0), weight = DashFontWeight.HEAVY, color = withAlpha(pal.osYellow, 0.95 * alpha), align = DashTextAlign.CENTER )
-    canvas.drawText( text = targetDomain.key, x = box.midX + mWx(m, 42.0), y = midY, size = mSp(m, 29.0), weight = DashFontWeight.HEAVY, color = withAlpha(lightenColor(targetDomain.primary, 0.35), 0.98 * alpha), align = DashTextAlign.CENTER, glowColor = withAlpha(targetDomain.primary, 0.62 * alpha) )
-
-    canvas.drawText( text = "${targetDomain.code} · ${targetDomain.englishTag} · ${targetDomain.chineseTag}", x = box.midX, y = box.maxY - mHy(m, 10.0), size = mSp(m, 9.5), weight = DashFontWeight.BOLD, color = withAlpha(pal.armorWhite, 0.92 * alpha), align = DashTextAlign.CENTER, kern = 0.6 )
-}
-
-// MARK: - Tactical State Overlay 3: Phase Shift Down Standby & Wake Optical Lock Strip
-
-private fun fgDrawStandbyAndSyncOverlay(canvas: DashCanvas, workRect: DashRect, safeUpperRect: DashRect, fx: FreedomFXState, pal: FreedomPalette, m: DashScaleMetrics) {
-    // 1. Phase Shift Armor Deactivated Standby Monitor (when vehicleMainPowerOn == false)
-    if (fx.standbyMix > 0.06) {
-        val a = smoothstep(fx.standbyMix)
-        val boxW = dClamp(safeUpperRect.width * 0.72, mWx(m, 230.0), mWx(m, 360.0))
-        val boxH = dClamp(workRect.height * 0.24, mHy(m, 76.0), mHy(m, 108.0))
-        val box = DashRect(x = safeUpperRect.midX - boxW * 0.5, y = workRect.midY - boxH * 0.5, width = boxW, height = boxH)
-
-        fgDrawSeedDoubleFrame( canvas = canvas, rect = box, fillCol = rgba(14.0, 18.0, 28.0, 0.90), outerCol = pal.slateMuted, innerCol = pal.plasmaCyan, cut = mPx(m, 8.0), lineW = mLine(m, 1.3), alpha = a )
-        canvas.drawText( text = "ZAFT HANGAR OS // STANDBY", x = box.midX, y = box.minY + mHy(m, 16.0), size = mSp(m, 9.5), weight = DashFontWeight.BOLD, color = withAlpha(pal.slateMuted, 0.92 * a), align = DashTextAlign.CENTER, kern = 1.4 )
-        canvas.drawText( text = "PHASE SHIFT ARMOR: DEACTIVATED", x = box.midX, y = box.midY + mHy(m, 1.0), size = mSp(m, 14.5), weight = DashFontWeight.HEAVY, color = withAlpha(pal.armorWhite, 0.95 * a), align = DashTextAlign.CENTER, kern = 0.8 )
-        canvas.drawText( text = "装甲待机 · 请开启车辆电源启动系统", x = box.midX, y = box.maxY - mHy(m, 15.0), size = mSp(m, 10.5), weight = DashFontWeight.BOLD, color = withAlpha(pal.plasmaCyan, 0.84 * a), align = DashTextAlign.CENTER )
-    }
-
-    // 2. Non-Blocking Optical Sync Confirmation Strip after Boot / Launch (2.2s)
-    if (fx.syncBannerElapsed >= 0.0 && fx.syncBannerElapsed < 2.2 && !fx.bootActive && fx.standbyMix < 0.3) {
-        val t = fx.syncBannerElapsed
-        val inA = smoothstep(dClamp(t / 0.18, 0.0, 1.0))
-        val outA = 1.0 - smoothstep(dClamp((t - 1.65) / 0.55, 0.0, 1.0))
-        val a = inA * outA
-        if (a > 0.02) {
-            val stripW = dClamp(safeUpperRect.width * 0.78, mWx(m, 220.0), mWx(m, 380.0))
-            val stripH = mHy(m, 24.0)
-            val strip = DashRect(x = safeUpperRect.midX - stripW * 0.5, y = workRect.minY + mHy(m, 30.0), width = stripW, height = stripH)
-            fgDrawSeedDoubleFrame( canvas = canvas, rect = strip, fillCol = withAlpha(pal.zaftBlue, 0.86), outerCol = pal.opticMint, innerCol = pal.osYellow, cut = mPx(m, 5.0), lineW = mLine(m, 1.1), alpha = a )
-            val prog = fgEaseOutCubic(dClamp(t / 1.10, 0.0, 1.0))
-            canvas.fillRect( rect = DashRect(x = strip.minX + 4.0, y = strip.maxY - 3.5, width = (strip.width - 8.0) * prog, height = 2.0), color = withAlpha(pal.opticMint, 0.94 * a) )
-            canvas.drawText( text = "PS ARMOR ACTIVE · NEUTRON JAMMER CANCELLER ONLINE", x = strip.midX, y = strip.midY - 1.0, size = mSp(m, 9.2), weight = DashFontWeight.HEAVY, color = withAlpha(pal.armorWhite, 0.96 * a), align = DashTextAlign.CENTER, kern = 0.7 )
+        val tx1 = tx0 + mWx(m, 88.0)
+        canvas.drawText( text = "后", x = tx1, y = cy, size = mSp(m, 10.5), weight = DashFontWeight.BOLD, color = withAlpha(fgDesaturatePS(if (rWarn) pal.wingRed else pal.vfinGold, psFactor), 0.90 * tAlpha), align = DashTextAlign.LEFT )
+        canvas.drawText( text = rBarStr, x = tx1 + mWx(m, 14.0), y = cy, size = mSp(m, 17.0), weight = DashFontWeight.HEAVY, color = withAlpha(if (rWarn) pal.wingRed else pal.armorWhite, 0.96 * tAlpha), align = DashTextAlign.LEFT, monoDigits = true, glowColor = rgba(4.0, 10.0, 26.0, 0.75 * tAlpha) )
+        val _opt9 = t.rearTemperatureC
+        if (_opt9 != null) {
+            val rt = _opt9
+            canvas.drawText( text = "${fmt0(rt)}°C", x = tx1 + mWx(m, 48.0), y = cy + mHy(m, 1.0), size = mSp(m, 9.5), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSub, 0.78 * tAlpha), align = DashTextAlign.LEFT, monoDigits = true )
         }
     }
 
-    // 3. Mid-Ride Live Theme Switch Non-Blocking Optical Sweep (never hides speed!)
-    if (fx.psSweepElapsed >= 0.0 && fx.psSweepElapsed < 0.85) {
-        val p = dClamp(fx.psSweepElapsed / 0.85, 0.0, 1.0)
-        val sy = workRect.minY + workRect.height * p
-        val beamH = mHy(m, 16.0)
-        val a = (1.0 - p) * 0.82
-        val r = DashRect(x = workRect.minX, y = sy - beamH, width = workRect.width, height = beamH * 2.0)
-        canvas.fillLinearGradient( rect = r, x1 = r.midX, y1 = r.minY, x2 = r.midX, y2 = r.maxY, colors = listOf(withAlpha(pal.opticMint, 0.0), withAlpha(pal.opticMint, 0.45 * a), withAlpha(pal.armorWhite, 0.75 * a), withAlpha(pal.plasmaCyan, 0.0)), locations = listOf(0.0, 0.44, 0.52, 1.0) )
-    }
+    // Far-Right: TRIP + Clock
+    val tripKm = fmt1(dMax(0.0, s.displayedTripDistanceKm))
+    canvas.drawText( text = "TRIP ${tripKm} km  ·  ${snapshotClockText(s)}", x = rect.maxX - mWx(m, 6.0), y = cy, size = mSp(m, 11.2), weight = DashFontWeight.BOLD, color = withAlpha(pal.armorWhite, 0.90 * alpha), align = DashTextAlign.RIGHT, monoDigits = true, glowColor = rgba(4.0, 10.0, 26.0, 0.76 * alpha) )
 }
 
 // MARK: - Faithful 4-Phase Gundam SEED OS Boot Sequence (0.00 .. 2.85s)
-// Directly choreographed from `/Users/fancy/Downloads/SEED启动界面_剪辑 · Video 2 720p.mp4`!
 
 private fun fgDrawSeedBootBackdropFullBleed(canvas: DashCanvas, sp: DashScreenProfile, pal: FreedomPalette, bootSec: Double) {
     val w = sp.width
@@ -1357,7 +734,6 @@ private fun fgDrawSeedBootBackdropFullBleed(canvas: DashCanvas, sp: DashScreenPr
     val cx = w * 0.5
     val cy = h * 0.5
 
-    // Phase 4 iris fade reveals live Freedom Gundam cockpit underneath
     val bgAlpha: Double
     if (bootSec < 2.35) {
         bgAlpha = 1.0
@@ -1368,11 +744,9 @@ private fun fgDrawSeedBootBackdropFullBleed(canvas: DashCanvas, sp: DashScreenPr
         return
     }
 
-    // Deep Gundam SEED Royal Indigo (#0A1033)
     canvas.fillRect(rect = DashRect(x = 0.0, y = 0.0, width = w, height = h), color = withAlpha(pal.zaftIndigo, bgAlpha))
     canvas.drawRadialGradient( cx = cx, cy = cy, radius = dMax(w, h) * 0.72, colors = listOf(withAlpha(rgba(44.0, 74.0, 210.0), 0.52 * bgAlpha), withAlpha(pal.zaftIndigo, 0.0)), locations = listOf(0.0, 1.0) )
 
-    // Phase 1 & 2 signature radial blue-white light rays shooting outward (`00:00` of video)
     val rayFade = if (bootSec < 0.55) 1.0 else dClamp(1.0 - (bootSec - 0.55) / 1.40, 0.22, 1.0)
     val rayCount = 24
     val rayR = dMax(w, h) * 0.85
@@ -1387,7 +761,6 @@ private fun fgDrawSeedOSBootOverlay(canvas: DashCanvas, workRect: DashRect, safe
     val hasTopRightKeepout = (sp.floatingAnchor == KeepoutAnchor.TOP_RIGHT && sp.floatingKeepout != null)
     val hasTopLeftKeepout = (sp.floatingAnchor == KeepoutAnchor.TOP_LEFT && sp.floatingKeepout != null)
 
-    // Choose unobstructed OS viewport that stays 100% clear of native floating keepouts!
     val osBounds: DashRect
     if (hasTopRightKeepout) {
         osBounds = DashRect( x = workRect.minX + mWx(m, 20.0), y = workRect.minY + mHy(m, 10.0), width = dMax(240.0, safeUpperRect.maxX - workRect.minX - mWx(m, 34.0)), height = dMax(180.0, workRect.height - mHy(m, 22.0)) )
@@ -1398,9 +771,7 @@ private fun fgDrawSeedOSBootOverlay(canvas: DashCanvas, workRect: DashRect, safe
         osBounds = DashRect( x = workRect.midX - bw * 0.5, y = workRect.minY + mHy(m, 14.0), width = bw, height = dMax(180.0, workRect.height - mHy(m, 28.0)) )
     }
 
-    // -------------------------------------------------------------------------
     // PHASE 1 (0.00 .. 0.55s): ZAFT Crest + "MOBILE SUIT NEO OPERATION SYSTEM"
-    // -------------------------------------------------------------------------
     if (bootSec < 0.55) {
         val inT = fgEaseOutQuart(dClamp(bootSec / 0.16, 0.0, 1.0))
         val outT = 1.0 - smoothstep(dClamp((bootSec - 0.42) / 0.13, 0.0, 1.0))
@@ -1421,17 +792,12 @@ private fun fgDrawSeedOSBootOverlay(canvas: DashCanvas, workRect: DashRect, safe
         return
     }
 
-    // -------------------------------------------------------------------------
-    // PHASE 2 (0.55 .. 1.85s) & PHASE 3 (1.85 .. 2.35s):
-    // Translucent Royal-Blue SEED OS Box + Yellow Double Border + Serif G.U.N.D.A.M
-    // Left-to-Right Sweep + Solid White Top Banner Slam `G.U.N.D.A.M Complex`!
-    // -------------------------------------------------------------------------
+    // PHASE 2 (0.55 .. 1.85s) & PHASE 3 (1.85 .. 2.35s)
     if (bootSec < 2.48) {
         val fadeOut = if (bootSec < 2.35) 1.0 else (1.0 - smoothstep(dClamp((bootSec - 2.35) / 0.13, 0.0, 1.0)))
         val frameOpen = fgEaseOutCubic(dClamp((bootSec - 0.55) / 0.18, 0.0, 1.0))
         val panelDrop = fgEaseOutQuart(dClamp((bootSec - 0.58) / 0.22, 0.0, 1.0))
 
-        // 1. Yellow Double-Line OS Frame (`#F5E642`) surrounding the viewport
         val frameW = osBounds.width * (0.25 + 0.75 * frameOpen)
         val frameRect = DashRect(x = osBounds.midX - frameW * 0.5, y = osBounds.minY, width = frameW, height = osBounds.height)
         val lw = mLine(m, 1.4)
@@ -1439,7 +805,6 @@ private fun fgDrawSeedOSBootOverlay(canvas: DashCanvas, workRect: DashRect, safe
         val innerF = frameRect.insetBy(dx = mPx(m, 4.0), dy = mPx(m, 4.0))
         canvas.strokePath(path = fgChamferRectPath(rect = innerF, cut = 1.0), color = withAlpha(pal.osYellow, 0.45 * fadeOut), lineWidth = lw * 0.7)
 
-        // 2. Royal-Blue Translucent OS Glass Panel dropping down from top
         val footerH = mHy(m, 26.0)
         val boxInsetX = mWx(m, 18.0)
         val boxTop = innerF.minY + mHy(m, 10.0)
@@ -1449,7 +814,6 @@ private fun fgDrawSeedOSBootOverlay(canvas: DashCanvas, workRect: DashRect, safe
         canvas.fillRect(rect = boxRect, color = withAlpha(pal.zaftBlue, 0.86 * fadeOut))
         canvas.strokePath(path = fgChamferRectPath(rect = boxRect, cut = 0.0), color = withAlpha(pal.osYellow, 0.82 * fadeOut), lineWidth = lw)
 
-        // Faint ZAFT crest watermark behind the royal-blue OS glass
         if (panelDrop > 0.35) {
             canvas.save()
             canvas.clipRect(rect = boxRect)
@@ -1459,12 +823,10 @@ private fun fgDrawSeedOSBootOverlay(canvas: DashCanvas, workRect: DashRect, safe
             canvas.restore()
         }
 
-        // Bottom crimson horizontal rule + `Series  ZGMF-X10A  Freedom  OS-X10A`
         val ruleY = innerF.maxY - footerH
         canvas.drawLine( x1 = innerF.minX + mWx(m, 12.0), y1 = ruleY, x2 = innerF.maxX - mWx(m, 12.0), y2 = ruleY, color = withAlpha(pal.osCrimson, 0.90 * fadeOut), width = mLine(m, 1.8) )
         canvas.drawText( text = "Series   ZGMF-X10A   Freedom   OS-X10A", x = innerF.midX, y = ruleY + footerH * 0.52, size = mSp(m, 10.5), weight = DashFontWeight.BOLD, color = withAlpha(pal.osCrimson, 0.95 * fadeOut), align = DashTextAlign.CENTER, kern = 1.2 )
 
-        // 3. Classic Serif Vertical `G U N D A M` + Left-to-Right Lowercase -> Neon-Red ALL-CAPS Sweep!
         if (panelDrop > 0.70) {
             val hdrH = dClamp(boxFullH * 0.175, mHy(m, 26.0), mHy(m, 44.0))
             val rowsTop = boxTop + hdrH + mHy(m, 12.0)
@@ -1490,10 +852,8 @@ private fun fgDrawSeedOSBootOverlay(canvas: DashCanvas, workRect: DashRect, safe
                 val wordMaxW = dMax(100.0, boxRect.maxX - wordX - mWx(m, 16.0))
                 val splitX = wordX + wordMaxW * sweep
 
-                // Iconic glowing crimson serif capital on the left column
                 canvas.drawText( text = initials[i], x = initX, y = ry, size = initSz, weight = DashFontWeight.HEAVY, color = withAlpha(pal.osCrimson, 0.98 * fadeOut), align = DashTextAlign.LEFT, glowColor = withAlpha(pal.osCrimson, 0.68 * fadeOut) )
 
-                // Right side (unconverted): dark navy-black lowercase
                 if (sweep < 0.995) {
                     canvas.save()
                     canvas.clipRect(rect = DashRect(x = splitX, y = ry - rowStep * 0.60, width = dMax(1.0, boxRect.maxX - splitX), height = rowStep * 1.25))
@@ -1501,7 +861,6 @@ private fun fgDrawSeedOSBootOverlay(canvas: DashCanvas, workRect: DashRect, safe
                     canvas.restore()
                 }
 
-                // Left side (converted): glowing neon-red ALL-CAPS
                 if (sweep > 0.005) {
                     canvas.save()
                     canvas.clipRect(rect = DashRect(x = wordX - 4.0, y = ry - rowStep * 0.60, width = dMax(1.0, splitX - wordX + 4.0), height = rowStep * 1.25))
@@ -1509,20 +868,17 @@ private fun fgDrawSeedOSBootOverlay(canvas: DashCanvas, workRect: DashRect, safe
                     canvas.restore()
                 }
 
-                // Active vertical crimson-white sweep beam while converting
                 if (sweep > 0.02 && sweep < 0.98) {
                     canvas.drawLine( x1 = splitX, y1 = ry - rowStep * 0.42, x2 = splitX, y2 = ry + rowStep * 0.42, color = withAlpha(pal.armorWhite, 0.90 * fadeOut), width = mLine(m, 2.2) )
                 }
             }
 
-            // Bottom-right `Complex` -> glowing red `COMPLEX`
             val compSweep = dClamp((bootSec - 1.62) / 0.18, 0.0, 1.0)
             val compY = boxTop + boxFullH - mHy(m, 14.0)
             val compX = boxRect.maxX - mWx(m, 18.0)
             val compIsRed = compSweep >= 0.45
             canvas.drawText( text = if (compIsRed) "COMPLEX" else "Complex", x = compX, y = compY, size = wordSz * 0.96, weight = DashFontWeight.HEAVY, color = if (compIsRed) withAlpha(pal.osCrimson, 0.98 * fadeOut) else rgba(8.0, 12.0, 28.0, 0.88 * fadeOut), align = DashTextAlign.RIGHT, glowColor = if (compIsRed) withAlpha(pal.osCrimson, 0.62 * fadeOut) else null, kern = if (compIsRed) 1.4 else 0.6)
 
-            // 4. PHASE 3 (1.85 .. 2.35s): Solid White Top Banner Slam `G.U.N.D.A.M Complex` (`00:06` of video!)
             if (bootSec >= 1.85) {
                 val slamT = fgEaseOutQuart(dClamp((bootSec - 1.85) / 0.14, 0.0, 1.0))
                 val hdrW = boxRect.width * slamT
@@ -1538,9 +894,7 @@ private fun fgDrawSeedOSBootOverlay(canvas: DashCanvas, workRect: DashRect, safe
         }
     }
 
-    // -------------------------------------------------------------------------
-    // PHASE 4 (2.35 .. 2.85s): Panoramic Cockpit Optical Reticle Iris Open (`00:07–00:11`!)
-    // -------------------------------------------------------------------------
+    // PHASE 4 (2.35 .. 2.85s): Panoramic Cockpit Optical Reticle Iris revealing the V3 3D-CG Wallpaper!
     if (bootSec >= 2.35) {
         val p4 = dClamp((bootSec - 2.35) / 0.50, 0.0, 1.0)
         val irisR = dMax(workRect.width, workRect.height) * (0.14 + 0.56 * fgEaseOutQuart(p4))
@@ -1550,11 +904,9 @@ private fun fgDrawSeedOSBootOverlay(canvas: DashCanvas, workRect: DashRect, safe
 
         fgDrawSeedOpticalReticle( canvas = canvas, cx = icx, cy = icy, radius = irisR, rotPhase = p4 * 0.42, outerCol = pal.opticMint, innerCol = pal.osYellow, crossCol = pal.osCrimson, alpha = irisA * 0.96, lineW = mLine(m, 2.0), detailed = true )
 
-        // Central crimson `+` optical lock & golden-white iris flash
-        fgDrawCrosshairPlus( canvas = canvas, cx = icx, cy = icy, arm = mPx(m, 16.0), color = withAlpha(pal.osCrimson, 0.92 * irisA), lineW = mLine(m, 2.0) )
         val flash = dClamp(1.0 - dAbs(p4 - 0.22) * 3.8, 0.0, 1.0)
         if (flash > 0.02) {
-            canvas.drawRadialGlow( cx = icx, cy = icy, radius = irisR * 0.65, innerColor = withAlpha(pal.osYellow, 0.52 * flash), outerColor = withAlpha(pal.opticMint, 0.0) )
+            canvas.drawRadialGlow( cx = icx, cy = icy, radius = irisR * 0.65, innerColor = withAlpha(pal.osYellow, 0.48 * flash), outerColor = withAlpha(pal.opticMint, 0.0) )
         }
     }
 }
@@ -1571,261 +923,108 @@ fun drawFreedomGundamTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX
     val pal = fgMakePalette()
     val domain = fgResolveModeDomain( label = ctx.effectiveGear.label, speedKmh = s.speedKmh, hasGear = ctx.signals.hasVehicleGear && ctx.fx.gearMix > 0.15 )
     val psFactor = 1.0 - fx.standbyMix * 0.78
-    val activeAccent = fgDesaturatePS(mixColor(domain.primary, pal.wingRed, fx.overdriveMix * 0.65), psFactor)
+    val activeAccent = fgDesaturatePS(mixColor(domain.primary, pal.vfinGold, fx.overdriveMix * 0.60), psFactor)
     val stage = resolveResponsiveStage(ctx = ctx, policy = UpperLayoutPolicy.SWAP_UPPER_LEFT_WIDGET)
     val work = stage.workRect
-
-    val hasTopRightKeepout = (sp.floatingAnchor == KeepoutAnchor.TOP_RIGHT && sp.floatingKeepout != null)
-    val hasTopLeftKeepout = (sp.floatingAnchor == KeepoutAnchor.TOP_LEFT && sp.floatingKeepout != null)
-    val hasBottomRightKeepout = (sp.floatingAnchor == KeepoutAnchor.BOTTOM_RIGHT && sp.floatingKeepout != null)
-    val hasAnyUpperKeepout = hasTopRightKeepout || hasTopLeftKeepout
     val navMix = stage.navMixEase
 
-    // Header & Bottom Dock Geometry
-    val headerH = dClamp(work.height * 0.064, mHy(m, 18.0), mHy(m, 26.0))
-    val headerFullRect = DashRect( x = stage.upperFreeRect.minX + mWx(m, 10.0), y = work.minY + mHy(m, 2.0), width = dMax(100.0, stage.upperFreeRect.width - mWx(m, 20.0)), height = headerH )
-    val hdrNavX0 = if (stage.navDockedLeft) (stage.navSlot.rect.maxX + mWx(m, 8.0)) else (stage.upperFreeRect.minX + mWx(m, 10.0))
-    val hdrNavX1 = if (stage.navDockedLeft) (stage.upperFreeRect.maxX - mWx(m, 10.0)) else (stage.navSlot.rect.minX - mWx(m, 8.0))
-    val headerNavRect = DashRect( x = hdrNavX0, y = work.minY + mHy(m, 2.0), width = dMax(100.0, hdrNavX1 - hdrNavX0), height = headerH )
-    val headerRect = lerpRect(headerFullRect, headerNavRect, navMix)
-    val topRailY = headerRect.maxY + mHy(m, 2.0)
-
-    val botDockH = dClamp(work.height * 0.140, mHy(m, 40.0), mHy(m, 58.0))
-    val botRailY = work.maxY - botDockH - mHy(m, 5.0)
-    val botDockWidth: Double
-    if (hasBottomRightKeepout) {
-        val _opt8 = sp.floatingKeepout
-        if (_opt8 != null) {
-            val fk = _opt8
-            botDockWidth = dMax(120.0, fk.minX - work.minX - mWx(m, 24.0))
-        } else {
-            botDockWidth = dMax(120.0, work.width - mWx(m, 32.0))
-        }
-    } else {
-        botDockWidth = dMax(120.0, work.width - mWx(m, 32.0))
-    }
-    val botDockRect = DashRect( x = work.minX + mWx(m, 14.0), y = botRailY + mHy(m, 5.0), width = botDockWidth, height = botDockH )
-
-    val upperTopY = topRailY + mHy(m, 5.0)
-    val upperBotY = stage.upperFreeRect.maxY
-    val mainAreaH = dMax(80.0, botRailY - upperTopY)
-
-    // Compute Heroic Non-Overlapping Zones:
-    // Primary Speedometer & Left Nuclear Core sit cleanly beside Freedom Gundam — NEVER covering the Gundam's head/torso!
-    val leftDeckRect: DashRect
-    val speedRect: DashRect
-    val midDeckRect: DashRect
-    val rightColumnRect: DashRect
-    val powerColRect: DashRect
-    val mechaCx: Double
-    val mechaCy: Double
-    val mechaBodyH: Double
-
-    if (hasAnyUpperKeepout) {
-        // Keepout-Aware Cockpit (Ninebot 5" 848x480 / 4.3" 480x272 / 7" 1024x600 / Top-Left Dock 960x540):
-        // Upper unobstructed span divides cleanly into:
-        //   [Nuclear Core] | [Mecha Speedometer] | [UNOBSTRUCTED Freedom Gundam Sprite Rig]
-        // Mid Command Deck directly beneath the keepout hosts:
-        //   [24-Seg Hyper-Deuterion Reactor Bar] | [Chamfered ZAFT OS-MODE Plate] | [Output kW]
-        val midH = dClamp(mainAreaH * 0.27, mHy(m, 54.0), mHy(m, 88.0))
-        val upH = dMax(84.0, mainAreaH - midH - mHy(m, 4.0))
-        val safeW = stage.upperFreeRect.width
-        val safeX0 = stage.upperFreeRect.minX
-        val safeX1 = stage.upperFreeRect.maxX
-
-        if (hasTopLeftKeepout) {
-            // Mirror cleanly: Freedom Gundam on inner-left (`safeX0 + 22%`), Speedometer center-right, Core/Nav far-right
-            val coreW = dClamp(safeW * 0.24, mWx(m, 126.0), mWx(m, 178.0))
-            leftDeckRect = DashRect(x = safeX1 - mWx(m, 10.0) - coreW, y = upperTopY + mHy(m, 4.0), width = coreW, height = dMax(64.0, upH - mHy(m, 8.0)))
-
-            val spdW = dClamp(safeW * 0.30, mWx(m, 146.0), mWx(m, 210.0))
-            val spdCruise = DashRect(x = leftDeckRect.minX - mWx(m, 8.0) - spdW, y = upperTopY, width = spdW, height = upH)
-            val spdNav = DashRect(x = stage.navSlot.rect.minX - mWx(m, 8.0) - spdW, y = upperTopY, width = spdW, height = upH)
-            speedRect = lerpRect(spdCruise, spdNav, navMix)
-
-            val mCxCruise = safeX0 + dMax(mWx(m, 92.0), (spdCruise.minX - safeX0) * 0.52)
-            val mCxNav = safeX0 + dMax(mWx(m, 80.0), (spdNav.minX - safeX0) * 0.50)
-            mechaCx = dLerp(mCxCruise, mCxNav, navMix)
-            mechaCy = upperTopY + upH * 0.54
-            mechaBodyH = dClamp(upH * 0.94 * (1.0 - 0.14 * navMix), mHy(m, 105.0), mHy(m, 218.0))
-        } else {
-            // Ninebot 5" / 4.3" / 7" (Top-Right Keepout):
-            val coreW = dClamp(safeW * 0.24, mWx(m, 126.0), mWx(m, 162.0))
-            leftDeckRect = DashRect(x = safeX0 + mWx(m, 12.0), y = upperTopY + mHy(m, 4.0), width = coreW, height = dMax(64.0, upH - mHy(m, 8.0)))
-
-            val spdW = dClamp(safeW * 0.30, mWx(m, 146.0), mWx(m, 194.0))
-            val spdCruise = DashRect(x = leftDeckRect.maxX + mWx(m, 6.0), y = upperTopY, width = spdW, height = upH)
-            val spdNav = DashRect(x = stage.navSlot.rect.maxX + mWx(m, 8.0), y = upperTopY, width = dClamp(spdW * 0.96, mWx(m, 134.0), mWx(m, 186.0)), height = upH)
-            speedRect = lerpRect(spdCruise, spdNav, navMix)
-
-            // Freedom Gundam heroically occupies the open right-center stage clear of both Speedometer & Keepout!
-            val mCxCruise = (spdCruise.maxX + safeX1) * 0.52
-            val mCxNav = dMin(safeX1 - mWx(m, 76.0), (spdNav.maxX + safeX1) * 0.54)
-            mechaCx = dLerp(mCxCruise, mCxNav, navMix)
-            mechaCy = upperTopY + upH * 0.54
-            mechaBodyH = dClamp(upH * 0.96 * (1.0 - 0.14 * navMix), mHy(m, 105.0), mHy(m, 224.0))
-        }
-
-        val midY = dMax(upperBotY + mHy(m, 4.0), upperTopY + upH + mHy(m, 2.0))
-        midDeckRect = DashRect( x = work.minX + mWx(m, 14.0), y = midY, width = dMax(120.0, work.width - mWx(m, 28.0)), height = dMax(44.0, botRailY - midY - mHy(m, 4.0)) )
-        rightColumnRect = DashRect(x = 0.0, y = 0.0, width = 0.0, height = 0.0)
-        powerColRect = DashRect(x = 0.0, y = 0.0, width = 0.0, height = 0.0)
-    } else {
-        // Grand Full-Width Gundam Cockpit (ZEEHO 6.2" / AE3 / Clean Full / Phone / Ultra-Wide / Bottom-Right Card):
-        //   [Nuclear Core / Nav] | [Mecha Speedometer] | [GRAND Freedom Gundam Sprite Rig] | [OS-MODE + kW + Reactor Col]
-        val pColW = mWx(m, 22.0)
-        val rightEdgeX = work.maxX - mWx(m, 14.0)
-        val colH: Double
-        if (hasBottomRightKeepout) {
-            val _opt9 = sp.floatingKeepout
-            if (_opt9 != null) {
-                val fk = _opt9
-                colH = dMax(72.0, fk.minY - upperTopY - mHy(m, 12.0))
-            } else {
-                colH = dMax(80.0, mainAreaH - mHy(m, 6.0))
-            }
-        } else {
-            colH = dMax(80.0, mainAreaH - mHy(m, 6.0))
-        }
-        powerColRect = DashRect(x = rightEdgeX - pColW, y = upperTopY + mHy(m, 2.0), width = pColW, height = colH)
-
-        val rightDeckW = dClamp(work.width * 0.145, mWx(m, 114.0), mWx(m, 168.0))
-        rightColumnRect = DashRect(x = powerColRect.minX - mWx(m, 10.0) - rightDeckW, y = upperTopY + mHy(m, 4.0), width = rightDeckW, height = colH)
-
-        val leftDeckW = dClamp(work.width * 0.205, mWx(m, 152.0), mWx(m, 214.0))
-        leftDeckRect = DashRect(x = work.minX + mWx(m, 16.0), y = upperTopY + mHy(m, 12.0), width = leftDeckW, height = dMax(80.0, mainAreaH - mHy(m, 24.0)))
-
-        val midX0Cruise = leftDeckRect.maxX + mWx(m, 10.0)
-        val midX0Nav = stage.navSlot.rect.maxX + mWx(m, 10.0)
-        val midX1 = rightColumnRect.minX - mWx(m, 10.0)
-        val midSpanCruise = dMax(180.0, midX1 - midX0Cruise)
-        val midSpanNav = dMax(160.0, midX1 - midX0Nav)
-
-        val spdCruise = DashRect(x = midX0Cruise, y = upperTopY + mHy(m, 10.0), width = midSpanCruise * 0.44, height = dMax(80.0, mainAreaH - mHy(m, 20.0)))
-        val spdNav = DashRect(x = midX0Nav, y = upperTopY + mHy(m, 10.0), width = midSpanNav * 0.45, height = dMax(80.0, mainAreaH - mHy(m, 20.0)))
-        speedRect = lerpRect(spdCruise, spdNav, navMix)
-
-        val mCxCruise = spdCruise.maxX + (midX1 - spdCruise.maxX) * 0.54
-        val mCxNav = spdNav.maxX + (midX1 - spdNav.maxX) * 0.54
-        mechaCx = dLerp(mCxCruise, mCxNav, navMix)
-        mechaCy = upperTopY + mainAreaH * (if (hasBottomRightKeepout) 0.42 else 0.52)
-        mechaBodyH = dClamp(dMin(mainAreaH * 0.84, (midX1 - speedRect.maxX) * 0.92), mHy(m, 130.0), mHy(m, 290.0))
-        midDeckRect = DashRect(x = 0.0, y = 0.0, width = 0.0, height = 0.0)
-    }
+    val hasTopLeftKeepout = (sp.floatingAnchor == KeepoutAnchor.TOP_LEFT && sp.floatingKeepout != null)
+    val hasBottomRightKeepout = (sp.floatingAnchor == KeepoutAnchor.BOTTOM_RIGHT && sp.floatingKeepout != null)
 
     // =========================================================================
     // LAYER 1 (FULL-BLEED, BEFORE clipOutKeepouts):
-    // Cosmic Era Backdrop + SEED Notched Circular Optical Reticle + Deuterion FX + Layered Freedom Gundam Rig
+    // 3D-CG Live Wallpaper + Additive Wings-of-Light + Anamorphic Eye Flare + 3-Layer Ambient Particles
     // =========================================================================
-    fgDrawCosmicEraBackdrop( canvas = canvas, sp = sp, m = m, pal = pal, mechaCx = mechaCx, mechaCy = mechaCy, accent = activeAccent, overdriveMix = fx.overdriveMix, psFactor = psFactor, animTime = fx.animTime )
+    fgDrawFreedomLiveWallpaper(canvas = canvas, sp = sp, m = m, ctx = ctx, fx = fx, pal = pal)
 
-    val reticleR = dMin(mechaBodyH * 0.78, dMin(sp.width, sp.height) * 0.34)
-    fgDrawSeedOpticalReticle( canvas = canvas, cx = mechaCx, cy = mechaCy, radius = reticleR, rotPhase = fx.lockPhase, outerCol = fgDesaturatePS(mixColor(pal.opticMint, pal.wingRed, fx.overdriveMix * 0.85), psFactor), innerCol = fgDesaturatePS(pal.vfinGold, psFactor), crossCol = fgDesaturatePS(pal.osCrimson, psFactor), alpha = (0.72 + 0.22 * fx.overdriveMix) * (1.0 - fx.standbyMix * 0.55), lineW = mLine(m, 1.35), detailed = true )
-
-    fgDrawDeuterionRechargeFX( canvas = canvas, cx = mechaCx, cy = mechaCy, maxR = reticleR * 1.18, regenMix = fx.regenMix, regenPhase = fx.regenWavePhase, pal = pal, m = m )
-
-    fgDrawFreedomMechaRig( canvas = canvas, cx = mechaCx, cy = mechaCy, bodyH = mechaBodyH, wingSpread = fx.wingSpread, breathPhase = fx.wingBreath, gLean = s.longitudinalG, plasmaCharge = dClamp(ctx.fx.loadOutFrac, 0.0, 1.0), overdriveMix = fx.overdriveMix, shiftPulse = ctx.fx.gearShiftPulse, eyeGlow = fx.eyeGlow, standbyMix = fx.standbyMix, alpha = 0.98, pal = pal )
-
-    // Subtle emerald chest reactor pulse over the torso seam during Deuterion Recharge
-    if (fx.regenMix > 0.04) {
-        val rgA = smoothstep(fx.regenMix) * (0.55 + 0.35 * dSin(fx.regenWavePhase * DASH_PI * 2.0))
-        canvas.drawRadialGlow( cx = mechaCx, cy = mechaCy - mechaBodyH * 0.02, radius = mechaBodyH * 0.24, innerColor = withAlpha(pal.opticMint, 0.42 * rgA), outerColor = withAlpha(pal.opticMint, 0.0) )
-    }
-
-    // Full-bleed SEED OS indigo backdrop during Boot Phases 1..4
     if (fx.bootActive) {
         fgDrawSeedBootBackdropFullBleed(canvas = canvas, sp = sp, pal = pal, bootSec = fx.bootElapsedSec)
     }
 
     // =========================================================================
-    // LAYER 2 (STRICTLY INSIDE clipOutKeepouts + Gundam Mecha Typography):
+    // LAYER 2 (STRICTLY INSIDE clipOutKeepouts + Minimalist Wallpaper Typography):
     // =========================================================================
     canvas.save()
     canvas.clipOutKeepouts()
     canvas.setFontDesign(design = DashFontDesign.MECHA)
 
-    // Keep Boot Phases 1..3 100% pure cinematic SEED OS (zero HUD text bleeding behind ZAFT crest / royal-blue OS box!);
-    // smoothly reveal live cockpit HUD during Phase 4 optical iris opening (`2.35..2.85s`)!
     val hudBootAlpha = if (fx.bootActive) smoothstep(dClamp((fx.bootElapsedSec - 2.35) / 0.36, 0.0, 1.0)) else 1.0
 
     if (hudBootAlpha > 0.02) {
-        val sideHudAlpha = (1.0 - fx.overdriveMix * 0.36) * hudBootAlpha
-        val edgeStripAlpha = (1.0 - smoothstep(dClamp(fx.overdriveMix * 1.45, 0.0, 1.0))) * hudBootAlpha
+        // 1. Minimalist Top Whisper Corners (clear of any keepout & Nav)
+        val headerH = mHy(m, 24.0)
+        val hdrFull = DashRect( x = stage.upperFreeRect.minX + mWx(m, 14.0), y = work.minY + mHy(m, 2.0), width = dMax(100.0, stage.upperFreeRect.width - mWx(m, 24.0)), height = headerH )
+        val hdrNavX0 = if (stage.navDockedLeft) (stage.navSlot.rect.maxX + mWx(m, 10.0)) else (stage.upperFreeRect.minX + mWx(m, 14.0))
+        val hdrNavX1 = if (stage.navDockedLeft) (stage.upperFreeRect.maxX - mWx(m, 10.0)) else (stage.navSlot.rect.minX - mWx(m, 10.0))
+        val hdrNav = DashRect(x = hdrNavX0, y = work.minY + mHy(m, 2.0), width = dMax(100.0, hdrNavX1 - hdrNavX0), height = headerH)
+        val headerRect = lerpRect(hdrFull, hdrNav, navMix)
 
-        // 1. Top Aerospace Header & Divider Rails
-        fgDrawHeaderStrip( canvas = canvas, rect = headerRect, ctx = ctx, pal = pal, domain = domain, isStandby = fx.standbyMix > 0.5, psFactor = psFactor, alpha = edgeStripAlpha )
-        fgDrawAerospaceRail(canvas = canvas, x0 = headerRect.minX, x1 = headerRect.maxX, y = topRailY, accent = activeAccent, alpha = edgeStripAlpha, lineW = mLine(m, 1.1))
-        fgDrawAerospaceRail(canvas = canvas, x0 = botDockRect.minX, x1 = botDockRect.maxX, y = botRailY, accent = activeAccent, alpha = edgeStripAlpha, lineW = mLine(m, 1.1))
+        fgDrawMinimalTopWhisper( canvas = canvas, headerRect = headerRect, ctx = ctx, pal = pal, hasNavLeft = (stage.navSlot.isVisible && stage.navDockedLeft) || hasTopLeftKeepout, isStandby = fx.standbyMix > 0.5, psFactor = psFactor, alpha = hudBootAlpha )
 
-        // 2. Left Nuclear Core Deck (smoothly yields to Navigation when mounted)
-        val leftDeckAlpha = dClamp(1.0 - navMix * 1.25, 0.0, 1.0) * sideHudAlpha
-        if (leftDeckAlpha > 0.02) {
-            fgDrawLeftCoreDeck( canvas = canvas, rect = leftDeckRect, ctx = ctx, pal = pal, accent = activeAccent, psFactor = psFactor, alpha = leftDeckAlpha, compact = hasAnyUpperKeepout )
-        }
-
-        // 3. Pluggable Navigation Viewport with SEED Optical Corner Calipers
+        // 2. Pluggable Seamless Navigation Viewport (dissolves smoothly into left sky when active!)
         if (stage.navSlot.isVisible) {
             val navPal = fgToDashPalette(pal, accent = activeAccent)
-            drawNavViewportWidget( canvas = canvas, slot = stage.navSlot, slideOffsetX = stage.navSlideOffsetX, ctx = ctx, pal = navPal, frameStyle = NavFrameStyle.SPORT_BEZEL )
-            val nb = stage.navSlot.rect
-            val bLen = mPx(m, 13.0)
-            val bCol = withAlpha(pal.opticMint, 0.88 * stage.navSlot.alpha * hudBootAlpha)
-            val bw = mLine(m, 1.7)
-            canvas.drawLine(x1 = nb.minX, y1 = nb.minY, x2 = nb.minX + bLen, y2 = nb.minY, color = bCol, width = bw)
-            canvas.drawLine(x1 = nb.minX, y1 = nb.minY, x2 = nb.minX, y2 = nb.minY + bLen, color = bCol, width = bw)
-            canvas.drawLine(x1 = nb.maxX, y1 = nb.minY, x2 = nb.maxX - bLen, y2 = nb.minY, color = bCol, width = bw)
-            canvas.drawLine(x1 = nb.maxX, y1 = nb.minY, x2 = nb.maxX, y2 = nb.minY + bLen, color = bCol, width = bw)
-            canvas.drawLine(x1 = nb.minX, y1 = nb.maxY, x2 = nb.minX + bLen, y2 = nb.maxY, color = bCol, width = bw)
-            canvas.drawLine(x1 = nb.minX, y1 = nb.maxY, x2 = nb.minX, y2 = nb.maxY - bLen, color = bCol, width = bw)
-            canvas.drawLine(x1 = nb.maxX, y1 = nb.maxY, x2 = nb.maxX - bLen, y2 = nb.maxY, color = bCol, width = bw)
-            canvas.drawLine(x1 = nb.maxX, y1 = nb.maxY, x2 = nb.maxX, y2 = nb.maxY - bLen, color = bCol, width = bw)
+            drawNavViewportWidget( canvas = canvas, slot = stage.navSlot, slideOffsetX = stage.navSlideOffsetX, ctx = ctx, pal = navPal, frameStyle = NavFrameStyle.SEAMLESS_VIGNETTE )
         }
 
-        // 4. Primary Mecha Flight Speedometer (Always crisp & clear of Freedom Gundam!)
-        fgDrawHeroSpeedometer( canvas = canvas, rect = speedRect, ctx = ctx, pal = pal, accent = domain.primary, overdriveMix = fx.overdriveMix, psFactor = psFactor, alpha = (1.0 - fx.standbyMix * 0.72) * hudBootAlpha, compactMode = hasAnyUpperKeepout )
-
-        // 5. Mode Plate + Reactor Gauge + Power Output (Adaptive by Keepout Topology)
-        if (hasAnyUpperKeepout) {
-            val modePlateW = dClamp(midDeckRect.width * 0.195, mWx(m, 126.0), mWx(m, 168.0))
-            val pwrW = dClamp(midDeckRect.width * 0.145, mWx(m, 92.0), mWx(m, 134.0))
-            val barW = dMax(80.0, midDeckRect.width - modePlateW - pwrW - mWx(m, 26.0))
-
-            val barRect = DashRect(x = midDeckRect.minX, y = midDeckRect.minY + mHy(m, 4.0), width = barW, height = dMax(28.0, midDeckRect.height - mHy(m, 8.0)))
-            fgDrawReactorBarHorizontal( canvas = canvas, rect = barRect, outFrac = ctx.fx.loadOutFrac, regenFrac = ctx.fx.loadRegenFrac, holdFrac = ctx.fx.loadHoldFrac, pal = pal, psFactor = psFactor, alpha = sideHudAlpha, m = m )
-
-            val modeRect = DashRect(x = barRect.maxX + mWx(m, 12.0), y = midDeckRect.minY + mHy(m, 3.0), width = modePlateW, height = dMax(34.0, midDeckRect.height - mHy(m, 6.0)))
-            fgDrawModePlateBadge( canvas = canvas, rect = modeRect, domain = domain, shiftPulse = ctx.fx.gearShiftPulse, psFactor = psFactor, alpha = sideHudAlpha, m = m )
-
-            val pwrRect = DashRect(x = modeRect.maxX + mWx(m, 12.0), y = midDeckRect.minY + mHy(m, 2.0), width = dMax(64.0, midDeckRect.maxX - (modeRect.maxX + mWx(m, 12.0))), height = dMax(36.0, midDeckRect.height - mHy(m, 4.0)))
-            fgDrawPowerReadoutCompact( canvas = canvas, rect = pwrRect, ctx = ctx, pal = pal, psFactor = psFactor, alpha = sideHudAlpha, align = DashTextAlign.RIGHT )
+        // 3. Left Negative-Space Floating Speed & Mode Signature (ZERO boxes, glides cleanly under Nav if mounted!)
+        val speedAnchorX: Double
+        val speedCenterY: Double
+        val speedMaxW: Double
+        if (hasTopLeftKeepout) {
+            speedAnchorX = work.minX + mWx(m, 24.0)
+            speedCenterY = dMin(work.maxY - mHy(m, 92.0), stage.upperFreeRect.maxY + mHy(m, 54.0))
+            speedMaxW = dClamp(work.width * 0.28, mWx(m, 150.0), mWx(m, 240.0))
         } else {
-            val modeH = dClamp(rightColumnRect.height * 0.36, mHy(m, 68.0), mHy(m, 118.0))
-            val modeRect = DashRect(x = rightColumnRect.minX, y = rightColumnRect.minY + mHy(m, 4.0), width = rightColumnRect.width, height = modeH)
-            fgDrawModePlateBadge( canvas = canvas, rect = modeRect, domain = domain, shiftPulse = ctx.fx.gearShiftPulse, psFactor = psFactor, alpha = sideHudAlpha, m = m )
-
-            val pwrTop = modeRect.maxY + mHy(m, 14.0)
-            val pwrRect = DashRect( x = rightColumnRect.minX, y = pwrTop, width = rightColumnRect.width, height = dMax(48.0, rightColumnRect.maxY - pwrTop - mHy(m, 6.0)) )
-            fgDrawPowerReadoutCompact( canvas = canvas, rect = pwrRect, ctx = ctx, pal = pal, psFactor = psFactor, alpha = sideHudAlpha, align = DashTextAlign.CENTER )
-
-            fgDrawReactorColumnVertical( canvas = canvas, rect = powerColRect, outFrac = ctx.fx.loadOutFrac, regenFrac = ctx.fx.loadRegenFrac, holdFrac = ctx.fx.loadHoldFrac, pal = pal, psFactor = psFactor, alpha = sideHudAlpha, m = m )
+            val baseAnchorX = work.minX + mWx(m, 24.0)
+            val cruiseY = work.minY + work.height * 0.44
+            val navY = dMin(work.maxY - mHy(m, 84.0), dMax(stage.navSlot.rect.maxY + mHy(m, 48.0), work.minY + work.height * 0.67))
+            speedAnchorX = baseAnchorX
+            speedCenterY = dLerp(cruiseY, navY, navMix)
+            speedMaxW = dClamp(work.width * 0.28, mWx(m, 154.0), mWx(m, 250.0))
         }
 
-        // 6. Bottom Telemetry Deck (Spec v3.3 TPMS + ZAFT Optical Compass Tape + TRIP)
-        fgDrawBottomDeck( canvas = canvas, rect = botDockRect, ctx = ctx, pal = pal, accent = activeAccent, psFactor = psFactor, alpha = edgeStripAlpha )
+        fgDrawWallpaperSpeedSignature( canvas = canvas, anchorX = speedAnchorX, speedY = speedCenterY, maxWidth = speedMaxW, ctx = ctx, fx = fx, pal = pal, domain = domain, psFactor = psFactor, compactNav = navMix, alpha = dClamp(1.0 - fx.standbyMix * 1.40, 0.0, 1.0) * hudBootAlpha )
 
-        // 7. Full Burst Multi-Lock-On Overlay
-        val topBarBounds = DashRect( x = headerRect.minX - mWx(m, 6.0), y = work.minY, width = headerRect.width + mWx(m, 12.0), height = headerRect.height )
-        fgDrawFullBurstOverlay( canvas = canvas, workRect = work, topBarBounds = topBarBounds, mechaCx = mechaCx, mechaBodyH = mechaBodyH, fx = fx, pal = pal, m = m )
+        // 4. Frameless Standby Movie-Title Whisper (when vehicleMainPowerOn == false)
+        if (fx.standbyMix > 0.06) {
+            val stA = smoothstep(fx.standbyMix) * hudBootAlpha
+            val stX = speedAnchorX
+            val stY = work.minY + work.height * 0.44
+            canvas.drawText( text = "ZGMF-X10A // STANDBY", x = stX, y = stY - mHy(m, 18.0), size = mSp(m, 10.5), weight = DashFontWeight.BOLD, color = withAlpha(pal.plasmaCyan, 0.86 * stA), align = DashTextAlign.LEFT, kern = 1.6 )
+            canvas.drawText( text = "PHASE SHIFT STANDBY", x = stX, y = stY + mHy(m, 4.0), size = mSp(m, 20.0), weight = DashFontWeight.HEAVY, color = withAlpha(pal.armorWhite, 0.94 * stA), align = DashTextAlign.LEFT, glowColor = withAlpha(pal.royalBlue, 0.45 * stA), kern = 0.8 )
+            canvas.drawText( text = "装甲待机 · 请开启车辆电源启动系统", x = stX, y = stY + mHy(m, 26.0), size = mSp(m, 10.5), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSub, 0.80 * stA), align = DashTextAlign.LEFT )
+        }
 
-        // 8. Gear Shift Royal-Blue ZAFT OS Sub-Monitor + Optical Lock Ring
-        val shiftSafe = if (hasAnyUpperKeepout) DashRect(x = stage.upperFreeRect.minX + mWx(m, 12.0), y = upperTopY, width = stage.upperFreeRect.width - mWx(m, 24.0), height = botRailY - upperTopY) else work
-        fgDrawGearShiftOverlay( canvas = canvas, safeRect = shiftSafe, mechaCx = mechaCx, mechaCy = mechaCy, ctx = ctx, pal = pal )
+        // 5. Mid-Ride Live Switch Brief Optical Sweep (non-blocking)
+        if (fx.psSweepElapsed >= 0.0 && fx.psSweepElapsed < 0.85) {
+            val p = dClamp(fx.psSweepElapsed / 0.85, 0.0, 1.0)
+            val sy = work.minY + work.height * p
+            val beamH = mHy(m, 16.0)
+            val a = (1.0 - p) * 0.78 * hudBootAlpha
+            val r = DashRect(x = work.minX, y = sy - beamH, width = work.width, height = beamH * 2.0)
+            canvas.fillLinearGradient( rect = r, x1 = r.midX, y1 = r.minY, x2 = r.midX, y2 = r.maxY, colors = listOf(withAlpha(pal.plasmaCyan, 0.0), withAlpha(pal.plasmaCyan, 0.45 * a), withAlpha(pal.armorWhite, 0.78 * a), withAlpha(pal.wingMagenta, 0.0)), locations = listOf(0.0, 0.44, 0.52, 1.0) )
+        }
 
-        // 9. Phase Shift Down Standby Monitor & Post-Boot Wake Lock Strip
-        fgDrawStandbyAndSyncOverlay( canvas = canvas, workRect = work, safeUpperRect = stage.upperFreeRect, fx = fx, pal = pal, m = m )
+        // 6. Frameless Single-Row Bottom Whisper Strip (Battery + Voltage + Range + TPMS + TRIP)
+        val botH = mHy(m, 28.0)
+        val botW: Double
+        if (hasBottomRightKeepout) {
+            val _opt10 = sp.floatingKeepout
+            if (_opt10 != null) {
+                val fk = _opt10
+                botW = dMax(120.0, fk.minX - work.minX - mWx(m, 20.0))
+            } else {
+                botW = dMax(120.0, work.width - mWx(m, 20.0))
+            }
+        } else {
+            botW = dMax(120.0, work.width - mWx(m, 20.0))
+        }
+        val botRect = DashRect(x = work.minX + mWx(m, 10.0), y = work.maxY - botH - mHy(m, 4.0), width = botW, height = botH)
+        fgDrawMinimalBottomStrip(canvas = canvas, rect = botRect, ctx = ctx, pal = pal, psFactor = psFactor, alpha = hudBootAlpha)
     }
 
-    // 10. Faithful 4-Phase Gundam SEED OS Boot Overlay (when active)
+    // 7. Faithful 4-Phase Gundam SEED OS Boot Overlay (when active)
     if (fx.bootActive) {
         fgDrawSeedOSBootOverlay( canvas = canvas, workRect = work, safeUpperRect = stage.upperFreeRect, sp = sp, m = m, pal = pal, bootSec = fx.bootElapsedSec )
     }
@@ -1833,11 +1032,105 @@ fun drawFreedomGundamTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX
     canvas.restore()
 }
 
-// MARK: - Custom Full-Bleed SEED Nitro Effect (`nitroEntry: drawFreedomNitroEffect`)
-// Stage 1: SEED Factor Crystal (`freedom_seed_crystal`) Shatter Awakening + Edge Plasma Rails
-// Stage 2–3 (opaque at tMix >= 0.64): Cosmic Era Star-Warp + Full-Stage Blazing Freedom Gundam Sprite Rig
-//   with Double Additive Wing-of-Light Bloom + 5-Color Full-Burst Beams + SEED Circular Notched Reticle +
-//   4 Corner Multi-Lock Calipers + Sleek Aerospace Telemetry Bars + Colossal `.mecha` Speedometer!
+// MARK: - First-Person Cockpit "五彩大炮" (HiMAT Full Burst) Lock-On & Rainbow Sweep Helpers
+
+private fun fgSqrt(v: Double): Double {
+    if (v <= 0.0) {
+        return 0.0
+    }
+    var x = dMax(1.0, v * 0.5)
+    for (iter in 0 until 8) {
+        if (iter >= 0) {
+            x = 0.5 * (x + v / x)
+        }
+    }
+    return x
+}
+
+/// Draws an angled first-person Freedom peripheral weapon barrel protruding from a cockpit screen edge.
+private fun fgDrawFirstPersonCannonBarrel(canvas: DashCanvas, baseX: Double, baseY: Double, muzzleX: Double, muzzleY: Double, halfWidth: Double, accentCol: DashColor, chargeGlow: Double, alpha: Double, lineW: Double) {
+    val dx = muzzleX - baseX
+    val dy = muzzleY - baseY
+    val dist = dMax(1.0, fgSqrt(dx * dx + dy * dy))
+    val nx = -dy / dist
+    val ny = dx / dist
+
+    val p = DashPath()
+    p.moveTo(baseX + nx * halfWidth * 1.45, baseY + ny * halfWidth * 1.45)
+    p.lineTo(muzzleX + nx * halfWidth * 0.78, muzzleY + ny * halfWidth * 0.78)
+    p.lineTo(muzzleX - nx * halfWidth * 0.78, muzzleY - ny * halfWidth * 0.78)
+    p.lineTo(baseX - nx * halfWidth * 1.45, baseY - ny * halfWidth * 1.45)
+    p.close()
+
+    canvas.fillPath(path = p, color = rgba(16.0, 24.0, 44.0, 0.92 * alpha))
+    canvas.strokePath(path = p, color = withAlpha(lightenColor(accentCol, 0.35), 0.76 * alpha), lineWidth = lineW)
+
+    // Glowing plasma cooling channel along the barrel spine
+    canvas.drawLine( x1 = baseX + dx * 0.25, y1 = baseY + dy * 0.25, x2 = muzzleX - dx * 0.08, y2 = muzzleY - dy * 0.08, color = withAlpha(accentCol, (0.45 + 0.55 * chargeGlow) * alpha), width = dMax(2.0, halfWidth * 0.36), cap = DashLineCap.ROUND )
+
+    // Intense charging/firing muzzle energy core
+    if (chargeGlow > 0.04) {
+        canvas.drawRadialGlow( cx = muzzleX, cy = muzzleY, radius = halfWidth * (2.6 + 2.4 * chargeGlow), innerColor = withAlpha(accentCol, 0.72 * chargeGlow * alpha), outerColor = withAlpha(accentCol, 0.0) )
+        canvas.drawRadialGlow( cx = muzzleX, cy = muzzleY, radius = halfWidth * (1.2 + 0.9 * chargeGlow), innerColor = withAlpha(rgba(255.0, 255.0, 255.0), 0.96 * chargeGlow * alpha), outerColor = withAlpha(accentCol, 0.0) )
+    }
+}
+
+/// Draws a blazing multi-layered Freedom Full-Burst Rainbow Cannon beam + ionized sweeping plasma wake!
+private fun fgDrawRainbowSweepBeam(canvas: DashCanvas, muzzleX: Double, muzzleY: Double, aimX: Double, aimY: Double, prevAimX: Double, prevAimY: Double, outerCol: DashColor, midCol: DashColor, beamWidth: Double, railgunRings: Boolean, alpha: Double) {
+    if (alpha <= 0.02) {
+        return
+    }
+    // 1. Translucent sweeping ionized plasma wake fan trailing behind the moving beam!
+    val wake = DashPath()
+    wake.moveTo(muzzleX, muzzleY)
+    wake.lineTo(aimX, aimY)
+    wake.lineTo(prevAimX, prevAimY)
+    wake.close()
+    canvas.fillPath(path = wake, color = withAlpha(outerCol, 0.20 * alpha))
+
+    // 2. Three-layer super-heated plasma beam blast (outer bloom -> vivid chroma -> searing white core)
+    canvas.drawLine( x1 = muzzleX, y1 = muzzleY, x2 = aimX, y2 = aimY, color = withAlpha(outerCol, 0.36 * alpha), width = beamWidth * 2.5, cap = DashLineCap.ROUND )
+    canvas.drawLine( x1 = muzzleX, y1 = muzzleY, x2 = aimX, y2 = aimY, color = withAlpha(midCol, 0.88 * alpha), width = beamWidth * 1.15, cap = DashLineCap.ROUND )
+    canvas.drawLine( x1 = muzzleX, y1 = muzzleY, x2 = aimX, y2 = aimY, color = withAlpha(rgba(255.0, 255.0, 255.0), 0.98 * alpha), width = dMax(2.2, beamWidth * 0.42), cap = DashLineCap.ROUND )
+
+    // 3. Optional Xiphias Railgun electromagnetic shockwave rings along the beam
+    if (railgunRings) {
+        for (rIdx in 1..3) {
+            val f = 0.14 * toDouble(rIdx)
+            val rx = dLerp(muzzleX, aimX, f)
+            val ry = dLerp(muzzleY, aimY, f)
+            canvas.drawArc( cx = rx, cy = ry, radius = beamWidth * (0.9 + 0.35 * toDouble(rIdx)), startDeg = 0.0, endDeg = 360.0, color = withAlpha(lightenColor(midCol, 0.40), 0.72 * alpha), lineWidth = 1.6, cap = DashLineCap.BUTT )
+        }
+    }
+
+    // 4. Blazing plasma impact flare at beam endpoint
+    canvas.drawRadialGlow( cx = aimX, cy = aimY, radius = beamWidth * 2.6, innerColor = withAlpha(rgba(255.0, 255.0, 255.0), 0.94 * alpha), outerColor = withAlpha(outerCol, 0.0) )
+}
+
+/// Draws a multi-ring plasma explosion + starburst flare when a sweeping rainbow cannon hits a locked target!
+private fun fgDrawTargetExplosion(canvas: DashCanvas, cx: Double, cy: Double, progress: Double, color: DashColor, baseR: Double, alpha: Double, lineW: Double) {
+    if (progress <= 0.0 || progress >= 1.0 || alpha <= 0.02) {
+        return
+    }
+    val fade = 1.0 - smoothstep(dClamp((progress - 0.25) / 0.75, 0.0, 1.0))
+    val r = baseR * (0.45 + 2.2 * fgEaseOutQuart(progress))
+
+    canvas.drawRadialGlow( cx = cx, cy = cy, radius = r * 1.15, innerColor = withAlpha(rgba(255.0, 255.0, 255.0), 0.92 * fade * alpha), outerColor = withAlpha(color, 0.0) )
+    canvas.drawArc( cx = cx, cy = cy, radius = r, startDeg = 0.0, endDeg = 360.0, color = withAlpha(color, 0.88 * fade * alpha), lineWidth = lineW * (1.8 * fade + 0.6), cap = DashLineCap.ROUND )
+    canvas.drawArc( cx = cx, cy = cy, radius = r * 0.62, startDeg = 0.0, endDeg = 360.0, color = withAlpha(rgba(255.0, 248.0, 210.0), 0.75 * fade * alpha), lineWidth = lineW, cap = DashLineCap.ROUND )
+    // 8-ray impact starburst
+    for (i in 0 until 8) {
+        val ang = (toDouble(i) * 45.0 + 22.5) * DASH_PI / 180.0
+        val r0 = r * 0.22
+        val r1 = r * (if (i % 2 == 0) 1.38 else 0.95)
+        canvas.drawLine( x1 = cx + dCos(ang) * r0, y1 = cy + dSin(ang) * r0, x2 = cx + dCos(ang) * r1, y2 = cy + dSin(ang) * r1, color = withAlpha(if (i % 2 == 0) rgba(255.0, 255.0, 255.0) else color, 0.86 * fade * alpha), width = lineW * 1.3, cap = DashLineCap.ROUND )
+    }
+}
+
+// MARK: - Custom Full-Bleed Nitro Effect (`nitroEntry: drawFreedomNitroEffect`)
+// 100% First-Person Panoramic Cockpit POV:
+//   Beat 1 (0.00..0.68s): Multi-Lock-On Cascade (`LOCK 01..08` SEED notched green/amber reticles snapping sequentially!)
+//   Beat 2 (0.68..2.35s): "五彩大炮" HiMAT Full-Burst 5-Color Rainbow Cannon Firing & Sweeping Barrage with chain explosions!
 
 fun drawFreedomNitroEffect(canvas: DashCanvas, ctx: NitroEffectContext) {
     val fx = ctx.fx
@@ -1862,156 +1155,233 @@ fun drawFreedomNitroEffect(canvas: DashCanvas, ctx: NitroEffectContext) {
     val prismHue = dRem(fx.effectTime * 0.42, 1.0)
     val primaryBeam: DashColor
     val secondaryBeam: DashColor
-    val voidCore: DashColor
     if (scheme.isPrism) {
         primaryBeam = nitroPrismColor(hueTurn = prismHue, sat = 0.92, bri = 1.0)
-        secondaryBeam = nitroPrismColor(hueTurn = prismHue + 0.28, sat = 0.88, bri = 1.0)
-        voidCore = rgba(5.0, 7.0, 22.0)
+        secondaryBeam = nitroPrismColor(hueTurn = prismHue + 0.30, sat = 0.88, bri = 1.0)
     } else {
         primaryBeam = scheme.streakPriDark
         secondaryBeam = scheme.streakSecDark
-        voidCore = rgba(dClamp(scheme.voidR, 3.0, 18.0), dClamp(scheme.voidG, 4.0, 18.0), dClamp(scheme.voidB + 10.0, 14.0, 36.0))
     }
+
+    // 2.60s repeating tactical Multi-Lock -> Rainbow Cannon Sweep cycle driven by continuous `fx.effectTime`!
+    // Subtract `strobeDelaySec` so Beat 1 (Multi-Lock Cascade) begins right as Stage-2/3 takeover starts,
+    // while static single-frame snapshots (`didSnap`, where effectTime = strobeDelay + 1.22) land right in peak 5-color sweep!
+    val strobeHold = dClamp(ctx.s.nitro.strobeDelaySec, 0.0, 3.0)
+    val rawT = dMax(0.0, fx.effectTime - strobeHold)
+    val cycleT = dRem(rawT, 2.60)
+    val isFiring = (cycleT >= 0.68 && cycleT < 2.38)
+    val fireP = if (isFiring) dClamp((cycleT - 0.68) / 1.55, 0.0, 1.0) else 0.0
+    val chargeGlow = if (cycleT < 0.68) smoothstep(cycleT / 0.68) else (if (isFiring) 1.0 else dClamp(1.0 - (cycleT - 2.38) / 0.22, 0.0, 1.0))
+
+    // 8 forward battle-space target positions (upper/mid panoramic canopy zone, well above lower speed readout)
+    val tgtXs: List<Double> = listOf(0.18, 0.29, 0.38, 0.47, 0.56, 0.66, 0.76, 0.84)
+    val tgtYs: List<Double> = listOf(0.24, 0.43, 0.21, 0.36, 0.28, 0.42, 0.22, 0.37)
+    val tgtLabels: List<String> = listOf("TGT 01", "TGT 02", "TGT 03", "TGT 04", "TGT 05", "TGT 06", "TGT 07", "TGT 08")
+    val tgtHitP: List<Double> = listOf(0.10, 0.16, 0.38, 0.58, 0.74, 0.28, 0.20, 0.12)
+    val tgtCols: List<DashColor> = listOf(pal.wingMagenta, pal.vfinGold, pal.opticMint, pal.plasmaCyan, pal.wingMagenta, pal.opticMint, pal.emberOrange, pal.plasmaCyan)
 
     canvas.save()
     canvas.setFontDesign(design = DashFontDesign.MECHA)
 
-    // STAGE 2–3: Opaque Cosmic Era SEED Overload Takeover Backdrop (`nitroOpaqueTakeover: true` safe at tMix >= 0.64)
+    // =========================================================================
+    // STAGE 2–3: OPAQUE FIRST-PERSON PANORAMIC COCKPIT "五彩大炮" TAKEOVER
+    // =========================================================================
     val voidAlpha = smoothstep(dClamp(tMix / 0.64, 0.0, 1.0))
     if (voidAlpha > 0.008) {
-        val fullRect = DashRect(x = 0.0, y = 0.0, width = w, height = h)
-        canvas.fillRect(rect = fullRect, color = withAlpha(voidCore, voidAlpha))
-        canvas.drawRadialGradient( cx = cx, cy = cy * 0.86, radius = dMax(w, h) * 0.72, colors = listOf(withAlpha(mixColor(scheme.nebulaInner, pal.royalBlue, 0.40), 0.56 * voidAlpha), withAlpha(voidCore, 0.0)), locations = listOf(0.0, 1.0) )
+        // High-frequency cockpit recoil shake during rainbow beam firing!
+        val shakeMag = if (isFiring) (1.0 - fireP * 0.35) * voidAlpha else 0.0
+        val shakeX = dSin(rawT * 58.0) * mWx(m, 2.8) * shakeMag
+        val shakeY = dCos(rawT * 67.0) * mHy(m, 2.2) * shakeMag
 
-        // 1. 64 Hyper-Velocity Cosmic Era Star-Warp Beams
-        val streakCount = 64
-        val maxR = dMax(w, h) * 0.74
-        for (i in 0 until streakCount) {
-            val h1 = hashUnit(i, 5010)
-            val h2 = hashUnit(i, 5020)
-            val ang = h1 * DASH_PI * 2.0
-            val phase = dRem(fx.shuttlePhase + h2, 1.0)
-            val r0 = maxR * (0.10 + phase * phase * 0.74)
-            val len = maxR * (0.06 + phase * 0.24 * intensity)
+        // 1. Deep Cosmic Era Battle-Space Void
+        canvas.fillRect(rect = DashRect(x = 0.0, y = 0.0, width = w, height = h), color = withAlpha(rgba(4.0, 7.0, 18.0), voidAlpha))
+        canvas.drawRadialGradient( cx = cx + shakeX, cy = h * 0.36 + shakeY, radius = dMax(w, h) * 0.75, colors = listOf(withAlpha(rgba(22.0, 42.0, 108.0), (0.50 + 0.22 * chargeGlow) * voidAlpha), withAlpha(rgba(4.0, 7.0, 18.0), 0.0)), locations = listOf(0.0, 1.0) )
+
+        // 2. Curved Panoramic Cockpit Monitor Optical Grid Lines (authentic Gundam SEED 1st-person HUD!)
+        val gridCol = withAlpha(pal.opticMint, 0.18 * voidAlpha)
+        val panCy = h * 0.36 + shakeY
+        canvas.drawLine(x1 = 0.0, y1 = panCy, x2 = w, y2 = panCy, color = gridCol, width = 1.0)
+        canvas.drawLine(x1 = cx + shakeX, y1 = mHy(m, 24.0), x2 = cx + shakeX, y2 = h * 0.62, color = gridCol, width = 1.0)
+        canvas.drawArc(cx = cx + shakeX, cy = panCy, radius = dMin(w, h) * 0.30, startDeg = 0.0, endDeg = 360.0, color = withAlpha(pal.opticMint, 0.20 * voidAlpha), lineWidth = 1.1, cap = DashLineCap.BUTT)
+        canvas.drawArc(cx = cx + shakeX, cy = panCy, radius = dMin(w, h) * 0.56, startDeg = 195.0, endDeg = 345.0, color = withAlpha(pal.vfinGold, 0.22 * voidAlpha), lineWidth = 1.1, cap = DashLineCap.BUTT)
+
+        // 3. 56 First-Person Radial Warp Starlight Streaks rushing past the pilot canopy!
+        val maxR = dMax(w, h) * 0.76
+        for (i in 0 until 56) {
+            val ang = hashUnit(i, 5401) * DASH_PI * 2.0
+            val phase = dRem(fx.shuttlePhase + hashUnit(i, 5402), 1.0)
+            val r0 = maxR * (0.08 + phase * phase * 0.76)
+            val len = maxR * (0.05 + phase * 0.22 * intensity)
             val r1 = r0 + len
             val sAlpha = dClamp(phase * (1.15 - phase) * 2.2, 0.0, 1.0) * voidAlpha * sMix
-            val col = if (i % 3 == 0) pal.armorWhite else (if (i % 2 == 0) primaryBeam else secondaryBeam)
-            canvas.drawLine( x1 = cx + dCos(ang) * r0, y1 = cy * 0.88 + dSin(ang) * r0, x2 = cx + dCos(ang) * r1, y2 = cy * 0.88 + dSin(ang) * r1, color = withAlpha(col, 0.84 * sAlpha), width = mLine(m, 1.2 + phase * 2.2), cap = DashLineCap.ROUND )
+            val col = if (i % 3 == 0) pal.armorWhite else (if (i % 2 == 0) pal.plasmaCyan else primaryBeam)
+            canvas.drawLine( x1 = cx + shakeX + dCos(ang) * r0, y1 = panCy + dSin(ang) * r0, x2 = cx + shakeX + dCos(ang) * r1, y2 = panCy + dSin(ang) * r1, color = withAlpha(col, 0.72 * sAlpha), width = mLine(m, 1.0 + phase * 1.9), cap = DashLineCap.ROUND )
         }
 
-        // 2. 5-Color Full Burst Beam Convergence Rays radiating from behind Freedom Gundam!
-        val nitroBeams: List<Double> = listOf(-156.0, -140.0, -124.0, -56.0, -40.0, -24.0, 18.0, 162.0)
-        val nitroCols: List<DashColor> = listOf(primaryBeam, pal.wingRed, pal.vfinGold, pal.vfinGold, pal.wingRed, primaryBeam, secondaryBeam, secondaryBeam)
+        // 4. BEAT 1 & ONGOING: 8 Cascading SEED Multi-Lock-On Target Reticles + Optical Fire-Control Links!
+        val lockBaseR = mPx(m, 18.0)
         for (i in 0 until 8) {
-            val rad = (nitroBeams[i] + dSin(fx.effectTime * 11.0 + toDouble(i)) * 1.2) * DASH_PI / 180.0
-            val bx0 = cx + dCos(rad) * mPx(m, 34.0)
-            val by0 = cy * 0.84 + dSin(rad) * mPx(m, 34.0)
-            val bx1 = cx + dCos(rad) * maxR
-            val by1 = cy * 0.84 + dSin(rad) * maxR
-            val c = nitroCols[i]
-            canvas.drawLine(x1 = bx0, y1 = by0, x2 = bx1, y2 = by1, color = withAlpha(c, 0.36 * voidAlpha), width = mLine(m, 11.0), cap = DashLineCap.ROUND)
-            canvas.drawLine(x1 = bx0, y1 = by0, x2 = bx1, y2 = by1, color = withAlpha(lightenColor(c, 0.65), 0.78 * voidAlpha), width = mLine(m, 2.8), cap = DashLineCap.ROUND)
+            val snapStart = toDouble(i) * 0.072
+            if (cycleT >= snapStart) {
+                val lockT = dClamp((cycleT - snapStart) / 0.16, 0.0, 1.0)
+                val panDrift = if (isFiring) dSin(fireP * DASH_PI + toDouble(i)) * mWx(m, 10.0) else 0.0
+                val tx = tgtXs[i] * w + shakeX + panDrift
+                val ty = tgtYs[i] * h + shakeY
+                val isHit = isFiring && (fireP >= tgtHitP[i])
+                val curR = lockBaseR * (2.35 - 1.35 * fgEaseOutQuart(lockT))
+                val retCol = if (isHit) pal.osCrimson else (if (i % 2 == 0) pal.opticMint else pal.vfinGold)
+                val retFade = if (isHit) dClamp(1.0 - (fireP - tgtHitP[i]) * 2.2, 0.28, 1.0) else 1.0
+
+                // Thin curved emerald fire-control link from cockpit center cross to each locked target!
+                val linkPath = DashPath()
+                linkPath.moveTo(cx + shakeX, panCy)
+                linkPath.quadTo((cx + tx) * 0.5, dMin(panCy, ty) - mHy(m, 18.0), tx, ty)
+                canvas.strokePath( path = linkPath, color = withAlpha(if (isHit) pal.vfinGold else pal.opticMint, 0.28 * lockT * retFade * voidAlpha), lineWidth = 1.0 )
+
+                // SEED circular notched target-lock caliper
+                fgDrawSeedOpticalReticle( canvas = canvas, cx = tx, cy = ty, radius = curR, rotPhase = dRem(rawT * 0.75 + toDouble(i) * 0.13, 1.0), outerCol = retCol, innerCol = pal.vfinGold, crossCol = pal.osCrimson, alpha = 0.92 * lockT * retFade * voidAlpha, lineW = mLine(m, 1.4), detailed = false )
+
+                canvas.drawText( text = if (isHit) "HIT" else tgtLabels[i], x = tx, y = ty - curR - mHy(m, 7.0), size = mSp(m, 8.6), weight = DashFontWeight.HEAVY, color = withAlpha(if (isHit) pal.vfinGold else retCol, 0.94 * lockT * retFade * voidAlpha), align = DashTextAlign.CENTER, monoDigits = true )
+            }
         }
 
-        // 3. Giant Counter-Rotating SEED Notched Circular Optical Reticle
-        val nitroReticleR = dMin(w, h) * 0.42
-        fgDrawSeedOpticalReticle( canvas = canvas, cx = cx, cy = cy * 0.88, radius = nitroReticleR, rotPhase = dRem(fx.effectTime * 0.45, 1.0), outerCol = primaryBeam, innerCol = pal.vfinGold, crossCol = pal.osCrimson, alpha = 0.78 * voidAlpha, lineW = mLine(m, 1.8), detailed = true )
+        // 5. BEAT 2: "五彩大炮" 5-COLOR RAINBOW CANNON FIRING & SWEEPING BARRAGE FROM 1ST-PERSON EDGES!
+        val m1X = w * 0.07 + shakeX
+        val m1Y = h * 0.13 + shakeY
+        val m2X = w * 0.93 + shakeX
+        val m2Y = h * 0.13 + shakeY
+        val m3X = w * 0.06 + shakeX
+        val m3Y = h * 0.76 + shakeY
+        val m4X = w * 0.94 + shakeX
+        val m4Y = h * 0.76 + shakeY
+        val m5X = w * 0.80 + shakeX
+        val m5Y = h * 0.90 + shakeY
 
-        // 4. Full-Stage Blazing ZGMF-X10A Freedom Gundam Sprite Rig (Elevated heroically in upper-center behind lower-center Speedometer!)
-        val rigH = dClamp(h * 0.62, mHy(m, 150.0), mHy(m, 340.0))
-        val rigCy = h * 0.42
-        fgDrawFreedomMechaRig( canvas = canvas, cx = cx, cy = rigCy, bodyH = rigH, wingSpread = 0.94 + 0.06 * dSin(fx.effectTime * 6.0), breathPhase = dRem(fx.effectTime * 0.85, 1.0), gLean = 0.0, plasmaCharge = 1.0, overdriveMix = 1.0, shiftPulse = 0.55 + 0.35 * dSin(fx.effectTime * 8.0), eyeGlow = 1.0, standbyMix = 0.0, alpha = 0.92 * voidAlpha, pal = pal )
+        if (isFiring) {
+            val beamFade = dClamp(fireP / 0.08, 0.0, 1.0) * dClamp((1.0 - fireP) / 0.16, 0.0, 1.0) * voidAlpha
+            val prevP = dMax(0.0, fireP - 0.14)
+            val bwHeavy = mLine(m, 9.5)
+            val bwRail = mLine(m, 6.2)
+            val bwRifle = mLine(m, 5.4)
 
-        // Subtle luminous SEED crystal crown high above Freedom's V-fin
-        val crH = dClamp(h * 0.14, mHy(m, 34.0), mHy(m, 68.0))
-        val crW = crH * (260.0 / 202.0)
-        canvas.drawImage( name = "freedom_seed_crystal", cx = cx, cy = h * 0.145, width = crW, height = crH, anchorX = 0.5, anchorY = 0.5, rotationDeg = 0.0, scaleX = 1.0, scaleY = 1.0, alpha = (0.72 + 0.22 * dSin(fx.effectTime * 7.0)) * voidAlpha, additive = true )
+            // Beam 1 (Top-Left M100 Balaena): MAGENTA-PINK heavy plasma beam sweeping TGT 01 -> TGT 05!
+            val b1X = dLerp(tgtXs[0] * w, tgtXs[4] * w + mWx(m, 40.0), smoothstep(fireP)) + shakeX
+            val b1Y = dLerp(tgtYs[0] * h, tgtYs[4] * h - mHy(m, 12.0), smoothstep(fireP)) + shakeY
+            val b1Px = dLerp(tgtXs[0] * w, tgtXs[4] * w + mWx(m, 40.0), smoothstep(prevP)) + shakeX
+            val b1Py = dLerp(tgtYs[0] * h, tgtYs[4] * h - mHy(m, 12.0), smoothstep(prevP)) + shakeY
+            fgDrawRainbowSweepBeam( canvas = canvas, muzzleX = m1X, muzzleY = m1Y, aimX = b1X, aimY = b1Y, prevAimX = b1Px, prevAimY = b1Py, outerCol = pal.wingMagenta, midCol = rgba(255.0, 120.0, 200.0), beamWidth = bwHeavy, railgunRings = false, alpha = beamFade )
 
-        // 5. Sleek Aerospace Top & Bottom Telemetry Bars (ZERO zebra tape!)
-        val ribH = dClamp(h * 0.072, mHy(m, 22.0), mHy(m, 32.0))
-        val scrollP = dRem(fx.effectTime * 0.65, 1.0)
-        fgDrawSeedTelemetryBar( canvas = canvas, rect = DashRect(x = 0.0, y = 0.0, width = w, height = ribH), label = "SEED FACTOR AWAKENED // ZGMF-X10A FREEDOM", accentCol = pal.vfinGold, textCol = pal.vfinGold, scrollPhase = scrollP, alpha = voidAlpha * 0.96, m = m )
-        fgDrawSeedTelemetryBar( canvas = canvas, rect = DashRect(x = 0.0, y = h - ribH, width = w, height = ribH), label = "HiMAT FULL BURST // MULTI LOCK-ON OVERDRIVE", accentCol = primaryBeam, textCol = pal.armorWhite, scrollPhase = dRem(1.0 - scrollP, 1.0), alpha = voidAlpha * 0.96, m = m )
+            // Beam 2 (Top-Right M100 Balaena): ELECTRIC PLASMA-CYAN heavy plasma beam sweeping TGT 08 -> TGT 04!
+            val b2X = dLerp(tgtXs[7] * w, tgtXs[3] * w - mWx(m, 34.0), smoothstep(fireP)) + shakeX
+            val b2Y = dLerp(tgtYs[7] * h, tgtYs[3] * h - mHy(m, 10.0), smoothstep(fireP)) + shakeY
+            val b2Px = dLerp(tgtXs[7] * w, tgtXs[3] * w - mWx(m, 34.0), smoothstep(prevP)) + shakeX
+            val b2Py = dLerp(tgtYs[7] * h, tgtYs[3] * h - mHy(m, 10.0), smoothstep(prevP)) + shakeY
+            fgDrawRainbowSweepBeam( canvas = canvas, muzzleX = m2X, muzzleY = m2Y, aimX = b2X, aimY = b2Y, prevAimX = b2Px, prevAimY = b2Py, outerCol = pal.royalBlue, midCol = pal.plasmaCyan, beamWidth = bwHeavy, railgunRings = false, alpha = beamFade )
 
-        // 6. Four Corner SEED Circular Multi-Lock-On Calipers
-        val lockR = mPx(m, 20.0)
-        val lockP = dRem(fx.effectTime * 0.85, 1.0)
-        val lockW = mLine(m, 1.5)
-        val lockF = mSp(m, 9.2)
-        fgDrawMultiLockTarget(canvas = canvas, cx = w * 0.12, cy = h * 0.26, radius = lockR, rotPhase = lockP, label = "LOCK 01", labelLeft = false, ringCol = primaryBeam, crossCol = pal.osCrimson, alpha = voidAlpha * 0.90, lineW = lockW, fontSz = lockF)
-        fgDrawMultiLockTarget(canvas = canvas, cx = w * 0.88, cy = h * 0.26, radius = lockR, rotPhase = dRem(lockP + 0.25, 1.0), label = "LOCK 02", labelLeft = true, ringCol = pal.vfinGold, crossCol = pal.osCrimson, alpha = voidAlpha * 0.90, lineW = lockW, fontSz = lockF)
-        fgDrawMultiLockTarget(canvas = canvas, cx = w * 0.12, cy = h * 0.74, radius = lockR, rotPhase = dRem(lockP + 0.50, 1.0), label = "LOCK 03", labelLeft = false, ringCol = secondaryBeam, crossCol = pal.osCrimson, alpha = voidAlpha * 0.90, lineW = lockW, fontSz = lockF)
-        fgDrawMultiLockTarget(canvas = canvas, cx = w * 0.88, cy = h * 0.74, radius = lockR, rotPhase = dRem(lockP + 0.75, 1.0), label = "LOCK 04", labelLeft = true, ringCol = pal.wingRed, crossCol = pal.vfinGold, alpha = voidAlpha * 0.90, lineW = lockW, fontSz = lockF)
+            // Beam 3 (Lower-Left MMI-M15 Xiphias Railgun): AMBER-GOLD railgun sweeping TGT 02 -> TGT 04!
+            val b3X = dLerp(tgtXs[1] * w, tgtXs[3] * w + mWx(m, 26.0), smoothstep(fireP)) + shakeX
+            val b3Y = dLerp(tgtYs[1] * h, tgtYs[3] * h + mHy(m, 8.0), smoothstep(fireP)) + shakeY
+            val b3Px = dLerp(tgtXs[1] * w, tgtXs[3] * w + mWx(m, 26.0), smoothstep(prevP)) + shakeX
+            val b3Py = dLerp(tgtYs[1] * h, tgtYs[3] * h + mHy(m, 8.0), smoothstep(prevP)) + shakeY
+            fgDrawRainbowSweepBeam( canvas = canvas, muzzleX = m3X, muzzleY = m3Y, aimX = b3X, aimY = b3Y, prevAimX = b3Px, prevAimY = b3Py, outerCol = pal.emberOrange, midCol = pal.vfinGold, beamWidth = bwRail, railgunRings = true, alpha = beamFade )
 
-        // 7. Clean Lower-Center Cockpit Readout Stage (dark radial vignette ensures 10/10 legibility while Freedom Gundam's head & wings shine above!)
-        val speedY = h * 0.64
-        canvas.drawRadialGradient( cx = cx, cy = speedY, radius = dMin(w * 0.40, h * 0.36), colors = listOf(rgba(4.0, 8.0, 22.0, 0.76 * voidAlpha), rgba(4.0, 8.0, 22.0, 0.0)), locations = listOf(0.0, 1.0) )
+            // Beam 4 (Lower-Right MMI-M15 Xiphias Railgun): CRIMSON-GOLD railgun sweeping TGT 07 -> TGT 05!
+            val b4X = dLerp(tgtXs[6] * w, tgtXs[4] * w - mWx(m, 22.0), smoothstep(fireP)) + shakeX
+            val b4Y = dLerp(tgtYs[6] * h, tgtYs[4] * h + mHy(m, 14.0), smoothstep(fireP)) + shakeY
+            val b4Px = dLerp(tgtXs[6] * w, tgtXs[4] * w - mWx(m, 22.0), smoothstep(prevP)) + shakeX
+            val b4Py = dLerp(tgtYs[6] * h, tgtYs[4] * h + mHy(m, 14.0), smoothstep(prevP)) + shakeY
+            fgDrawRainbowSweepBeam( canvas = canvas, muzzleX = m4X, muzzleY = m4Y, aimX = b4X, aimY = b4Y, prevAimX = b4Px, prevAimY = b4Py, outerCol = pal.wingRed, midCol = pal.vfinGold, beamWidth = bwRail, railgunRings = true, alpha = beamFade )
+
+            // Beam 5 (Right-Flank MA-M20 Lupus Beam Rifle): EMERALD-GREEN beam sweeping TGT 06 -> TGT 03!
+            val b5X = dLerp(tgtXs[5] * w, tgtXs[2] * w, smoothstep(fireP)) + shakeX
+            val b5Y = dLerp(tgtYs[5] * h, tgtYs[2] * h, smoothstep(fireP)) + shakeY
+            val b5Px = dLerp(tgtXs[5] * w, tgtXs[2] * w, smoothstep(prevP)) + shakeX
+            val b5Py = dLerp(tgtYs[5] * h, tgtYs[2] * h, smoothstep(prevP)) + shakeY
+            fgDrawRainbowSweepBeam( canvas = canvas, muzzleX = m5X, muzzleY = m5Y, aimX = b5X, aimY = b5Y, prevAimX = b5Px, prevAimY = b5Py, outerCol = pal.opticMint, midCol = rgba(140.0, 255.0, 200.0), beamWidth = bwRifle, railgunRings = false, alpha = beamFade )
+
+            // Chain-Reaction Multi-Point Target Explosions as the rainbow beams sweep across targets!
+            for (i in 0 until 8) {
+                val hitAge = (fireP - tgtHitP[i]) / 0.36
+                if (hitAge > 0.0 && hitAge < 1.0) {
+                    val panDrift = dSin(fireP * DASH_PI + toDouble(i)) * mWx(m, 10.0)
+                    fgDrawTargetExplosion( canvas = canvas, cx = tgtXs[i] * w + shakeX + panDrift, cy = tgtYs[i] * h + shakeY, progress = hitAge, color = tgtCols[i], baseR = mPx(m, 22.0), alpha = voidAlpha, lineW = mLine(m, 1.8) )
+                }
+            }
+        }
+
+        // 6. Five First-Person Peripheral Freedom Weapon Barrels protruding from screen edges!
+        val bW = mPx(m, 11.0)
+        val bLw = mLine(m, 1.3)
+        fgDrawFirstPersonCannonBarrel(canvas = canvas, baseX = -mWx(m, 18.0), baseY = -mHy(m, 12.0), muzzleX = m1X, muzzleY = m1Y, halfWidth = bW, accentCol = pal.wingMagenta, chargeGlow = chargeGlow, alpha = voidAlpha, lineW = bLw)
+        fgDrawFirstPersonCannonBarrel(canvas = canvas, baseX = w + mWx(m, 18.0), baseY = -mHy(m, 12.0), muzzleX = m2X, muzzleY = m2Y, halfWidth = bW, accentCol = pal.plasmaCyan, chargeGlow = chargeGlow, alpha = voidAlpha, lineW = bLw)
+        fgDrawFirstPersonCannonBarrel(canvas = canvas, baseX = -mWx(m, 18.0), baseY = h * 0.90, muzzleX = m3X, muzzleY = m3Y, halfWidth = bW * 0.85, accentCol = pal.vfinGold, chargeGlow = chargeGlow, alpha = voidAlpha, lineW = bLw)
+        fgDrawFirstPersonCannonBarrel(canvas = canvas, baseX = w + mWx(m, 18.0), baseY = h * 0.90, muzzleX = m4X, muzzleY = m4Y, halfWidth = bW * 0.85, accentCol = pal.emberOrange, chargeGlow = chargeGlow, alpha = voidAlpha, lineW = bLw)
+        fgDrawFirstPersonCannonBarrel(canvas = canvas, baseX = w * 0.90, baseY = h + mHy(m, 16.0), muzzleX = m5X, muzzleY = m5Y, halfWidth = bW * 0.72, accentCol = pal.opticMint, chargeGlow = chargeGlow, alpha = voidAlpha, lineW = bLw)
+
+        // 7. Panoramic First-Person Top Fire-Control Whisper Status
+        val statusText = if (isFiring) "HiMAT FULL BURST // FIVE-COLOR BARRAGE" else "FCS MULTI LOCK-ON // ACQUIRING TARGETS"
+        canvas.drawText( text = statusText, x = cx, y = mHy(m, 18.0), size = mSp(m, 11.2), weight = DashFontWeight.HEAVY, color = withAlpha(if (isFiring) pal.vfinGold else pal.opticMint, 0.96 * voidAlpha), align = DashTextAlign.CENTER, glowColor = withAlpha(if (isFiring) pal.wingMagenta else pal.opticMint, 0.55 * voidAlpha), kern = 1.6 )
+
+        // 8. Clean Lower-Center Cockpit Speed & Power Console (leaves upper 65% panoramic window wide open for beams!)
+        val speedY = h * 0.68
+        canvas.drawRadialGradient( cx = cx, cy = speedY + mHy(m, 10.0), radius = dMin(w * 0.36, h * 0.32), colors = listOf(rgba(4.0, 8.0, 22.0, 0.82 * voidAlpha), rgba(4.0, 8.0, 22.0, 0.0)), locations = listOf(0.0, 1.0) )
 
         val speedInt = iClamp(roundInt(dMax(0.0, ctx.s.speedKmh)), 0, 999)
         val speedStr = "${speedInt}"
-        val digits = strLen(speedStr)
-        val leadZeros = if (digits == 1) "00" else (if (digits == 2) "0" else "")
-        val speedSz = dClamp(dMin(h * 0.30, w * 0.19), mSp(m, 64.0), mSp(m, 146.0))
-        val charAdv = speedSz * 0.58
-        val rightX = cx + charAdv * 1.48
+        val speedSz = dClamp(dMin(h * 0.28, w * 0.18), mSp(m, 60.0), mSp(m, 132.0))
+        canvas.drawGradientText( text = speedStr, x = cx, y = speedY, size = speedSz, colors = listOf(pal.armorWhite, lightenColor(if (isFiring) pal.plasmaCyan else pal.opticMint, 0.42), pal.armorWhite), glowColor = withAlpha(if (isFiring) pal.wingMagenta else pal.plasmaCyan, 0.82 * voidAlpha), skew = -0.08, align = DashTextAlign.CENTER, kern = -1.0, horizontal = false )
 
-        if (strLen(leadZeros) > 0) {
-            canvas.drawText( text = leadZeros, x = rightX - toDouble(digits) * charAdv, y = speedY, size = speedSz, weight = DashFontWeight.HEAVY, color = withAlpha(pal.armorWhite, 0.14 * voidAlpha), align = DashTextAlign.RIGHT, monoDigits = true, skew = -0.08, kern = -1.0 )
-        }
-        canvas.drawGradientText( text = speedStr, x = rightX, y = speedY, size = speedSz, colors = listOf(pal.armorWhite, lightenColor(primaryBeam, 0.45), pal.armorWhite), glowColor = withAlpha(primaryBeam, 0.85 * voidAlpha), skew = -0.08, align = DashTextAlign.RIGHT, kern = -1.0, horizontal = false )
+        val subY = speedY + speedSz * 0.44 + mHy(m, 10.0)
+        canvas.drawText( text = "KM/H  ·  FULL BURST", x = cx, y = subY, size = mSp(m, 12.2), weight = DashFontWeight.HEAVY, color = withAlpha(pal.plasmaCyan, 0.95 * voidAlpha), align = DashTextAlign.CENTER, kern = 1.5 )
 
-        val subY = speedY + speedSz * 0.46 + mHy(m, 12.0)
-        canvas.drawText( text = "KM/H  ·  SEED OVERDRIVE", x = cx, y = subY, size = mSp(m, 13.0), weight = DashFontWeight.HEAVY, color = withAlpha(lightenColor(primaryBeam, 0.35), 0.96 * voidAlpha), align = DashTextAlign.CENTER, kern = 1.6 )
-
-        val _opt10 = ctx.s.vehiclePowerWatts
-        if (_opt10 != null) {
-            val watts = _opt10
-            val pwrY = subY + mHy(m, 20.0)
-            val kwStr = "${fmt1(watts / 1000.0)} kW  (${roundInt(watts)} W)"
-            canvas.drawText( text = kwStr, x = cx, y = pwrY, size = mSp(m, 14.5), weight = DashFontWeight.HEAVY, color = withAlpha(if (watts < -40.0) pal.opticMint else pal.vfinGold, 0.96 * voidAlpha), align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(primaryBeam, 0.40 * voidAlpha) )
+        val _opt11 = ctx.s.vehiclePowerWatts
+        if (_opt11 != null) {
+            val watts = _opt11
+            val pwrY = subY + mHy(m, 18.0)
+            canvas.drawText( text = "${fmt1(watts / 1000.0)} kW  (${roundInt(watts)} W)", x = cx, y = pwrY, size = mSp(m, 13.5), weight = DashFontWeight.HEAVY, color = withAlpha(if (watts < -40.0) pal.opticMint else pal.vfinGold, 0.96 * voidAlpha), align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(pal.vfinGold, 0.35 * voidAlpha) )
         }
 
         if (hasNitroTankWidget(s = ctx.s)) {
-            val gW = dClamp(w * 0.36, mWx(m, 170.0), mWx(m, 320.0))
-            val gRect = DashRect(x = cx - gW * 0.5, y = h - ribH - mHy(m, 20.0), width = gW, height = mHy(m, 14.0))
-            val nPal = fgToDashPalette(pal, accent = primaryBeam)
+            val gW = dClamp(w * 0.34, mWx(m, 164.0), mWx(m, 300.0))
+            val gRect = DashRect(x = cx - gW * 0.5, y = h - mHy(m, 24.0), width = gW, height = mHy(m, 13.0))
+            val nPal = fgToDashPalette(pal, accent = if (isFiring) pal.wingMagenta else primaryBeam)
             drawNitroGaugeWidget(canvas = canvas, rect = gRect, m = m, pal = nPal, s = ctx.s, showLabel = true)
         }
     }
 
-    // STAGE 1 & STEADY EDGE RAILS: Freedom Plasma Edge Beams
+    // =========================================================================
+    // STAGE 1 & PRE-TAKEOVER: Edge Charge Rails + Early Multi-Lock Snaps + SEED Crystal Flash
+    // =========================================================================
     val strobeOn = fx.strobePhase < 0.48
     val pulseMix = dClamp((if (strobeOn) stMix else 0.0) + edgeSteady * 0.92, 0.0, 1.0)
     if (pulseMix > 0.02) {
-        val bloomW = mWx(m, 72.0)
-        val coreW = mWx(m, 8.0)
-        canvas.fillLinearGradient( rect = DashRect(x = 0.0, y = 0.0, width = bloomW, height = h), x1 = 0.0, y1 = cy, x2 = bloomW, y2 = cy, colors = listOf(withAlpha(primaryBeam, 0.72 * pulseMix), withAlpha(secondaryBeam, 0.24 * pulseMix), withAlpha(secondaryBeam, 0.0)), locations = listOf(0.0, 0.36, 1.0) )
-        canvas.fillRect(rect = DashRect(x = 0.0, y = 0.0, width = coreW, height = h), color = withAlpha(lightenColor(primaryBeam, 0.55), 0.94 * pulseMix))
+        val bloomW = mWx(m, 64.0)
+        val coreW = mWx(m, 7.0)
+        canvas.fillLinearGradient( rect = DashRect(x = 0.0, y = 0.0, width = bloomW, height = h), x1 = 0.0, y1 = cy, x2 = bloomW, y2 = cy, colors = listOf(withAlpha(pal.wingMagenta, 0.68 * pulseMix), withAlpha(primaryBeam, 0.22 * pulseMix), withAlpha(primaryBeam, 0.0)), locations = listOf(0.0, 0.36, 1.0) )
+        canvas.fillRect(rect = DashRect(x = 0.0, y = 0.0, width = coreW, height = h), color = withAlpha(lightenColor(pal.wingMagenta, 0.50), 0.92 * pulseMix))
 
-        canvas.fillLinearGradient( rect = DashRect(x = w - bloomW, y = 0.0, width = bloomW, height = h), x1 = w, y1 = cy, x2 = w - bloomW, y2 = cy, colors = listOf(withAlpha(primaryBeam, 0.72 * pulseMix), withAlpha(secondaryBeam, 0.24 * pulseMix), withAlpha(secondaryBeam, 0.0)), locations = listOf(0.0, 0.36, 1.0) )
-        canvas.fillRect(rect = DashRect(x = w - coreW, y = 0.0, width = coreW, height = h), color = withAlpha(lightenColor(primaryBeam, 0.55), 0.94 * pulseMix))
+        canvas.fillLinearGradient( rect = DashRect(x = w - bloomW, y = 0.0, width = bloomW, height = h), x1 = w, y1 = cy, x2 = w - bloomW, y2 = cy, colors = listOf(withAlpha(pal.plasmaCyan, 0.68 * pulseMix), withAlpha(secondaryBeam, 0.22 * pulseMix), withAlpha(secondaryBeam, 0.0)), locations = listOf(0.0, 0.36, 1.0) )
+        canvas.fillRect(rect = DashRect(x = w - coreW, y = 0.0, width = coreW, height = h), color = withAlpha(lightenColor(pal.plasmaCyan, 0.50), 0.92 * pulseMix))
     }
 
-    // STAGE 1 SEED CRYSTAL SHATTER AWAKENING (`freedom_seed_crystal` + shockwave ring + radial shards!)
+    // Early Stage-1 Multi-Lock Preview Reticles snapping right onto the live wallpaper before full takeover!
+    if (stMix > 0.05 && voidAlpha < 0.55) {
+        val preA = stMix * (1.0 - voidAlpha)
+        val preR = mPx(m, 16.0)
+        for (i in 0 until 4) {
+            val idx = i * 2
+            fgDrawSeedOpticalReticle( canvas = canvas, cx = tgtXs[idx] * w, cy = tgtYs[idx] * h, radius = preR, rotPhase = dRem(fx.effectTime * 0.9 + toDouble(i) * 0.25, 1.0), outerCol = pal.opticMint, innerCol = pal.vfinGold, crossCol = pal.osCrimson, alpha = 0.80 * preA, lineW = mLine(m, 1.4), detailed = false )
+        }
+    }
+
+    // Brief SEED Crystal Awakening Flash on Nitro ignition
     if (fx.ignitionFlash > 0.03) {
         val f = dClamp(fx.ignitionFlash, 0.0, 1.0)
         val prog = 1.0 - f
-        val crystalH = dMin(w, h) * (0.22 + prog * 0.38)
+        val crystalH = dMin(w, h) * (0.20 + prog * 0.34)
         val crystalW = crystalH * (260.0 / 202.0)
-        canvas.drawImage( name = "freedom_seed_crystal", cx = cx, cy = cy, width = crystalW, height = crystalH, anchorX = 0.5, anchorY = 0.5, rotationDeg = prog * 18.0, scaleX = 1.0, scaleY = 1.0, alpha = 0.96 * f, additive = true )
-
-        val ringR = dMin(w, h) * (0.14 + prog * 0.56)
-        canvas.drawArc( cx = cx, cy = cy, radius = ringR, startDeg = 0.0, endDeg = 360.0, color = withAlpha(lightenColor(primaryBeam, 0.45), 0.88 * f), lineWidth = mLine(m, 2.8 + 4.0 * f), cap = DashLineCap.ROUND )
-
-        // 12 radial crystal shatter shards bursting outward
-        for (i in 0 until 12) {
-            val ang = (toDouble(i) * 30.0 + hashUnit(i, 6101) * 14.0) * DASH_PI / 180.0
-            val sr = ringR * (0.68 + hashUnit(i, 6102) * 0.38)
-            val sx = cx + dCos(ang) * sr
-            val sy = cy + dSin(ang) * sr
-            val sl = mPx(m, 10.0 + 12.0 * f)
-            canvas.drawLine( x1 = sx, y1 = sy, x2 = sx + dCos(ang) * sl, y2 = sy + dSin(ang) * sl, color = withAlpha(if (i % 2 == 0) pal.armorWhite else pal.seedViolet, 0.85 * f), width = mLine(m, 2.2), cap = DashLineCap.BUTT )
-        }
+        canvas.drawImage( name = "freedom_seed_crystal", cx = cx, cy = h * 0.36, width = crystalW, height = crystalH, anchorX = 0.5, anchorY = 0.5, rotationDeg = prog * 14.0, scaleX = 1.0, scaleY = 1.0, alpha = 0.94 * f, additive = true )
+        canvas.drawArc( cx = cx, cy = h * 0.36, radius = dMin(w, h) * (0.12 + prog * 0.52), startDeg = 0.0, endDeg = 360.0, color = withAlpha(lightenColor(pal.plasmaCyan, 0.45), 0.82 * f), lineWidth = mLine(m, 2.5 + 3.5 * f), cap = DashLineCap.ROUND )
     }
 
     canvas.restore()

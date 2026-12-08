@@ -8856,9 +8856,9 @@ final class NinebotDashCoreTests: XCTestCase {
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
             }
             try saveFrame("05_seed_boot_phase4_iris_5inch", rSeq, seq, .fiveInch)
-            // Live Cruise (5inch & cleanFullScreen, after boot & sync banner complete)
-            seq.speedKmh = 48.0
-            seq.vehiclePowerWatts = 1280.0
+            // Live Cruise (5inch, cleanFullScreen, zeehoSixTwoInch)
+            seq.speedKmh = 58.0
+            seq.vehiclePowerWatts = 1480.0
             for k in 51...115 {
                 seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
@@ -8868,14 +8868,16 @@ final class NinebotDashCoreTests: XCTestCase {
             var fSnap = seq
             fSnap.timestamp = Date(timeIntervalSince1970: baseT + 100.0)
             try saveFrame("07_cruise_clean_full", rFull, fSnap, .cleanFullScreen)
-            // Gear Shift D -> S (Royal-blue ZAFT OS sub-monitor + expanding optical reticle)
+            let rZeeho = DashboardRenderer()
+            try saveFrame("07b_cruise_zeeho_62", rZeeho, fSnap, .zeehoSixTwoInch)
+            // Gear Shift D -> S (anamorphic light flash + MODE SHIFT whisper)
             seq.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
             for k in 116...120 {
                 seq.timestamp = Date(timeIntervalSince1970: baseT + Double(k) * 0.05)
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
             }
             seq.timestamp = Date(timeIntervalSince1970: baseT + 121.0 * 0.05)
-            try saveFrame("08_gear_shift_zaft_os", rSeq, seq, .fiveInch)
+            try saveFrame("08_gear_shift_flash", rSeq, seq, .fiveInch)
             // Full Burst Overdrive (2950W + X2 gear)
             seq.speedKmh = 68.0
             seq.vehiclePowerWatts = 2950.0
@@ -8902,11 +8904,44 @@ final class NinebotDashCoreTests: XCTestCase {
                 _ = rSeq.renderPixelBuffer(snapshot: seq, theme: .freedom, screenProfile: .fiveInch)
             }
             try saveFrame("11_standby_lock", rSeq, seq, .fiveInch)
-            // Custom SEED Nitro Stage 3 (full-bleed blazing Freedom rig)
-            let rNitro = DashboardRenderer()
-            try saveFrame("12_seed_nitro_stage3_5inch", rNitro, nitroSnap, .fiveInch)
-            try saveFrame("13_seed_nitro_stage3_clean", rNitro, nitroSnap, .cleanFullScreen)
-            // Navigation Mounted on 5-inch (verify zero overlap between Nav, Speedometer, and Freedom Gundam)
+            // First-Person Cockpit "五彩大炮" Nitro Sequence: Beat 1 Multi-Lock -> Beat 2 Rainbow Cannon Sweep A & B!
+            let rNitroSeq = DashboardRenderer()
+            var nSeq = nitroSnap
+            nSeq.nitro = NitroReading(
+                isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+                levelPercent: 84.0, intensity: 1.0, isFactorySource: false,
+                colorId: "purple", strobeDelaySec: 0.0
+            )
+            // Prime inactive -> active transition so entryElapsed starts cleanly at 0.0s
+            var nPrime = nSeq
+            nPrime.nitro.isActive = false
+            nPrime.timestamp = Date(timeIntervalSince1970: baseT + 300.0)
+            _ = rNitroSeq.renderPixelBuffer(snapshot: nPrime, theme: .freedom, screenProfile: .fiveInch)
+            // Step to t=+0.50s (Beat 1: Multi-Lock Cascade `TGT 01..07` snapping in!)
+            for k in 1...10 {
+                nSeq.timestamp = Date(timeIntervalSince1970: baseT + 300.0 + Double(k) * 0.05)
+                _ = rNitroSeq.renderPixelBuffer(snapshot: nSeq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            nSeq.timestamp = Date(timeIntervalSince1970: baseT + 300.55)
+            try saveFrame("12_nitro_1_multilock_5inch", rNitroSeq, nSeq, .fiveInch)
+            // Step to t=+1.05s (Beat 2A: All 5 Rainbow Cannons firing & sweeping early!)
+            for k in 12...21 {
+                nSeq.timestamp = Date(timeIntervalSince1970: baseT + 300.0 + Double(k) * 0.05)
+                _ = rNitroSeq.renderPixelBuffer(snapshot: nSeq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            nSeq.timestamp = Date(timeIntervalSince1970: baseT + 301.10)
+            try saveFrame("13_nitro_2_rainbow_sweep_5inch", rNitroSeq, nSeq, .fiveInch)
+            // Step to t=+1.55s (Beat 2B: Rainbow Beams sweeping across targets with chain plasma explosions!)
+            for k in 23...31 {
+                nSeq.timestamp = Date(timeIntervalSince1970: baseT + 300.0 + Double(k) * 0.05)
+                _ = rNitroSeq.renderPixelBuffer(snapshot: nSeq, theme: .freedom, screenProfile: .fiveInch)
+            }
+            nSeq.timestamp = Date(timeIntervalSince1970: baseT + 301.60)
+            try saveFrame("14_nitro_3_rainbow_impact_5inch", rNitroSeq, nSeq, .fiveInch)
+            // Full-width Rainbow Cannon Nitro snapshot
+            let rNitroFull = DashboardRenderer()
+            try saveFrame("15_nitro_rainbow_clean_full", rNitroFull, nitroSnap, .cleanFullScreen)
+            // Navigation Mounted on 5-inch (verify zero overlap between Nav, Floating Speed, and 3/4 Freedom Gundam)
             let rNav = DashboardRenderer()
             var navSnap = fSnap
             navSnap.navigation = NavigationHUDState(
@@ -8916,7 +8951,7 @@ final class NinebotDashCoreTests: XCTestCase {
                 nextRoadName: "滨海大道"
             )
             navSnap.timestamp = Date(timeIntervalSince1970: baseT + 200.0)
-            try saveFrame("14_nav_5inch", rNav, navSnap, .fiveInch)
+            try saveFrame("16_nav_5inch", rNav, navSnap, .fiveInch)
         }
     }
 }
