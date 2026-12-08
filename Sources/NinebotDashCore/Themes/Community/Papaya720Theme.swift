@@ -23,6 +23,7 @@
 // navigation: true
 // mapBackdrop: true
 // continuousDynamic: false
+// usesGear: true
 
 import Foundation
 
@@ -168,6 +169,8 @@ private func draw720PowerDial(_ canvas: DashCanvas, _ ctx: DashThemeContext, _ p
     canvas.drawText(text: speedText, x: 0.0, y: 0.0, size: speedSize, weight: DashFontWeight.heavy, color: pal.textPrimary, align: DashTextAlign.center, monoDigits: true)
     canvas.restore()
     canvas.drawText(text: "km/h", x: 0.0, y: 31.0, size: 12.0, weight: DashFontWeight.bold, color: pal.textSecondary, align: DashTextAlign.center)
+    drawMotoGearBadge(canvas: canvas, badgeX: -22.0, badgeY: 43.0, badgeW: 32.0,
+                     badgeH: 22.0, compact: true, ctx: ctx)
     let gearSize = strLen(gearText) <= 2 ? 30.0 : 18.0
     canvas.drawText(text: gearText, x: 49.0, y: 53.0, size: gearSize, weight: DashFontWeight.bold, color: gearColor, align: DashTextAlign.center, monoDigits: true)
 }

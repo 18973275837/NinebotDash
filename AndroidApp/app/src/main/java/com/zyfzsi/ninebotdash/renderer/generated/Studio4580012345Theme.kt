@@ -38,6 +38,7 @@ import com.zyfzsi.ninebotdash.renderer.*
 // navigation: true
 // mapBackdrop: true
 // continuousDynamic: false
+// usesGear: true
 
 
 fun drawStudio4580012345Theme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
@@ -623,6 +624,7 @@ fun drawStudio4580012345Theme(canvas: DashCanvas, powerFX: PowerFXState, reactiv
     canvas.translate(dx = heroFrame.x, dy = heroFrame.y)
     canvas.scale(sx = widgetScale90, sy = widgetScale90)
     canvas.translate(dx = -heroSource.x, dy = -heroSource.y)
+    drawMotoGearBadge(canvas = canvas, badgeX = 269.0, badgeY = 90.0, badgeW = 28.0, badgeH = 20.0, compact = true, ctx = ctx)
     canvas.clipRect(rect = DashRect(x = 233.0, y = 160.0, width = 69.0, height = 27.0))
     val outline90 = DashPath()
     outline90.addRoundedRect(DashRect(x = 233.0, y = 160.0, width = 69.0, height = 27.0), 3.78)

@@ -36,6 +36,7 @@ import com.zyfzsi.ninebotdash.renderer.*
 // navigation: true
 // mapBackdrop: true
 // continuousDynamic: false
+// usesGear: true
 
 
 fun drawPapaya720Theme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
@@ -175,6 +176,7 @@ private fun draw720PowerDial(canvas: DashCanvas, ctx: DashThemeContext, pal: Das
     canvas.drawText(text = speedText, x = 0.0, y = 0.0, size = speedSize, weight = DashFontWeight.HEAVY, color = pal.textPrimary, align = DashTextAlign.CENTER, monoDigits = true)
     canvas.restore()
     canvas.drawText(text = "km/h", x = 0.0, y = 31.0, size = 12.0, weight = DashFontWeight.BOLD, color = pal.textSecondary, align = DashTextAlign.CENTER)
+    drawMotoGearBadge(canvas = canvas, badgeX = -22.0, badgeY = 43.0, badgeW = 32.0, badgeH = 22.0, compact = true, ctx = ctx)
     val gearSize = if (strLen(gearText) <= 2) 30.0 else 18.0
     canvas.drawText(text = gearText, x = 49.0, y = 53.0, size = gearSize, weight = DashFontWeight.BOLD, color = gearColor, align = DashTextAlign.CENTER, monoDigits = true)
 }

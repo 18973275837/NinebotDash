@@ -650,7 +650,7 @@ private func drawMotoGearGlyph(
 
 /// Slanted parallelogram Moto TFT gear badge placed at the upper-right of the speed numerals
 /// (above `km/h`), matching P / A / E / D / S / X1 / X2 colors with tactile shift animations.
-private func drawMotoGearBadge(
+func drawMotoGearBadge(
     canvas: DashCanvas,
     badgeX: Double,
     badgeY: Double,

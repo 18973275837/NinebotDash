@@ -417,7 +417,7 @@ private fun drawMotoGearGlyph(canvas: DashCanvas, label: String, centerX: Double
 
 /// Slanted parallelogram Moto TFT gear badge placed at the upper-right of the speed numerals
 /// (above `km/h`), matching P / A / E / D / S / X1 / X2 colors with tactile shift animations.
-private fun drawMotoGearBadge(canvas: DashCanvas, badgeX: Double, badgeY: Double, badgeW: Double, badgeH: Double, compact: Boolean, ctx: DashThemeContext) {
+fun drawMotoGearBadge(canvas: DashCanvas, badgeX: Double, badgeY: Double, badgeW: Double, badgeH: Double, compact: Boolean, ctx: DashThemeContext) {
     val m = ctx.metrics
     val s = ctx.s
     val isLockedPark = (s.vehicleMainPowerOn == false && s.speedKmh < 0.5 && (s.bleConnected || ctx.signals.hasVehicleGear))
