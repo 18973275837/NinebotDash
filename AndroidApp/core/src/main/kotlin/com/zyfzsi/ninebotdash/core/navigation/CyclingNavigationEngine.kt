@@ -59,6 +59,8 @@ class CyclingNavigationEngine {
     private var matchedCumulativeMeters: Double = 0.0
     private var offRouteSinceUptime: Double? = null
     private var lastRerouteUptime: Double = Double.NEGATIVE_INFINITY
+    /** North-up camera orientation flag (off = heading-up). */
+    private var northUpEnabled: Boolean = false
     private var smoothedHeadingDeg: Double = 0.0
     private var hasHeadingInit: Boolean = false
     private var hasMovingHeading: Boolean = false
@@ -83,6 +85,11 @@ class CyclingNavigationEngine {
 
     fun setTravelMode(mode: NavigationTravelMode) = synchronized(lock) {
         travelMode = mode
+    }
+
+    /** Sets north-up camera orientation. Next update() honors it. */
+    fun setNorthUp(enabled: Boolean) = synchronized(lock) {
+        northUpEnabled = enabled
     }
 
     fun markPlanning(destinationName: String, mode: NavigationTravelMode) = synchronized(lock) {
@@ -172,7 +179,8 @@ class CyclingNavigationEngine {
         tileAlignment: NavigationTileAlignment? = null,
         fixUptime: Double? = null,
         simpleMode: Boolean = false,
-        hasValidCourse: Boolean = true
+        hasValidCourse: Boolean = true,
+        northUp: Boolean = false
     ): UpdateOutput = synchronized(lock) {
         val dt = if (lastUpdateUptime.isFinite() && uptime > lastUpdateUptime) {
             min(max(uptime - lastUpdateUptime, 0.005), 1.0)
@@ -469,7 +477,11 @@ class CyclingNavigationEngine {
             smoothedMetersPerPx += (targetMpp - smoothedMetersPerPx) * (1.0 - exp(-dt / 0.45))
         }
 
-        val cameraHeading = if (hasMovingHeading) {
+        val cameraHeading = if (northUp || northUpEnabled) {
+            // North-up: keep the camera frame unrotated so the raster, route vectors, and north
+            // marker all resolve to true-north orientation (cameraHeading = 0).
+            0.0
+        } else if (hasMovingHeading) {
             smoothedHeadingDeg
         } else {
             lookaheadRouteBearingLocked(bestSegIdx, smoothedHeadingDeg)

@@ -65,6 +65,8 @@ public final class CyclingNavigationEngine {
     private var matchedCumulativeMeters: Double = 0.0
     private var offRouteSinceUptime: Double?
     private var lastRerouteUptime: Double = -.infinity
+    /// North-up camera orientation flag (off = heading-up).
+    private var northUpEnabled: Bool = false
     private var smoothedHeadingDeg: Double = 0.0
     private var hasHeadingInit: Bool = false
     private var hasMovingHeading: Bool = false
@@ -96,6 +98,11 @@ public final class CyclingNavigationEngine {
 
     public func setTravelMode(_ mode: NavigationTravelMode) {
         lock.withLock { travelMode = mode }
+    }
+
+    /// Sets north-up camera orientation. Next update() honors it.
+    public func setNorthUp(_ enabled: Bool) {
+        lock.withLock { northUpEnabled = enabled }
     }
 
     public func markPlanning(destinationName: String, mode: NavigationTravelMode) {
@@ -199,7 +206,8 @@ public final class CyclingNavigationEngine {
         tileAlignment: NavigationTileAlignment? = nil,
         fixUptime: Double? = nil,
         simpleMode: Bool = false,
-        hasValidCourse: Bool = true
+        hasValidCourse: Bool = true,
+        northUp: Bool = false
     ) -> UpdateOutput {
         return lock.withLock {
             let dt = lastUpdateUptime.isFinite && uptime > lastUpdateUptime
@@ -529,7 +537,11 @@ public final class CyclingNavigationEngine {
             }
 
             let cameraHeading: Double
-            if hasMovingHeading {
+            if northUp || northUpEnabled {
+                // North-up: keep the camera frame unrotated so the raster, route vectors, and north
+                // marker all resolve to true-north orientation (cameraHeading = 0).
+                cameraHeading = 0.0
+            } else if hasMovingHeading {
                 cameraHeading = smoothedHeadingDeg
             } else {
                 cameraHeading = lookaheadRouteBearingLocked(fromIndex: bestSegIdx, fallback: smoothedHeadingDeg)
