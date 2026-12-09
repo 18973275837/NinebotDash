@@ -187,6 +187,8 @@ def collect_theme_entry(
             if ap not in selected_rel_paths:
                 selected_rel_paths.append(ap)
         preview_rel = m.get("preview")
+        if preview_rel and preview_rel in all_files and preview_rel not in selected_rel_paths:
+            selected_rel_paths.append(preview_rel)
     else:
         swift_candidates = sorted(k for k in all_files if k.endswith(".swift"))
         if not swift_candidates:
@@ -195,6 +197,13 @@ def collect_theme_entry(
         kv = parse_header_kv(all_files[entry_file].decode("utf-8"))
         theme_id = kv.get("id", "").lower()
         entry_fn = kv.get("entry", "")
+
+        def _kv_bool(key: str, default: bool) -> bool:
+            raw = kv.get(key)
+            if raw is None:
+                return default
+            return raw.strip().lower() in ("true", "1", "yes")
+
         m = {
             "id": theme_id,
             "name": kv.get("name", theme_id),
@@ -202,19 +211,33 @@ def collect_theme_entry(
             "subtitle": kv.get("subtitle", ""),
             "description": kv.get("description", kv.get("subtitle", "")),
             "author": kv.get("author", owner),
+            "authorUrl": kv.get("authorUrl"),
             "version": kv.get("version", "1.0.0"),
             "license": kv.get("license", "GPL-3.0-only"),
             "appearance": kv.get("appearance", "dark"),
+            "nitroEntry": kv.get("nitroEntry"),
             "brands": ["all"],
             "screens": ["all"],
             "tags": [t.strip() for t in kv.get("tags", "").split(",") if t.strip()],
-            "capabilities": {},
+            "capabilities": {
+                "reactive": _kv_bool("reactive", True),
+                "navigation": _kv_bool("navigation", True),
+                "mapBackdrop": _kv_bool("mapBackdrop", True),
+                "continuousDynamic": _kv_bool("continuousDynamic", False),
+                "fullScreenMap": _kv_bool("fullScreenMap", False),
+                "requiresNinebotBLE": _kv_bool("requiresNinebotBLE", False),
+                "usesGear": _kv_bool("usesGear", False),
+                "nitroOpaqueTakeover": _kv_bool("nitroOpaqueTakeover", False),
+                "customWallpaper": _kv_bool("customWallpaper", False),
+            },
         }
         selected_rel_paths = [entry_file] + [
             k for k in sorted(all_files)
             if k.startswith("assets/") and Path(k).suffix.lstrip(".").lower() in ALLOWED_IMAGE_EXTS
         ]
         preview_rel = next((p for p in ("preview.jpg", "preview.jpeg", "preview.png", "preview.webp") if p in all_files), None)
+        if preview_rel and preview_rel not in selected_rel_paths:
+            selected_rel_paths.append(preview_rel)
 
     if not ID_RE.match(theme_id) or theme_id in RESERVED_IDS:
         raise ValueError(f"Invalid or reserved theme id: {theme_id}")

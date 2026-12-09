@@ -6,6 +6,7 @@ on:
     paths:
       - 'repos/**'
       - 'scripts/**'
+      - 'themes/**'
   schedule:
     # Refresh pinned commit SHAs & SHA-256 digests every 6 hours
     - cron: '0 */6 * * *'

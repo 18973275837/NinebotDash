@@ -5,6 +5,7 @@ on:
     paths:
       - 'repos/**'
       - 'scripts/**'
+      - 'themes/**'
 
 jobs:
   verify:
