@@ -94,6 +94,20 @@ public struct DashScreenProfile: Equatable, Sendable {
     public let extraKeepouts: [DashRect]
     public let brand: DashboardBrand?
     public let screenSize: DashboardScreenSize?
+    /// HiDPI rasterization scale for local phone rendering (`1.0` for all vehicle casting profiles).
+    public let backingScale: Double
+
+    public var normalizedBackingScale: Double {
+        (backingScale.isFinite && backingScale > 0.0) ? min(3.0, max(1.0, backingScale)) : 1.0
+    }
+
+    public var backingPixelWidth: Int {
+        max(64, Int(((width * normalizedBackingScale) / 2.0).rounded()) * 2)
+    }
+
+    public var backingPixelHeight: Int {
+        max(64, Int(((height * normalizedBackingScale) / 2.0).rounded()) * 2)
+    }
 
     public init(
         id: String,
@@ -109,7 +123,8 @@ public struct DashScreenProfile: Equatable, Sendable {
         floatingKeepout: DashRect? = nil,
         extraKeepouts: [DashRect] = [],
         brand: DashboardBrand? = nil,
-        screenSize: DashboardScreenSize? = nil
+        screenSize: DashboardScreenSize? = nil,
+        backingScale: Double = 1.0
     ) {
         self.id = id
         self.displayName = displayName
@@ -125,6 +140,7 @@ public struct DashScreenProfile: Equatable, Sendable {
         self.extraKeepouts = extraKeepouts
         self.brand = brand
         self.screenSize = screenSize
+        self.backingScale = (backingScale.isFinite && backingScale > 0.0) ? min(3.0, max(1.0, backingScale)) : 1.0
     }
 
     /// Returns whether this screen topology is covered by a theme's declared `ThemeCompatibility`.
@@ -270,12 +286,15 @@ public struct DashScreenProfile: Equatable, Sendable {
 
     /// Full-screen landscape phone dashboard preset (zero vehicle overlay keepouts;
     /// dynamically adapts canvas width and safe-area margins to the mounted phone screen).
+    /// When `targetPixelHeight` exceeds the `540` logical height, `backingScale` scales vector
+    /// rasterization up to native screen sharpness (capped at 1440px height) with zero layout drift.
     public static func phoneFullScreen(
         aspectRatio: Double = 16.0 / 9.0,
         leftSafeFraction: Double = 0.0,
         rightSafeFraction: Double = 0.0,
         topSafeFraction: Double = 0.0,
-        bottomSafeFraction: Double = 0.0
+        bottomSafeFraction: Double = 0.0,
+        targetPixelHeight: Double? = nil
     ) -> DashScreenProfile {
         let safeAspect = aspectRatio.isFinite ? aspectRatio : (16.0 / 9.0)
         let clampedAspect = min(2.25, max(1.55, safeAspect))
@@ -289,9 +308,18 @@ public struct DashScreenProfile: Equatable, Sendable {
         let rightInset = max(12.0, floor(evenW * rFrac + 0.5))
         let topInset = max(8.0, floor(baseH * tFrac + 0.5))
         let bottomInset = max(10.0, floor(baseH * bFrac + 0.5))
+        let maxPhonePixelH = 1440.0
+        let resolvedScale: Double
+        if let targetH = targetPixelHeight, targetH.isFinite, targetH > baseH {
+            resolvedScale = min(maxPhonePixelH, targetH) / baseH
+        } else {
+            resolvedScale = 1.0
+        }
+        let pixW = max(64, Int(((evenW * resolvedScale) / 2.0).rounded()) * 2)
+        let pixH = max(64, Int(((baseH * resolvedScale) / 2.0).rounded()) * 2)
         return DashScreenProfile(
             id: "phone_full",
-            displayName: "手机全屏仪表 (\(Int(evenW))×\(Int(baseH)))",
+            displayName: "手机全屏仪表 (\(pixW)×\(pixH))",
             width: evenW,
             height: baseH,
             physicalInches: 6.1,
@@ -300,7 +328,8 @@ public struct DashScreenProfile: Equatable, Sendable {
             leftInset: leftInset,
             rightInset: rightInset,
             floatingAnchor: .none,
-            floatingKeepout: nil
+            floatingKeepout: nil,
+            backingScale: resolvedScale
         )
     }
 

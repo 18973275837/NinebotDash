@@ -18,6 +18,7 @@ import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 // Cross-Platform DashCanvas Primitives (Kotlin Twin of Sources/NinebotDashCore/Themes/DashCanvas.swift)
@@ -82,8 +83,19 @@ data class DashScreenProfile(
     val floatingKeepout: DashRect? = null,
     val extraKeepouts: List<DashRect> = emptyList(),
     val brand: DashboardBrand? = null,
-    val screenSize: DashboardScreenSize? = null
+    val screenSize: DashboardScreenSize? = null,
+    /** HiDPI rasterization scale for local phone rendering (`1.0` for all vehicle casting profiles). */
+    val backingScale: Double = 1.0
 ) {
+    val normalizedBackingScale: Double
+        get() = if (backingScale.isFinite() && backingScale > 0.0) min(3.0, max(1.0, backingScale)) else 1.0
+
+    val backingPixelWidth: Int
+        get() = max(64, ((width * normalizedBackingScale) / 2.0).roundToInt() * 2)
+
+    val backingPixelHeight: Int
+        get() = max(64, ((height * normalizedBackingScale) / 2.0).roundToInt() * 2)
+
     fun isCoveredBy(compatibility: ThemeCompatibility): Boolean {
         val brandOk = brand?.let { compatibility.supports(it) } ?: compatibility.supportsAllBrands
         val sizeOk = screenSize?.let { compatibility.supports(it) } ?: compatibility.supportsAllScreens
@@ -208,13 +220,16 @@ data class DashScreenProfile(
         /**
          * Full-screen landscape phone dashboard preset (zero vehicle overlay keepouts;
          * dynamically adapts canvas width and safe-area margins to the mounted phone screen).
+         * When [targetPixelHeight] exceeds the `540` logical height, [backingScale] scales vector
+         * rasterization up to native screen sharpness (capped at 1440px height) with zero layout drift.
          */
         fun phoneFullScreen(
             aspectRatio: Double = 16.0 / 9.0,
             leftSafeFraction: Double = 0.0,
             rightSafeFraction: Double = 0.0,
             topSafeFraction: Double = 0.0,
-            bottomSafeFraction: Double = 0.0
+            bottomSafeFraction: Double = 0.0,
+            targetPixelHeight: Double? = null
         ): DashScreenProfile {
             val safeAspect = if (aspectRatio.isFinite()) aspectRatio else (16.0 / 9.0)
             val clampedAspect = min(2.25, max(1.55, safeAspect))
@@ -228,9 +243,17 @@ data class DashScreenProfile(
             val rightInset = max(12.0, floor(evenW * rFrac + 0.5))
             val topInset = max(8.0, floor(baseH * tFrac + 0.5))
             val bottomInset = max(10.0, floor(baseH * bFrac + 0.5))
+            val maxPhonePixelH = 1440.0
+            val resolvedScale = if (targetPixelHeight != null && targetPixelHeight.isFinite() && targetPixelHeight > baseH) {
+                min(maxPhonePixelH, targetPixelHeight) / baseH
+            } else {
+                1.0
+            }
+            val pixW = max(64, ((evenW * resolvedScale) / 2.0).roundToInt() * 2)
+            val pixH = max(64, ((baseH * resolvedScale) / 2.0).roundToInt() * 2)
             return DashScreenProfile(
                 id = "phone_full",
-                displayName = "手机全屏仪表 (${evenW.toInt()}×${baseH.toInt()})",
+                displayName = "手机全屏仪表 (${pixW}×${pixH})",
                 width = evenW,
                 height = baseH,
                 physicalInches = 6.1,
@@ -239,7 +262,8 @@ data class DashScreenProfile(
                 leftInset = leftInset,
                 rightInset = rightInset,
                 floatingAnchor = KeepoutAnchor.NONE,
-                floatingKeepout = null
+                floatingKeepout = null,
+                backingScale = resolvedScale
             )
         }
 

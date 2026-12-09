@@ -135,8 +135,19 @@ public final class DashboardRenderer {
         }
     }
 
+    /// Releases cached HiDPI pixel buffer pools above `maxPixels` (e.g. when leaving phone full-screen mode)
+    /// while preserving standard casting pools so scooter streaming stays zero-allocation.
+    public func releaseOversizedPixelBufferPools(maxPixels: Int = 1280 * 720) {
+        poolLock.withLock {
+            pixelBufferPools = pixelBufferPools.filter { key, _ in
+                (key.width * key.height) <= maxPixels
+            }
+        }
+    }
+
     /// Renders a telemetry frame into a newly leased 32BGRA CVPixelBuffer matching `screenProfile`.
-    /// Reactive themes draw natively at `screenProfile.width x screenProfile.height` with zero letterboxing;
+    /// Reactive themes draw natively at `screenProfile.width x screenProfile.height` (rasterized at
+    /// `screenProfile.backingPixelWidth x screenProfile.backingPixelHeight` when `backingScale > 1.0`);
     /// unmigrated legacy themes automatically receive a crisp vector AspectFit viewport transform.
     public func renderPixelBuffer(
         snapshot: TelemetrySnapshot,
@@ -144,8 +155,12 @@ public final class DashboardRenderer {
         screenProfile: DashScreenProfile = .fiveInch,
         drawKeepoutGuides: Bool = false
     ) -> CVPixelBuffer? {
-        let renderW = max(64, Int(screenProfile.width.rounded()))
-        let renderH = max(64, Int(screenProfile.height.rounded()))
+        let logicalW = max(64, Int(screenProfile.width.rounded()))
+        let logicalH = max(64, Int(screenProfile.height.rounded()))
+        let renderW = screenProfile.backingPixelWidth
+        let renderH = screenProfile.backingPixelHeight
+        let scaleX = Double(renderW) / max(1.0, screenProfile.width)
+        let scaleY = Double(renderH) / max(1.0, screenProfile.height)
         guard let buffer = leasePixelBuffer(width: renderW, height: renderH) else { return nil }
         CVPixelBufferLockBaseAddress(buffer, [])
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
@@ -164,15 +179,15 @@ public final class DashboardRenderer {
             bitmapInfo: bitmapInfo
         ) else { return nil }
 
-        // Flip to top-left origin (0,0 -> renderW,renderH)
+        // Flip to top-left origin and map logical coordinates (0..screenProfile.width x height) to HiDPI backing pixels.
         ctx.translateBy(x: 0, y: CGFloat(renderH))
-        ctx.scaleBy(x: 1, y: -1)
+        ctx.scaleBy(x: CGFloat(scaleX), y: -CGFloat(scaleY))
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
         ctx.setAllowsFontSmoothing(true)
         ctx.setShouldSmoothFonts(true)
         ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
-        ctx.fill(CGRect(x: 0, y: 0, width: renderW, height: renderH))
+        ctx.fill(CGRect(x: 0, y: 0, width: screenProfile.width, height: screenProfile.height))
 
         let boundWallpaper: (image: CGImage, config: CustomWallpaperConfig)? = imageCacheLock.withLock {
             guard theme.capabilities.supportsCustomWallpaper,
@@ -198,6 +213,7 @@ public final class DashboardRenderer {
             screen: screenProfile,
             colorSpace: colorSpace,
             fontProvider: self,
+            shadowScale: CGFloat(min(scaleX, scaleY)),
             customWallpaperImage: boundWallpaper?.image,
             customWallpaperConfig: boundWallpaper?.config
         )
@@ -211,7 +227,7 @@ public final class DashboardRenderer {
         }
         if !nitroFullyOpaque {
             let needsZeehoViewport = (screenProfile.id == DashScreenProfile.zeehoSixTwoInch.id)
-            let needsLegacyViewport = !needsZeehoViewport && !theme.capabilities.isReactiveLayout && (renderW != Self.width || renderH != Self.height)
+            let needsLegacyViewport = !needsZeehoViewport && !theme.capabilities.isReactiveLayout && (logicalW != Self.width || logicalH != Self.height)
             if needsZeehoViewport {
                 // Render themes in their native 16:9 reference coordinate space (848x480 with 48px top bar
                 // cropped away since ZEEHO 6.2" draws its own native top/bottom bars outside the 1024x480
@@ -221,11 +237,11 @@ public final class DashboardRenderer {
                 let srcH = Double(Self.height)
                 let cropTop = 48.0
                 let activeH = srcH - cropTop
-                let s = min(Double(renderW) / srcW, Double(renderH) / activeH)
+                let s = min(Double(logicalW) / srcW, Double(logicalH) / activeH)
                 let fitW = srcW * s
                 let fitH = activeH * s
-                let dx = (Double(renderW) - fitW) * 0.5
-                let dy = (Double(renderH) - fitH) * 0.5
+                let dx = (Double(logicalW) - fitW) * 0.5
+                let dy = (Double(logicalH) - fitH) * 0.5
                 let virtualProfile = DashScreenProfile(
                     id: screenProfile.id,
                     displayName: screenProfile.displayName,
@@ -247,8 +263,8 @@ public final class DashboardRenderer {
                 let fit = NinebotDashboardModel.aspectFitRect(
                     sourceWidth: Self.width,
                     sourceHeight: Self.height,
-                    targetWidth: renderW,
-                    targetHeight: renderH
+                    targetWidth: logicalW,
+                    targetHeight: logicalH
                 )
                 let s = fit.width / Double(Self.width)
                 canvas.save()
@@ -347,8 +363,9 @@ public final class DashboardRenderer {
     // MARK: - Pool
 
     private static func createPool(width: Int, height: Int) -> CVPixelBufferPool? {
+        let minBuffers = (width * height) > (1280 * 720) ? 2 : 4
         let poolAttrs: [CFString: Any] = [
-            kCVPixelBufferPoolMinimumBufferCountKey: 4
+            kCVPixelBufferPoolMinimumBufferCountKey: minBuffers
         ]
         let bufAttrs: [CFString: Any] = [
             kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
@@ -654,6 +671,7 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
     private let ctx: CGContext
     private let colorSpace: CGColorSpace
     private let fontProvider: DashboardRenderer
+    private let shadowScale: CGFloat
     private let customWallpaperImage: CGImage?
     private let customWallpaperConfig: CustomWallpaperConfig?
     private var currentFontDesign: DashFontDesign = .standard
@@ -664,6 +682,7 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
         screen: DashScreenProfile,
         colorSpace: CGColorSpace,
         fontProvider: DashboardRenderer,
+        shadowScale: CGFloat = 1.0,
         customWallpaperImage: CGImage? = nil,
         customWallpaperConfig: CustomWallpaperConfig? = nil
     ) {
@@ -671,6 +690,7 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
         self.screen = screen
         self.colorSpace = colorSpace
         self.fontProvider = fontProvider
+        self.shadowScale = max(1.0, shadowScale)
         self.customWallpaperImage = customWallpaperImage
         self.customWallpaperConfig = customWallpaperConfig
     }
@@ -771,8 +791,12 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
         clipOutKeepouts()
     }
 
+    private func scaledShadowBlur(_ logicalBlur: CGFloat) -> CGFloat {
+        min(42.0, logicalBlur * shadowScale)
+    }
+
     func setShadow(blur: Double, color: DashColor) {
-        ctx.setShadow(offset: .zero, blur: CGFloat(blur), color: cgColor(color))
+        ctx.setShadow(offset: .zero, blur: scaledShadowBlur(CGFloat(blur)), color: cgColor(color))
     }
 
     func clearShadow() {
@@ -955,7 +979,7 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
 
         ctx.saveGState()
         if let glowColor {
-            ctx.setShadow(offset: .zero, blur: kern != 0.0 ? 12 : 14, color: cgColor(glowColor))
+            ctx.setShadow(offset: .zero, blur: scaledShadowBlur(kern != 0.0 ? 12 : 14), color: cgColor(glowColor))
         }
         ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: CGFloat(skew), d: -1, tx: 0, ty: 0)
         ctx.textPosition = CGPoint(x: drawX, y: baselineY)
@@ -1001,7 +1025,7 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
 
         // Glow pass
         ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: size > 60.0 ? 26 : 12, color: cgColor(glowColor))
+        ctx.setShadow(offset: .zero, blur: scaledShadowBlur(size > 60.0 ? 26 : 12), color: cgColor(glowColor))
         ctx.textMatrix = matrix
         ctx.textPosition = CGPoint(x: x0, y: baseline)
         CTLineDraw(line, ctx)

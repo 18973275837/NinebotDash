@@ -879,6 +879,42 @@ class DashCanvasMathTest {
         assertEquals(540.0, pClamped.height, 0.001)
         assertEquals(12.0, pClamped.rightInset, 0.001)
         assertEquals(960.0, DashScreenProfile.phoneFullScreen(aspectRatio = Double.NaN).width, 0.001)
+
+        // Native HiDPI backing scale (Issue #117): preserves 540px logical layout while rasterizing up to 1440px
+        assertEquals(1.0, p169.backingScale, 0.0001)
+        assertEquals(960, p169.backingPixelWidth)
+        assertEquals(540, p169.backingPixelHeight)
+        for (castProfile in listOf(
+            DashScreenProfile.FOUR_THREE_INCH,
+            DashScreenProfile.FIVE_INCH,
+            DashScreenProfile.SEVEN_INCH,
+            DashScreenProfile.ZEEHO_SIX_TWO_INCH,
+            DashScreenProfile.ZEEHO_AE3_FIVE_INCH
+        )) {
+            assertEquals(1.0, castProfile.backingScale, 0.0001)
+            assertEquals(castProfile.width.toInt(), castProfile.backingPixelWidth)
+            assertEquals(castProfile.height.toInt(), castProfile.backingPixelHeight)
+        }
+
+        val p1080 = DashScreenProfile.phoneFullScreen(
+            aspectRatio = 2400.0 / 1080.0,
+            targetPixelHeight = 1080.0
+        )
+        assertEquals(1200.0, p1080.width, 0.001)
+        assertEquals(540.0, p1080.height, 0.001)
+        assertEquals(2.0, p1080.backingScale, 0.0001)
+        assertEquals(2400, p1080.backingPixelWidth)
+        assertEquals(1080, p1080.backingPixelHeight)
+
+        val pCapped4K = DashScreenProfile.phoneFullScreen(
+            aspectRatio = 16.0 / 9.0,
+            targetPixelHeight = 2400.0
+        )
+        assertEquals(1440, pCapped4K.backingPixelHeight)
+        assertEquals(2560, pCapped4K.backingPixelWidth)
+
+        assertEquals(1.0, DashScreenProfile.phoneFullScreen(targetPixelHeight = 320.0).backingScale, 0.0001)
+        assertEquals(1.0, DashScreenProfile.phoneFullScreen(targetPixelHeight = Double.NaN).backingScale, 0.0001)
     }
 
     @Test
