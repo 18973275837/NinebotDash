@@ -157,14 +157,15 @@ final class FluxVMParityTests: XCTestCase {
         return [("ble", ble), ("gps", gps), ("nav", nav), ("nitro", nitro)]
     }
 
-    func testAll14CommunityThemesCompileAndMatchNativeDrawCalls() throws {
+    func testAllCommunityThemesCompileAndMatchNativeDrawCalls() throws {
         let commDir = Self.repoRootURL().appendingPathComponent("Sources/NinebotDashCore/Themes/Community")
         let fm = FileManager.default
         let files = try fm.contentsOfDirectory(at: commDir, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "swift" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
 
-        XCTAssertEqual(files.count, 14, "Expected all 14 built-in community themes")
+        XCTAssertEqual(files.count, DashboardTheme.communityThemes.count, "Expected every registered built-in community theme source file")
+        XCTAssertGreaterThanOrEqual(files.count, 15, "Expected at least 15 built-in community themes")
         let scenarios = makeScenarios()
 
         for fileURL in files {

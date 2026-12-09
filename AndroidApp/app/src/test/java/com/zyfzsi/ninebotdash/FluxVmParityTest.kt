@@ -164,10 +164,11 @@ class FluxVmParityTest {
     }
 
     @Test
-    fun all14CommunityThemesCompileAndMatchNativeKotlinDrawCalls() {
+    fun allCommunityThemesCompileAndMatchNativeKotlinDrawCalls() {
         val dir = findCommunityThemesDir()
         val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".swift") }?.sortedBy { it.name }.orEmpty()
-        assertEquals("Expected all 14 community themes", 14, files.size)
+        assertEquals("Expected every registered built-in community theme source file", DashboardTheme.communityThemes.size, files.size)
+        assertTrue("Expected at least 15 built-in community themes", files.size >= 15)
         val scenarios = makeScenarios()
 
         for (file in files) {
