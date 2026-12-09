@@ -415,4 +415,132 @@ final class FluxVMParityTests: XCTestCase {
         XCTAssertGreaterThan(Int(pxOn.b), 60, "Bound custom wallpaper should visibly illuminate hot-theme backdrop")
         XCTAssertGreaterThan(Int(pxOn.g), 40, "Bound custom wallpaper green channel should be visible")
     }
+
+    func testWritableHostStateChannelsAndProtectedReadOnlyGuards() throws {
+        let src = """
+        import Foundation
+        public func drawWritable(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
+            let prevProgress = reactiveFX.gearShiftProgress
+            let prevPulse = reactiveFX.gearShiftPulse
+            reactiveFX.navMix = 0.25
+            reactiveFX.powerMix = 0.75
+            reactiveFX.bleMix = 0.5
+            reactiveFX.batteryMix = 0.6
+            reactiveFX.tireMix = 0.4
+            reactiveFX.gearMix = 0.9
+            reactiveFX.nitroMix = 0.3
+            reactiveFX.wallpaperRideMix = 0.42
+            reactiveFX.wallpaperRideTarget = 0.84
+            reactiveFX.gearShiftDirection = -1
+            reactiveFX.gearShiftElapsedSec = 0.35
+            reactiveFX.gearShiftProgress = prevProgress + 0.25
+            reactiveFX.gearShiftPulse = prevPulse + 0.5
+            reactiveFX.speedFrac = 0.62
+            reactiveFX.scaleKW = 2.5
+            reactiveFX.batFrac = 0.88
+            reactiveFX.deltaSpeedFrac = 0.12
+            reactiveFX.headingSmooth = 145.0
+            reactiveFX.gPeak = 0.75
+            reactiveFX.gPeakStamp = 12.5
+            reactiveFX.lastHeading = 140.0
+            reactiveFX.lastValidPowerWatts = 1950.0
+            reactiveFX.powerDialWattsSmooth = 1800.0
+            reactiveFX.powerDialGSmooth = 0.45
+            reactiveFX.powerDialNeedleFrac = 0.72
+            reactiveFX.powerDialShiftReset = true
+            reactiveFX.powerDialGearHoldSec = 0.8
+            reactiveFX.powerDialRegenActive = true
+            reactiveFX.virtualPowerGear = 3
+            reactiveFX.rheoActiveTier = 2
+            reactiveFX.rheoPeakHoldSec = 0.6
+            reactiveFX.rheoW1 = 0.1
+            reactiveFX.rheoW2 = 0.8
+            reactiveFX.rheoW3 = 0.1
+            reactiveFX.rheoSliderPos = 0.55
+            powerFX.holdWatts = 2400.0
+            powerFX.holdStamp = 88.0
+            powerFX.lastPeakWatts = 3200.0
+            powerFX.lastPeakRegenWatts = -900.0
+        }
+        public func drawWritableNitro(canvas: DashCanvas, ctx: NitroEffectContext) {
+            ctx.fx.strobeMix = 0.4
+            ctx.fx.edgeSteadyMix = 0.5
+            ctx.fx.shuttleMix = 0.6
+            ctx.fx.takeoverMix = 0.7
+            ctx.fx.entryElapsed = 1.2
+            ctx.fx.effectTime = 3.4
+            ctx.fx.ignitionFlash = 0.8
+            ctx.fx.shuttlePhase = 0.22
+            ctx.fx.strobePhase = 0.33
+            ctx.fx.smoothedIntensity = 0.95
+        }
+        """
+        let prog = try FluxCompiler.compile(source: src, entryName: "drawWritable", nitroEntryName: "drawWritableNitro")
+        let inst = try FluxRuntime.instantiate(program: prog)
+        let rfx = ReactiveThemeState()
+        rfx.gearShiftProgress = 0.10
+        rfx.gearShiftPulse = 0.20
+        let pfx = PowerFXState()
+        let canvas = RecordingDashCanvas()
+        let snap = TelemetrySnapshot(speedKmh: 40.0)
+
+        XCTAssertNil(FluxRuntime.renderTheme(instance: inst, installId: "hot.test.writable", canvas: canvas, powerFX: pfx, reactiveFX: rfx, snapshot: snap))
+        XCTAssertEqual(rfx.gearShiftProgress, 0.35, accuracy: 0.0001)
+        XCTAssertEqual(rfx.gearShiftPulse, 0.70, accuracy: 0.0001)
+        XCTAssertEqual(rfx.gearShiftDirection, -1)
+        XCTAssertEqual(rfx.gearShiftElapsedSec, 0.35, accuracy: 0.0001)
+        XCTAssertEqual(rfx.navMix, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(rfx.wallpaperRideMix, 0.42, accuracy: 0.0001)
+        XCTAssertEqual(rfx.powerDialNeedleFrac, 0.72, accuracy: 0.0001)
+        XCTAssertTrue(rfx.powerDialShiftReset)
+        XCTAssertTrue(rfx.powerDialRegenActive)
+        XCTAssertEqual(rfx.virtualPowerGear, 3)
+        XCTAssertEqual(rfx.rheoActiveTier, 2)
+        XCTAssertEqual(rfx.rheoSliderPos, 0.55, accuracy: 0.0001)
+        XCTAssertEqual(pfx.holdWatts, 2400.0, accuracy: 0.0001)
+        XCTAssertEqual(pfx.lastPeakRegenWatts, -900.0, accuracy: 0.0001)
+
+        // Second frame verifies cross-frame persistence
+        XCTAssertNil(FluxRuntime.renderTheme(instance: inst, installId: "hot.test.writable", canvas: canvas, powerFX: pfx, reactiveFX: rfx, snapshot: snap))
+        XCTAssertEqual(rfx.gearShiftProgress, 0.60, accuracy: 0.0001)
+
+        let nfx = NitroOverlayFXState()
+        let nitroCtx = makeNitroEffectContext(canvas: canvas, nitroFX: nfx, powerFX: pfx, reactiveFX: rfx, s: snap, isLightTheme: false)
+        XCTAssertNil(FluxRuntime.renderNitro(instance: inst, installId: "hot.test.writable", canvas: canvas, ctx: nitroCtx))
+        XCTAssertEqual(nfx.strobeMix, 0.4, accuracy: 0.0001)
+        XCTAssertEqual(nfx.shuttlePhase, 0.22, accuracy: 0.0001)
+        XCTAssertEqual(nfx.smoothedIntensity, 0.95, accuracy: 0.0001)
+
+        // Protected lifecycle/clock/detection fields must remain read-only
+        let protectedCases: [(String, String)] = [
+            ("reactiveFX.activeThemeKey = \"hijack\"", "activeThemeKey"),
+            ("reactiveFX.lastStamp = 0.0", "lastStamp"),
+            ("reactiveFX.activeGearLabel = \"X2\"", "activeGearLabel"),
+            ("powerFX.lastStamp = 0.0", "lastStamp"),
+        ]
+        for (stmt, field) in protectedCases {
+            let badSrc = """
+            import Foundation
+            public func drawBad(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
+                \(stmt)
+            }
+            """
+            let badProg = try FluxCompiler.compile(source: badSrc, entryName: "drawBad")
+            let badInst = try FluxRuntime.instantiate(program: badProg)
+            let err = FluxRuntime.renderTheme(instance: badInst, installId: "hot.test.bad", canvas: RecordingDashCanvas(), powerFX: PowerFXState(), reactiveFX: ReactiveThemeState(), snapshot: snap)
+            XCTAssertNotNil(err, "Protected field \(field) should stay read-only")
+        }
+
+        let badNitroSrc = """
+        import Foundation
+        public func drawNoop(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {}
+        public func drawBadNitro(canvas: DashCanvas, ctx: NitroEffectContext) {
+            ctx.fx.activeMix = 1.0
+        }
+        """
+        let badNitroProg = try FluxCompiler.compile(source: badNitroSrc, entryName: "drawNoop", nitroEntryName: "drawBadNitro")
+        let badNitroInst = try FluxRuntime.instantiate(program: badNitroProg)
+        let badNitroErr = FluxRuntime.renderNitro(instance: badNitroInst, installId: "hot.test.bad", canvas: RecordingDashCanvas(), ctx: nitroCtx)
+        XCTAssertNotNil(badNitroErr, "NitroOverlayFXState.activeMix should stay read-only")
+    }
 }

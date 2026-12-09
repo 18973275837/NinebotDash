@@ -1473,20 +1473,88 @@ public enum FluxHostBindings {
     }
 
     public static func setHostProperty(_ obj: FluxHostObject, name: String, value: FluxValue, line: Int) throws {
-        if case .reactiveState(let fx) = obj {
+        switch obj {
+        case .reactiveState(let fx):
             switch name {
-            case "loadHoldFrac": fx.loadHoldFrac = try value.asDouble(line: line); return
+            // Smooth component presence channels
+            case "navMix": fx.navMix = try value.asDouble(line: line); return
+            case "powerMix": fx.powerMix = try value.asDouble(line: line); return
+            case "bleMix": fx.bleMix = try value.asDouble(line: line); return
+            case "batteryMix": fx.batteryMix = try value.asDouble(line: line); return
+            case "tireMix": fx.tireMix = try value.asDouble(line: line); return
+            case "gearMix": fx.gearMix = try value.asDouble(line: line); return
+            case "nitroMix": fx.nitroMix = try value.asDouble(line: line); return
+            // Custom wallpaper veil channels
+            case "wallpaperRideMix": fx.wallpaperRideMix = try value.asDouble(line: line); return
+            case "wallpaperRideTarget": fx.wallpaperRideTarget = try value.asDouble(line: line); return
+            // Gear-shift animation outputs (activeGearLabel / activeGearRaw stay read-only to preserve shift detection)
+            case "gearShiftDirection": fx.gearShiftDirection = try value.asInt(line: line); return
+            case "gearShiftElapsedSec": fx.gearShiftElapsedSec = try value.asDouble(line: line); return
+            case "gearShiftProgress": fx.gearShiftProgress = try value.asDouble(line: line); return
+            case "gearShiftPulse": fx.gearShiftPulse = try value.asDouble(line: line); return
+            // Normalized continuous telemetry & shuttle channels
+            case "speedFrac": fx.speedFrac = try value.asDouble(line: line); return
             case "loadOutFrac": fx.loadOutFrac = try value.asDouble(line: line); return
             case "loadRegenFrac": fx.loadRegenFrac = try value.asDouble(line: line); return
+            case "loadHoldFrac": fx.loadHoldFrac = try value.asDouble(line: line); return
+            case "scaleKW": fx.scaleKW = try value.asDouble(line: line); return
+            case "redlineGlow": fx.redlineGlow = try value.asDouble(line: line); return
+            case "batFrac": fx.batFrac = try value.asDouble(line: line); return
+            case "deltaSpeedFrac": fx.deltaSpeedFrac = try value.asDouble(line: line); return
+            case "headingSmooth": fx.headingSmooth = try value.asDouble(line: line); return
+            case "gPeak": fx.gPeak = try value.asDouble(line: line); return
+            case "gPeakStamp": fx.gPeakStamp = try value.asDouble(line: line); return
+            case "ambientPhase": fx.ambientPhase = try value.asDouble(line: line); return
             case "warpPhase": fx.warpPhase = try value.asDouble(line: line); return
             case "starPhase": fx.starPhase = try value.asDouble(line: line); return
             case "railPulsePhase": fx.railPulsePhase = try value.asDouble(line: line); return
-            case "ambientPhase": fx.ambientPhase = try value.asDouble(line: line); return
-            case "warpSurge": fx.warpSurge = try value.asDouble(line: line); return
-            case "redlineGlow": fx.redlineGlow = try value.asDouble(line: line); return
+            case "lastHeading": fx.lastHeading = try value.asDouble(line: line); return
             case "rollOffset": fx.rollOffset = try value.asDouble(line: line); return
+            case "warpSurge": fx.warpSurge = try value.asDouble(line: line); return
+            case "lastValidPowerWatts": fx.lastValidPowerWatts = try value.asDouble(line: line); return
+            // Power dial & virtual-gear tachometer kinematics
+            case "powerDialWattsSmooth": fx.powerDialWattsSmooth = try value.asDouble(line: line); return
+            case "powerDialGSmooth": fx.powerDialGSmooth = try value.asDouble(line: line); return
+            case "powerDialNeedleFrac": fx.powerDialNeedleFrac = try value.asDouble(line: line); return
+            case "powerDialShiftReset": fx.powerDialShiftReset = try value.asBool(line: line); return
+            case "powerDialGearHoldSec": fx.powerDialGearHoldSec = try value.asDouble(line: line); return
+            case "powerDialRegenActive": fx.powerDialRegenActive = try value.asBool(line: line); return
+            case "virtualPowerGear": fx.virtualPowerGear = try value.asInt(line: line); return
+            // 3-tier sliding rheostat channels
+            case "rheoActiveTier": fx.rheoActiveTier = try value.asInt(line: line); return
+            case "rheoPeakHoldSec": fx.rheoPeakHoldSec = try value.asDouble(line: line); return
+            case "rheoW1": fx.rheoW1 = try value.asDouble(line: line); return
+            case "rheoW2": fx.rheoW2 = try value.asDouble(line: line); return
+            case "rheoW3": fx.rheoW3 = try value.asDouble(line: line); return
+            case "rheoSliderPos": fx.rheoSliderPos = try value.asDouble(line: line); return
             default: break
             }
+        case .nitroOverlayFX(let fx):
+            // Visual phase/mix channels for custom nitroEntry effects; activeMix/wasActive/clock stay read-only
+            switch name {
+            case "strobeMix": fx.strobeMix = try value.asDouble(line: line); return
+            case "edgeSteadyMix": fx.edgeSteadyMix = try value.asDouble(line: line); return
+            case "shuttleMix": fx.shuttleMix = try value.asDouble(line: line); return
+            case "takeoverMix": fx.takeoverMix = try value.asDouble(line: line); return
+            case "entryElapsed": fx.entryElapsed = try value.asDouble(line: line); return
+            case "effectTime": fx.effectTime = try value.asDouble(line: line); return
+            case "ignitionFlash": fx.ignitionFlash = try value.asDouble(line: line); return
+            case "shuttlePhase": fx.shuttlePhase = try value.asDouble(line: line); return
+            case "strobePhase": fx.strobePhase = try value.asDouble(line: line); return
+            case "smoothedIntensity": fx.smoothedIntensity = try value.asDouble(line: line); return
+            default: break
+            }
+        case .powerFXState(let p):
+            // Peak/hold power channels; lastStamp/lastWatts/cached stay read-only to preserve frame cache integrity
+            switch name {
+            case "holdWatts": p.holdWatts = try value.asDouble(line: line); return
+            case "holdStamp": p.holdStamp = try value.asDouble(line: line); return
+            case "lastPeakWatts": p.lastPeakWatts = try value.asDouble(line: line); return
+            case "lastPeakRegenWatts": p.lastPeakRegenWatts = try value.asDouble(line: line); return
+            default: break
+            }
+        default:
+            break
         }
         throw FluxVMError.runtimeError(line: line, message: "不支持修改宿主属性 `.\(name)`")
     }

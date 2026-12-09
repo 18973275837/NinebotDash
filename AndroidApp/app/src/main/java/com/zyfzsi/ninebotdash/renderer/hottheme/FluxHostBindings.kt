@@ -1011,18 +1011,79 @@ object FluxHostBindings {
     }
 
     fun setHostProperty(obj: Any, name: String, value: FluxValue, line: Int) {
-        if (obj is ReactiveThemeState) {
-            when (name) {
-                "loadHoldFrac" -> { obj.loadHoldFrac = value.asDouble(line); return }
+        when (obj) {
+            is ReactiveThemeState -> when (name) {
+                // Smooth component presence channels
+                "navMix" -> { obj.navMix = value.asDouble(line); return }
+                "powerMix" -> { obj.powerMix = value.asDouble(line); return }
+                "bleMix" -> { obj.bleMix = value.asDouble(line); return }
+                "batteryMix" -> { obj.batteryMix = value.asDouble(line); return }
+                "tireMix" -> { obj.tireMix = value.asDouble(line); return }
+                "gearMix" -> { obj.gearMix = value.asDouble(line); return }
+                "nitroMix" -> { obj.nitroMix = value.asDouble(line); return }
+                // Custom wallpaper veil channels
+                "wallpaperRideMix" -> { obj.wallpaperRideMix = value.asDouble(line); return }
+                "wallpaperRideTarget" -> { obj.wallpaperRideTarget = value.asDouble(line); return }
+                // Gear-shift animation outputs (activeGearLabel / activeGearRaw stay read-only to preserve shift detection)
+                "gearShiftDirection" -> { obj.gearShiftDirection = value.asInt(line); return }
+                "gearShiftElapsedSec" -> { obj.gearShiftElapsedSec = value.asDouble(line); return }
+                "gearShiftProgress" -> { obj.gearShiftProgress = value.asDouble(line); return }
+                "gearShiftPulse" -> { obj.gearShiftPulse = value.asDouble(line); return }
+                // Normalized continuous telemetry & shuttle channels
+                "speedFrac" -> { obj.speedFrac = value.asDouble(line); return }
                 "loadOutFrac" -> { obj.loadOutFrac = value.asDouble(line); return }
                 "loadRegenFrac" -> { obj.loadRegenFrac = value.asDouble(line); return }
+                "loadHoldFrac" -> { obj.loadHoldFrac = value.asDouble(line); return }
+                "scaleKW" -> { obj.scaleKW = value.asDouble(line); return }
+                "redlineGlow" -> { obj.redlineGlow = value.asDouble(line); return }
+                "batFrac" -> { obj.batFrac = value.asDouble(line); return }
+                "deltaSpeedFrac" -> { obj.deltaSpeedFrac = value.asDouble(line); return }
+                "headingSmooth" -> { obj.headingSmooth = value.asDouble(line); return }
+                "gPeak" -> { obj.gPeak = value.asDouble(line); return }
+                "gPeakStamp" -> { obj.gPeakStamp = value.asDouble(line); return }
+                "ambientPhase" -> { obj.ambientPhase = value.asDouble(line); return }
                 "warpPhase" -> { obj.warpPhase = value.asDouble(line); return }
                 "starPhase" -> { obj.starPhase = value.asDouble(line); return }
                 "railPulsePhase" -> { obj.railPulsePhase = value.asDouble(line); return }
-                "ambientPhase" -> { obj.ambientPhase = value.asDouble(line); return }
-                "warpSurge" -> { obj.warpSurge = value.asDouble(line); return }
-                "redlineGlow" -> { obj.redlineGlow = value.asDouble(line); return }
+                "lastHeading" -> { obj.lastHeading = value.asDouble(line); return }
                 "rollOffset" -> { obj.rollOffset = value.asDouble(line); return }
+                "warpSurge" -> { obj.warpSurge = value.asDouble(line); return }
+                "lastValidPowerWatts" -> { obj.lastValidPowerWatts = value.asDouble(line); return }
+                // Power dial & virtual-gear tachometer kinematics
+                "powerDialWattsSmooth" -> { obj.powerDialWattsSmooth = value.asDouble(line); return }
+                "powerDialGSmooth" -> { obj.powerDialGSmooth = value.asDouble(line); return }
+                "powerDialNeedleFrac" -> { obj.powerDialNeedleFrac = value.asDouble(line); return }
+                "powerDialShiftReset" -> { obj.powerDialShiftReset = value.asBool(line); return }
+                "powerDialGearHoldSec" -> { obj.powerDialGearHoldSec = value.asDouble(line); return }
+                "powerDialRegenActive" -> { obj.powerDialRegenActive = value.asBool(line); return }
+                "virtualPowerGear" -> { obj.virtualPowerGear = value.asInt(line); return }
+                // 3-tier sliding rheostat channels
+                "rheoActiveTier" -> { obj.rheoActiveTier = value.asInt(line); return }
+                "rheoPeakHoldSec" -> { obj.rheoPeakHoldSec = value.asDouble(line); return }
+                "rheoW1" -> { obj.rheoW1 = value.asDouble(line); return }
+                "rheoW2" -> { obj.rheoW2 = value.asDouble(line); return }
+                "rheoW3" -> { obj.rheoW3 = value.asDouble(line); return }
+                "rheoSliderPos" -> { obj.rheoSliderPos = value.asDouble(line); return }
+            }
+            is NitroOverlayFXState -> when (name) {
+                // Visual phase/mix channels for custom nitroEntry effects; activeMix/wasActive/clock stay read-only
+                "strobeMix" -> { obj.strobeMix = value.asDouble(line); return }
+                "edgeSteadyMix" -> { obj.edgeSteadyMix = value.asDouble(line); return }
+                "shuttleMix" -> { obj.shuttleMix = value.asDouble(line); return }
+                "takeoverMix" -> { obj.takeoverMix = value.asDouble(line); return }
+                "entryElapsed" -> { obj.entryElapsed = value.asDouble(line); return }
+                "effectTime" -> { obj.effectTime = value.asDouble(line); return }
+                "ignitionFlash" -> { obj.ignitionFlash = value.asDouble(line); return }
+                "shuttlePhase" -> { obj.shuttlePhase = value.asDouble(line); return }
+                "strobePhase" -> { obj.strobePhase = value.asDouble(line); return }
+                "smoothedIntensity" -> { obj.smoothedIntensity = value.asDouble(line); return }
+            }
+            is PowerFXState -> when (name) {
+                // Peak/hold power channels; lastStamp/lastWatts/cached stay read-only to preserve frame cache integrity
+                "holdWatts" -> { obj.holdWatts = value.asDouble(line); return }
+                "holdStamp" -> { obj.holdStamp = value.asDouble(line); return }
+                "lastPeakWatts" -> { obj.lastPeakWatts = value.asDouble(line); return }
+                "lastPeakRegenWatts" -> { obj.lastPeakRegenWatts = value.asDouble(line); return }
             }
         }
         throw FluxVMException(FluxVMException.Kind.RUNTIME_ERROR, "第 $line 行运行错误：不支持修改宿主属性 .$name")

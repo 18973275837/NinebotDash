@@ -281,4 +281,132 @@ class FluxVmParityTest {
         assertNull(errWithWp)
         assertTrue(withWpCanvas.ops.any { it.startsWith("drawCustomWallpaper:") })
     }
+
+    @Test
+    fun writableHostStateChannelsAndProtectedReadOnlyGuards() {
+        val src = """
+            import Foundation
+            public func drawWritable(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
+                let prevProgress = reactiveFX.gearShiftProgress
+                let prevPulse = reactiveFX.gearShiftPulse
+                reactiveFX.navMix = 0.25
+                reactiveFX.powerMix = 0.75
+                reactiveFX.bleMix = 0.5
+                reactiveFX.batteryMix = 0.6
+                reactiveFX.tireMix = 0.4
+                reactiveFX.gearMix = 0.9
+                reactiveFX.nitroMix = 0.3
+                reactiveFX.wallpaperRideMix = 0.42
+                reactiveFX.wallpaperRideTarget = 0.84
+                reactiveFX.gearShiftDirection = -1
+                reactiveFX.gearShiftElapsedSec = 0.35
+                reactiveFX.gearShiftProgress = prevProgress + 0.25
+                reactiveFX.gearShiftPulse = prevPulse + 0.5
+                reactiveFX.speedFrac = 0.62
+                reactiveFX.scaleKW = 2.5
+                reactiveFX.batFrac = 0.88
+                reactiveFX.deltaSpeedFrac = 0.12
+                reactiveFX.headingSmooth = 145.0
+                reactiveFX.gPeak = 0.75
+                reactiveFX.gPeakStamp = 12.5
+                reactiveFX.lastHeading = 140.0
+                reactiveFX.lastValidPowerWatts = 1950.0
+                reactiveFX.powerDialWattsSmooth = 1800.0
+                reactiveFX.powerDialGSmooth = 0.45
+                reactiveFX.powerDialNeedleFrac = 0.72
+                reactiveFX.powerDialShiftReset = true
+                reactiveFX.powerDialGearHoldSec = 0.8
+                reactiveFX.powerDialRegenActive = true
+                reactiveFX.virtualPowerGear = 3
+                reactiveFX.rheoActiveTier = 2
+                reactiveFX.rheoPeakHoldSec = 0.6
+                reactiveFX.rheoW1 = 0.1
+                reactiveFX.rheoW2 = 0.8
+                reactiveFX.rheoW3 = 0.1
+                reactiveFX.rheoSliderPos = 0.55
+                powerFX.holdWatts = 2400.0
+                powerFX.holdStamp = 88.0
+                powerFX.lastPeakWatts = 3200.0
+                powerFX.lastPeakRegenWatts = -900.0
+            }
+            public func drawWritableNitro(canvas: DashCanvas, ctx: NitroEffectContext) {
+                ctx.fx.strobeMix = 0.4
+                ctx.fx.edgeSteadyMix = 0.5
+                ctx.fx.shuttleMix = 0.6
+                ctx.fx.takeoverMix = 0.7
+                ctx.fx.entryElapsed = 1.2
+                ctx.fx.effectTime = 3.4
+                ctx.fx.ignitionFlash = 0.8
+                ctx.fx.shuttlePhase = 0.22
+                ctx.fx.strobePhase = 0.33
+                ctx.fx.smoothedIntensity = 0.95
+            }
+        """.trimIndent()
+        val prog = FluxCompiler.compile(src, "drawWritable", "drawWritableNitro")
+        val inst = FluxRuntime.instantiate(prog)
+        val rfx = ReactiveThemeState().apply {
+            gearShiftProgress = 0.10
+            gearShiftPulse = 0.20
+        }
+        val pfx = PowerFXState()
+        val canvas = RecordingDashCanvas()
+        val snap = TelemetrySnapshot(speedKmh = 40.0)
+
+        assertNull(FluxRuntime.renderTheme(inst, "hot.test.writable", canvas, pfx, rfx, snap))
+        assertEquals(0.35, rfx.gearShiftProgress, 1e-4)
+        assertEquals(0.70, rfx.gearShiftPulse, 1e-4)
+        assertEquals(-1, rfx.gearShiftDirection)
+        assertEquals(0.35, rfx.gearShiftElapsedSec, 1e-4)
+        assertEquals(0.25, rfx.navMix, 1e-4)
+        assertEquals(0.42, rfx.wallpaperRideMix, 1e-4)
+        assertEquals(0.72, rfx.powerDialNeedleFrac, 1e-4)
+        assertTrue(rfx.powerDialShiftReset)
+        assertTrue(rfx.powerDialRegenActive)
+        assertEquals(3, rfx.virtualPowerGear)
+        assertEquals(2, rfx.rheoActiveTier)
+        assertEquals(0.55, rfx.rheoSliderPos, 1e-4)
+        assertEquals(2400.0, pfx.holdWatts, 1e-4)
+        assertEquals(-900.0, pfx.lastPeakRegenWatts, 1e-4)
+
+        assertNull(FluxRuntime.renderTheme(inst, "hot.test.writable", canvas, pfx, rfx, snap))
+        assertEquals(0.60, rfx.gearShiftProgress, 1e-4)
+
+        val nfx = NitroOverlayFXState()
+        val nitroCtx = makeNitroEffectContext(canvas, nfx, pfx, rfx, snap, false)
+        assertNull(FluxRuntime.renderNitro(inst, "hot.test.writable", canvas, nitroCtx))
+        assertEquals(0.4, nfx.strobeMix, 1e-4)
+        assertEquals(0.22, nfx.shuttlePhase, 1e-4)
+        assertEquals(0.95, nfx.smoothedIntensity, 1e-4)
+
+        val protectedCases = listOf(
+            "reactiveFX.activeThemeKey = \"hijack\"",
+            "reactiveFX.lastStamp = 0.0",
+            "reactiveFX.activeGearLabel = \"X2\"",
+            "powerFX.lastStamp = 0.0"
+        )
+        for (stmt in protectedCases) {
+            val badSrc = """
+                import Foundation
+                public func drawBad(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
+                    $stmt
+                }
+            """.trimIndent()
+            val badProg = FluxCompiler.compile(badSrc, "drawBad")
+            val badInst = FluxRuntime.instantiate(badProg)
+            val err = FluxRuntime.renderTheme(badInst, "hot.test.bad", RecordingDashCanvas(), PowerFXState(), ReactiveThemeState(), snap)
+            assertNotNull("Protected statement should fail: $stmt", err)
+        }
+
+        val badNitroSrc = """
+            import Foundation
+            public func drawNoop(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {}
+            public func drawBadNitro(canvas: DashCanvas, ctx: NitroEffectContext) {
+                ctx.fx.activeMix = 1.0
+            }
+        """.trimIndent()
+        val badNitroProg = FluxCompiler.compile(badNitroSrc, "drawNoop", "drawBadNitro")
+        val badNitroInst = FluxRuntime.instantiate(badNitroProg)
+        val badNitroErr = FluxRuntime.renderNitro(badNitroInst, "hot.test.bad", RecordingDashCanvas(), nitroCtx)
+        assertNotNull("NitroOverlayFXState.activeMix should stay read-only", badNitroErr)
+    }
 }
