@@ -126,6 +126,7 @@ import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.core.hottheme.AnyThemeDescriptor
 import com.zyfzsi.ninebotdash.core.hottheme.ThemeRegistryEntry
+import com.zyfzsi.ninebotdash.core.hottheme.ThemeSelection
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
@@ -169,7 +170,7 @@ fun MainScreen(
     var showBatterySettings by remember { mutableStateOf(false) }
     var showNavigationSheet by remember { mutableStateOf(false) }
     var showWallpaperEditor by remember { mutableStateOf(false) }
-    var wallpaperEditorTheme by remember { mutableStateOf(DashboardTheme.CYBER_SPORT) }
+    var wallpaperEditorSelection by remember { mutableStateOf<ThemeSelection>(ThemeSelection.Builtin(DashboardTheme.CYBER_SPORT)) }
     var wallpaperEditorProfile by remember { mutableStateOf<DashScreenProfile?>(null) }
     var wallpaperEditorAllowSwitch by remember { mutableStateOf(false) }
     var showP2pScanner by remember { mutableStateOf(false) }
@@ -242,14 +243,14 @@ fun MainScreen(
                 hotThemeChangeCounter = state.hotThemeChangeCounter,
                 currentDashboardModel = state.dashboardModel,
                 wallpaperStore = runtime.wallpaperStore,
-                wallpaperThemesWithImage = state.wallpaperThemesWithImage,
-                wallpaperConfigs = state.wallpaperConfigs,
+                wallpaperThemeIdsWithImage = state.wallpaperThemeIdsWithImage,
+                wallpaperConfigsById = state.wallpaperConfigsById,
                 wallpaperChangeCounter = state.wallpaperChangeCounter,
                 isActiveTab = true,
                 onApplySelection = { runtime.selectThemeSelection(it) },
                 onToggleFavoriteId = { runtime.toggleFavoriteThemeId(it) },
-                onEditWallpaper = { theme, profile ->
-                    wallpaperEditorTheme = theme
+                onEditWallpaper = { selection, profile ->
+                    wallpaperEditorSelection = selection
                     wallpaperEditorProfile = profile
                     wallpaperEditorAllowSwitch = false
                     showWallpaperEditor = true
@@ -566,7 +567,7 @@ fun MainScreen(
             },
             onOpenWallpaperSettings = {
                 showSettings = false
-                wallpaperEditorTheme = state.selectedTheme
+                wallpaperEditorSelection = state.activeThemeSelection
                 wallpaperEditorProfile = null
                 wallpaperEditorAllowSwitch = true
                 showWallpaperEditor = true
@@ -729,7 +730,7 @@ fun MainScreen(
     if (showWallpaperEditor) {
         CustomWallpaperEditorSheet(
             runtime = runtime,
-            initialTheme = wallpaperEditorTheme,
+            initialSelection = wallpaperEditorSelection,
             initialScreenProfile = wallpaperEditorProfile,
             allowThemeSwitching = wallpaperEditorAllowSwitch,
             onDismiss = { showWallpaperEditor = false }

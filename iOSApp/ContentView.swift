@@ -2077,19 +2077,21 @@ private struct SettingsSheet: View {
                     Toggle(isOn: $controller.weatherAlertEnabled) {
                         SettingsLabel(title: "下雨天气提醒", subtitle: "填了高德 Key 时，每 15 分钟用当前位置查一次高德天气，要下雨时仪表顶部弹提示", icon: "cloud.rain", tint: DS.accent)
                     }
-                    let activeWallpaperCount = controller.wallpaperThemesWithImage.filter { controller.isCustomWallpaperActive(for: $0) }.count
+                    let supportedWallpapers = controller.allThemeDescriptors.filter { $0.capabilities.supportsCustomWallpaper }
+                    let supportedWallpaperCount = supportedWallpapers.count
+                    let activeWallpaperCount = supportedWallpapers.filter { controller.isCustomWallpaperActive(for: $0) }.count
                     let activeDesc = controller.activeThemeDescriptor
                     let wallpaperSubtitle: String = {
                         if activeDesc.capabilities.supportsCustomWallpaper {
                             if controller.isCustomWallpaperActive(for: activeDesc) {
                                 return "当前「\(activeDesc.displayName)」已启用壁纸 · 共 \(activeWallpaperCount) 款主题生效"
                             }
-                            return "为「\(activeDesc.displayName)」等 9 款暗色主题分别设置静态照片壁纸"
+                            return "为「\(activeDesc.displayName)」等 \(supportedWallpaperCount) 款暗色主题分别设置静态照片壁纸"
                         }
                         if activeWallpaperCount > 0 {
                             return "已为 \(activeWallpaperCount) 款暗色主题配置壁纸（当前主题使用专属背景）"
                         }
-                        return "支持为 9 款暗色主题独立配置静态壁纸，带避让框裁切与骑行护读遮罩"
+                        return "支持为 \(supportedWallpaperCount) 款暗色主题独立配置静态壁纸，带避让框裁切与骑行护读遮罩"
                     }()
                     SettingsNavRow(
                         title: "主题自定义壁纸",
@@ -2407,7 +2409,7 @@ private struct SettingsSheet: View {
                 case .customWallpaper:
                     CustomWallpaperEditorView(
                         controller: controller,
-                        theme: controller.selectedTheme,
+                        initialSelection: controller.activeThemeSelection,
                         initialScreenProfile: controller.dashboardModel.screenProfile,
                         embedsInNavigationStack: false,
                         allowThemeSwitching: true,

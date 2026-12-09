@@ -1247,8 +1247,17 @@ final class DashboardController: ObservableObject {
     }
 
     func refreshInstalledHotThemesList() {
-        installedHotThemes = hotThemeStore.installedThemes()
+        let installed = hotThemeStore.installedThemes()
+        installedHotThemes = installed
+        var nextIds = Set(wallpaperThemesWithImage.map(\.rawValue))
+        for hot in installed where wallpaperStore.hasImage(forThemeId: hot.installId, supportsCustomWallpaper: hot.manifest.resolvedCapabilities.supportsCustomWallpaper) {
+            nextIds.insert(hot.installId)
+        }
+        wallpaperThemeIdsWithImage = nextIds
         hotThemeChangeCounter &+= 1
+        if case .hot = activeThemeSelection {
+            syncActiveThemeWallpaperToPipeline()
+        }
     }
 
     func refreshThemeRegistry(force: Bool = false) async throws -> RegistryFetchResult {
@@ -1486,8 +1495,12 @@ final class DashboardController: ObservableObject {
         supportsWallpaper && wallpaperThemeIdsWithImage.contains(themeId)
     }
 
-    func isCustomWallpaperActive(for descriptor: AnyThemeDescriptor) -> Bool {
+    func hasCustomWallpaperImage(for descriptor: AnyThemeDescriptor) -> Bool {
         hasCustomWallpaperImage(forThemeId: descriptor.id, supportsWallpaper: descriptor.capabilities.supportsCustomWallpaper)
+    }
+
+    func isCustomWallpaperActive(for descriptor: AnyThemeDescriptor) -> Bool {
+        hasCustomWallpaperImage(for: descriptor)
             && wallpaperConfig(forThemeId: descriptor.id).isEnabled
     }
 
@@ -1503,38 +1516,85 @@ final class DashboardController: ObservableObject {
         hasCustomWallpaperImage(for: theme) && wallpaperConfig(for: theme).isEnabled
     }
 
-    func loadCustomWallpaperImage(for theme: DashboardTheme) async -> CGImage? {
-        guard theme.capabilities.supportsCustomWallpaper else { return nil }
+    func loadCustomWallpaperImage(for descriptor: AnyThemeDescriptor) async -> CGImage? {
+        guard descriptor.capabilities.supportsCustomWallpaper else { return nil }
         let store = wallpaperStore
+        let themeId = descriptor.id
         return await withCheckedContinuation { cont in
             wallpaperIOQueue.async {
-                cont.resume(returning: store.loadImage(for: theme))
+                cont.resume(returning: store.loadImage(forThemeId: themeId, supportsCustomWallpaper: true))
             }
         }
     }
 
-    func importCustomWallpaper(data: Data, for theme: DashboardTheme) async throws -> (CGImage, CustomWallpaperConfig) {
+    func loadCustomWallpaperImage(for theme: DashboardTheme) async -> CGImage? {
+        await loadCustomWallpaperImage(for: AnyThemeDescriptor(builtin: theme))
+    }
+
+    func importCustomWallpaper(data: Data, for descriptor: AnyThemeDescriptor) async throws -> (CGImage, CustomWallpaperConfig) {
         let store = wallpaperStore
+        let themeId = descriptor.id
+        let supports = descriptor.capabilities.supportsCustomWallpaper
         let result: (image: CGImage, config: CustomWallpaperConfig) = try await withCheckedThrowingContinuation { cont in
             wallpaperIOQueue.async {
                 do {
-                    cont.resume(returning: try store.saveImportedImage(data: data, for: theme))
+                    cont.resume(returning: try store.saveImportedImage(data: data, forThemeId: themeId, supportsCustomWallpaper: supports))
                 } catch {
                     cont.resume(throwing: error)
                 }
             }
         }
-        wallpaperThemesWithImage.insert(theme)
-        wallpaperConfigs[theme] = result.config
-        wallpaperThemeIdsWithImage.insert(theme.rawValue)
-        wallpaperConfigsById[theme.rawValue] = result.config
-        wallpaperChangeCounter &+= 1
-        if activeThemeSelection == .builtin(theme) {
-            wallpaperLoadGeneration &+= 1
-            pipeline.setCustomWallpaper(result.image, forThemeId: theme.rawValue, supportsWallpaper: true, config: result.config)
+        if let builtin = descriptor.selection.builtinTheme {
+            wallpaperThemesWithImage.insert(builtin)
+            wallpaperConfigs[builtin] = result.config
         }
-        appendLog("已为「\(theme.displayName)」保存自定义静态壁纸（亮度 \(Int((result.config.imageLuminance * 100.0).rounded()))%）", category: "SYS")
+        wallpaperThemeIdsWithImage.insert(themeId)
+        wallpaperConfigsById[themeId] = result.config
+        wallpaperChangeCounter &+= 1
+        if activeThemeSelection == descriptor.selection {
+            wallpaperLoadGeneration &+= 1
+            pipeline.setCustomWallpaper(result.image, forThemeId: themeId, supportsWallpaper: true, config: result.config)
+        }
+        appendLog("已为「\(descriptor.displayName)」保存自定义静态壁纸（亮度 \(Int((result.config.imageLuminance * 100.0).rounded()))%）", category: "SYS")
         return (result.image, result.config)
+    }
+
+    func importCustomWallpaper(data: Data, for theme: DashboardTheme) async throws -> (CGImage, CustomWallpaperConfig) {
+        try await importCustomWallpaper(data: data, for: AnyThemeDescriptor(builtin: theme))
+    }
+
+    func updateCustomWallpaperConfig(
+        _ config: CustomWallpaperConfig,
+        for descriptor: AnyThemeDescriptor,
+        loadedImage: CGImage? = nil
+    ) {
+        guard descriptor.capabilities.supportsCustomWallpaper else { return }
+        let themeId = descriptor.id
+        let prevRev = wallpaperConfigsById[themeId]?.revision ?? 0
+        var next = config.clamped()
+        next.revision = max(prevRev + 1, next.revision)
+        if let builtin = descriptor.selection.builtinTheme {
+            wallpaperConfigs[builtin] = next
+        }
+        wallpaperConfigsById[themeId] = next
+        wallpaperChangeCounter &+= 1
+
+        let store = wallpaperStore
+        wallpaperIOQueue.async {
+            _ = store.updateConfig(next, forThemeId: themeId, supportsCustomWallpaper: true)
+        }
+
+        if activeThemeSelection == descriptor.selection {
+            if !next.isEnabled || !wallpaperThemeIdsWithImage.contains(themeId) {
+                wallpaperLoadGeneration &+= 1
+                pipeline.setCustomWallpaper(nil, forThemeId: nil, supportsWallpaper: false, config: next)
+            } else if let img = loadedImage {
+                wallpaperLoadGeneration &+= 1
+                pipeline.setCustomWallpaper(img, forThemeId: themeId, supportsWallpaper: true, config: next)
+            } else {
+                syncActiveThemeWallpaperToPipeline()
+            }
+        }
     }
 
     func updateCustomWallpaperConfig(
@@ -1542,47 +1602,31 @@ final class DashboardController: ObservableObject {
         for theme: DashboardTheme,
         loadedImage: CGImage? = nil
     ) {
-        guard theme.capabilities.supportsCustomWallpaper else { return }
-        let prevRev = wallpaperConfigs[theme]?.revision ?? 0
-        var next = config.clamped()
-        next.revision = max(prevRev + 1, next.revision)
-        wallpaperConfigs[theme] = next
-        wallpaperConfigsById[theme.rawValue] = next
-        wallpaperChangeCounter &+= 1
-
-        let store = wallpaperStore
-        wallpaperIOQueue.async {
-            store.updateConfig(next, for: theme)
-        }
-
-        if activeThemeSelection == .builtin(theme) {
-            if !next.isEnabled || !wallpaperThemesWithImage.contains(theme) {
-                wallpaperLoadGeneration &+= 1
-                pipeline.setCustomWallpaper(nil, forThemeId: nil, supportsWallpaper: false, config: next)
-            } else if let img = loadedImage {
-                wallpaperLoadGeneration &+= 1
-                pipeline.setCustomWallpaper(img, forThemeId: theme.rawValue, supportsWallpaper: true, config: next)
-            } else {
-                syncActiveThemeWallpaperToPipeline()
-            }
-        }
+        updateCustomWallpaperConfig(config, for: AnyThemeDescriptor(builtin: theme), loadedImage: loadedImage)
     }
 
-    func clearCustomWallpaper(for theme: DashboardTheme) {
-        wallpaperThemesWithImage.remove(theme)
-        wallpaperConfigs.removeValue(forKey: theme)
-        wallpaperThemeIdsWithImage.remove(theme.rawValue)
-        wallpaperConfigsById.removeValue(forKey: theme.rawValue)
+    func clearCustomWallpaper(for descriptor: AnyThemeDescriptor) {
+        let themeId = descriptor.id
+        if let builtin = descriptor.selection.builtinTheme {
+            wallpaperThemesWithImage.remove(builtin)
+            wallpaperConfigs.removeValue(forKey: builtin)
+        }
+        wallpaperThemeIdsWithImage.remove(themeId)
+        wallpaperConfigsById.removeValue(forKey: themeId)
         wallpaperChangeCounter &+= 1
         let store = wallpaperStore
         wallpaperIOQueue.async {
-            store.clearWallpaper(for: theme)
+            store.clearWallpaper(forThemeId: themeId)
         }
-        if activeThemeSelection == .builtin(theme) {
+        if activeThemeSelection == descriptor.selection {
             wallpaperLoadGeneration &+= 1
             pipeline.setCustomWallpaper(nil, forThemeId: nil, supportsWallpaper: false, config: CustomWallpaperConfig(isEnabled: false))
         }
-        appendLog("已清除「\(theme.displayName)」自定义壁纸，恢复纯黑背景", category: "SYS")
+        appendLog("已清除「\(descriptor.displayName)」自定义壁纸，恢复纯黑背景", category: "SYS")
+    }
+
+    func clearCustomWallpaper(for theme: DashboardTheme) {
+        clearCustomWallpaper(for: AnyThemeDescriptor(builtin: theme))
     }
 
     private func syncActiveThemeWallpaperToPipeline() {

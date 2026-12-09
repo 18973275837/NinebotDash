@@ -436,8 +436,10 @@ fun SettingsSheet(
                     onCheckedChange = onWeatherAlertChange
                 )
                 RowDivider(startInset = 16.dp)
-                val activeWallpaperCount = state.wallpaperThemesWithImage.count { t ->
-                    t.capabilities.supportsCustomWallpaper && (state.wallpaperConfigs[t]?.isEnabled != false)
+                val supportedWallpapers = state.allThemeDescriptors.filter { it.capabilities.supportsCustomWallpaper }
+                val supportedWallpaperCount = supportedWallpapers.count()
+                val activeWallpaperCount = supportedWallpapers.count { d ->
+                    d.id in state.wallpaperThemeIdsWithImage && (state.wallpaperConfigsById[d.id]?.isEnabled != false)
                 }
                 val activeDesc = state.activeThemeDescriptor
                 val currentWallpaperActive = activeDesc.capabilities.supportsCustomWallpaper &&
@@ -447,11 +449,11 @@ fun SettingsSheet(
                     activeDesc.capabilities.supportsCustomWallpaper && currentWallpaperActive ->
                         "当前「${activeDesc.displayName}」已启用壁纸 · 共 $activeWallpaperCount 款主题生效"
                     activeDesc.capabilities.supportsCustomWallpaper ->
-                        "为「${activeDesc.displayName}」等 9 款暗色主题分别设置静态照片壁纸"
+                        "为「${activeDesc.displayName}」等 $supportedWallpaperCount 款暗色主题分别设置静态照片壁纸"
                     activeWallpaperCount > 0 ->
                         "已为 $activeWallpaperCount 款暗色主题配置壁纸（当前主题使用专属背景）"
                     else ->
-                        "支持为 9 款暗色主题独立配置静态壁纸，带避让框裁切与骑行护读遮罩"
+                        "支持为 $supportedWallpaperCount 款暗色主题独立配置静态壁纸，带避让框裁切与骑行护读遮罩"
                 }
                 ListRow(
                     title = "主题自定义壁纸",

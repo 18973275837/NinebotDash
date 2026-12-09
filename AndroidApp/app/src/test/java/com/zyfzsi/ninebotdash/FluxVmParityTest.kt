@@ -17,6 +17,7 @@ import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
 import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
+import com.zyfzsi.ninebotdash.core.telemetry.WallpaperPresentation
 import com.zyfzsi.ninebotdash.renderer.*
 import com.zyfzsi.ninebotdash.renderer.generated.*
 import com.zyfzsi.ninebotdash.renderer.hottheme.FluxCompiler
@@ -31,10 +32,12 @@ import java.io.File
 import java.util.Locale
 import kotlin.math.round
 
-private class RecordingDashCanvas(override val screen: DashScreenProfile = DashScreenProfile.FIVE_INCH) : DashCanvas {
+private class RecordingDashCanvas(
+    override val screen: DashScreenProfile = DashScreenProfile.FIVE_INCH,
+    override val hasCustomWallpaper: Boolean = false
+) : DashCanvas {
     val ops = ArrayList<String>()
     var saveDepth = 0
-    override val hasCustomWallpaper: Boolean = false
 
     private fun q(v: Double): String {
         if (!v.isFinite()) return "nan"
@@ -235,5 +238,47 @@ class FluxVmParityTest {
         assertEquals(FluxVMException.Kind.INSTRUCTION_LIMIT, err!!.kind)
         assertEquals(0, rec.saveDepth)
         assertTrue(rec.ops.any { it.startsWith("drawText:42:") })
+    }
+
+    @Test
+    fun hotThemeCustomWallpaperCallsDrawThemeBackdropAndDrawsWallpaper() {
+        val src = """
+            import Foundation
+            // @ninebot-theme
+            // id: wp_probe
+            // name: WP Probe
+            // shortTag: WP
+            // subtitle: Custom wallpaper probe
+            // author: Tester
+            // entry: drawWpProbe
+            // reactive: true
+            // navigation: true
+            // mapBackdrop: true
+            // customWallpaper: true
+            public func drawWpProbe(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
+                let ctx = beginReactiveThemeFrame(themeKey: "wp_probe", canvas: canvas, state: reactiveFX, powerFX: powerFX, s: s)
+                let _ = drawThemeBackdrop(canvas: canvas, ctx: ctx, fallbackOuterColor: rgba(0.0, 0.0, 0.0))
+            }
+        """.trimIndent()
+        val parsed = HotThemePackageParser.parse(mapOf("WpProbeTheme.swift" to src.toByteArray(Charsets.UTF_8)))
+        assertTrue(parsed.manifest.capabilities.customWallpaper)
+        assertTrue(parsed.manifest.resolvedCapabilities.supportsCustomWallpaper)
+
+        val prog = FluxCompiler.compile(parsed.swiftSource, parsed.manifest.entry)
+        val inst = FluxRuntime.instantiate(prog)
+
+        val noWpCanvas = RecordingDashCanvas(hasCustomWallpaper = false)
+        val errNoWp = FluxRuntime.renderTheme(inst, "hot.tester.wp_probe", noWpCanvas, PowerFXState(), ReactiveThemeState(), TelemetrySnapshot(speedKmh = 20.0))
+        assertNull(errNoWp)
+        assertTrue(noWpCanvas.ops.none { it.startsWith("drawCustomWallpaper:") })
+
+        val withWpCanvas = RecordingDashCanvas(hasCustomWallpaper = true)
+        val wpSnap = TelemetrySnapshot(
+            speedKmh = 20.0,
+            wallpaper = WallpaperPresentation(hasWallpaper = true, dimStrength = 0.45, dynamicRidingVeil = true, imageLuminance = 0.45)
+        )
+        val errWithWp = FluxRuntime.renderTheme(inst, "hot.tester.wp_probe", withWpCanvas, PowerFXState(), ReactiveThemeState(), wpSnap)
+        assertNull(errWithWp)
+        assertTrue(withWpCanvas.ops.any { it.startsWith("drawCustomWallpaper:") })
     }
 }

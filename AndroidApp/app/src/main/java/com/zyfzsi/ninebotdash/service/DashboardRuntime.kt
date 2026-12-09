@@ -1437,6 +1437,12 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         updatesOverride: Map<String, ThemeRegistryEntry>? = null
     ) {
         val installed = hotThemeStore.installedThemes()
+        val wpBuiltinIds = wallpaperStore.themesWithImage().map { it.rawValue }.toMutableSet()
+        for (hot in installed) {
+            if (wallpaperStore.hasImage(hot.installId, hot.manifest.resolvedCapabilities.supportsCustomWallpaper)) {
+                wpBuiltinIds.add(hot.installId)
+            }
+        }
         _uiState.update { cur ->
             val updMap = updatesOverride ?: cur.availableHotThemeUpdates
             val updVersions = updMap.mapValues { it.value.version }
@@ -1449,10 +1455,26 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 availableHotThemeUpdates = updMap,
                 allThemeDescriptors = allDescs,
                 activeThemeDescriptor = activeDesc,
+                wallpaperThemeIdsWithImage = wpBuiltinIds,
                 hotThemeChangeCounter = cur.hotThemeChangeCounter + 1
             )
         }
+        if (_uiState.value.activeThemeSelection is ThemeSelection.Hot) {
+            syncActiveThemeWallpaperToRenderer()
+        }
     }
+
+    fun wallpaperConfigForId(themeId: String): CustomWallpaperConfig =
+        (_uiState.value.wallpaperConfigsById[themeId] ?: wallpaperStore.configFor(themeId)).clamped()
+
+    fun wallpaperConfigFor(descriptor: AnyThemeDescriptor): CustomWallpaperConfig =
+        wallpaperConfigForId(descriptor.id)
+
+    fun hasCustomWallpaperImage(descriptor: AnyThemeDescriptor): Boolean =
+        descriptor.capabilities.supportsCustomWallpaper && descriptor.id in _uiState.value.wallpaperThemeIdsWithImage
+
+    fun isCustomWallpaperActive(descriptor: AnyThemeDescriptor): Boolean =
+        hasCustomWallpaperImage(descriptor) && wallpaperConfigFor(descriptor).isEnabled
 
     fun wallpaperConfigFor(theme: DashboardTheme): CustomWallpaperConfig =
         (_uiState.value.wallpaperConfigs[theme] ?: wallpaperStore.configFor(theme)).clamped()
@@ -1463,38 +1485,83 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     fun isCustomWallpaperActive(theme: DashboardTheme): Boolean =
         hasCustomWallpaperImage(theme) && wallpaperConfigFor(theme).isEnabled
 
-    suspend fun loadCustomWallpaperBitmap(theme: DashboardTheme): Bitmap? {
-        if (!theme.capabilities.supportsCustomWallpaper) return null
+    suspend fun loadCustomWallpaperBitmap(descriptor: AnyThemeDescriptor): Bitmap? {
+        if (!descriptor.capabilities.supportsCustomWallpaper) return null
         return withContext(Dispatchers.IO) {
-            wallpaperStore.loadBitmap(theme)
+            wallpaperStore.loadBitmap(descriptor.id, true)
         }
+    }
+
+    suspend fun loadCustomWallpaperBitmap(theme: DashboardTheme): Bitmap? =
+        loadCustomWallpaperBitmap(AnyThemeDescriptor.fromBuiltin(theme))
+
+    suspend fun importCustomWallpaper(
+        uri: Uri,
+        descriptor: AnyThemeDescriptor
+    ): Result<Pair<Bitmap, CustomWallpaperConfig>> {
+        val result = withContext(Dispatchers.IO) {
+            wallpaperStore.saveImportedUri(appContext, uri, descriptor.id, descriptor.capabilities.supportsCustomWallpaper)
+        }
+        result.onSuccess { (bmp, cfg) ->
+            val builtin = descriptor.selection.builtinThemeOrNull
+            _uiState.update { cur ->
+                cur.copy(
+                    wallpaperThemesWithImage = if (builtin != null) cur.wallpaperThemesWithImage + builtin else cur.wallpaperThemesWithImage,
+                    wallpaperThemeIdsWithImage = cur.wallpaperThemeIdsWithImage + descriptor.id,
+                    wallpaperConfigs = if (builtin != null) cur.wallpaperConfigs + (builtin to cfg) else cur.wallpaperConfigs,
+                    wallpaperConfigsById = cur.wallpaperConfigsById + (descriptor.id to cfg),
+                    wallpaperChangeCounter = cur.wallpaperChangeCounter + 1
+                )
+            }
+            if (_uiState.value.activeThemeSelection == descriptor.selection) {
+                wallpaperLoadGeneration.incrementAndGet()
+                applyActiveWallpaperToRenderer(bmp, descriptor.id, true, cfg)
+            }
+            val lumaPct = (cfg.imageLuminance * 100.0).roundToInt()
+            appendLog("已为「${descriptor.displayName}」保存自定义静态壁纸（亮度 ${lumaPct}%）", "SYS")
+        }
+        return result
     }
 
     suspend fun importCustomWallpaper(
         uri: Uri,
         theme: DashboardTheme
-    ): Result<Pair<Bitmap, CustomWallpaperConfig>> {
-        val result = withContext(Dispatchers.IO) {
-            wallpaperStore.saveImportedUri(appContext, uri, theme)
+    ): Result<Pair<Bitmap, CustomWallpaperConfig>> =
+        importCustomWallpaper(uri, AnyThemeDescriptor.fromBuiltin(theme))
+
+    fun updateCustomWallpaperConfig(
+        config: CustomWallpaperConfig,
+        descriptor: AnyThemeDescriptor,
+        loadedBitmap: Bitmap? = null
+    ) {
+        if (!descriptor.capabilities.supportsCustomWallpaper) return
+        val themeId = descriptor.id
+        val prevRev = _uiState.value.wallpaperConfigsById[themeId]?.revision ?: 0
+        val clamped = config.clamped()
+        val next = clamped.copy(revision = max(prevRev + 1, clamped.revision))
+        val builtin = descriptor.selection.builtinThemeOrNull
+        _uiState.update { cur ->
+            cur.copy(
+                wallpaperConfigs = if (builtin != null) cur.wallpaperConfigs + (builtin to next) else cur.wallpaperConfigs,
+                wallpaperConfigsById = cur.wallpaperConfigsById + (themeId to next),
+                wallpaperChangeCounter = cur.wallpaperChangeCounter + 1
+            )
         }
-        result.onSuccess { (bmp, cfg) ->
-            _uiState.update { cur ->
-                cur.copy(
-                    wallpaperThemesWithImage = cur.wallpaperThemesWithImage + theme,
-                    wallpaperThemeIdsWithImage = cur.wallpaperThemeIdsWithImage + theme.rawValue,
-                    wallpaperConfigs = cur.wallpaperConfigs + (theme to cfg),
-                    wallpaperConfigsById = cur.wallpaperConfigsById + (theme.rawValue to cfg),
-                    wallpaperChangeCounter = cur.wallpaperChangeCounter + 1
-                )
-            }
-            if (_uiState.value.activeThemeSelection == ThemeSelection.Builtin(theme)) {
+        wallpaperIoExecutor.execute {
+            wallpaperStore.updateConfig(next, themeId, true)
+        }
+        if (_uiState.value.activeThemeSelection == descriptor.selection) {
+            val hasImg = themeId in _uiState.value.wallpaperThemeIdsWithImage
+            if (!next.isEnabled || !hasImg) {
                 wallpaperLoadGeneration.incrementAndGet()
-                applyActiveWallpaperToRenderer(bmp, theme.rawValue, true, cfg)
+                applyActiveWallpaperToRenderer(null, null, false, next)
+            } else if (loadedBitmap != null && !loadedBitmap.isRecycled) {
+                wallpaperLoadGeneration.incrementAndGet()
+                applyActiveWallpaperToRenderer(loadedBitmap, themeId, true, next)
+            } else {
+                syncActiveThemeWallpaperToRenderer()
             }
-            val lumaPct = (cfg.imageLuminance * 100.0).roundToInt()
-            appendLog("已为「${theme.displayName}」保存自定义静态壁纸（亮度 ${lumaPct}%）", "SYS")
         }
-        return result
     }
 
     fun updateCustomWallpaperConfig(
@@ -1502,52 +1569,33 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         theme: DashboardTheme,
         loadedBitmap: Bitmap? = null
     ) {
-        if (!theme.capabilities.supportsCustomWallpaper) return
-        val prevRev = _uiState.value.wallpaperConfigs[theme]?.revision ?: 0
-        val clamped = config.clamped()
-        val next = clamped.copy(revision = max(prevRev + 1, clamped.revision))
-        _uiState.update { cur ->
-            cur.copy(
-                wallpaperConfigs = cur.wallpaperConfigs + (theme to next),
-                wallpaperConfigsById = cur.wallpaperConfigsById + (theme.rawValue to next),
-                wallpaperChangeCounter = cur.wallpaperChangeCounter + 1
-            )
-        }
-        wallpaperIoExecutor.execute {
-            wallpaperStore.updateConfig(next, theme)
-        }
-        if (_uiState.value.activeThemeSelection == ThemeSelection.Builtin(theme)) {
-            val hasImg = theme in _uiState.value.wallpaperThemesWithImage
-            if (!next.isEnabled || !hasImg) {
-                wallpaperLoadGeneration.incrementAndGet()
-                applyActiveWallpaperToRenderer(null, null, false, next)
-            } else if (loadedBitmap != null && !loadedBitmap.isRecycled) {
-                wallpaperLoadGeneration.incrementAndGet()
-                applyActiveWallpaperToRenderer(loadedBitmap, theme.rawValue, true, next)
-            } else {
-                syncActiveThemeWallpaperToRenderer()
-            }
-        }
+        updateCustomWallpaperConfig(config, AnyThemeDescriptor.fromBuiltin(theme), loadedBitmap)
     }
 
-    fun clearCustomWallpaper(theme: DashboardTheme) {
+    fun clearCustomWallpaper(descriptor: AnyThemeDescriptor) {
+        val themeId = descriptor.id
+        val builtin = descriptor.selection.builtinThemeOrNull
         _uiState.update { cur ->
             cur.copy(
-                wallpaperThemesWithImage = cur.wallpaperThemesWithImage - theme,
-                wallpaperThemeIdsWithImage = cur.wallpaperThemeIdsWithImage - theme.rawValue,
-                wallpaperConfigs = cur.wallpaperConfigs - theme,
-                wallpaperConfigsById = cur.wallpaperConfigsById - theme.rawValue,
+                wallpaperThemesWithImage = if (builtin != null) cur.wallpaperThemesWithImage - builtin else cur.wallpaperThemesWithImage,
+                wallpaperThemeIdsWithImage = cur.wallpaperThemeIdsWithImage - themeId,
+                wallpaperConfigs = if (builtin != null) cur.wallpaperConfigs - builtin else cur.wallpaperConfigs,
+                wallpaperConfigsById = cur.wallpaperConfigsById - themeId,
                 wallpaperChangeCounter = cur.wallpaperChangeCounter + 1
             )
         }
         wallpaperIoExecutor.execute {
-            wallpaperStore.clearWallpaper(theme)
+            wallpaperStore.clearWallpaper(themeId)
         }
-        if (_uiState.value.activeThemeSelection == ThemeSelection.Builtin(theme)) {
+        if (_uiState.value.activeThemeSelection == descriptor.selection) {
             wallpaperLoadGeneration.incrementAndGet()
             applyActiveWallpaperToRenderer(null, null, false, CustomWallpaperConfig(isEnabled = false))
         }
-        appendLog("已清除「${theme.displayName}」自定义壁纸，恢复纯黑背景", "SYS")
+        appendLog("已清除「${descriptor.displayName}」自定义壁纸，恢复纯黑背景", "SYS")
+    }
+
+    fun clearCustomWallpaper(theme: DashboardTheme) {
+        clearCustomWallpaper(AnyThemeDescriptor.fromBuiltin(theme))
     }
 
     private fun applyActiveWallpaperToRenderer(

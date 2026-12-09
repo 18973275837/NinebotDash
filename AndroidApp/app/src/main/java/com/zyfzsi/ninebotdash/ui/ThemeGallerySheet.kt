@@ -375,13 +375,13 @@ fun ThemeGalleryPage(
     hotThemeChangeCounter: Int,
     currentDashboardModel: NinebotDashboardModel,
     wallpaperStore: AndroidCustomWallpaperStore,
-    wallpaperThemesWithImage: Set<DashboardTheme>,
-    wallpaperConfigs: Map<DashboardTheme, CustomWallpaperConfig>,
+    wallpaperThemeIdsWithImage: Set<String>,
+    wallpaperConfigsById: Map<String, CustomWallpaperConfig>,
     wallpaperChangeCounter: Int,
     isActiveTab: Boolean = true,
     onApplySelection: (ThemeSelection) -> Unit,
     onToggleFavoriteId: (String) -> Unit,
-    onEditWallpaper: (DashboardTheme, DashScreenProfile) -> Unit,
+    onEditWallpaper: (ThemeSelection, DashScreenProfile) -> Unit,
     onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -671,11 +671,10 @@ fun ThemeGalleryPage(
             val isWide = maxWidth >= 600.dp && maxWidth > maxHeight
             val availableHeight = maxHeight
 
-            val builtinForWallpaper = inspectedDescriptor.selection.builtinThemeOrNull
-            val inspectedHasWallpaper = builtinForWallpaper != null &&
-                builtinForWallpaper.capabilities.supportsCustomWallpaper &&
-                builtinForWallpaper in wallpaperThemesWithImage
-            val inspectedWallpaperActive = inspectedHasWallpaper && (wallpaperConfigs[builtinForWallpaper]?.isEnabled != false)
+            val inspectedHasWallpaper = inspectedDescriptor.capabilities.supportsCustomWallpaper &&
+                inspectedDescriptor.id in wallpaperThemeIdsWithImage
+            val inspectedWallpaperActive = inspectedHasWallpaper &&
+                (wallpaperConfigsById[inspectedDescriptor.id]?.isEnabled != false)
 
             val previewStage: @Composable (Dp) -> Unit = { maxPreviewHeight ->
                 GalleryPreviewStage(
@@ -705,8 +704,8 @@ fun ThemeGalleryPage(
                     hasCustomWallpaper = inspectedHasWallpaper,
                     isCustomWallpaperActive = inspectedWallpaperActive,
                     onEditWallpaper = {
-                        if (builtinForWallpaper != null) {
-                            onEditWallpaper(builtinForWallpaper, previewScreen.profile)
+                        if (inspectedDescriptor.capabilities.supportsCustomWallpaper) {
+                            onEditWallpaper(inspectedDescriptor.selection, previewScreen.profile)
                         }
                     },
                     onToggleFavorite = { toggleFavorite(inspectedDescriptor) },
@@ -1250,7 +1249,7 @@ private fun GalleryPreviewStage(
                 )
             }
 
-            if (descriptor.selection.builtinThemeOrNull != null && descriptor.capabilities.supportsCustomWallpaper) {
+            if (descriptor.capabilities.supportsCustomWallpaper) {
                 val accent = if (isCustomWallpaperActive) DashColors.Green else DashColors.Cyan
                 val label = when {
                     isCustomWallpaperActive -> "已设置专属壁纸 · 调整构图与护读"

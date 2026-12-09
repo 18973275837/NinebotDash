@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
 
+import CoreGraphics
+import CoreVideo
 import Foundation
 import XCTest
 @testable import NinebotDashCore
@@ -344,5 +346,73 @@ final class FluxVMParityTests: XCTestCase {
         XCTAssertNil(spErr)
         XCTAssertTrue(spRec.ops.contains(where: { $0.hasPrefix("drawImage:__hot__/hot.alice.cat/cat_idle:") }))
         XCTAssertTrue(spRec.ops.contains(where: { $0.hasPrefix("drawImage:__nav_map_backdrop:") }))
+    }
+
+    func testHotThemeCustomWallpaperRendersThroughDashboardRenderer() throws {
+        let src = """
+        import Foundation
+        // @ninebot-theme
+        // id: wp_probe
+        // name: WP Probe
+        // shortTag: WP
+        // subtitle: Custom wallpaper probe
+        // author: Tester
+        // entry: drawWpProbe
+        // reactive: true
+        // navigation: true
+        // mapBackdrop: true
+        // customWallpaper: true
+        public func drawWpProbe(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
+            let ctx = beginReactiveThemeFrame(themeKey: "wp_probe", canvas: canvas, state: reactiveFX, powerFX: powerFX, s: s)
+            let _ = drawThemeBackdrop(canvas: canvas, ctx: ctx, fallbackOuterColor: rgba(0.0, 0.0, 0.0))
+        }
+        """
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nd_hot_wp_test_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = HotThemeStore(baseDirectory: tempDir)
+        let installed = try store.installFromFileMap(
+            ["WpProbeTheme.swift": Data(src.utf8)],
+            sourceKind: .directory,
+            ownerSlug: "tester"
+        )
+        XCTAssertTrue(installed.manifest.capabilities.customWallpaper)
+        XCTAssertTrue(AnyThemeDescriptor(hot: installed).capabilities.supportsCustomWallpaper)
+
+        let renderer = DashboardRenderer(hotThemeStore: store)
+        let snap = TelemetrySnapshot(speedKmh: 0.0)
+
+        func samplePixel(_ pb: CVPixelBuffer, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8) {
+            CVPixelBufferLockBaseAddress(pb, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+            let base = CVPixelBufferGetBaseAddress(pb)!.assumingMemoryBound(to: UInt8.self)
+            let stride = CVPixelBufferGetBytesPerRow(pb)
+            let offset = y * stride + x * 4
+            return (r: base[offset + 2], g: base[offset + 1], b: base[offset])
+        }
+
+        // Without custom wallpaper -> pure black fallback
+        let pbNoWp = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: snap, selection: .hot(installed.installId), screenProfile: .fiveInch))
+        let pxOff = samplePixel(pbNoWp, x: 160, y: 160)
+        XCTAssertEqual(pxOff.r, 0)
+        XCTAssertEqual(pxOff.g, 0)
+        XCTAssertEqual(pxOff.b, 0)
+
+        // Create solid bright cyan wallpaper image (64x64)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let wpCtx = try XCTUnwrap(CGContext(
+            data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 64 * 4,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        wpCtx.setFillColor(red: 0.0, green: 0.85, blue: 1.0, alpha: 1.0)
+        wpCtx.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        let wpImg = try XCTUnwrap(wpCtx.makeImage())
+
+        let cfg = CustomWallpaperConfig(isEnabled: true, dimStrength: 0.40, dynamicRidingVeil: false, imageLuminance: 0.40)
+        renderer.setCustomWallpaper(wpImg, forThemeId: installed.installId, supportsCustomWallpaper: true, config: cfg)
+        let pbWithWp = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: snap, selection: .hot(installed.installId), screenProfile: .fiveInch))
+        let pxOn = samplePixel(pbWithWp, x: 160, y: 160)
+        XCTAssertGreaterThan(Int(pxOn.b), 60, "Bound custom wallpaper should visibly illuminate hot-theme backdrop")
+        XCTAssertGreaterThan(Int(pxOn.g), 40, "Bound custom wallpaper green channel should be visible")
     }
 }

@@ -347,7 +347,7 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
 
     func invalidateWallpaperThumbnails() {
         let supported = Set(DashboardTheme.allCases.filter { $0.capabilities.supportsCustomWallpaper }.map(\.rawValue))
-        thumbnails = thumbnails.filter { !supported.contains($0.key.themeId) }
+        thumbnails = thumbnails.filter { !supported.contains($0.key.themeId) && !$0.key.themeId.hasPrefix(ThemeSelection.hotPrefix) }
         queue.async { [weak self] in
             self?.boundLiveWallpaperKey = ""
         }
@@ -674,10 +674,10 @@ struct ThemeGalleryView: View {
             .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showWallpaperEditor) {
-            if let builtin = inspectedDescriptor.selection.builtinTheme {
+            if inspectedDescriptor.capabilities.supportsCustomWallpaper {
                 CustomWallpaperEditorView(
                     controller: controller,
-                    theme: builtin,
+                    initialSelection: inspectedDescriptor.selection,
                     initialScreenProfile: previewScreen.profile,
                     embedsInNavigationStack: true,
                     allowThemeSwitching: false
@@ -899,9 +899,9 @@ struct ThemeGalleryView: View {
                 screenPickerMenu
             }
 
-            if let builtin = inspected.selection.builtinTheme, inspected.capabilities.supportsCustomWallpaper {
-                let hasWallpaper = controller.hasCustomWallpaperImage(for: builtin)
-                let activeWallpaper = controller.isCustomWallpaperActive(for: builtin)
+            if inspected.capabilities.supportsCustomWallpaper {
+                let hasWallpaper = controller.hasCustomWallpaperImage(for: inspected)
+                let activeWallpaper = controller.isCustomWallpaperActive(for: inspected)
                 Button {
                     showWallpaperEditor = true
                 } label: {
