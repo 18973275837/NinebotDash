@@ -660,6 +660,7 @@ fun ThemeGalleryPage(
         if (inspectedDescriptor.isHotLoaded) runtime.hotThemeStore.lastRuntimeError(inspectedDescriptor.id) else null
     }
     var isUpdatingInspected by remember { mutableStateOf(false) }
+    var confirmDeleteInspected by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
@@ -710,6 +711,7 @@ fun ThemeGalleryPage(
                     },
                     onToggleFavorite = { toggleFavorite(inspectedDescriptor) },
                     onShowDetails = { showDetailSheet = true },
+                    onRequestUninstall = if (inspectedDescriptor.isHotLoaded) ({ confirmDeleteInspected = true }) else null,
                     isSimulatingRide = isSimulatingRide,
                     onToggleSimulateRide = { isSimulatingRide = it },
                     screen = previewScreen,
@@ -868,13 +870,56 @@ fun ThemeGalleryPage(
             },
             onUninstallHotTheme = if (inspectedDescriptor.isHotLoaded) {
                 {
-                    runtime.uninstallHotTheme(inspectedDescriptor.id)
-                    inspectedSelection = ThemeSelection.Builtin(DashboardTheme.CYBER_SPORT)
+                    val targetId = inspectedDescriptor.id
+                    runtime.uninstallHotTheme(targetId)
+                    thumbCache.evictAll()
+                    thumbCacheTick++
+                    inspectedSelection = runtime.uiState.value.activeThemeSelection
                     showDetailSheet = false
                 }
             } else null,
             onOpenUrl = onOpenUrl,
             onDismiss = { showDetailSheet = false }
+        )
+    }
+
+    if (confirmDeleteInspected && inspectedDescriptor.isHotLoaded) {
+        val targetDesc = inspectedDescriptor
+        AlertDialog(
+            onDismissRequest = { confirmDeleteInspected = false },
+            containerColor = DashColors.CardSurface,
+            title = {
+                Text(
+                    "确认删除主题「${targetDesc.displayName}」？",
+                    color = DashColors.TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    "将从本地删除该主题源码、贴图与缓存；如当前正在使用，会自动切回默认主题。",
+                    color = DashColors.TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDeleteInspected = false
+                        runtime.uninstallHotTheme(targetDesc.id)
+                        thumbCache.evictAll()
+                        thumbCacheTick++
+                        inspectedSelection = runtime.uiState.value.activeThemeSelection
+                    }
+                ) {
+                    Text("删除", color = DashColors.Red, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteInspected = false }) {
+                    Text("取消", color = DashColors.TextSecondary)
+                }
+            }
         )
     }
 
@@ -910,6 +955,7 @@ private fun GalleryPreviewStage(
     onEditWallpaper: () -> Unit,
     onToggleFavorite: () -> Unit,
     onShowDetails: () -> Unit,
+    onRequestUninstall: (() -> Unit)?,
     isSimulatingRide: Boolean,
     onToggleSimulateRide: (Boolean) -> Unit,
     screen: GalleryPreviewScreen,
@@ -1058,6 +1104,22 @@ private fun GalleryPreviewStage(
                                 tint = DashColors.TextSecondary,
                                 modifier = Modifier.size(17.dp)
                             )
+                        }
+                        if (onRequestUninstall != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onRequestUninstall),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "删除此热加载主题",
+                                    tint = DashColors.Red,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
                     }
 

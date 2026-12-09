@@ -79,6 +79,7 @@ struct HotThemeMarketView: View {
     // Feedback banner
     @State private var toastMessage: String? = nil
     @State private var toastIsError: Bool = false
+    @State private var pendingUninstallTheme: (installId: String, name: String)? = nil
 
     private var filteredMarketEntries: [ThemeRegistryEntry] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -180,6 +181,27 @@ struct HotThemeMarketView: View {
             allowsMultipleSelection: false
         ) { result in
             handleZipFileSelection(result)
+        }
+        .confirmationDialog(
+            "确认删除主题「\(pendingUninstallTheme?.name ?? "")」？",
+            isPresented: Binding(
+                get: { pendingUninstallTheme != nil },
+                set: { if !$0 { pendingUninstallTheme = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除主题", role: .destructive) {
+                if let target = pendingUninstallTheme {
+                    controller.uninstallHotTheme(installId: target.installId)
+                    showToast("已删除主题「\(target.name)」", isError: false)
+                }
+                pendingUninstallTheme = nil
+            }
+            Button("取消", role: .cancel) {
+                pendingUninstallTheme = nil
+            }
+        } message: {
+            Text("将从本地删除该主题源码、贴图与缓存；如当前正在使用，会自动切回默认主题。")
         }
         .onAppear {
             customProxyDraft = controller.gitAccelerationConfig.customProxyURL
@@ -449,6 +471,23 @@ struct HotThemeMarketView: View {
                         .foregroundStyle(DS.amber)
                 } else if installed != nil && !hasUpdate {
                     Button {
+                        pendingUninstallTheme = (entry.installId, entry.name)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "trash")
+                                .font(.caption2.weight(.bold))
+                            Text("删除")
+                                .font(.caption.weight(.bold))
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(DS.red.opacity(0.15))
+                        .foregroundStyle(DS.red)
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
                         controller.selectThemeSelection(.hot(entry.installId))
                         onInstalledAndInspect?(.hot(entry.installId))
                         dismiss()
@@ -463,6 +502,25 @@ struct HotThemeMarketView: View {
                     }
                     .buttonStyle(.plain)
                 } else {
+                    if installed != nil {
+                        Button {
+                            pendingUninstallTheme = (entry.installId, entry.name)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "trash")
+                                    .font(.caption2.weight(.bold))
+                                Text("删除")
+                                    .font(.caption.weight(.bold))
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
+                            .background(DS.red.opacity(0.15))
+                            .foregroundStyle(DS.red)
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
                     Button {
                         Task { await installEntry(entry) }
                     } label: {
@@ -597,6 +655,10 @@ struct HotThemeMarketView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(DS.surface.opacity(0.6))
                 .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
+
+                if !controller.installedHotThemes.isEmpty {
+                    installedHotThemesSection
+                }
             }
             .padding(14)
         }
@@ -661,9 +723,79 @@ struct HotThemeMarketView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(DS.surface.opacity(0.6))
                 .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
+
+                if !controller.installedHotThemes.isEmpty {
+                    installedHotThemesSection
+                }
             }
             .padding(14)
         }
+    }
+
+    private var installedHotThemesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("本地已安装热加载主题（\(controller.installedHotThemes.count)）")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(DS.textPrimary)
+            ForEach(controller.installedHotThemes) { item in
+                let isActive = controller.activeThemeSelection == .hot(item.installId)
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(item.manifest.name)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(DS.textPrimary)
+                                .lineLimit(1)
+                            Text("v\(item.manifest.version)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(DS.accentText)
+                        }
+                        Text("\(item.sourceKind.displayName) · \(item.manifest.author)")
+                            .font(.caption2)
+                            .foregroundStyle(DS.textTertiary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        controller.selectThemeSelection(.hot(item.installId))
+                        onInstalledAndInspect?(.hot(item.installId))
+                        dismiss()
+                    } label: {
+                        Text(isActive ? "使用中" : "使用")
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(isActive ? DS.surfaceHigh : DS.green.opacity(0.16))
+                            .foregroundStyle(isActive ? DS.textSecondary : DS.green)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        pendingUninstallTheme = (item.installId, item.manifest.name)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "trash")
+                                .font(.caption2.weight(.bold))
+                            Text("删除")
+                                .font(.caption.weight(.bold))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(DS.red.opacity(0.15))
+                        .foregroundStyle(DS.red)
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(10)
+                .background(DS.bg)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+        .padding(14)
+        .background(DS.surface)
+        .clipShape(RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous).stroke(DS.border, lineWidth: 1))
     }
 
     // MARK: - Tab 4: Domestic Git Acceleration

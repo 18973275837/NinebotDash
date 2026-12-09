@@ -474,6 +474,7 @@ struct ThemeGalleryView: View {
     @State private var isSimulatingRide: Bool = false
     @State private var showKeepoutGuides: Bool = false
     @State private var showDetailSheet: Bool = false
+    @State private var confirmDeleteInspectedHotTheme: Bool = false
     @State private var showWallpaperEditor: Bool = false
     @State private var showHotThemeMarket: Bool = false
     @State private var isZoomed: Bool = false
@@ -685,6 +686,22 @@ struct ThemeGalleryView: View {
                 .presentationDragIndicator(.visible)
             }
         }
+        .confirmationDialog(
+            "确认删除主题「\(inspectedDescriptor.displayName)」？",
+            isPresented: $confirmDeleteInspectedHotTheme,
+            titleVisibility: .visible
+        ) {
+            Button("删除主题", role: .destructive) {
+                let id = inspectedDescriptor.id
+                controller.uninstallHotTheme(installId: id)
+                previewEngine.invalidateHotThumbnails(installId: id)
+                inspectedSelection = controller.activeThemeSelection
+                refreshPreviewAndThumbnails()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将从本地删除该主题源码、贴图与缓存；如当前正在使用，会自动切回默认主题。")
+        }
         .overlay {
             if isZoomed {
                 zoomOverlay
@@ -772,6 +789,19 @@ struct ThemeGalleryView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("查看主题简介与适配详情")
+                        if inspected.isHotLoaded {
+                            Button {
+                                confirmDeleteInspectedHotTheme = true
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(DS.red)
+                                    .frame(width: 26, height: 26)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("删除此热加载主题")
+                        }
                     }
 
                     Button {

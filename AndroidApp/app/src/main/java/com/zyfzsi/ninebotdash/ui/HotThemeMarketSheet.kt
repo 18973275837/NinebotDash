@@ -36,10 +36,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,6 +55,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -78,6 +81,7 @@ import com.zyfzsi.ninebotdash.BuildConfig
 import com.zyfzsi.ninebotdash.core.hottheme.AccelerationNodeProbeResult
 import com.zyfzsi.ninebotdash.core.hottheme.GitAccelerationConfig
 import com.zyfzsi.ninebotdash.core.hottheme.GitAccelerationMode
+import com.zyfzsi.ninebotdash.core.hottheme.InstalledHotTheme
 import com.zyfzsi.ninebotdash.core.hottheme.ThemeRegistryClient
 import com.zyfzsi.ninebotdash.core.hottheme.ThemeRegistryEntry
 import com.zyfzsi.ninebotdash.core.hottheme.ThemeSelection
@@ -145,6 +149,7 @@ fun HotThemeMarketSheet(
     // Toast banner
     var toastMsg by remember { mutableStateOf<String?>(null) }
     var toastError by remember { mutableStateOf(false) }
+    var pendingUninstall by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     fun showToast(msg: String, isErr: Boolean) {
         toastMsg = msg
@@ -586,54 +591,123 @@ fun HotThemeMarketSheet(
                                                     Text("版本不兼容", color = DashColors.Amber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                                 }
                                                 installed != null && !hasUpdate -> {
-                                                    Surface(
-                                                        color = if (isActive) DashColors.CardSurfaceHigh else DashColors.Green.copy(alpha = 0.16f),
-                                                        shape = CircleShape,
-                                                        modifier = Modifier
-                                                            .clip(CircleShape)
-                                                            .clickable {
-                                                                runtime.selectThemeSelection(ThemeSelection.Hot(entry.installId))
-                                                                onInstalledAndInspect(ThemeSelection.Hot(entry.installId))
-                                                                onDismiss()
-                                                            }
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                     ) {
-                                                        Text(
-                                                            if (isActive) "使用中" else "切换使用",
-                                                            color = if (isActive) DashColors.TextSecondary else DashColors.Green,
-                                                            fontSize = 12.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                                                        )
+                                                        Surface(
+                                                            color = DashColors.Red.copy(alpha = 0.15f),
+                                                            shape = CircleShape,
+                                                            modifier = Modifier
+                                                                .clip(CircleShape)
+                                                                .clickable {
+                                                                    pendingUninstall = entry.installId to entry.name
+                                                                }
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    Icons.Default.Delete,
+                                                                    contentDescription = "删除主题",
+                                                                    tint = DashColors.Red,
+                                                                    modifier = Modifier.size(13.dp)
+                                                                )
+                                                                Text(
+                                                                    "删除",
+                                                                    color = DashColors.Red,
+                                                                    fontSize = 12.sp,
+                                                                    fontWeight = FontWeight.Bold
+                                                                )
+                                                            }
+                                                        }
+
+                                                        Surface(
+                                                            color = if (isActive) DashColors.CardSurfaceHigh else DashColors.Green.copy(alpha = 0.16f),
+                                                            shape = CircleShape,
+                                                            modifier = Modifier
+                                                                .clip(CircleShape)
+                                                                .clickable {
+                                                                    runtime.selectThemeSelection(ThemeSelection.Hot(entry.installId))
+                                                                    onInstalledAndInspect(ThemeSelection.Hot(entry.installId))
+                                                                    onDismiss()
+                                                                }
+                                                        ) {
+                                                            Text(
+                                                                if (isActive) "使用中" else "切换使用",
+                                                                color = if (isActive) DashColors.TextSecondary else DashColors.Green,
+                                                                fontSize = 12.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                                            )
+                                                        }
                                                     }
                                                 }
                                                 else -> {
-                                                    Surface(
-                                                        color = DashColors.Cyan,
-                                                        shape = CircleShape,
-                                                        modifier = Modifier
-                                                            .clip(CircleShape)
-                                                            .clickable {
-                                                                scope.launch {
-                                                                    installingId = entry.installId
-                                                                    runCatching { runtime.installHotThemeFromRegistry(entry, activate = true) }
-                                                                        .onSuccess { inst ->
-                                                                            showToast("已安装并切换「${inst.manifest.name}」v${inst.manifest.version}", false)
-                                                                            onInstalledAndInspect(ThemeSelection.Hot(inst.installId))
-                                                                        }
-                                                                        .onFailure { err ->
-                                                                            showToast("安装失败：${err.message}", true)
-                                                                        }
-                                                                    installingId = null
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        if (installed != null) {
+                                                            Surface(
+                                                                color = DashColors.Red.copy(alpha = 0.15f),
+                                                                shape = CircleShape,
+                                                                modifier = Modifier
+                                                                    .clip(CircleShape)
+                                                                    .clickable {
+                                                                        pendingUninstall = entry.installId to entry.name
+                                                                    }
+                                                            ) {
+                                                                Row(
+                                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        Icons.Default.Delete,
+                                                                        contentDescription = "删除主题",
+                                                                        tint = DashColors.Red,
+                                                                        modifier = Modifier.size(13.dp)
+                                                                    )
+                                                                    Text(
+                                                                        "删除",
+                                                                        color = DashColors.Red,
+                                                                        fontSize = 12.sp,
+                                                                        fontWeight = FontWeight.Bold
+                                                                    )
                                                                 }
                                                             }
-                                                    ) {
-                                                        Text(
-                                                            if (hasUpdate) "更新到 v${entry.version}" else "安装并应用",
-                                                            color = DashColors.OnCyan,
-                                                            fontSize = 12.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                                                        )
+                                                        }
+                                                        Surface(
+                                                            color = DashColors.Cyan,
+                                                            shape = CircleShape,
+                                                            modifier = Modifier
+                                                                .clip(CircleShape)
+                                                                .clickable {
+                                                                    scope.launch {
+                                                                        installingId = entry.installId
+                                                                        runCatching { runtime.installHotThemeFromRegistry(entry, activate = true) }
+                                                                            .onSuccess { inst ->
+                                                                                showToast("已安装并切换「${inst.manifest.name}」v${inst.manifest.version}", false)
+                                                                                onInstalledAndInspect(ThemeSelection.Hot(inst.installId))
+                                                                            }
+                                                                            .onFailure { err ->
+                                                                                showToast("安装失败：${err.message}", true)
+                                                                            }
+                                                                        installingId = null
+                                                                    }
+                                                                }
+                                                        ) {
+                                                            Text(
+                                                                if (hasUpdate) "更新到 v${entry.version}" else "安装并应用",
+                                                                color = DashColors.OnCyan,
+                                                                fontSize = 12.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -755,6 +829,19 @@ fun HotThemeMarketSheet(
                                 Text("• https://example.com/my_theme.ndtheme", color = DashColors.TextTertiary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                             }
                         }
+
+                        if (state.installedHotThemes.isNotEmpty()) {
+                            InstalledHotThemesManageCard(
+                                installed = state.installedHotThemes,
+                                activeSelection = state.activeThemeSelection,
+                                onUse = { installId ->
+                                    runtime.selectThemeSelection(ThemeSelection.Hot(installId))
+                                    onInstalledAndInspect(ThemeSelection.Hot(installId))
+                                    onDismiss()
+                                },
+                                onRequestUninstall = { id, name -> pendingUninstall = id to name }
+                            )
+                        }
                     }
                 }
 
@@ -814,6 +901,19 @@ fun HotThemeMarketSheet(
                                 Text("• 单张贴图尺寸 ≤ 2048×2048，总贴图解码内存 ≤ 24 MB", color = DashColors.TextTertiary, fontSize = 11.sp)
                                 Text("• 所有脚本运行于纯矢量 FluxVM 沙盒，无网络与硬件权限", color = DashColors.TextTertiary, fontSize = 11.sp)
                             }
+                        }
+
+                        if (state.installedHotThemes.isNotEmpty()) {
+                            InstalledHotThemesManageCard(
+                                installed = state.installedHotThemes,
+                                activeSelection = state.activeThemeSelection,
+                                onUse = { installId ->
+                                    runtime.selectThemeSelection(ThemeSelection.Hot(installId))
+                                    onInstalledAndInspect(ThemeSelection.Hot(installId))
+                                    onDismiss()
+                                },
+                                onRequestUninstall = { id, name -> pendingUninstall = id to name }
+                            )
                         }
                     }
                 }
@@ -979,6 +1079,156 @@ fun HotThemeMarketSheet(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pendingUninstall?.let { (targetId, targetName) ->
+        AlertDialog(
+            onDismissRequest = { pendingUninstall = null },
+            containerColor = DashColors.CardSurface,
+            title = {
+                Text(
+                    "确认删除主题「$targetName」？",
+                    color = DashColors.TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    "将从本地删除该主题源码、贴图与缓存；如当前正在使用，会自动切回默认主题。",
+                    color = DashColors.TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        runtime.uninstallHotTheme(targetId)
+                        showToast("已删除主题「$targetName」", false)
+                        pendingUninstall = null
+                    }
+                ) {
+                    Text("删除", color = DashColors.Red, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingUninstall = null }) {
+                    Text("取消", color = DashColors.TextSecondary)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun InstalledHotThemesManageCard(
+    installed: List<InstalledHotTheme>,
+    activeSelection: ThemeSelection,
+    onUse: (String) -> Unit,
+    onRequestUninstall: (String, String) -> Unit
+) {
+    Surface(
+        color = DashColors.CardSurface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, DashColors.CardBorder)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                "本地已安装热加载主题（${installed.size}）",
+                color = DashColors.TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp
+            )
+            installed.forEach { item ->
+                val isActive = activeSelection == ThemeSelection.Hot(item.installId)
+                Surface(
+                    color = DashColors.BgObsidian,
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    item.manifest.name,
+                                    color = DashColors.TextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "v${item.manifest.version}",
+                                    color = DashColors.Cyan,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.5.sp
+                                )
+                            }
+                            Text(
+                                "${item.sourceKind.displayName} · ${item.manifest.author}",
+                                color = DashColors.TextTertiary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Surface(
+                            color = if (isActive) DashColors.CardSurfaceHigh else DashColors.Green.copy(alpha = 0.16f),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { onUse(item.installId) }
+                        ) {
+                            Text(
+                                if (isActive) "使用中" else "使用",
+                                color = if (isActive) DashColors.TextSecondary else DashColors.Green,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+
+                        Surface(
+                            color = DashColors.Red.copy(alpha = 0.15f),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { onRequestUninstall(item.installId, item.manifest.name) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "删除主题",
+                                    tint = DashColors.Red,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    "删除",
+                                    color = DashColors.Red,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
