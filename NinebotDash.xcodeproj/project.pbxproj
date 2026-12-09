@@ -82,6 +82,7 @@
 		E5692C1F0285FC6CEBFF2719 /* OutProudTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DEF61DF735338F5D2ECE485 /* OutProudTheme.swift */; };
 		05698CFF2B81802F570FF33A /* Papaya720Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 470E750A326702E70C0FA02A /* Papaya720Theme.swift */; };
 		DBDCA40D730120552D776D27 /* PocketArcadeTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 093FFAE6C9D8504D018ACE42 /* PocketArcadeTheme.swift */; };
+		BB87C4D68DDDA3740212D91A /* SixStarsTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 780DCDA027D1AE0986C7A62F /* SixStarsTheme.swift */; };
 		303D58C7BBC7ED0E786238A3 /* Studio4580012345Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = C33C5789066E95996E8B986F /* Studio4580012345Theme.swift */; };
 		F47E5AE6C3032CF79F1EEA9B /* WindlineTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 227A2D88DC28845EB68B6FA6 /* WindlineTheme.swift */; };
 		1A8FE7D0C8517FB8C1D0C544 /* CyberSportTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4ED7DB15D19CA74C86361639 /* CyberSportTheme.swift */; };
@@ -232,6 +233,10 @@
 		431CF2A2EDF456E5E0572E20 /* hm3_head_open.png in Resources */ = {isa = PBXBuildFile; fileRef = 50B4218C4BFC1D755603F836 /* hm3_head_open.png */; };
 		DAA110666C9821C04C975BEA /* hm3_head_serene.png in Resources */ = {isa = PBXBuildFile; fileRef = 2BA95A8B040076F65AC1E743 /* hm3_head_serene.png */; };
 		D12F493FFE91A50D7D4C9F25 /* logo_gemini.png in Resources */ = {isa = PBXBuildFile; fileRef = 6B948643C333E49A091D1797 /* logo_gemini.png */; };
+		B292EF8D0E2B60CD43667035 /* sixstars_coast_extension.png in Resources */ = {isa = PBXBuildFile; fileRef = D91391EA0AD8338ABC501E99 /* sixstars_coast_extension.png */; };
+		518664A2A3BEF338A9B74985 /* sixstars_coast_feather.png in Resources */ = {isa = PBXBuildFile; fileRef = E685FE985B3E40E567F91BE5 /* sixstars_coast_feather.png */; };
+		0E1EA02BF4DA8A16B15682F1 /* sixstars_coast_left.png in Resources */ = {isa = PBXBuildFile; fileRef = 3D10AEB82DF5C2B061342304 /* sixstars_coast_left.png */; };
+		2573A7944BD7341243197A60 /* sixstars_coast_right.png in Resources */ = {isa = PBXBuildFile; fileRef = C7A595E955A1861F775FCB40 /* sixstars_coast_right.png */; };
 		77AC19BA822A36558E872458 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 8DF494B08EFE863EF94FD574 /* LICENSE */; };
 		88DEF819B7A3305D6049D524 /* NOTICE in Resources */ = {isa = PBXBuildFile; fileRef = E99C112CD7462D14E2AA6772 /* NOTICE */; };
 /* End PBXBuildFile section */
@@ -314,6 +319,7 @@
 		9DEF61DF735338F5D2ECE485 /* OutProudTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "OutProudTheme.swift"; path = "Sources/NinebotDashCore/Themes/Community/OutProudTheme.swift"; sourceTree = "<group>"; };
 		470E750A326702E70C0FA02A /* Papaya720Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Papaya720Theme.swift"; path = "Sources/NinebotDashCore/Themes/Community/Papaya720Theme.swift"; sourceTree = "<group>"; };
 		093FFAE6C9D8504D018ACE42 /* PocketArcadeTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PocketArcadeTheme.swift"; path = "Sources/NinebotDashCore/Themes/Community/PocketArcadeTheme.swift"; sourceTree = "<group>"; };
+		780DCDA027D1AE0986C7A62F /* SixStarsTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SixStarsTheme.swift"; path = "Sources/NinebotDashCore/Themes/Community/SixStarsTheme.swift"; sourceTree = "<group>"; };
 		C33C5789066E95996E8B986F /* Studio4580012345Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Studio4580012345Theme.swift"; path = "Sources/NinebotDashCore/Themes/Community/Studio4580012345Theme.swift"; sourceTree = "<group>"; };
 		227A2D88DC28845EB68B6FA6 /* WindlineTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WindlineTheme.swift"; path = "Sources/NinebotDashCore/Themes/Community/WindlineTheme.swift"; sourceTree = "<group>"; };
 		4ED7DB15D19CA74C86361639 /* CyberSportTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CyberSportTheme.swift"; path = "Sources/NinebotDashCore/Themes/CyberSportTheme.swift"; sourceTree = "<group>"; };
@@ -464,6 +470,10 @@
 		50B4218C4BFC1D755603F836 /* hm3_head_open.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "hm3_head_open.png"; path = "Sources/NinebotDashCore/Resources/Hajimiao/hm3_head_open.png"; sourceTree = "<group>"; };
 		2BA95A8B040076F65AC1E743 /* hm3_head_serene.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "hm3_head_serene.png"; path = "Sources/NinebotDashCore/Resources/Hajimiao/hm3_head_serene.png"; sourceTree = "<group>"; };
 		6B948643C333E49A091D1797 /* logo_gemini.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "logo_gemini.png"; path = "Sources/NinebotDashCore/Resources/Hajimiao/logo_gemini.png"; sourceTree = "<group>"; };
+		D91391EA0AD8338ABC501E99 /* sixstars_coast_extension.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "sixstars_coast_extension.png"; path = "Sources/NinebotDashCore/Resources/SixStars/sixstars_coast_extension.png"; sourceTree = "<group>"; };
+		E685FE985B3E40E567F91BE5 /* sixstars_coast_feather.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "sixstars_coast_feather.png"; path = "Sources/NinebotDashCore/Resources/SixStars/sixstars_coast_feather.png"; sourceTree = "<group>"; };
+		3D10AEB82DF5C2B061342304 /* sixstars_coast_left.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "sixstars_coast_left.png"; path = "Sources/NinebotDashCore/Resources/SixStars/sixstars_coast_left.png"; sourceTree = "<group>"; };
+		C7A595E955A1861F775FCB40 /* sixstars_coast_right.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "sixstars_coast_right.png"; path = "Sources/NinebotDashCore/Resources/SixStars/sixstars_coast_right.png"; sourceTree = "<group>"; };
 		8DF494B08EFE863EF94FD574 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; name = "LICENSE"; path = "LICENSE"; sourceTree = "<group>"; };
 		E99C112CD7462D14E2AA6772 /* NOTICE */ = {isa = PBXFileReference; lastKnownFileType = text; name = "NOTICE"; path = "NOTICE"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -567,6 +577,7 @@
 				9DEF61DF735338F5D2ECE485 /* OutProudTheme.swift */,
 				470E750A326702E70C0FA02A /* Papaya720Theme.swift */,
 				093FFAE6C9D8504D018ACE42 /* PocketArcadeTheme.swift */,
+				780DCDA027D1AE0986C7A62F /* SixStarsTheme.swift */,
 				C33C5789066E95996E8B986F /* Studio4580012345Theme.swift */,
 				227A2D88DC28845EB68B6FA6 /* WindlineTheme.swift */,
 				4ED7DB15D19CA74C86361639 /* CyberSportTheme.swift */,
@@ -699,6 +710,10 @@
 				50B4218C4BFC1D755603F836 /* hm3_head_open.png */,
 				2BA95A8B040076F65AC1E743 /* hm3_head_serene.png */,
 				6B948643C333E49A091D1797 /* logo_gemini.png */,
+				D91391EA0AD8338ABC501E99 /* sixstars_coast_extension.png */,
+				E685FE985B3E40E567F91BE5 /* sixstars_coast_feather.png */,
+				3D10AEB82DF5C2B061342304 /* sixstars_coast_left.png */,
+				C7A595E955A1861F775FCB40 /* sixstars_coast_right.png */,
 			);
 			name = NinebotDashCore;
 			sourceTree = "<group>";
@@ -901,6 +916,10 @@
 				431CF2A2EDF456E5E0572E20 /* hm3_head_open.png in Resources */,
 				DAA110666C9821C04C975BEA /* hm3_head_serene.png in Resources */,
 				D12F493FFE91A50D7D4C9F25 /* logo_gemini.png in Resources */,
+				B292EF8D0E2B60CD43667035 /* sixstars_coast_extension.png in Resources */,
+				518664A2A3BEF338A9B74985 /* sixstars_coast_feather.png in Resources */,
+				0E1EA02BF4DA8A16B15682F1 /* sixstars_coast_left.png in Resources */,
+				2573A7944BD7341243197A60 /* sixstars_coast_right.png in Resources */,
 				77AC19BA822A36558E872458 /* LICENSE in Resources */,
 				88DEF819B7A3305D6049D524 /* NOTICE in Resources */,
 			);
@@ -987,6 +1006,7 @@
 				E5692C1F0285FC6CEBFF2719 /* OutProudTheme.swift in Sources */,
 				05698CFF2B81802F570FF33A /* Papaya720Theme.swift in Sources */,
 				DBDCA40D730120552D776D27 /* PocketArcadeTheme.swift in Sources */,
+				BB87C4D68DDDA3740212D91A /* SixStarsTheme.swift in Sources */,
 				303D58C7BBC7ED0E786238A3 /* Studio4580012345Theme.swift in Sources */,
 				F47E5AE6C3032CF79F1EEA9B /* WindlineTheme.swift in Sources */,
 				1A8FE7D0C8517FB8C1D0C544 /* CyberSportTheme.swift in Sources */,
