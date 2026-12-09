@@ -2336,13 +2336,13 @@ private fun CommunityEmptyCard(onOpenUrl: (String) -> Unit) {
                 fontSize = 16.sp
             )
             Text(
-                "基于单文件矢量引擎，只需提交 1 个 Swift 主题文件即可自动同步 iOS / Android 双端。",
+                "维护自己的 Git 仓库即可上架官方热加载市场，也可提交单文件 Swift 自动同步 iOS / Android 双端。",
                 color = DashColors.TextSecondary,
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp
             )
             Button(
-                onClick = { onOpenUrl("https://github.com/zyfzsi/NinebotDash") },
+                onClick = { onOpenUrl("https://github.com/zyfzsi/NinebotDash/blob/main/docs/CONTRIBUTING_THEMES.md") },
                 modifier = Modifier.fillMaxWidth().height(42.dp),
                 shape = DashShapes.Small,
                 colors = ButtonDefaults.buttonColors(
@@ -2352,7 +2352,7 @@ private fun CommunityEmptyCard(onOpenUrl: (String) -> Unit) {
             ) {
                 Icon(Icons.AutoMirrored.Filled.OpenInNew, null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("前往 GitHub 了解投稿规范", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                Text("查看主题投稿与热加载规范", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
             }
         }
     }

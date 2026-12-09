@@ -1324,16 +1324,16 @@ struct ThemeGalleryView: View {
                     Text("欢迎共创社区主题")
                         .font(.headline)
                         .foregroundStyle(DS.textPrimary)
-                    Text("基于单文件矢量引擎，提交 1 个 Swift 文件即可同步双端")
+                    Text("维护自己的 Git 仓库即可上架官方热加载市场，或提交单文件 Swift 内置双端")
                         .font(.footnote)
                         .foregroundStyle(DS.textSecondary)
                 }
             }
-            if let repoURL = URL(string: "https://github.com/zyfzsi/NinebotDash") {
+            if let repoURL = URL(string: "https://github.com/zyfzsi/NinebotDash/blob/main/docs/CONTRIBUTING_THEMES.md") {
                 Button {
                     openURL(repoURL)
                 } label: {
-                    Label("前往 GitHub 了解投稿规范", systemImage: "arrow.up.right.square")
+                    Label("查看主题投稿与热加载规范", systemImage: "arrow.up.right.square")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 40)
                         .background(DS.purple.opacity(0.18))

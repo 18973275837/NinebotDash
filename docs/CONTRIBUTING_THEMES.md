@@ -1,15 +1,22 @@
 # NinebotDash 社区仪表主题开发与投稿指南
 
 欢迎为 **NinebotDash** 创作自定义仪表盘主题！  
-基于自研的 **FluxCluster（流光座舱引擎）**，你只需编写 **1 个纯矢量 Swift 主题文件**，经由 `Tools/sync_themes.py` 自动转译与注册后，即可原生运行在 **iOS / Android / macOS** 全平台，并在 App 内的 **「仪表主题画廊 → 社区主题」** 中展示你的署名、简介、适配范围与实时预览效果。
+基于自研的 **FluxCluster（流光座舱引擎）** 与内置 **FluxVM 双端原生热加载沙盒**，你只需编写 **1 个 Swift 主题文件**（可附可选贴图），即可原生运行在 **iOS / Android / macOS** 全平台。
 
-> **想独立发布可热加载的社区主题，无需等待主 App 发版？** 请阅读 [**热加载主题仓库与主题市场规范（Theme Package Spec v1）**](HOT_THEME_REPO_SPEC.md) —— 支持独立 GitHub / Gitee / GitCode / AtomGit 仓库一键收录进官方主题市场，或直接打包 `.ndtheme` / `.zip` 离线导入，双端原生 `FluxVM` 沙盒直接运行你的 `*Theme.swift` 代码！
->
-> 阅读本指南前，请先通读核心设计规范：[仪表盘设计规范 v3.5](DASHBOARD_DESIGN_SPEC.md)（包含 5 寸实车人因字高建议、车机无框设计原则、原生遮挡避让与动态主题全屏扩散动效规范、胎压省略 `bar` 适度放大优显、实车档位与切档动效总线、可插拔专属氮气特效 `nitroEntry`，以及功率 ↔ 纵向 G 同组件复用建议）。
+目前社区主题支持 **两种投稿与发布路线（推荐使用路线 A，免等待主 App 发版）**：
+
+| 投稿路线 | 适用场景 | 代码存放位置 | 发版与更新方式 | 详细文档 |
+| :--- | :--- | :--- | :--- | :--- |
+| **路线 A：官方热加载主题市场（推荐）** | 想独立维护仓库、**免等待主 App 发版**、随时自己推送更新给全网车友 | **留在你自己的独立 Git 仓库**（GitHub / Gitee / GitCode / AtomGit） | 向 [`zyfzsi/NinebotDash-Themes`](https://github.com/zyfzsi/NinebotDash-Themes) 的 `repos/` 提交一个 5–10 行 JSON 注册 PR（无需提交代码或贴图到官方仓）；合并后 CI 自动校验发布，车友在 App「主题库 → 主题市场」一键安装，且每次启动 App 自动提示更新 | 👉 [**热加载主题仓库与主题市场规范（`HOT_THEME_REPO_SPEC.md`）**](HOT_THEME_REPO_SPEC.md) |
+| **路线 B：合入主仓库随安装包内置** | 希望随 NinebotDash 安装包（iOS IPA / Android APK）离线开箱内置分发 | 提交到本仓库 `Sources/NinebotDashCore/Themes/Community/` | 按下文 5 步向 `zyfzsi/NinebotDash` 提交 PR，审核合并后随下一个正式版内置发布 | 本文下方「一～四」完整说明 |
+
+> 无论选择路线 A（热加载主题市场）还是路线 B（主仓内置），**Swift 主题代码语法与 `DashCanvas` / `ReactiveLayout` / `NavViewportWidget` / `NitroEffectCore` API 均 100% 一致**；建议先通读核心设计规范：[仪表盘设计规范 v3.5](DASHBOARD_DESIGN_SPEC.md)（包含 5 寸实车人因字高建议、车机无框设计原则、原生遮挡避让与动态主题全屏扩散动效规范、胎压省略 `bar` 适度放大优显、实车档位与切档动效总线、可插拔专属氮气特效 `nitroEntry`，以及功率 ↔ 纵向 G 同组件复用建议）。
 
 ---
 
-## 一、收录机制与基本红线
+## 一、内置主题（路线 B）收录机制与基本红线
+
+> 如选择 **路线 A（官方热加载主题市场）**，可直接跳转阅读 [**HOT_THEME_REPO_SPEC.md**](HOT_THEME_REPO_SPEC.md) 与官方索引仓 [**`zyfzsi/NinebotDash-Themes`**](https://github.com/zyfzsi/NinebotDash-Themes)；以下为合入主仓库内置发布的收录红线（版权原创与 `GPL-3.0-only` 红线对路线 A 同样适用）：
 
 | 规则项 | 要求说明 |
 | :--- | :--- |
@@ -337,6 +344,11 @@ python3 Tools/sync_themes.py && python3 Tools/sync_themes.py --check
 
 # 2. （macOS）启动实时网页预览台，在浏览器里边改边看（http://127.0.0.1:9888）
 swift run NinebotDashPreview --theme neonpulse --fps 30
+
+#    提示：若以热加载主题目录开发（路线 A），用 --hot-theme 可在保存 .swift 后 0.5 秒自动热重载，无需重新编译！
+swift run NinebotDashPreview --hot-theme /path/to/my-theme-dir --port 9888
+python3 Tools/theme_pkg.py validate /path/to/my-theme-dir
+python3 Tools/theme_pkg.py pack /path/to/my-theme-dir -o ./my_theme.ndtheme
 
 # 3. （macOS）导出 9 张标准多尺寸/多态单图 + 3×3 评审总览拼图
 swift run NinebotDashPreview --dump-review ./review_out --theme neonpulse

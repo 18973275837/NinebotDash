@@ -38,7 +38,7 @@ my-ninebot-theme/
   "schemaVersion": 1,
   "id": "neon_pulse",
   "version": "1.0.0",
-  "minAppVersion": "1.7.0",
+  "minAppVersion": "1.6.8",
   "name": "霓虹脉冲",
   "shortTag": "NEON",
   "subtitle": "响应式赛博霓虹热加载示例主题",
@@ -49,7 +49,7 @@ my-ninebot-theme/
   "appearance": "dark",
   "brands": ["all"],
   "screens": ["all"],
-  "tags": ["cyber", "navigation"],
+  "tags": ["scifi", "navigation"],
   "entryFile": "NeonPulseTheme.swift",
   "entry": "drawNeonPulseTheme",
   "nitroEntry": null,
@@ -71,6 +71,8 @@ my-ninebot-theme/
   ]
 }
 ```
+
+> `tags` 可选值（最多 3 个）：`racing`（竞速）、`mechanical`（机械）、`scifi`（科幻）、`minimal`（极简）、`pixel`（像素）、`navigation`（导航）。
 
 ### 2. 零配置单文件模式（无 `theme.json`）
 
@@ -152,11 +154,14 @@ python3 Tools/theme_pkg.py pack ./my_neon_theme -o ./neon_pulse-v1.0.0.ndtheme
 
 ---
 
-## 五、上架官方主题市场（`NinebotDash-Themes`）
+## 五、上架官方主题市场（`NinebotDash-Themes`）与自动更新策略
 
-官方索引仓库完整模板位于主仓库 [`Tools/registry-template/`](../Tools/registry-template/)（含 CI 校验流水线与 `scripts/build_registry.py`）。
+### 1. 去中心化投稿注册（代码留在你自己的仓库）
 
-作者只需向 `zyfzsi/NinebotDash-Themes` 提交 1 个文件 `repos/<owner>-<id>.json`：
+官方主题索引仓库地址为 **[`https://github.com/zyfzsi/NinebotDash-Themes`](https://github.com/zyfzsi/NinebotDash-Themes)**（仓库模板也同步保留在主仓库 [`Tools/registry-template/`](../Tools/registry-template/)）。
+
+**创作者无需向 `NinebotDash-Themes` 提交任何 `.swift` 源码或贴图文件！**  
+你只需维护自己独立的 GitHub / Gitee / GitCode / AtomGit 主题仓库，向 `zyfzsi/NinebotDash-Themes` 提交 1 个几行的注册文件 PR：`repos/<your-github-id>-<theme_id>.json`：
 
 ```json
 {
@@ -169,10 +174,21 @@ python3 Tools/theme_pkg.py pack ./my_neon_theme -o ./neon_pulse-v1.0.0.ndtheme
 }
 ```
 
-CI 校验通过合并后会自动：
-1. 锁定当前 `ref` 对应的 40 位 `commitSha`；
-2. 为每个文件生成 `SHA-256` 摘要，防止第三方加速代理篡改内容；
-3. 将 `dist/index.v1.json` 与预览图发布到 `registry-dist` 分支。
+> **收录红线**：与内置社区主题一致，作品须为作者原创并遵循 `GPL-3.0-only` 开源许可，不含未经授权的第三方车企商标 Logo、动漫/游戏版权素材或商业引流外链（`authorUrl` 仅允许填写 `https://github.com/<username>`）。
+
+PR 通过 `Verify Theme Submission` 自动检查并合并后，`Publish Registry Index` 会自动：
+1. 拉取你指定的 `repo` 与 `ref`，校验清单、配额、图片尺寸与安全红线；
+2. 锁定当前 40 位 `commitSha` 并为每个文件生成 `SHA-256` 摘要（防止第三方加速节点篡改）；
+3. 将 `dist/index.v1.json` 与预览图发布到 `registry-dist` 分支，双端 App 刷新「官方市场」即可一键安装。
+
+### 2. 自动更新检测与本地卸载管理
+
+- **索引端自动同步**：作者后续更新自己仓库的代码或升级 `theme.json` 的 `version` 后，`NinebotDash-Themes` 的 GitHub Actions **每 6 小时自动巡检**所有已注册仓库，自动刷新 `commitSha` 与文件 `SHA-256`（若希望立即生效，也可以在 `NinebotDash-Themes` 发起 PR 或由维护者手动触发 `Publish Registry Index`）。
+- **App 启动统一检测与提示**：双端（iOS / Android）**每次启动 App 时**会在后台统一静默检测所有已安装热加载主题（若未安装任何在线主题则零请求）：
+  - **官方市场主题**：1 次请求拉取最新 `dist/index.v1.json`，比对版本号与 `commitSha` / 源码 `SHA-256`；
+  - **Git 直接导入的独立仓库主题**：自动探测对应分支最新 `theme.json` 与入口源码 `SHA-256`；
+  - 检测到任意更新后，首页顶部自动显示 **「发现 N 个主题有更新 · 一键更新」** 提示横幅，主题库右上角按钮高亮为 **`可更新(N)`**，支持一键批量原地热更新或单主题更新。
+- **随时一键删除卸载**：用户可在 **主题库主预览区垃圾桶按钮**、**主题详情 `ⓘ` 弹窗**、**官方市场卡片「删除」按钮** 或 **Git / ZIP 页「本地已安装热加载主题」列表**随时删除已安装主题，App 会自动清理本地源码、贴图缓存与编译产物（若当前正在使用会自动切回默认主题）。
 
 ---
 
@@ -192,4 +208,5 @@ CI 校验通过合并后会自动：
    - 自动识别并拒绝返回 HTML 劫持页/认证页/错误页的伪 200 响应；
    - 官方市场下载强制核验每文件 `SHA-256`，哈希不匹配自动熔断并切换下一节点；
    - 失败节点自动冷却 `10 分钟`，正常节点按 EWMA 延迟动态优选；
+   - **防 CDN 分支缓存滞后**：拉取 `registry-dist` 索引或检测 `@main` 分支更新时，客户端自动优先走国内镜像 / 自定义代理 / `gh-proxy` / GitHub Raw（`jsDelivr` 兜底），确保作者推送更新后数分钟内即可被检测到；真正下载主题文件时由于锁定了 40 位不可变 `commitSha`，依然走极速 `jsDelivr` CDN。
    - 在 App 内「主题市场 / 导入 → 国内加速」支持**一键节点测速**与切换「智能加速 / 自定义代理优先 / 直连 GitHub」。
