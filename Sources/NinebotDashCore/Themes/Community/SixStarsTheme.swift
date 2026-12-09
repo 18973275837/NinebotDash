@@ -305,11 +305,11 @@ private func sixNavModule(canvas: DashCanvas, nav: NavigationHUDState, x: Double
             let tileSize = tilePx * dMax(0.25, nav.mapBackdropScale) * scale
             canvas.drawImage(name: "__nav_map_backdrop", cx: riderX, cy: riderY, width: tileSize, height: tileSize,
                 anchorX: 0.5 + nav.mapBackdropOffsetX / tilePx, anchorY: 0.5 + nav.mapBackdropOffsetY / tilePx,
-                rotationDeg: -nav.mapHeadingDeg, alpha: 0.95)
+                rotationDeg: nav.isNorthUp ? 0.0 : -nav.mapHeadingDeg, alpha: 0.95)
         }
         sixNavRoute(canvas: canvas, nav: nav, riderX: riderX, riderY: riderY, scale: scale, iconAspect: mapAspect)
         if nav.status == NavigationStatus.navigating || nav.status == NavigationStatus.rerouting || nav.status == NavigationStatus.arrived {
-            sixIconRider(canvas: canvas, x: riderX - 20.0, y: riderY - 20.0, size: 40.0, iconAspect: mapAspect)
+            sixIconRider(canvas: canvas, x: riderX - 20.0, y: riderY - 20.0, size: 40.0, iconAspect: mapAspect, headingDeg: nav.isNorthUp ? nav.riderHeadingDeg : 0.0)
         }
         canvas.restore()
 
@@ -322,9 +322,9 @@ private func sixNavModule(canvas: DashCanvas, nav: NavigationHUDState, x: Double
 
 private func sixNavInstruction(canvas: DashCanvas, nav: NavigationHUDState, y: Double, iconAspect: Double) {
     let maneuver = nav.maneuver
-    if maneuver == NavigationManeuver.left || maneuver == NavigationManeuver.slightLeft {
+    if maneuver == NavigationManeuver.left {
         sixIconLeft(canvas: canvas, x: 24.0, y: y, size: 40.0, iconAspect: iconAspect)
-    } else if maneuver == NavigationManeuver.right || maneuver == NavigationManeuver.slightRight {
+    } else if maneuver == NavigationManeuver.right {
         sixIconRight(canvas: canvas, x: 24.0, y: y, size: 40.0, iconAspect: iconAspect)
     } else {
         canvas.save()
@@ -1529,15 +1529,21 @@ private func sixIconStar(canvas: DashCanvas, x: Double, y: Double, size: Double,
     canvas.restore()
 }
 
-private func sixIconRider(canvas: DashCanvas, x: Double, y: Double, size: Double, iconAspect: Double) {
+private func sixIconRider(canvas: DashCanvas, x: Double, y: Double, size: Double, iconAspect: Double, headingDeg: Double) {
     canvas.save()
     sixIconTransform(canvas: canvas, x: x, y: y, size: size, iconAspect: iconAspect)
     let shape27 = DashPath()
-    shape27.moveTo(32.0, 6.0)
-    shape27.lineTo(55.0, 55.0)
-    shape27.lineTo(32.0, 46.0)
-    shape27.lineTo(9.0, 55.0)
-    shape27.lineTo(32.0, 6.0)
+    let angle = headingDeg * DASH_PI / 180.0
+    let c = dCos(angle)
+    let s = dSin(angle)
+    let vectorX: [Double] = [0.0, 23.0, 0.0, -23.0]
+    let vectorY: [Double] = [-26.0, 23.0, 14.0, 23.0]
+    shape27.moveTo(32.0 + 26.0 * s, 32.0 - 26.0 * c)
+    for i in 1..<4 {
+        let vx = vectorX[i]
+        let vy = vectorY[i]
+        shape27.lineTo(32.0 + vx * c - vy * s, 32.0 + vx * s + vy * c)
+    }
     shape27.close()
     canvas.fillPath(path: shape27, color: rgba(255.0, 255.0, 255.0))
     canvas.strokePath(path: shape27, color: rgba(22.0, 19.0, 28.0), lineWidth: 4.0, cap: DashLineCap.round, join: DashLineJoin.round, dash: nil)

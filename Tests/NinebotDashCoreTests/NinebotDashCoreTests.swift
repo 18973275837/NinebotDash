@@ -5219,6 +5219,8 @@ final class NinebotDashCoreTests: XCTestCase {
             var tpmsSizes: [Double] = []
             var texts: [String] = []
             var clipStack: [Bool] = [false]
+            var scaleYStack: [Double] = [1.0]
+            var measureScaledTPMS = false
             var unclippedTexts: [String] = []
             var lastSpeedX: Double = -1.0
             var lastSpeedSize: Double = 0.0
@@ -5230,20 +5232,25 @@ final class NinebotDashCoreTests: XCTestCase {
                 tpmsSizes.removeAll()
                 texts.removeAll()
                 clipStack = [false]
+                scaleYStack = [1.0]
                 unclippedTexts.removeAll()
                 lastSpeedX = -1.0
                 lastSpeedSize = 0.0
             }
             func save() {
                 clipStack.append(clipStack.last ?? false)
+                scaleYStack.append(scaleYStack.last ?? 1.0)
             }
             func restore() {
                 if clipStack.count > 1 {
                     clipStack.removeLast()
+                    scaleYStack.removeLast()
                 }
             }
             func translate(dx: Double, dy: Double) {}
-            func scale(sx: Double, sy: Double) {}
+            func scale(sx: Double, sy: Double) {
+                scaleYStack[scaleYStack.count - 1] *= sy
+            }
             func clipRect(rect: DashRect) {}
             func clipPath(path: DashPath, evenOdd: Bool) {}
             func clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
@@ -5278,7 +5285,7 @@ final class NinebotDashCoreTests: XCTestCase {
                     unclippedTexts.append(text)
                 }
                 if text == "2.4" || text == "2.6" {
-                    tpmsSizes.append(size)
+                    tpmsSizes.append(measureScaledTPMS ? size * (scaleYStack.last ?? 1.0) : size)
                 }
                 if text == "52" {
                     lastSpeedX = x
@@ -5305,6 +5312,8 @@ final class NinebotDashCoreTests: XCTestCase {
         )
         for theme in DashboardTheme.allCases {
             canvas.reset()
+            // SIX STARS authors text in a 1024×600 grid and scales it to the physical 5-inch canvas.
+            canvas.measureScaledTPMS = theme == .sixStars
             dispatchRegisteredTheme(theme: theme, canvas: canvas, powerFX: PowerFXState(), reactiveFX: ReactiveThemeState(), snapshot: snap)
             XCTAssertEqual(canvas.solidCards, 0, "\(theme.rawValue) must not draw web-style solidCards in Spec v3.3")
             XCTAssertEqual(canvas.glassCards, 0, "\(theme.rawValue) must not draw web-style glassCards in Spec v3.3")
@@ -8068,7 +8077,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(DashboardTheme.gearShift.capabilities.requiresNinebotBLE)
         XCTAssertTrue(DashboardTheme.motoSport.capabilities.usesGear)
         XCTAssertFalse(DashboardTheme.motoSport.capabilities.requiresNinebotBLE)
-        let gearAwareThemes: Set<DashboardTheme> = [.gearShift, .motoSport, .freedom, .studio4580012345, .papaya720, .outProud]
+        let gearAwareThemes: Set<DashboardTheme> = [.gearShift, .motoSport, .freedom, .studio4580012345, .papaya720, .outProud, .sixStars]
         for theme in gearAwareThemes {
             XCTAssertTrue(theme.capabilities.usesGear)
         }
