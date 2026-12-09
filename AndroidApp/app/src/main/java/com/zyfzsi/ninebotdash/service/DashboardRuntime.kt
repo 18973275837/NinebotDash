@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
@@ -84,10 +85,12 @@ import com.zyfzsi.ninebotdash.core.stream.NinebotTransportCodec
 import com.zyfzsi.ninebotdash.core.stream.ZeehoPxcDiscovery
 import com.zyfzsi.ninebotdash.core.whatsnew.WhatsNewCatalog
 import com.zyfzsi.ninebotdash.core.whatsnew.WhatsNewPolicy
+import com.zyfzsi.ninebotdash.core.telemetry.CustomWallpaperConfig
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.NitroReading
 import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
+import com.zyfzsi.ninebotdash.core.telemetry.WallpaperPresentation
 import com.zyfzsi.ninebotdash.core.telemetry.DemoRideSimulator
 import com.zyfzsi.ninebotdash.core.telemetry.DiagnosticLogStore
 import com.zyfzsi.ninebotdash.core.telemetry.DisplayTelemetryAnimator
@@ -110,6 +113,7 @@ import com.zyfzsi.ninebotdash.renderer.AndroidDashboardRenderer
 import com.zyfzsi.ninebotdash.renderer.DashScreenProfile
 import com.zyfzsi.ninebotdash.renderer.screenProfile
 import com.zyfzsi.ninebotdash.sensor.AndroidLocationMotionProvider
+import com.zyfzsi.ninebotdash.storage.AndroidCustomWallpaperStore
 import com.zyfzsi.ninebotdash.stream.AndroidH264Encoder
 import com.zyfzsi.ninebotdash.stream.AndroidNetworkAddress
 import com.zyfzsi.ninebotdash.stream.AndroidNinebotStreamer
@@ -119,10 +123,12 @@ import com.zyfzsi.ninebotdash.stream.NinebotP2pManager
 import com.zyfzsi.ninebotdash.stream.NinebotUdpSocket
 import com.zyfzsi.ninebotdash.stream.P2pPeerItem
 import com.zyfzsi.ninebotdash.stream.P2pState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import android.os.Handler
@@ -159,6 +165,12 @@ data class DashboardUiState(
     val selectedTheme: DashboardTheme = DashboardTheme.CYBER_SPORT,
     /** User-starred themes (pinned on the home strip, filterable in the gallery). */
     val favoriteThemes: Set<DashboardTheme> = emptySet(),
+    /** Themes that currently have a persisted per-theme static wallpaper image on disk. */
+    val wallpaperThemesWithImage: Set<DashboardTheme> = emptySet(),
+    /** Persisted per-theme static wallpaper framing & readability configs. */
+    val wallpaperConfigs: Map<DashboardTheme, CustomWallpaperConfig> = emptyMap(),
+    /** Monotonic counter bumped on any wallpaper mutation so gallery previews refresh immediately. */
+    val wallpaperChangeCounter: Int = 0,
     val isDemoMode: Boolean = false,
     val demoNavigationEnabled: Boolean = false,
     val demoTirePressureEnabled: Boolean = true,
@@ -340,6 +352,15 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     private val renderLock = Any()
 
     private val renderer = AndroidDashboardRenderer(appContext)
+    val wallpaperStore = AndroidCustomWallpaperStore(appContext)
+    private val wallpaperIoExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "NinebotDash-WallpaperIO").apply { isDaemon = true }
+    }
+    private val wallpaperLoadGeneration = AtomicLong(0L)
+    @Volatile
+    private var activeWallpaperTheme: DashboardTheme? = null
+    @Volatile
+    private var activeWallpaperPresentation: WallpaperPresentation = WallpaperPresentation()
     private val simulator = DemoRideSimulator()
     private val displayAnimator = DisplayTelemetryAnimator()
     private val nitroEngine = NitroBoostEngine()
@@ -603,6 +624,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             enabled = _uiState.value.nitroEnabled && _uiState.value.nitroMode != NitroTriggerMode.ALGORITHM_ONLY
         )
         syncGearPollingModeToBleClient()
+        syncActiveThemeWallpaperToRenderer()
         applyXiaohaScannerConfig()
         streamer.setPowerSavingEnabled(_uiState.value.powerSavingEnabled)
         linkManager.p2pManager.start()
@@ -689,6 +711,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         return DashboardUiState(
             selectedTheme = theme,
             favoriteThemes = favoriteThemes,
+            wallpaperThemesWithImage = wallpaperStore.themesWithImage(),
+            wallpaperConfigs = wallpaperStore.allConfigs(),
             isDemoMode = demo,
             linkMode = linkMode,
             dashboardModel = dashboardModel,
@@ -1025,8 +1049,138 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     fun selectTheme(theme: DashboardTheme) {
         prefs.edit().putString("nd_theme", theme.rawValue).apply()
         _uiState.update { it.copy(selectedTheme = theme) }
+        syncActiveThemeWallpaperToRenderer()
         syncGearPollingModeToBleClient()
         syncTFTNaviThemeToBleClient(forceSend = false)
+    }
+
+    fun wallpaperConfigFor(theme: DashboardTheme): CustomWallpaperConfig =
+        (_uiState.value.wallpaperConfigs[theme] ?: wallpaperStore.configFor(theme)).clamped()
+
+    fun hasCustomWallpaperImage(theme: DashboardTheme): Boolean =
+        theme.capabilities.supportsCustomWallpaper && theme in _uiState.value.wallpaperThemesWithImage
+
+    fun isCustomWallpaperActive(theme: DashboardTheme): Boolean =
+        hasCustomWallpaperImage(theme) && wallpaperConfigFor(theme).isEnabled
+
+    suspend fun loadCustomWallpaperBitmap(theme: DashboardTheme): Bitmap? {
+        if (!theme.capabilities.supportsCustomWallpaper) return null
+        return withContext(Dispatchers.IO) {
+            wallpaperStore.loadBitmap(theme)
+        }
+    }
+
+    suspend fun importCustomWallpaper(
+        uri: Uri,
+        theme: DashboardTheme
+    ): Result<Pair<Bitmap, CustomWallpaperConfig>> {
+        val result = withContext(Dispatchers.IO) {
+            wallpaperStore.saveImportedUri(appContext, uri, theme)
+        }
+        result.onSuccess { (bmp, cfg) ->
+            _uiState.update { cur ->
+                cur.copy(
+                    wallpaperThemesWithImage = cur.wallpaperThemesWithImage + theme,
+                    wallpaperConfigs = cur.wallpaperConfigs + (theme to cfg),
+                    wallpaperChangeCounter = cur.wallpaperChangeCounter + 1
+                )
+            }
+            if (theme == _uiState.value.selectedTheme) {
+                wallpaperLoadGeneration.incrementAndGet()
+                applyActiveWallpaperToRenderer(bmp, theme, cfg)
+            }
+            val lumaPct = (cfg.imageLuminance * 100.0).roundToInt()
+            appendLog("已为「${theme.displayName}」保存自定义静态壁纸（亮度 ${lumaPct}%）", "SYS")
+        }
+        return result
+    }
+
+    fun updateCustomWallpaperConfig(
+        config: CustomWallpaperConfig,
+        theme: DashboardTheme,
+        loadedBitmap: Bitmap? = null
+    ) {
+        if (!theme.capabilities.supportsCustomWallpaper) return
+        val prevRev = _uiState.value.wallpaperConfigs[theme]?.revision ?: 0
+        val clamped = config.clamped()
+        val next = clamped.copy(revision = max(prevRev + 1, clamped.revision))
+        _uiState.update { cur ->
+            cur.copy(
+                wallpaperConfigs = cur.wallpaperConfigs + (theme to next),
+                wallpaperChangeCounter = cur.wallpaperChangeCounter + 1
+            )
+        }
+        wallpaperIoExecutor.execute {
+            wallpaperStore.updateConfig(next, theme)
+        }
+        if (theme == _uiState.value.selectedTheme) {
+            val hasImg = theme in _uiState.value.wallpaperThemesWithImage
+            if (!next.isEnabled || !hasImg) {
+                wallpaperLoadGeneration.incrementAndGet()
+                applyActiveWallpaperToRenderer(null, null, next)
+            } else if (loadedBitmap != null && !loadedBitmap.isRecycled) {
+                wallpaperLoadGeneration.incrementAndGet()
+                applyActiveWallpaperToRenderer(loadedBitmap, theme, next)
+            } else {
+                syncActiveThemeWallpaperToRenderer()
+            }
+        }
+    }
+
+    fun clearCustomWallpaper(theme: DashboardTheme) {
+        _uiState.update { cur ->
+            cur.copy(
+                wallpaperThemesWithImage = cur.wallpaperThemesWithImage - theme,
+                wallpaperConfigs = cur.wallpaperConfigs - theme,
+                wallpaperChangeCounter = cur.wallpaperChangeCounter + 1
+            )
+        }
+        wallpaperIoExecutor.execute {
+            wallpaperStore.clearWallpaper(theme)
+        }
+        if (theme == _uiState.value.selectedTheme) {
+            wallpaperLoadGeneration.incrementAndGet()
+            applyActiveWallpaperToRenderer(null, null, CustomWallpaperConfig(isEnabled = false))
+        }
+        appendLog("已清除「${theme.displayName}」自定义壁纸，恢复纯黑背景", "SYS")
+    }
+
+    private fun applyActiveWallpaperToRenderer(
+        bitmap: Bitmap?,
+        theme: DashboardTheme?,
+        config: CustomWallpaperConfig
+    ) {
+        val valid = bitmap != null && !bitmap.isRecycled && theme != null && theme.capabilities.supportsCustomWallpaper && config.isEnabled
+        renderer.setCustomWallpaper(if (valid) bitmap else null, if (valid) theme else null, config)
+        activeWallpaperTheme = if (valid) theme else null
+        activeWallpaperPresentation = config.toPresentation(hasImage = valid)
+        renderExecutor.execute { frameGate.reset() }
+    }
+
+    private fun syncActiveThemeWallpaperToRenderer() {
+        val gen = wallpaperLoadGeneration.incrementAndGet()
+        val targetTheme = _uiState.value.selectedTheme
+        if (!targetTheme.capabilities.supportsCustomWallpaper || targetTheme !in _uiState.value.wallpaperThemesWithImage) {
+            applyActiveWallpaperToRenderer(null, null, CustomWallpaperConfig(isEnabled = false))
+            return
+        }
+        val cfg = wallpaperConfigFor(targetTheme)
+        if (!cfg.isEnabled) {
+            applyActiveWallpaperToRenderer(null, null, cfg)
+            return
+        }
+        wallpaperIoExecutor.execute {
+            val decoded = wallpaperStore.loadBitmap(targetTheme)
+            if (wallpaperLoadGeneration.get() != gen || _uiState.value.selectedTheme != targetTheme) {
+                return@execute
+            }
+            val latestCfg = wallpaperConfigFor(targetTheme)
+            if (decoded != null && latestCfg.isEnabled) {
+                applyActiveWallpaperToRenderer(decoded, targetTheme, latestCfg)
+            } else {
+                applyActiveWallpaperToRenderer(null, null, latestCfg)
+            }
+        }
     }
 
     /** Temporarily enables standard gear polling while the user expands "高级车型参数" in BLE settings. */
@@ -3196,6 +3350,12 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     "BLE"
                 )
             }
+        }
+
+        snap = if (state.selectedTheme.capabilities.supportsCustomWallpaper && activeWallpaperTheme == state.selectedTheme) {
+            snap.copy(wallpaper = activeWallpaperPresentation)
+        } else {
+            snap.copy(wallpaper = WallpaperPresentation())
         }
 
         val needHttpJpeg = hasHttpStream && (now - lastHttpPreviewEncodeUptime) >= 0.065

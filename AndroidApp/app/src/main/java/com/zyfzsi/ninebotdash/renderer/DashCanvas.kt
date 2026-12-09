@@ -5,6 +5,7 @@
 package com.zyfzsi.ninebotdash.renderer
 
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
+import com.zyfzsi.ninebotdash.core.telemetry.CustomWallpaperConfig
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardScreenSize
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
@@ -467,6 +468,11 @@ interface DashCanvas {
         alpha: Double = 1.0,
         additive: Boolean = false
     )
+    /** True when the renderer has an active static custom wallpaper bound for this frame. */
+    val hasCustomWallpaper: Boolean
+        get() = false
+    /** Draws the active custom wallpaper full-bleed inside [rect] with bounded AspectFill pan/zoom. */
+    fun drawCustomWallpaper(rect: DashRect) {}
 }
 
 // MARK: - Platform-Agnostic Helpers (Exact Twin of DashCanvas.swift)
@@ -573,4 +579,39 @@ fun hashUnit(i: Int, salt: Int): Double {
     x = (x xor (x shr 13)) * 1_274_126_177u
     x = x xor (x shr 16)
     return (x and 0xFFFFu).toDouble() / 65_536.0
+}
+
+/**
+ * Computes a bounded AspectFill destination rectangle for drawing a custom wallpaper image
+ * of size [imageWidth] x [imageHeight] inside [target] with [zoom] in `[1, 4]` and normalized
+ * pan [offsetX]/[offsetY] in `[-1, 1]`. Guarantees zero uncovered black gaps on any aspect ratio.
+ */
+fun computeWallpaperDrawRect(
+    imageWidth: Double,
+    imageHeight: Double,
+    target: DashRect,
+    zoom: Double,
+    offsetX: Double,
+    offsetY: Double
+): DashRect {
+    val safeImgW = dMax(1.0, if (imageWidth.isFinite()) imageWidth else 1.0)
+    val safeImgH = dMax(1.0, if (imageHeight.isFinite()) imageHeight else 1.0)
+    val safeTargetW = dMax(1.0, if (target.width.isFinite()) target.width else 1.0)
+    val safeTargetH = dMax(1.0, if (target.height.isFinite()) target.height else 1.0)
+    val safeZoom = dClamp(
+        if (zoom.isFinite()) zoom else 1.0,
+        CustomWallpaperConfig.MIN_ZOOM,
+        CustomWallpaperConfig.MAX_ZOOM
+    )
+    val safeOx = dClamp(if (offsetX.isFinite()) offsetX else 0.0, -1.0, 1.0)
+    val safeOy = dClamp(if (offsetY.isFinite()) offsetY else 0.0, -1.0, 1.0)
+    val baseScale = dMax(safeTargetW / safeImgW, safeTargetH / safeImgH)
+    val scale = baseScale * safeZoom
+    val drawW = safeImgW * scale
+    val drawH = safeImgH * scale
+    val maxShiftX = dMax(0.0, (drawW - safeTargetW) * 0.5)
+    val maxShiftY = dMax(0.0, (drawH - safeTargetH) * 0.5)
+    val drawX = target.minX + (safeTargetW - drawW) * 0.5 + safeOx * maxShiftX
+    val drawY = target.minY + (safeTargetH - drawH) * 0.5 + safeOy * maxShiftY
+    return DashRect(x = drawX, y = drawY, width = drawW, height = drawH)
 }

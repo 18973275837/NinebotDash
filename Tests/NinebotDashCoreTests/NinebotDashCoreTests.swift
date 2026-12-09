@@ -7,6 +7,7 @@ import CoreMedia
 import CoreVideo
 import Darwin
 import Foundation
+import ImageIO
 import VideoToolbox
 import XCTest
 @testable import NinebotDashCore
@@ -9336,6 +9337,182 @@ final class NinebotDashCoreTests: XCTestCase {
             navSnap.timestamp = Date(timeIntervalSince1970: baseT + 200.0)
             try saveFrame("15_nav_5inch", rNav, navSnap, .fiveInch)
         }
+    }
+
+    func testCustomWallpaperGeometryStoreScrimAndPerThemeIsolation() throws {
+        // 1. Registry capability matrix: exactly 9 dark official themes opt in, all light/scene/community stay false.
+        let expectedSupported: Set<DashboardTheme> = [
+            .apexDial, .bladeSport, .cyberSport, .hyperdrive, .kinetikRace,
+            .motoSport, .navHud, .trackPro, .virtualCockpit
+        ]
+        let actualSupported = Set(DashboardTheme.allCases.filter { $0.capabilities.supportsCustomWallpaper })
+        XCTAssertEqual(actualSupported, expectedSupported)
+        for t in actualSupported {
+            XCTAssertFalse(t.isLightAppearance)
+            XCTAssertFalse(t.capabilities.usesFullScreenMap)
+        }
+
+        // 2. Clamping & safety floor enforcement
+        let unsafeCfg = CustomWallpaperConfig(
+            isEnabled: true,
+            zoom: 9.0,
+            offsetX: -5.0,
+            offsetY: .nan,
+            dimStrength: 0.0,
+            dynamicRidingVeil: true,
+            imageLuminance: 2.5,
+            revision: -4
+        ).clamped()
+        XCTAssertEqual(unsafeCfg.zoom, CustomWallpaperConfig.maxZoom, accuracy: 1e-6)
+        XCTAssertEqual(unsafeCfg.offsetX, -1.0, accuracy: 1e-6)
+        XCTAssertEqual(unsafeCfg.offsetY, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(unsafeCfg.dimStrength, CustomWallpaperConfig.minDimStrength, accuracy: 1e-6)
+        XCTAssertEqual(unsafeCfg.imageLuminance, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(unsafeCfg.revision, 0)
+
+        // 3. computeWallpaperDrawRect guarantees zero uncovered margins across all screen profiles, orientations, zoom & pan
+        let imageDims: [(Double, Double)] = [(1600, 900), (900, 1600), (1000, 1000), (480, 272)]
+        let profiles: [DashScreenProfile] = [.fourThreeInch, .fiveInch, .sevenInch, .zeehoSixTwoInch, .zeehoAE3FiveInch, .phoneFullScreen(aspectRatio: 21.0 / 9.0)]
+        for (iw, ih) in imageDims {
+            for sp in profiles {
+                let target = DashRect(x: 0, y: 0, width: sp.width, height: sp.height)
+                for z in [1.0, 1.75, 4.0] {
+                    for ox in [-1.0, 0.0, 1.0] {
+                        for oy in [-1.0, 0.0, 1.0] {
+                            let r = computeWallpaperDrawRect(
+                                imageWidth: iw, imageHeight: ih,
+                                target: target, zoom: z, offsetX: ox, offsetY: oy
+                            )
+                            XCTAssertLessThanOrEqual(r.minX, target.minX + 1e-6)
+                            XCTAssertLessThanOrEqual(r.minY, target.minY + 1e-6)
+                            XCTAssertGreaterThanOrEqual(r.maxX, target.maxX - 1e-6)
+                            XCTAssertGreaterThanOrEqual(r.maxY, target.maxY - 1e-6)
+                            XCTAssertEqual(r.width / r.height, iw / ih, accuracy: 1e-4)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Per-theme CustomWallpaperStore sanitization (downsample <=1600, transparent PNG -> black, luminance, isolation)
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NinebotDashWallpaperTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = CustomWallpaperStore(baseDirectory: tempDir)
+
+        func makeEncodedImage(width: Int, height: Int, r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat, asPNG: Bool) throws -> Data {
+            let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+            let ctx = try XCTUnwrap(CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: srgb,
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.setFillColor(red: r, green: g, blue: b, alpha: a)
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            let cg = try XCTUnwrap(ctx.makeImage())
+            let out = NSMutableData()
+            let uti = (asPNG ? "public.png" : "public.jpeg") as CFString
+            let dest = try XCTUnwrap(CGImageDestinationCreateWithData(out, uti, 1, nil))
+            CGImageDestinationAddImage(dest, cg, nil)
+            XCTAssertTrue(CGImageDestinationFinalize(dest))
+            return out as Data
+        }
+
+        // Reject unsupported light theme
+        let whiteLarge = try makeEncodedImage(width: 2400, height: 1200, r: 1, g: 1, b: 1, a: 1, asPNG: false)
+        XCTAssertThrowsError(try store.saveImportedImage(data: whiteLarge, for: .daylightClean))
+
+        // Import oversized white photo for cyberSport -> downsampled to <=1600, luminance ~1.0
+        let savedCyber = try store.saveImportedImage(data: whiteLarge, for: .cyberSport)
+        XCTAssertEqual(max(savedCyber.image.width, savedCyber.image.height), CustomWallpaperStore.maxPixelDimension)
+        XCTAssertGreaterThan(savedCyber.config.imageLuminance, 0.95)
+        XCTAssertTrue(store.hasImage(for: .cyberSport))
+        XCTAssertFalse(store.hasImage(for: .navHud))
+
+        // Import fully transparent PNG for navHud -> flattened onto pure black, luminance ~0.0
+        let transparentPNG = try makeEncodedImage(width: 400, height: 300, r: 0, g: 0, b: 0, a: 0, asPNG: true)
+        let savedNav = try store.saveImportedImage(data: transparentPNG, for: .navHud)
+        XCTAssertLessThan(savedNav.config.imageLuminance, 0.02)
+        XCTAssertEqual(store.themesWithImage(), Set([.cyberSport, .navHud]))
+
+        // Reload store from disk and confirm per-theme persistence
+        let reloadedStore = CustomWallpaperStore(baseDirectory: tempDir)
+        XCTAssertEqual(reloadedStore.themesWithImage(), Set([.cyberSport, .navHud]))
+        XCTAssertGreaterThan(reloadedStore.config(for: .cyberSport).imageLuminance, 0.95)
+        XCTAssertLessThan(reloadedStore.config(for: .navHud).imageLuminance, 0.02)
+        XCTAssertNotNil(reloadedStore.loadImage(for: .cyberSport))
+
+        // 5. Render verification across all 9 themes on 4.3" & 5":
+        //    - Pure white wallpaper under minimum dimming (0.38) while riding keeps corner/backdrop safely attenuated
+        //    - Parked (0 km/h, dynamicRidingVeil=true) is visibly brighter than riding (48 km/h)
+        //    - Binding wallpaper for theme A never leaks to theme B
+        let renderer = DashboardRenderer()
+        let minDimCfg = CustomWallpaperConfig(
+            isEnabled: true, zoom: 1.0, offsetX: 0.0, offsetY: 0.0,
+            dimStrength: CustomWallpaperConfig.minDimStrength,
+            dynamicRidingVeil: true, imageLuminance: 1.0, revision: 2
+        )
+        func cornerLuma(_ pb: CVPixelBuffer) -> Double {
+            CVPixelBufferLockBaseAddress(pb, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+            guard let base = CVPixelBufferGetBaseAddress(pb)?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+            let bpr = CVPixelBufferGetBytesPerRow(pb)
+            let off = 10 * bpr + 12 * 4
+            let b = Double(base[off]) / 255.0
+            let g = Double(base[off + 1]) / 255.0
+            let r = Double(base[off + 2]) / 255.0
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+
+        for theme in expectedSupported {
+            renderer.setCustomWallpaper(savedCyber.image, for: theme, config: minDimCfg)
+            let parkedSnap = TelemetrySnapshot(
+                speedKmh: 0.0, timestamp: Date(timeIntervalSinceReferenceDate: 1000.0),
+                wallpaper: minDimCfg.toPresentation(hasImage: true)
+            )
+            let ridingSnap = TelemetrySnapshot(
+                speedKmh: 48.0, timestamp: Date(timeIntervalSinceReferenceDate: 1010.0),
+                wallpaper: minDimCfg.toPresentation(hasImage: true)
+            )
+            let pbParked = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: parkedSnap, theme: theme, screenProfile: .fourThreeInch))
+            let pbRiding = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: ridingSnap, theme: theme, screenProfile: .fourThreeInch))
+            let lumaParked = cornerLuma(pbParked)
+            let lumaRiding = cornerLuma(pbRiding)
+            XCTAssertGreaterThan(lumaParked, 0.12, "\(theme.rawValue) parked wallpaper must be visibly present in full-bleed backdrop")
+            XCTAssertGreaterThan(lumaRiding, 0.05, "\(theme.rawValue) riding wallpaper must remain visible")
+            XCTAssertLessThan(lumaRiding, 0.45, "\(theme.rawValue) pure-white wallpaper must be attenuated by safety scrim while riding")
+            XCTAssertGreaterThan(lumaParked, lumaRiding + 0.04, "\(theme.rawValue) parked showcase must be brighter than riding protection")
+        }
+
+        // Theme isolation: wallpaper bound for cyberSport must NOT render on navHud
+        renderer.setCustomWallpaper(savedCyber.image, for: .cyberSport, config: minDimCfg)
+        let navSnap = TelemetrySnapshot(speedKmh: 48.0, timestamp: Date(timeIntervalSinceReferenceDate: 2000.0))
+        let pbNavClean = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: navSnap, theme: .navHud, screenProfile: .fiveInch))
+        XCTAssertEqual(cornerLuma(pbNavClean), 0.0, accuracy: 0.001, "Wallpaper bound for cyberSport must not leak to navHud")
+
+        // Clearing removes file & config
+        store.clearWallpaper(for: .cyberSport)
+        XCTAssertFalse(store.hasImage(for: .cyberSport))
+        XCTAssertTrue(store.hasImage(for: .navHud))
+
+        // 6. DashboardFrameGate wakes immediately on wallpaper revision change & keeps smooth parked<->riding veil transition
+        let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        var wpSnap = TelemetrySnapshot(
+            speedKmh: 0.0,
+            wallpaper: WallpaperPresentation(hasWallpaper: true, dimStrength: 0.55, dynamicRidingVeil: true, imageLuminance: 0.5, revision: 1)
+        )
+        XCTAssertTrue(gate.shouldSend(snapshot: wpSnap, theme: .cyberSport, uptime: 10.0))
+        XCTAssertFalse(gate.shouldSend(snapshot: wpSnap, theme: .cyberSport, uptime: 10.1))
+        wpSnap.wallpaper.revision = 2
+        XCTAssertTrue(gate.shouldSend(snapshot: wpSnap, theme: .cyberSport, uptime: 10.12), "Wallpaper revision bump must wake parked frame gate immediately")
+        wpSnap.speedKmh = 20.0
+        XCTAssertTrue(gate.shouldSend(snapshot: wpSnap, theme: .cyberSport, uptime: 11.0))
+        wpSnap.speedKmh = 0.0
+        XCTAssertTrue(gate.shouldSend(snapshot: wpSnap, theme: .cyberSport, uptime: 12.0))
+        XCTAssertTrue(gate.shouldSend(snapshot: wpSnap, theme: .cyberSport, uptime: 12.1), "Veil ease window should allow smooth parked reveal frames")
+        XCTAssertTrue(gate.shouldSend(snapshot: wpSnap, theme: .cyberSport, uptime: 15.0))
+        XCTAssertFalse(gate.shouldSend(snapshot: wpSnap, theme: .cyberSport, uptime: 15.1), "After 2.6s veil ease window completes, parked gate must throttle back to idle")
     }
 }
 

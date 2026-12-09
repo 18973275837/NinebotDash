@@ -11,6 +11,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
+import com.zyfzsi.ninebotdash.core.telemetry.CustomWallpaperConfig
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.renderer.generated.NitroEffectContext
@@ -68,6 +69,13 @@ class AndroidDashboardRenderer(
     var nitroEffectOverride: NitroEffectOverride? = null
     @Volatile
     private var dynamicMapBackdrop: Bitmap? = null
+    private data class BoundWallpaper(
+        val themeId: String,
+        val bitmap: Bitmap,
+        val config: CustomWallpaperConfig
+    )
+    @Volatile
+    private var activeWallpaper: BoundWallpaper? = null
     private val spriteCache = LinkedHashMap<String, Bitmap>(32, 0.75f, true)
     private var spriteCacheBytes: Int = 0
     private var spriteAssetIndex: Map<String, String>? = null
@@ -109,6 +117,24 @@ class AndroidDashboardRenderer(
 
     fun setDynamicMapBackdrop(bitmap: Bitmap?) {
         dynamicMapBackdrop = bitmap
+    }
+
+    /**
+     * Thread-safely binds a single active static custom wallpaper for [theme].
+     * Retains at most one decoded wallpaper Bitmap in memory and validates theme identity per frame
+     * so switching themes never flashes a previous theme's wallpaper.
+     */
+    fun setCustomWallpaper(
+        bitmap: Bitmap?,
+        theme: DashboardTheme?,
+        config: CustomWallpaperConfig = CustomWallpaperConfig()
+    ) {
+        val safeConfig = config.clamped()
+        activeWallpaper = if (bitmap != null && !bitmap.isRecycled && theme != null && theme.capabilities.supportsCustomWallpaper) {
+            BoundWallpaper(themeId = theme.rawValue, bitmap = bitmap, config = safeConfig)
+        } else {
+            null
+        }
     }
 
     private fun estimateBitmapBytes(bmp: Bitmap): Int {
@@ -207,9 +233,31 @@ class AndroidDashboardRenderer(
         ensureBitmapSize(renderW, renderH)
 
         rawCanvas.drawColor(Color.BLACK)
-        dashCanvas.bind(rawCanvas, screenProfile)
+        val boundWp = activeWallpaper?.takeIf {
+            theme.capabilities.supportsCustomWallpaper &&
+                it.themeId == theme.rawValue &&
+                it.config.isEnabled &&
+                !it.bitmap.isRecycled
+        }
+        val effectiveSnapshot = if (boundWp != null) {
+            if (snapshot.wallpaper.hasWallpaper) {
+                snapshot
+            } else {
+                snapshot.copy(wallpaper = boundWp.config.toPresentation(hasImage = true))
+            }
+        } else if (snapshot.wallpaper.hasWallpaper) {
+            snapshot.copy(wallpaper = snapshot.wallpaper.copy(hasWallpaper = false))
+        } else {
+            snapshot
+        }
+        dashCanvas.bind(
+            newCanvas = rawCanvas,
+            newScreen = screenProfile,
+            wallpaperBitmap = boundWp?.bitmap,
+            wallpaperConfig = boundWp?.config
+        )
 
-        stepNitroOverlayFX(nitroFX, snapshot, theme.rawValue)
+        stepNitroOverlayFX(nitroFX, effectiveSnapshot, theme.rawValue)
         val override = nitroEffectOverride
         val nitroFullyOpaque = if (override != null) {
             override.opaqueTakeover && defaultNitroEffectIsFullyOpaque(nitroFX)
@@ -260,9 +308,9 @@ class AndroidDashboardRenderer(
                 dashCanvas.screen = DashScreenProfile.FIVE_INCH
             }
 
-            dispatchGeneratedTheme(theme, dashCanvas, powerFX, reactiveFX, snapshot)
+            dispatchGeneratedTheme(theme, dashCanvas, powerFX, reactiveFX, effectiveSnapshot)
             // Shared rain alert strip on top of every theme (Spec §3.4).
-            drawWeatherAlertBanner(dashCanvas, snapshot)
+            drawWeatherAlertBanner(dashCanvas, effectiveSnapshot)
 
             if (needsZeehoViewport || needsLegacyViewport) {
                 dashCanvas.restore()

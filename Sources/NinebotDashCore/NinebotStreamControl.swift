@@ -231,6 +231,7 @@ public final class DashboardFrameGate {
         var nitroActive: Bool
         var nitroBucket: Int
         var gearKey: String
+        var wallpaperKey: String
     }
 
     private var lastSentState: VisualState?
@@ -241,6 +242,8 @@ public final class DashboardFrameGate {
     private var lastNavTransitionUptime: Double = -.infinity
     private var lastGearKey: String? = nil
     private var lastGearTransitionUptime: Double = -.infinity
+    private var lastWallpaperRidingActive: Bool? = nil
+    private var lastWallpaperVeilTransitionUptime: Double = -.infinity
 
     public init(idleKeepaliveInterval: Double = 0.5) {
         self.idleKeepaliveInterval = max(0.2, idleKeepaliveInterval)
@@ -255,6 +258,8 @@ public final class DashboardFrameGate {
         lastNavTransitionUptime = -.infinity
         lastGearKey = nil
         lastGearTransitionUptime = -.infinity
+        lastWallpaperRidingActive = nil
+        lastWallpaperVeilTransitionUptime = -.infinity
     }
 
     /// Returns true if this frame should be encoded and sent to the Ninebot dashboard.
@@ -307,6 +312,34 @@ public final class DashboardFrameGate {
         let gearHoldWindow = theme.capabilities.requiresNinebotBLE ? 1.25 : 0.90
         let gearTransitionActive = (now - lastGearTransitionUptime) < gearHoldWindow
 
+        let wallpaperActive = theme.capabilities.supportsCustomWallpaper && s.wallpaper.hasWallpaper
+        let currentWallpaperKey: String
+        if wallpaperActive {
+            let dimPct = Int((s.wallpaper.dimStrength * 100.0).rounded())
+            currentWallpaperKey = "\(s.wallpaper.revision)|\(dimPct)|\(s.wallpaper.dynamicRidingVeil ? 1 : 0)"
+        } else {
+            currentWallpaperKey = ""
+        }
+        if wallpaperActive && s.wallpaper.dynamicRidingVeil {
+            let ridingNow: Bool
+            if speed >= 3.0 {
+                ridingNow = true
+            } else if speed <= 1.2 {
+                ridingNow = false
+            } else {
+                ridingNow = lastWallpaperRidingActive ?? false
+            }
+            if let prevRiding = lastWallpaperRidingActive, prevRiding != ridingNow {
+                lastWallpaperVeilTransitionUptime = now
+            }
+            lastWallpaperRidingActive = ridingNow
+        } else {
+            lastWallpaperRidingActive = nil
+        }
+        let wallpaperVeilTransitionActive = wallpaperActive
+            && s.wallpaper.dynamicRidingVeil
+            && (now - lastWallpaperVeilTransitionUptime) < 2.6
+
         let current = VisualState(
             theme: theme,
             isSimulated: s.isSimulated,
@@ -338,7 +371,8 @@ public final class DashboardFrameGate {
             weatherKey: "\(s.weather.rainAlert)|\(s.weather.alertText)",
             nitroActive: nitroActiveNow,
             nitroBucket: s.nitro.isEnabled ? Int(s.nitro.levelPercent.rounded()) : -1,
-            gearKey: currentGearKey
+            gearKey: currentGearKey,
+            wallpaperKey: currentWallpaperKey
         )
         // Rain banner fade-in / hold / fade-out must not be throttled to 2 FPS at a standstill.
         let weatherBannerActive = s.weather.bannerActive(clockSec: s.timestamp.timeIntervalSinceReferenceDate)
@@ -350,6 +384,7 @@ public final class DashboardFrameGate {
             || nitroFXActive
             || navTransitionActive
             || gearTransitionActive
+            || wallpaperVeilTransitionActive
             || redlineActive
             || maxPowerStrobe
             || significantG

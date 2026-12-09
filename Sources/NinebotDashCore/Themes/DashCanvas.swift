@@ -477,6 +477,10 @@ public protocol DashCanvas: AnyObject {
         alpha: Double,
         additive: Bool
     )
+    /// True when the renderer has an active static custom wallpaper bound for this frame.
+    var hasCustomWallpaper: Bool { get }
+    /// Draws the active custom wallpaper full-bleed inside `rect` with bounded AspectFill pan/zoom.
+    func drawCustomWallpaper(rect: DashRect)
 }
 
 public extension DashCanvas {
@@ -570,6 +574,10 @@ public extension DashCanvas {
             scaleX: scaleX, scaleY: scaleY, alpha: alpha, additive: additive
         )
     }
+
+    var hasCustomWallpaper: Bool { false }
+
+    func drawCustomWallpaper(rect: DashRect) {}
 }
 
 // MARK: - Platform-Agnostic Helpers (Identical Signatures in Swift & Kotlin)
@@ -676,4 +684,33 @@ public func hashUnit(_ i: Int, _ salt: Int) -> Double {
     x = (x ^ (x >> 13)) &* 1_274_126_177
     x = x ^ (x >> 16)
     return Double(x & 0xFFFF) / 65_536.0
+}
+
+/// Computes a bounded AspectFill destination rectangle for drawing a custom wallpaper image
+/// of size `imageWidth x imageHeight` inside `target` with `zoom` in `[1, 4]` and normalized
+/// pan `offsetX`/`offsetY` in `[-1, 1]`. Guarantees zero uncovered black gaps on any aspect ratio.
+public func computeWallpaperDrawRect(
+    imageWidth: Double,
+    imageHeight: Double,
+    target: DashRect,
+    zoom: Double,
+    offsetX: Double,
+    offsetY: Double
+) -> DashRect {
+    let safeImgW = dMax(1.0, imageWidth.isFinite ? imageWidth : 1.0)
+    let safeImgH = dMax(1.0, imageHeight.isFinite ? imageHeight : 1.0)
+    let safeTargetW = dMax(1.0, target.width.isFinite ? target.width : 1.0)
+    let safeTargetH = dMax(1.0, target.height.isFinite ? target.height : 1.0)
+    let safeZoom = dClamp(zoom.isFinite ? zoom : 1.0, CustomWallpaperConfig.minZoom, CustomWallpaperConfig.maxZoom)
+    let safeOx = dClamp(offsetX.isFinite ? offsetX : 0.0, -1.0, 1.0)
+    let safeOy = dClamp(offsetY.isFinite ? offsetY : 0.0, -1.0, 1.0)
+    let baseScale = dMax(safeTargetW / safeImgW, safeTargetH / safeImgH)
+    let scale = baseScale * safeZoom
+    let drawW = safeImgW * scale
+    let drawH = safeImgH * scale
+    let maxShiftX = dMax(0.0, (drawW - safeTargetW) * 0.5)
+    let maxShiftY = dMax(0.0, (drawH - safeTargetH) * 0.5)
+    let drawX = target.minX + (safeTargetW - drawW) * 0.5 + safeOx * maxShiftX
+    let drawY = target.minY + (safeTargetH - drawH) * 0.5 + safeOy * maxShiftY
+    return DashRect(x: drawX, y: drawY, width: drawW, height: drawH)
 }

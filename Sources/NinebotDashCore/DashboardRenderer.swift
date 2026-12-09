@@ -71,6 +71,9 @@ public final class DashboardRenderer {
     private var spriteURLIndex: [String: URL]?
     private var missingImages: Set<String> = []
     private var dynamicMapBackdrop: CGImage?
+    private var customWallpaperThemeId: String?
+    private var customWallpaperImage: CGImage?
+    private var customWallpaperConfig: CustomWallpaperConfig = CustomWallpaperConfig()
     private let powerFX = PowerFXState()
     private let reactiveFX = ReactiveThemeState()
     private let nitroFX = NitroOverlayFXState()
@@ -107,6 +110,28 @@ public final class DashboardRenderer {
     public func setDynamicMapBackdrop(_ image: CGImage?) {
         imageCacheLock.withLock {
             dynamicMapBackdrop = image
+        }
+    }
+
+    /// Thread-safely binds a single active static custom wallpaper for `theme`.
+    /// Only one decoded wallpaper image is retained in memory at a time; binding for a specific
+    /// theme prevents stale-frame flash during theme transitions.
+    public func setCustomWallpaper(
+        _ image: CGImage?,
+        for theme: DashboardTheme?,
+        config: CustomWallpaperConfig = CustomWallpaperConfig()
+    ) {
+        let safeConfig = config.clamped()
+        imageCacheLock.withLock {
+            if let image, let theme, theme.capabilities.supportsCustomWallpaper {
+                customWallpaperThemeId = theme.rawValue
+                customWallpaperImage = image
+                customWallpaperConfig = safeConfig
+            } else {
+                customWallpaperThemeId = nil
+                customWallpaperImage = nil
+                customWallpaperConfig = CustomWallpaperConfig(isEnabled: false)
+            }
         }
     }
 
@@ -149,14 +174,35 @@ public final class DashboardRenderer {
         ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
         ctx.fill(CGRect(x: 0, y: 0, width: renderW, height: renderH))
 
+        let boundWallpaper: (image: CGImage, config: CustomWallpaperConfig)? = imageCacheLock.withLock {
+            guard theme.capabilities.supportsCustomWallpaper,
+                  customWallpaperThemeId == theme.rawValue,
+                  customWallpaperConfig.isEnabled,
+                  let img = customWallpaperImage else {
+                return nil
+            }
+            return (img, customWallpaperConfig)
+        }
+
+        var effectiveSnapshot = snapshot
+        if let wp = boundWallpaper {
+            if !effectiveSnapshot.wallpaper.hasWallpaper {
+                effectiveSnapshot.wallpaper = wp.config.toPresentation(hasImage: true)
+            }
+        } else if effectiveSnapshot.wallpaper.hasWallpaper {
+            effectiveSnapshot.wallpaper.hasWallpaper = false
+        }
+
         let canvas = CoreGraphicsDashCanvas(
             ctx: ctx,
             screen: screenProfile,
             colorSpace: colorSpace,
-            fontProvider: self
+            fontProvider: self,
+            customWallpaperImage: boundWallpaper?.image,
+            customWallpaperConfig: boundWallpaper?.config
         )
 
-        stepNitroOverlayFX(fx: nitroFX, s: snapshot, themeKey: theme.rawValue)
+        stepNitroOverlayFX(fx: nitroFX, s: effectiveSnapshot, themeKey: theme.rawValue)
         let nitroFullyOpaque: Bool
         if let override = nitroEffectOverride {
             nitroFullyOpaque = override.opaqueTakeover && defaultNitroEffectIsFullyOpaque(nitroFX)
@@ -217,10 +263,10 @@ public final class DashboardRenderer {
                 canvas: canvas,
                 powerFX: powerFX,
                 reactiveFX: reactiveFX,
-                snapshot: snapshot
+                snapshot: effectiveSnapshot
             )
             // Shared rain alert strip on top of every theme (Spec §3.4).
-            drawWeatherAlertBanner(canvas: canvas, s: snapshot)
+            drawWeatherAlertBanner(canvas: canvas, s: effectiveSnapshot)
 
             if needsZeehoViewport || needsLegacyViewport {
                 canvas.restore()
@@ -608,14 +654,50 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
     private let ctx: CGContext
     private let colorSpace: CGColorSpace
     private let fontProvider: DashboardRenderer
+    private let customWallpaperImage: CGImage?
+    private let customWallpaperConfig: CustomWallpaperConfig?
     private var currentFontDesign: DashFontDesign = .standard
     private var fontDesignStack: [DashFontDesign] = []
 
-    init(ctx: CGContext, screen: DashScreenProfile, colorSpace: CGColorSpace, fontProvider: DashboardRenderer) {
+    init(
+        ctx: CGContext,
+        screen: DashScreenProfile,
+        colorSpace: CGColorSpace,
+        fontProvider: DashboardRenderer,
+        customWallpaperImage: CGImage? = nil,
+        customWallpaperConfig: CustomWallpaperConfig? = nil
+    ) {
         self.ctx = ctx
         self.screen = screen
         self.colorSpace = colorSpace
         self.fontProvider = fontProvider
+        self.customWallpaperImage = customWallpaperImage
+        self.customWallpaperConfig = customWallpaperConfig
+    }
+
+    var hasCustomWallpaper: Bool {
+        customWallpaperImage != nil && customWallpaperConfig != nil
+    }
+
+    func drawCustomWallpaper(rect: DashRect) {
+        guard let img = customWallpaperImage, let cfg = customWallpaperConfig,
+              rect.width > 0.0, rect.height > 0.0 else { return }
+        let dest = computeWallpaperDrawRect(
+            imageWidth: Double(img.width),
+            imageHeight: Double(img.height),
+            target: rect,
+            zoom: cfg.zoom,
+            offsetX: cfg.offsetX,
+            offsetY: cfg.offsetY
+        )
+        ctx.saveGState()
+        ctx.clip(to: cgRect(rect))
+        ctx.interpolationQuality = .high
+        // Flip local Y inside the flipped top-left-origin CGContext so CGImage draws right-side-up.
+        ctx.translateBy(x: CGFloat(dest.x), y: CGFloat(dest.y + dest.height))
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: CGFloat(dest.width), height: CGFloat(dest.height)))
+        ctx.restoreGState()
     }
 
     func save() {

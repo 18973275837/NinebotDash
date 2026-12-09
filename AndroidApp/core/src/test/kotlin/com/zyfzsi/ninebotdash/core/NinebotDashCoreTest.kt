@@ -5504,4 +5504,68 @@ class NinebotDashCoreTest {
         client.syncBarrier()
         client.shutdown()
     }
+
+    @Test
+    fun customWallpaperCapabilityMatrixConfigClampingAndFrameGate() {
+        val expectedSupported = setOf(
+            DashboardTheme.APEX_DIAL,
+            DashboardTheme.BLADE_SPORT,
+            DashboardTheme.CYBER_SPORT,
+            DashboardTheme.HYPERDRIVE,
+            DashboardTheme.KINETIK_RACE,
+            DashboardTheme.MOTO_SPORT,
+            DashboardTheme.NAV_HUD,
+            DashboardTheme.TRACK_PRO,
+            DashboardTheme.VIRTUAL_COCKPIT
+        )
+        val actualSupported = DashboardTheme.entries
+            .filter { it.capabilities.supportsCustomWallpaper }
+            .toSet()
+        assertEquals(expectedSupported, actualSupported)
+        for (theme in actualSupported) {
+            assertFalse(theme.isLightAppearance)
+            assertFalse(theme.capabilities.usesFullScreenMap)
+        }
+
+        val clamped = CustomWallpaperConfig(
+            isEnabled = true,
+            zoom = 9.0,
+            offsetX = -3.0,
+            offsetY = Double.NaN,
+            dimStrength = 0.05,
+            dynamicRidingVeil = true,
+            imageLuminance = 2.0,
+            revision = -2
+        ).clamped()
+        assertEquals(CustomWallpaperConfig.MAX_ZOOM, clamped.zoom, 1e-6)
+        assertEquals(-1.0, clamped.offsetX, 1e-6)
+        assertEquals(0.0, clamped.offsetY, 1e-6)
+        assertEquals(CustomWallpaperConfig.MIN_DIM_STRENGTH, clamped.dimStrength, 1e-6)
+        assertEquals(1.0, clamped.imageLuminance, 1e-6)
+        assertEquals(0, clamped.revision)
+
+        val gate = DashboardFrameGate(idleKeepaliveInterval = 0.5)
+        var wpSnap = TelemetrySnapshot(
+            speedKmh = 0.0,
+            wallpaper = WallpaperPresentation(
+                hasWallpaper = true,
+                dimStrength = 0.55,
+                dynamicRidingVeil = true,
+                imageLuminance = 0.5,
+                revision = 1
+            )
+        )
+        assertTrue(gate.shouldSend(wpSnap, DashboardTheme.CYBER_SPORT, uptime = 10.0))
+        assertFalse(gate.shouldSend(wpSnap, DashboardTheme.CYBER_SPORT, uptime = 10.1))
+        wpSnap = wpSnap.copy(wallpaper = wpSnap.wallpaper.copy(revision = 2))
+        assertTrue(gate.shouldSend(wpSnap, DashboardTheme.CYBER_SPORT, uptime = 10.12))
+
+        wpSnap = wpSnap.copy(speedKmh = 20.0)
+        assertTrue(gate.shouldSend(wpSnap, DashboardTheme.CYBER_SPORT, uptime = 11.0))
+        wpSnap = wpSnap.copy(speedKmh = 0.0)
+        assertTrue(gate.shouldSend(wpSnap, DashboardTheme.CYBER_SPORT, uptime = 12.0))
+        assertTrue(gate.shouldSend(wpSnap, DashboardTheme.CYBER_SPORT, uptime = 12.1))
+        assertTrue(gate.shouldSend(wpSnap, DashboardTheme.CYBER_SPORT, uptime = 15.0))
+        assertFalse(gate.shouldSend(wpSnap, DashboardTheme.CYBER_SPORT, uptime = 15.1))
+    }
 }

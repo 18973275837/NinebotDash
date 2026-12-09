@@ -231,6 +231,7 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
     private var simTimer: DispatchSourceTimer?
     private var lastSimTick: TimeInterval = 0
     private var activeSimConfig: (theme: DashboardTheme, scenario: GalleryPreviewScenario, screen: GalleryPreviewScreen, keepout: Bool)?
+    private var boundLiveWallpaperKey: String = ""
 
     private static var referenceThumbnailDate: Date {
         Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()) ?? Date()
@@ -240,12 +241,45 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
         simTimer?.cancel()
     }
 
+    private func bindWallpaperOnQueue(
+        renderer: DashboardRenderer,
+        theme: DashboardTheme,
+        store: CustomWallpaperStore,
+        trackLiveCache: Bool
+    ) {
+        guard theme.capabilities.supportsCustomWallpaper, store.hasImage(for: theme) else {
+            if !trackLiveCache || boundLiveWallpaperKey != "" {
+                renderer.setCustomWallpaper(nil, for: nil)
+                if trackLiveCache { boundLiveWallpaperKey = "" }
+            }
+            return
+        }
+        let cfg = store.config(for: theme)
+        guard cfg.isEnabled else {
+            if !trackLiveCache || boundLiveWallpaperKey != "" {
+                renderer.setCustomWallpaper(nil, for: nil)
+                if trackLiveCache { boundLiveWallpaperKey = "" }
+            }
+            return
+        }
+        let key = "\(theme.rawValue)|\(cfg.revision)"
+        if trackLiveCache && boundLiveWallpaperKey == key {
+            return
+        }
+        let img = store.loadImage(for: theme)
+        renderer.setCustomWallpaper(img, for: theme, config: cfg)
+        if trackLiveCache {
+            boundLiveWallpaperKey = img != nil ? key : ""
+        }
+    }
+
     func updatePreview(
         theme: DashboardTheme,
         scenario: GalleryPreviewScenario,
         screen: GalleryPreviewScreen,
         keepoutGuides: Bool,
-        simulateRide: Bool
+        simulateRide: Bool,
+        wallpaperStore: CustomWallpaperStore
     ) {
         requestID &+= 1
         let currentID = requestID
@@ -254,6 +288,7 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
         queue.async { [weak self] in
             guard let self else { return }
             self.activeSimConfig = (theme, scenario, screen, keepoutGuides)
+            self.bindWallpaperOnQueue(renderer: self.liveRenderer, theme: theme, store: wallpaperStore, trackLiveCache: true)
 
             if simulateRide {
                 self.ensureSimulationTimerOnQueue()
@@ -288,6 +323,14 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
         }
     }
 
+    func invalidateWallpaperThumbnails() {
+        let supported = Set(DashboardTheme.allCases.filter { $0.capabilities.supportsCustomWallpaper })
+        thumbnails = thumbnails.filter { !supported.contains($0.key.theme) }
+        queue.async { [weak self] in
+            self?.boundLiveWallpaperKey = ""
+        }
+    }
+
     func pauseSimulation() {
         queue.async { [weak self] in
             self?.stopSimulationTimerOnQueue()
@@ -297,7 +340,8 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
     func warmThumbnails(
         themes: [DashboardTheme],
         screen: GalleryPreviewScreen,
-        scenario: GalleryPreviewScenario
+        scenario: GalleryPreviewScenario,
+        wallpaperStore: CustomWallpaperStore
     ) {
         thumbGeneration &+= 1
         let gen = thumbGeneration
@@ -315,6 +359,7 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
             for theme in missing {
                 if self.thumbGeneration != gen { return }
                 let key = GalleryThumbnailKey(theme: theme, screen: screen, scenario: scenario)
+                self.bindWallpaperOnQueue(renderer: self.thumbnailRenderer, theme: theme, store: wallpaperStore, trackLiveCache: false)
                 guard let pb = self.thumbnailRenderer.renderPixelBuffer(
                     snapshot: snap,
                     theme: theme,
@@ -323,8 +368,10 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
                 ),
                       let fullCG = self.thumbnailRenderer.makeCGImage(from: pb),
                       let scaledCG = self.downscale(fullCG, width: thumbW, height: thumbH) else {
+                    self.thumbnailRenderer.setCustomWallpaper(nil, for: nil)
                     continue
                 }
+                self.thumbnailRenderer.setCustomWallpaper(nil, for: nil)
                 DispatchQueue.main.async {
                     if self.thumbnails.count >= 60 {
                         self.thumbnails = self.thumbnails.filter { $0.key.screen == screen && $0.key.scenario == scenario }
@@ -405,6 +452,7 @@ struct ThemeGalleryView: View {
     @State private var isSimulatingRide: Bool = false
     @State private var showKeepoutGuides: Bool = false
     @State private var showDetailSheet: Bool = false
+    @State private var showWallpaperEditor: Bool = false
     @State private var isZoomed: Bool = false
     @Namespace private var categoryUnderlineNamespace
 
@@ -543,6 +591,10 @@ struct ThemeGalleryView: View {
         .onChange(of: previewScenario) { _ in refreshPreviewAndThumbnails() }
         .onChange(of: previewScreen) { _ in refreshPreviewAndThumbnails() }
         .onChange(of: showKeepoutGuides) { _ in syncPreviewState() }
+        .onChange(of: controller.wallpaperChangeCounter) { _ in
+            previewEngine.invalidateWallpaperThumbnails()
+            refreshPreviewAndThumbnails()
+        }
         .sheet(isPresented: $showDetailSheet) {
             ThemeDetailSheet(
                 theme: inspectedTheme,
@@ -551,6 +603,17 @@ struct ThemeGalleryView: View {
                 onToggleFavorite: { toggleFavorite(inspectedTheme) }
             )
             .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showWallpaperEditor) {
+            CustomWallpaperEditorView(
+                controller: controller,
+                theme: inspectedTheme,
+                initialScreenProfile: previewScreen.profile,
+                embedsInNavigationStack: true,
+                allowThemeSwitching: false
+            )
+            .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
         .overlay {
@@ -572,7 +635,8 @@ struct ThemeGalleryView: View {
             scenario: previewScenario,
             screen: previewScreen,
             keepoutGuides: showKeepoutGuides,
-            simulateRide: shouldRunSimulation
+            simulateRide: shouldRunSimulation,
+            wallpaperStore: controller.wallpaperStore
         )
     }
 
@@ -582,7 +646,8 @@ struct ThemeGalleryView: View {
         previewEngine.warmThumbnails(
             themes: DashboardTheme.allCases,
             screen: previewScreen,
-            scenario: previewScenario
+            scenario: previewScenario,
+            wallpaperStore: controller.wallpaperStore
         )
     }
 
@@ -673,6 +738,36 @@ struct ThemeGalleryView: View {
                     onSelect: { previewScenario = $0 }
                 )
                 screenPickerMenu
+            }
+
+            if inspectedTheme.capabilities.supportsCustomWallpaper {
+                let hasWallpaper = controller.hasCustomWallpaperImage(for: inspectedTheme)
+                let activeWallpaper = controller.isCustomWallpaperActive(for: inspectedTheme)
+                Button {
+                    showWallpaperEditor = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: activeWallpaper ? "photo.fill" : "photo.on.rectangle.angled")
+                            .font(.caption.weight(.semibold))
+                        Text(activeWallpaper ? "已设置专属壁纸 · 调整构图与护读" : (hasWallpaper ? "专属壁纸已暂停 · 点击管理" : "自定义「\(inspectedTheme.displayName)」静态壁纸"))
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.bold))
+                            .opacity(0.75)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .background(activeWallpaper ? DS.green.opacity(0.14) : DS.accent.opacity(0.12))
+                    .foregroundStyle(activeWallpaper ? DS.green : DS.accentText)
+                    .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
+                            .stroke((activeWallpaper ? DS.green : DS.accent).opacity(0.28), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
             }
         }
         .padding(10)
@@ -1432,6 +1527,9 @@ private struct ThemeDetailSheet: View {
         }
         if theme.isContinuousDynamic {
             tags.append(("常驻动效", DS.purple))
+        }
+        if theme.capabilities.supportsCustomWallpaper {
+            tags.append(("支持自定义壁纸", DS.green))
         }
         if theme.capabilities.hasCustomNitroEffect {
             tags.append(("专属氮气特效", DS.purple))

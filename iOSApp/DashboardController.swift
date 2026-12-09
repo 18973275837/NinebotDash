@@ -74,6 +74,8 @@ private final class RenderPipeline {
     private var navSimpleModeEnabled: Bool = false
     private var weatherAlertEnabled: Bool = true
     private var nitroConfig: NitroBoostConfig = .default
+    private var activeWallpaperTheme: DashboardTheme? = nil
+    private var activeWallpaperPresentation: WallpaperPresentation = WallpaperPresentation()
     private var wasNitroActive: Bool = false
     private var bleSpeedHistory: [Double] = []
     private var lastBLEHistoryAt: Double = 0
@@ -223,6 +225,22 @@ private final class RenderPipeline {
         }
     }
 
+    func setCustomWallpaper(
+        _ image: CGImage?,
+        for theme: DashboardTheme?,
+        config: CustomWallpaperConfig
+    ) {
+        let presentation = config.toPresentation(hasImage: image != nil)
+        renderer.setCustomWallpaper(image, for: theme, config: config)
+        lock.withLock {
+            self.activeWallpaperTheme = (image != nil && theme?.capabilities.supportsCustomWallpaper == true) ? theme : nil
+            self.activeWallpaperPresentation = presentation
+        }
+        queue.async { [weak self] in
+            self?.frameGate.reset()
+        }
+    }
+
     func startTimer(fps: Int) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -271,12 +289,16 @@ private final class RenderPipeline {
         var curDemoNitroState = "auto"
         var curPhoneProfile: DashScreenProfile? = nil
         var curNorthUp = false
+        var curWallpaperTheme: DashboardTheme? = nil
+        var curWallpaperPresentation = WallpaperPresentation()
         let (curTheme, curModel, curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curStreaming, curAntiPreempt, curForeground, curTarget, curBat, curChg, curBatCfg, curXiaoha, curAmapKey, curDarkMap, curSimpleNav) = lock.withLock {
             curWeatherAlert = weatherAlertEnabled
             curNitroCfg = nitroConfig
             curDemoNitroState = demoNitroState
             curPhoneProfile = phoneDashboardProfile
             curNorthUp = navNorthUpEnabled
+            curWallpaperTheme = activeWallpaperTheme
+            curWallpaperPresentation = activeWallpaperPresentation
             return (theme, dashboardModel, demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, streaming, antiPreemptKeepalive, appForeground, targetIP, batteryLevel, isCharging, batterySettings, xiaohaReading, amapKey, darkMapBackdropEnabled, navSimpleModeEnabled)
         }
         let hasHTTPStream = previewServer.hasActiveStreamClients
@@ -667,6 +689,12 @@ private final class RenderPipeline {
             }
         }
 
+        if curTheme.capabilities.supportsCustomWallpaper && curWallpaperTheme == curTheme {
+            snap.wallpaper = curWallpaperPresentation
+        } else {
+            snap.wallpaper = WallpaperPresentation()
+        }
+
         lastSnapshot = snap
 
         let needHTTPJPEG = hasHTTPStream && (now - lastHTTPPreviewEncodeUptime) >= 0.065
@@ -796,10 +824,14 @@ private final class RenderPipeline {
         var curTheme: DashboardTheme = .motoSport
         var curDarkMap = true
         var curNorthUp = false
+        var curWallpaperTheme: DashboardTheme? = nil
+        var curWallpaperPresentation = WallpaperPresentation()
         let (curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curBat, curChg, curBatCfg, curXiaoha, curSimpleNav, curForeground, curStreaming, curWeatherAlert, curAmapKey) = lock.withLock {
             curTheme = theme
             curDarkMap = darkMapBackdropEnabled
             curNorthUp = navNorthUpEnabled
+            curWallpaperTheme = activeWallpaperTheme
+            curWallpaperPresentation = activeWallpaperPresentation
             return (demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, batteryLevel, isCharging, batterySettings, xiaohaReading, navSimpleModeEnabled, appForeground, streaming, weatherAlertEnabled, amapKey)
         }
         var snap: TelemetrySnapshot
@@ -992,6 +1024,12 @@ private final class RenderPipeline {
                 alertSinceSec: demoWeatherSinceSec
             )
         }
+        if curTheme.capabilities.supportsCustomWallpaper && curWallpaperTheme == curTheme {
+            snap.wallpaper = curWallpaperPresentation
+        } else {
+            snap.wallpaper = WallpaperPresentation()
+        }
+
         lastSnapshot = snap
         return snap
     }
@@ -1109,8 +1147,136 @@ final class DashboardController: ObservableObject {
         didSet {
             UserDefaults.standard.set(selectedTheme.rawValue, forKey: "nd_theme")
             pipeline.update(theme: selectedTheme)
+            syncActiveThemeWallpaperToPipeline()
             syncGearPollingModeToBLEClient()
             syncTFTNaviThemeToBLEClient(forceSend: false)
+        }
+    }
+
+    /// Per-theme custom static wallpaper store & published metadata (only the active theme's
+    /// single decoded image is held in the live renderer; others stay on disk until needed).
+    let wallpaperStore = CustomWallpaperStore()
+    @Published private(set) var wallpaperThemesWithImage: Set<DashboardTheme> = []
+    @Published private(set) var wallpaperConfigs: [DashboardTheme: CustomWallpaperConfig] = [:]
+    @Published private(set) var wallpaperChangeCounter: Int = 0
+    private let wallpaperIOQueue = DispatchQueue(label: "NinebotDash.wallpaperIO", qos: .userInitiated)
+    private var wallpaperLoadGeneration: UInt64 = 0
+
+    func wallpaperConfig(for theme: DashboardTheme) -> CustomWallpaperConfig {
+        (wallpaperConfigs[theme] ?? wallpaperStore.config(for: theme)).clamped()
+    }
+
+    func hasCustomWallpaperImage(for theme: DashboardTheme) -> Bool {
+        theme.capabilities.supportsCustomWallpaper && wallpaperThemesWithImage.contains(theme)
+    }
+
+    func isCustomWallpaperActive(for theme: DashboardTheme) -> Bool {
+        hasCustomWallpaperImage(for: theme) && wallpaperConfig(for: theme).isEnabled
+    }
+
+    func loadCustomWallpaperImage(for theme: DashboardTheme) async -> CGImage? {
+        guard theme.capabilities.supportsCustomWallpaper else { return nil }
+        let store = wallpaperStore
+        return await withCheckedContinuation { cont in
+            wallpaperIOQueue.async {
+                cont.resume(returning: store.loadImage(for: theme))
+            }
+        }
+    }
+
+    func importCustomWallpaper(data: Data, for theme: DashboardTheme) async throws -> (CGImage, CustomWallpaperConfig) {
+        let store = wallpaperStore
+        let result: (image: CGImage, config: CustomWallpaperConfig) = try await withCheckedThrowingContinuation { cont in
+            wallpaperIOQueue.async {
+                do {
+                    cont.resume(returning: try store.saveImportedImage(data: data, for: theme))
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+        }
+        wallpaperThemesWithImage.insert(theme)
+        wallpaperConfigs[theme] = result.config
+        wallpaperChangeCounter &+= 1
+        if theme == selectedTheme {
+            wallpaperLoadGeneration &+= 1
+            pipeline.setCustomWallpaper(result.image, for: theme, config: result.config)
+        }
+        appendLog("已为「\(theme.displayName)」保存自定义静态壁纸（亮度 \(Int((result.config.imageLuminance * 100.0).rounded()))%）", category: "SYS")
+        return (result.image, result.config)
+    }
+
+    func updateCustomWallpaperConfig(
+        _ config: CustomWallpaperConfig,
+        for theme: DashboardTheme,
+        loadedImage: CGImage? = nil
+    ) {
+        guard theme.capabilities.supportsCustomWallpaper else { return }
+        let prevRev = wallpaperConfigs[theme]?.revision ?? 0
+        var next = config.clamped()
+        next.revision = max(prevRev + 1, next.revision)
+        wallpaperConfigs[theme] = next
+        wallpaperChangeCounter &+= 1
+
+        let store = wallpaperStore
+        wallpaperIOQueue.async {
+            store.updateConfig(next, for: theme)
+        }
+
+        if theme == selectedTheme {
+            if !next.isEnabled || !wallpaperThemesWithImage.contains(theme) {
+                wallpaperLoadGeneration &+= 1
+                pipeline.setCustomWallpaper(nil, for: nil, config: next)
+            } else if let img = loadedImage {
+                wallpaperLoadGeneration &+= 1
+                pipeline.setCustomWallpaper(img, for: theme, config: next)
+            } else {
+                syncActiveThemeWallpaperToPipeline()
+            }
+        }
+    }
+
+    func clearCustomWallpaper(for theme: DashboardTheme) {
+        wallpaperThemesWithImage.remove(theme)
+        wallpaperConfigs.removeValue(forKey: theme)
+        wallpaperChangeCounter &+= 1
+        let store = wallpaperStore
+        wallpaperIOQueue.async {
+            store.clearWallpaper(for: theme)
+        }
+        if theme == selectedTheme {
+            wallpaperLoadGeneration &+= 1
+            pipeline.setCustomWallpaper(nil, for: nil, config: CustomWallpaperConfig(isEnabled: false))
+        }
+        appendLog("已清除「\(theme.displayName)」自定义壁纸，恢复纯黑背景", category: "SYS")
+    }
+
+    private func syncActiveThemeWallpaperToPipeline() {
+        wallpaperLoadGeneration &+= 1
+        let gen = wallpaperLoadGeneration
+        let targetTheme = selectedTheme
+        guard targetTheme.capabilities.supportsCustomWallpaper,
+              wallpaperThemesWithImage.contains(targetTheme) else {
+            pipeline.setCustomWallpaper(nil, for: nil, config: CustomWallpaperConfig(isEnabled: false))
+            return
+        }
+        let cfg = wallpaperConfig(for: targetTheme)
+        guard cfg.isEnabled else {
+            pipeline.setCustomWallpaper(nil, for: nil, config: cfg)
+            return
+        }
+        let store = wallpaperStore
+        wallpaperIOQueue.async { [weak self] in
+            let decoded = store.loadImage(for: targetTheme)
+            Task { @MainActor [weak self] in
+                guard let self, self.wallpaperLoadGeneration == gen, self.selectedTheme == targetTheme else { return }
+                let latestCfg = self.wallpaperConfig(for: targetTheme)
+                if let decoded, latestCfg.isEnabled {
+                    self.pipeline.setCustomWallpaper(decoded, for: targetTheme, config: latestCfg)
+                } else {
+                    self.pipeline.setCustomWallpaper(nil, for: nil, config: latestCfg)
+                }
+            }
         }
     }
 
@@ -1881,6 +2047,8 @@ final class DashboardController: ObservableObject {
         loadStoredNavigationConfig()
         loadStoredExternalControllerConfig()
         loadStoredBMSConfig()
+        wallpaperThemesWithImage = wallpaperStore.themesWithImage()
+        wallpaperConfigs = wallpaperStore.allConfigs()
 
         let inBackground = UIApplication.shared.applicationState == .background
         isInBackgroundState = inBackground
@@ -1914,6 +2082,7 @@ final class DashboardController: ObservableObject {
         syncTFTNaviThemeToBLEClient(forceSend: false)
         bleClient.setNitroPollingEnabled(nitroEnabled && nitroMode != .algorithmOnly)
         syncGearPollingModeToBLEClient()
+        syncActiveThemeWallpaperToPipeline()
         applyXiaohaScannerConfig()
         startDashboardWiFiMonitor()
         logEnvironmentSnapshot(reason: "应用启动")

@@ -880,4 +880,93 @@ class DashCanvasMathTest {
         assertEquals(12.0, pClamped.rightInset, 0.001)
         assertEquals(960.0, DashScreenProfile.phoneFullScreen(aspectRatio = Double.NaN).width, 0.001)
     }
+
+    @Test
+    fun testCustomWallpaperDrawRectAndGeneratedThemesBackdropContract() {
+        val imageDims = listOf(1600.0 to 900.0, 900.0 to 1600.0, 1000.0 to 1000.0, 480.0 to 272.0)
+        val profiles = listOf(
+            DashScreenProfile.FOUR_THREE_INCH,
+            DashScreenProfile.FIVE_INCH,
+            DashScreenProfile.SEVEN_INCH,
+            DashScreenProfile.ZEEHO_SIX_TWO_INCH,
+            DashScreenProfile.ZEEHO_AE3_FIVE_INCH,
+            DashScreenProfile.phoneFullScreen(aspectRatio = 21.0 / 9.0)
+        )
+        for ((iw, ih) in imageDims) {
+            for (sp in profiles) {
+                val target = DashRect(0.0, 0.0, sp.width, sp.height)
+                for (z in listOf(1.0, 1.75, 4.0)) {
+                    for (ox in listOf(-1.0, 0.0, 1.0)) {
+                        for (oy in listOf(-1.0, 0.0, 1.0)) {
+                            val r = computeWallpaperDrawRect(iw, ih, target, z, ox, oy)
+                            assertTrue(r.minX <= target.minX + 1e-6)
+                            assertTrue(r.minY <= target.minY + 1e-6)
+                            assertTrue(r.maxX >= target.maxX - 1e-6)
+                            assertTrue(r.maxY >= target.maxY - 1e-6)
+                            assertEquals(iw / ih, r.width / r.height, 1e-4)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Verify all 9 opted-in generated Kotlin themes invoke drawCustomWallpaper when hasCustomWallpaper == true
+        // and advance ReactiveThemeState.wallpaperRideMix smoothly between parked (0 km/h) and riding (48 km/h).
+        var customWallpaperCalls = 0
+        val probe = object : DashCanvas {
+            override var screen: DashScreenProfile = DashScreenProfile.FOUR_THREE_INCH
+            override val hasCustomWallpaper: Boolean = true
+            override fun drawCustomWallpaper(rect: DashRect) {
+                customWallpaperCalls += 1
+            }
+            override fun save() {}
+            override fun restore() {}
+            override fun translate(dx: Double, dy: Double) {}
+            override fun scale(sx: Double, sy: Double) {}
+            override fun clipRect(rect: DashRect) {}
+            override fun clipPath(path: DashPath, evenOdd: Boolean) {}
+            override fun clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
+            override fun clipOutKeepouts() {}
+            override fun clipOutNinebotKeepouts() {}
+            override fun setShadow(blur: Double, color: DashColor) {}
+            override fun clearShadow() {}
+            override fun fillRect(rect: DashRect, color: DashColor) {}
+            override fun fillPath(path: DashPath, color: DashColor) {}
+            override fun strokePath(path: DashPath, color: DashColor, lineWidth: Double, cap: DashLineCap, join: DashLineJoin, dash: List<Double>?) {}
+            override fun fillCircle(cx: Double, cy: Double, radius: Double, color: DashColor) {}
+            override fun drawLine(x1: Double, y1: Double, x2: Double, y2: Double, color: DashColor, width: Double, cap: DashLineCap) {}
+            override fun drawArc(cx: Double, cy: Double, radius: Double, startDeg: Double, endDeg: Double, color: DashColor, lineWidth: Double, cap: DashLineCap) {}
+            override fun drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            override fun drawSolidCard(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            override fun drawGlassCard(rect: DashRect) {}
+            override fun fillLinearGradient(rect: DashRect, x1: Double, y1: Double, x2: Double, y2: Double, colors: List<DashColor>, locations: List<Double>?) {}
+            override fun drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {}
+            override fun drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: List<DashColor>, locations: List<Double>) {}
+            override fun drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Boolean, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {}
+            override fun drawGradientText(text: String, x: Double, y: Double, size: Double, colors: List<DashColor>, glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Boolean) {}
+            override fun drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Boolean) {}
+        }
+
+        val optedIn = DashboardTheme.entries.filter { it.capabilities.supportsCustomWallpaper }
+        assertEquals(9, optedIn.size)
+        for (theme in optedIn) {
+            customWallpaperCalls = 0
+            val pfx = PowerFXState()
+            val rfx = ReactiveThemeState()
+            val parked = TelemetrySnapshot(
+                speedKmh = 0.0,
+                timestampMs = 1_760_000_000_000L,
+                wallpaper = com.zyfzsi.ninebotdash.core.telemetry.WallpaperPresentation(
+                    hasWallpaper = true, dimStrength = 0.55, dynamicRidingVeil = true, imageLuminance = 0.6, revision = 1
+                )
+            )
+            dispatchGeneratedTheme(theme, probe, pfx, rfx, parked)
+            assertEquals("Theme ${theme.rawValue} must invoke drawCustomWallpaper once", 1, customWallpaperCalls)
+            assertEquals(0.0, rfx.wallpaperRideMix, 1e-4)
+
+            val riding = parked.copy(speedKmh = 25.0, timestampMs = 1_760_000_000_500L)
+            dispatchGeneratedTheme(theme, probe, pfx, rfx, riding)
+            assertTrue("Riding must increase wallpaperRideMix smoothly", rfx.wallpaperRideMix > 0.5)
+        }
+    }
 }
