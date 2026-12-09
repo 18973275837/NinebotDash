@@ -543,4 +543,23 @@ final class FluxVMParityTests: XCTestCase {
         let badNitroErr = FluxRuntime.renderNitro(instance: badNitroInst, installId: "hot.test.bad", canvas: RecordingDashCanvas(), ctx: nitroCtx)
         XCTAssertNotNil(badNitroErr, "NitroOverlayFXState.activeMix should stay read-only")
     }
+
+    func testTopLevelGlobalMutationsAreFrameScoped() throws {
+        let src = """
+        import Foundation
+        private var counter: Int = 10
+        public func drawCounter(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
+            counter += 5
+            reactiveFX.gearShiftProgress = toDouble(counter)
+        }
+        """
+        let prog = try FluxCompiler.compile(source: src, entryName: "drawCounter")
+        let inst = try FluxRuntime.instantiate(program: prog)
+        let rfx = ReactiveThemeState()
+        XCTAssertNil(FluxRuntime.renderTheme(instance: inst, installId: "hot.test.globals", canvas: RecordingDashCanvas(), powerFX: PowerFXState(), reactiveFX: rfx, snapshot: TelemetrySnapshot()))
+        XCTAssertEqual(rfx.gearShiftProgress, 15.0, accuracy: 0.0001)
+        // Next frame must start from original initialized global (10)
+        XCTAssertNil(FluxRuntime.renderTheme(instance: inst, installId: "hot.test.globals", canvas: RecordingDashCanvas(), powerFX: PowerFXState(), reactiveFX: rfx, snapshot: TelemetrySnapshot()))
+        XCTAssertEqual(rfx.gearShiftProgress, 15.0, accuracy: 0.0001)
+    }
 }

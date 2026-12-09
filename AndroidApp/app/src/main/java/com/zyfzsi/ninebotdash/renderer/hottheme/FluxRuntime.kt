@@ -140,7 +140,7 @@ object FluxRuntime {
         val globals = Array<FluxValue>(program.globals.size) { FluxValue.Null }
         val lookup = program.structs.map { st -> st.fieldNames.withIndex().associate { it.value to it.index } }
         val inst = FluxModuleInstance(program, globals, lookup)
-        val vm = Evaluator(inst, instructionLimit, timeoutMs, "主题初始化")
+        val vm = Evaluator(inst, instructionLimit, timeoutMs, "主题初始化", mutateGlobalsInPlace = true)
         for (i in 0 until program.globals.size) {
             val g = program.globals[i]
             if (g.initExpr != null) {
@@ -244,10 +244,12 @@ object FluxRuntime {
         private val instance: FluxModuleInstance,
         private val instructionLimit: Int,
         private val timeoutMs: Long,
-        private val phase: String
+        private val phase: String,
+        mutateGlobalsInPlace: Boolean = false
     ) {
         private val program: FluxProgram = instance.program
-        private val globals: Array<FluxValue> = instance.globals
+        private var globals: Array<FluxValue> = instance.globals
+        private var globalsOwned: Boolean = mutateGlobalsInPlace
         private val structFieldLookup: List<Map<String, Int>> = instance.structFieldLookup
         private val funcs: List<FluxCompiledFunc> = program.functions
         private val structs: List<FluxCompiledStruct> = program.structs
@@ -408,6 +410,10 @@ object FluxRuntime {
                 }
                 is FluxResolvedStmt.AssignGlobal -> {
                     val rhs = evalExpr(stmt.expr, base)
+                    if (!globalsOwned) {
+                        globals = instance.globals.copyOf()
+                        globalsOwned = true
+                    }
                     globals[stmt.slot] = if (stmt.op == FluxAssignOp.ASSIGN) rhs.copyForValueSemantics()
                     else applyAssignOp(stmt.op, globals[stmt.slot], rhs, stmt.line)
                 }

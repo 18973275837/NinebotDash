@@ -450,4 +450,24 @@ class FluxVmParityTest {
         assertEquals(317.0, rfx.gearShiftProgress, 1e-4)
         assertEquals(11.0, rfx.gearShiftPulse, 1e-4)
     }
+
+    @Test
+    fun topLevelGlobalMutationsAreFrameScopedMatchingIOS() {
+        val src = """
+            import Foundation
+            private var counter: Int = 10
+            public func drawCounter(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
+                counter += 5
+                reactiveFX.gearShiftProgress = toDouble(counter)
+            }
+        """.trimIndent()
+        val prog = FluxCompiler.compile(src, "drawCounter")
+        val inst = FluxRuntime.instantiate(prog)
+        val rfx = ReactiveThemeState()
+        assertNull(FluxRuntime.renderTheme(inst, "hot.test.globals", RecordingDashCanvas(), PowerFXState(), rfx, TelemetrySnapshot()))
+        assertEquals(15.0, rfx.gearShiftProgress, 1e-4)
+        // Next frame must start from the original initialized global (10), matching iOS value-copied globals
+        assertNull(FluxRuntime.renderTheme(inst, "hot.test.globals", RecordingDashCanvas(), PowerFXState(), rfx, TelemetrySnapshot()))
+        assertEquals(15.0, rfx.gearShiftProgress, 1e-4)
+    }
 }
