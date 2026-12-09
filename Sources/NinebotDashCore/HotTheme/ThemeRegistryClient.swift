@@ -25,6 +25,7 @@ public struct DownloadedHotThemeFiles: Equatable, Sendable {
     public let sourceURL: String
     public let ownerSlug: String
     public let subpath: String
+    public let originSubpath: String
     public let sourceRef: String?
     public let commitSha: String?
     public let overrideInstallId: String?
@@ -36,6 +37,7 @@ public struct DownloadedHotThemeFiles: Equatable, Sendable {
         sourceURL: String,
         ownerSlug: String,
         subpath: String = "",
+        originSubpath: String? = nil,
         sourceRef: String? = nil,
         commitSha: String? = nil,
         overrideInstallId: String? = nil,
@@ -46,6 +48,7 @@ public struct DownloadedHotThemeFiles: Equatable, Sendable {
         self.sourceURL = sourceURL
         self.ownerSlug = ownerSlug
         self.subpath = subpath
+        self.originSubpath = originSubpath ?? subpath
         self.sourceRef = sourceRef
         self.commitSha = commitSha
         self.overrideInstallId = overrideInstallId
@@ -139,7 +142,8 @@ public final class ThemeRegistryClient: @unchecked Sendable {
             let candidates = accelerator.buildRawFileCandidates(
                 source: repoSource,
                 ref: branch,
-                filePath: "dist/index.v1.json"
+                filePath: "dist/index.v1.json",
+                preferFreshBranchRead: true
             )
             do {
                 let fetched = try await accelerator.fetchWithFailover(
@@ -267,6 +271,7 @@ public final class ThemeRegistryClient: @unchecked Sendable {
                 sourceURL: source.canonicalRepoURL,
                 ownerSlug: source.ownerSlug,
                 subpath: "",
+                originSubpath: cleanSubpath,
                 sourceRef: entry.ref,
                 commitSha: entry.commitSha,
                 overrideInstallId: entry.installId,
@@ -532,6 +537,7 @@ public final class ThemeRegistryClient: @unchecked Sendable {
             sourceURL: source.canonicalRepoURL,
             ownerSlug: source.ownerSlug,
             subpath: "",
+            originSubpath: source.subpath,
             sourceRef: ref,
             commitSha: nil,
             overrideInstallId: nil,
@@ -596,6 +602,7 @@ public final class ThemeRegistryClient: @unchecked Sendable {
             sourceURL: source.canonicalRepoURL,
             ownerSlug: source.ownerSlug,
             subpath: "",
+            originSubpath: source.subpath,
             sourceRef: ref,
             commitSha: nil,
             overrideInstallId: nil,
@@ -648,7 +655,163 @@ public final class ThemeRegistryClient: @unchecked Sendable {
         {
             return true
         }
+        if (installed.commitSha ?? "").isEmpty,
+           let entryDigest = remote.files.first(where: { $0.path == remote.entryFile }),
+           !entryDigest.sha256.isEmpty,
+           !installed.sourceSha256.isEmpty,
+           entryDigest.sha256.lowercased() != installed.sourceSha256.lowercased()
+        {
+            return true
+        }
         return false
+    }
+
+    /// Unified startup update check across both Official Registry themes (1 batch index fetch)
+    /// and standalone Direct-Git themes not listed in the official index.
+    public func checkInstalledThemeUpdates(
+        installed: [InstalledHotTheme],
+        forceRefresh: Bool = true
+    ) async -> [String: ThemeRegistryEntry] {
+        let onlineInstalled = installed.filter { $0.sourceKind == .registry || $0.sourceKind == .git }
+        guard !onlineInstalled.isEmpty else { return [:] }
+
+        var updates: [String: ThemeRegistryEntry] = [:]
+        var registryKnownIds = Set<String>()
+        if let reg = try? await fetchRegistryIndex(forceRefresh: forceRefresh) {
+            updates = Self.availableUpdates(installed: onlineInstalled, index: reg.index)
+            registryKnownIds = Set(reg.index.themes.map(\.installId))
+        }
+
+        for item in onlineInstalled where item.sourceKind == .git && !registryKnownIds.contains(item.installId) {
+            if let directUpdate = await checkDirectGitThemeUpdate(for: item) {
+                updates[item.installId] = directUpdate
+            }
+        }
+        return updates
+    }
+
+    private func checkDirectGitThemeUpdate(for item: InstalledHotTheme) async -> ThemeRegistryEntry? {
+        guard let repoURL = item.sourceURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !repoURL.isEmpty,
+              var source = try? GitRepoLocator.parse(repoURL)
+        else { return nil }
+
+        switch source.platform {
+        case .github, .gitee, .gitcode, .atomgit:
+            break
+        case .directArchive, .directManifest:
+            return nil
+        }
+
+        if let sub = item.sourceSubpath?.trimmingCharacters(in: .whitespacesAndNewlines), !sub.isEmpty {
+            if let withSub = try? source.withSubpath(sub) {
+                source = withSub
+            }
+        }
+        let ref: String
+        if let savedRef = item.sourceRef?.trimmingCharacters(in: .whitespacesAndNewlines), !savedRef.isEmpty {
+            ref = savedRef
+        } else {
+            ref = source.ref ?? "main"
+        }
+
+        let mirrors = item.manifest.mirrors.compactMap { try? GitRepoLocator.parse($0) }
+        let entryFile = item.manifest.entryFile
+        guard !entryFile.isEmpty else { return nil }
+        let entryRepoPath = GitRepoLocator.joinRepoPath(subpath: source.subpath, relativeFile: entryFile)
+        let swiftCands = accelerator.buildRawFileCandidates(
+            source: source,
+            ref: ref,
+            filePath: entryRepoPath,
+            mirrors: mirrors,
+            preferFreshBranchRead: true
+        )
+        guard let swiftRes = try? await accelerator.fetchWithFailover(
+            candidates: swiftCands,
+            expected: .swiftSource,
+            timeout: GitAccelerator.metadataTimeoutSeconds,
+            maxBytes: HotThemeQuota.maxSwiftSourceBytes
+        ) else {
+            return nil
+        }
+
+        let remoteSwiftSha = GitAccelerator.sha256Hex(swiftRes.data).lowercased()
+        var remoteVersion = item.manifest.version
+
+        let manifestRepoPath = GitRepoLocator.joinRepoPath(subpath: source.subpath, relativeFile: "theme.json")
+        let manifestCands = accelerator.buildRawFileCandidates(
+            source: source,
+            ref: ref,
+            filePath: manifestRepoPath,
+            mirrors: mirrors,
+            preferFreshBranchRead: true
+        )
+        if let manifestRes = try? await accelerator.fetchWithFailover(
+            candidates: manifestCands,
+            expected: .json,
+            timeout: GitAccelerator.metadataTimeoutSeconds,
+            maxBytes: 128 * 1024
+        ),
+           let obj = try? JSONSerialization.jsonObject(with: manifestRes.data) as? [String: Any],
+           let v = (obj["version"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !v.isEmpty
+        {
+            remoteVersion = v
+        } else if let swiftText = String(data: swiftRes.data, encoding: .utf8),
+                  let kv = HotThemePackageParser.parseNinebotThemeHeader(from: swiftText),
+                  let v = kv["version"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !v.isEmpty
+        {
+            remoteVersion = v
+        }
+
+        let isNewer: Bool
+        if let rVer = AppSemanticVersion.parse(remoteVersion),
+           let lVer = AppSemanticVersion.parse(item.manifest.version)
+        {
+            if rVer > lVer {
+                isNewer = true
+            } else if rVer < lVer {
+                isNewer = false
+            } else {
+                isNewer = !item.sourceSha256.isEmpty && remoteSwiftSha != item.sourceSha256.lowercased()
+            }
+        } else {
+            isNewer = (remoteVersion != item.manifest.version)
+                || (!item.sourceSha256.isEmpty && remoteSwiftSha != item.sourceSha256.lowercased())
+        }
+        guard isNewer else { return nil }
+
+        let m = item.manifest
+        return ThemeRegistryEntry(
+            installId: item.installId,
+            id: m.id,
+            name: m.name,
+            shortTag: m.shortTag,
+            subtitle: m.subtitle,
+            description: m.description,
+            author: m.author,
+            authorUrl: m.authorUrl,
+            license: m.license,
+            version: remoteVersion,
+            minAppVersion: m.minAppVersion,
+            appearance: m.appearance,
+            brands: m.brands,
+            screens: m.screens,
+            tags: m.tags,
+            repo: source.canonicalRepoURL,
+            subpath: source.subpath,
+            mirrors: m.mirrors,
+            ref: ref,
+            commitSha: "",
+            entryFile: m.entryFile,
+            entry: m.entry,
+            nitroEntry: m.nitroEntry,
+            previewPath: nil,
+            packageSizeBytes: swiftRes.data.count,
+            capabilities: m.capabilities,
+            files: []
+        )
     }
 
     // MARK: - Private Helpers

@@ -220,7 +220,8 @@ class GitAccelerator(
         source: ParsedGitSource,
         ref: String,
         filePath: String,
-        mirrors: List<ParsedGitSource> = emptyList()
+        mirrors: List<ParsedGitSource> = emptyList(),
+        preferFreshBranchRead: Boolean = false
     ): List<GitAccelerationCandidate> {
         val cfg = config
         val list = ArrayList<GitAccelerationCandidate>()
@@ -262,29 +263,48 @@ class GitAccelerator(
             return list
         }
 
+        val useFreshBranchOrder = preferFreshBranchRead && !isImmutableCommitSha(ref)
+
         val customProxy = cfg.normalizedCustomProxy
         if (customProxy != null && githubRaw != null) {
-            val tier = if (cfg.mode == GitAccelerationMode.CUSTOM_PROXY) 1 else 2
+            val tier = if (cfg.mode == GitAccelerationMode.CUSTOM_PROXY || useFreshBranchOrder) 1 else 2
             append("custom_proxy", "自定义代理", tier, applyProxy(customProxy, githubRaw))
         }
 
-        val cdnTier = if (cfg.mode == GitAccelerationMode.CUSTOM_PROXY) 2 else 1
-        for (node in JSDELIVR_DOMAINS) {
-            append(
-                node.id,
-                node.name,
-                cdnTier,
-                GitRepoLocator.jsDelivrFileUrl(node.value, source.owner, source.repo, ref, filePath)
-            )
-        }
-
-        if (githubRaw != null) {
-            for (node in GH_PROXY_NODES) {
-                append(node.id, node.name, 3, applyProxy(node.value, githubRaw))
+        if (useFreshBranchOrder) {
+            if (githubRaw != null) {
+                for (node in GH_PROXY_NODES) {
+                    append(node.id, node.name, 2, applyProxy(node.value, githubRaw))
+                }
             }
-        }
+            append("github_direct", "GitHub 直连", 3, githubRaw)
+            for (node in JSDELIVR_DOMAINS) {
+                append(
+                    node.id,
+                    node.name,
+                    4,
+                    GitRepoLocator.jsDelivrFileUrl(node.value, source.owner, source.repo, ref, filePath)
+                )
+            }
+        } else {
+            val cdnTier = if (cfg.mode == GitAccelerationMode.CUSTOM_PROXY) 2 else 1
+            for (node in JSDELIVR_DOMAINS) {
+                append(
+                    node.id,
+                    node.name,
+                    cdnTier,
+                    GitRepoLocator.jsDelivrFileUrl(node.value, source.owner, source.repo, ref, filePath)
+                )
+            }
 
-        append("github_direct", "GitHub 直连", 4, githubRaw)
+            if (githubRaw != null) {
+                for (node in GH_PROXY_NODES) {
+                    append(node.id, node.name, 3, applyProxy(node.value, githubRaw))
+                }
+            }
+
+            append("github_direct", "GitHub 直连", 4, githubRaw)
+        }
         return list
     }
 
@@ -503,6 +523,16 @@ class GitAccelerator(
             BuiltinNode("ghfast_top", "ghfast.top", "https://ghfast.top/"),
             BuiltinNode("gh_proxy_org", "gh-proxy.org", "https://gh-proxy.org/")
         )
+
+        fun isImmutableCommitSha(ref: String): Boolean {
+            val t = ref.trim()
+            if (t.length != 40) return false
+            for (ch in t) {
+                val hex = (ch in '0'..'9') || (ch in 'a'..'f') || (ch in 'A'..'F')
+                if (!hex) return false
+            }
+            return true
+        }
 
         fun applyProxy(template: String, targetUrl: String): String {
             val trimmed = template.trim()

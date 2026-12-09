@@ -125,6 +125,7 @@ import com.zyfzsi.ninebotdash.core.navigation.NavigationStatus
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.core.hottheme.AnyThemeDescriptor
+import com.zyfzsi.ninebotdash.core.hottheme.ThemeRegistryEntry
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
@@ -275,6 +276,15 @@ fun MainScreen(
                             onOpenUrl(AppUpdateChecker.sanitizedReleaseUrl(latestUpdate.releaseUrl))
                         },
                         onDismiss = { runtime.dismissUpdateBanner() }
+                    )
+                }
+                if (state.availableHotThemeUpdates.isNotEmpty() && !state.hotThemeUpdateBannerDismissed) {
+                    HotThemeUpdateNotificationBanner(
+                        updates = state.availableHotThemeUpdates,
+                        isUpdating = state.isUpdatingHotThemes,
+                        onUpdateAll = { runtime.triggerUpdateAllHotThemes() },
+                        onOpenThemes = { primaryTab = MainPrimaryTab.THEMES },
+                        onDismiss = { runtime.dismissHotThemeUpdateBanner() }
                     )
                 }
 
@@ -1799,6 +1809,66 @@ private fun UpdateNotificationBanner(
             PillButton("更新", onOpenReleasePage)
             IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
                 Icon(Icons.Default.Close, contentDescription = "关闭更新提示", tint = DashColors.TextTertiary, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun HotThemeUpdateNotificationBanner(
+    updates: Map<String, ThemeRegistryEntry>,
+    isUpdating: Boolean,
+    onUpdateAll: () -> Unit,
+    onOpenThemes: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sorted = remember(updates) {
+        updates.values.sortedBy { it.name.lowercase() }
+    }
+    val summaryText = remember(sorted) {
+        when {
+            sorted.isEmpty() -> ""
+            sorted.size == 1 -> "${sorted.first().name} → v${sorted.first().version}"
+            sorted.size == 2 -> sorted.joinToString("、") { "${it.name} v${it.version}" }
+            else -> "${sorted.take(2).joinToString("、") { "${it.name} v${it.version}" }} 等 ${sorted.size} 个主题"
+        }
+    }
+    Surface(
+        color = DashColors.CardSurface,
+        shape = DashShapes.Card,
+        border = BorderStroke(1.dp, DashColors.Purple.copy(alpha = 0.42f))
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            IconTile(Icons.Default.Palette, DashColors.Purple)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onOpenThemes)
+            ) {
+                Text(
+                    "发现 ${sorted.size} 个主题有更新",
+                    color = DashColors.TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp
+                )
+                Text(
+                    summaryText,
+                    color = DashColors.TextSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            PillButton(
+                text = if (isUpdating) "更新中…" else "一键更新",
+                onClick = { if (!isUpdating) onUpdateAll() }
+            )
+            IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Default.Close, contentDescription = "关闭主题更新提示", tint = DashColors.TextTertiary, modifier = Modifier.size(18.dp))
             }
         }
     }

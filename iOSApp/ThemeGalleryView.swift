@@ -806,6 +806,43 @@ struct ThemeGalleryView: View {
                 }
             }
 
+            if inspected.hasUpdate {
+                let targetVer = inspected.availableUpdateVersion ?? "新版本"
+                Button {
+                    guard !controller.isUpdatingHotThemes else { return }
+                    Task {
+                        do {
+                            _ = try await controller.updateInstalledHotTheme(installId: inspected.id)
+                        } catch {
+                            controller.pendingImportedThemeNotice = "更新主题失败：\(error.localizedDescription)"
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                            .font(.caption.weight(.semibold))
+                        Text(controller.isUpdatingHotThemes ? "正在更新主题…" : "发现新版本 v\(targetVer) · 点击立即更新")
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.bold))
+                            .opacity(0.8)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .background(DS.purple.opacity(0.16))
+                    .foregroundStyle(DS.purple)
+                    .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
+                            .stroke(DS.purple.opacity(0.38), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(controller.isUpdatingHotThemes)
+            }
+
             if let hotRuntimeError {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -1027,18 +1064,18 @@ struct ThemeGalleryView: View {
                     showHotThemeMarket = true
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "plus.circle.fill")
+                        Image(systemName: updateCount > 0 ? "arrow.down.circle.fill" : "plus.circle.fill")
                             .font(.caption.weight(.bold))
-                        Text(updateCount > 0 ? "市场(\(updateCount))" : "主题市场 / 导入")
+                        Text(updateCount > 0 ? "可更新(\(updateCount))" : "主题市场 / 导入")
                             .font(.caption.weight(.bold))
                             .lineLimit(1)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(DS.accent.opacity(0.16))
-                    .foregroundStyle(DS.accentText)
+                    .background((updateCount > 0 ? DS.purple : DS.accent).opacity(0.18))
+                    .foregroundStyle(updateCount > 0 ? DS.purple : DS.accentText)
                     .clipShape(Capsule())
-                    .overlay(Capsule().stroke(DS.accent.opacity(0.42), lineWidth: 1))
+                    .overlay(Capsule().stroke((updateCount > 0 ? DS.purple : DS.accent).opacity(0.45), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
             }

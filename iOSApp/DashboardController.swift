@@ -1177,7 +1177,11 @@ final class DashboardController: ObservableObject {
     @Published private(set) var installedHotThemes: [InstalledHotTheme] = []
     @Published private(set) var availableHotThemeUpdates: [String: ThemeRegistryEntry] = [:]
     @Published private(set) var hotThemeChangeCounter: Int = 0
+    @Published private(set) var isCheckingHotThemeUpdates: Bool = false
+    @Published private(set) var isUpdatingHotThemes: Bool = false
+    @Published var hotThemeUpdateBannerDismissed: Bool = false
     @Published var pendingImportedThemeNotice: String? = nil
+    private var hasTriggeredInitialHotThemeUpdateCheck: Bool = false
 
     @Published var gitAccelerationConfig: GitAccelerationConfig = GitAccelerationConfig() {
         didSet {
@@ -1244,9 +1248,113 @@ final class DashboardController: ObservableObject {
     func refreshThemeRegistry(force: Bool = false) async throws -> RegistryFetchResult {
         let res = try await themeRegistryClient.fetchRegistryIndex(forceRefresh: force)
         let updates = ThemeRegistryClient.availableUpdates(installed: hotThemeStore.installedThemes(), index: res.index)
-        availableHotThemeUpdates = updates
+        var merged = availableHotThemeUpdates
+        let registryIds = Set(res.index.themes.map(\.installId))
+        for id in registryIds {
+            if let upd = updates[id] {
+                merged[id] = upd
+            } else {
+                merged.removeValue(forKey: id)
+            }
+        }
+        availableHotThemeUpdates = merged
         hotThemeChangeCounter &+= 1
         return res
+    }
+
+    var hotThemeUpdateSummaryText: String {
+        let sorted = availableHotThemeUpdates.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        guard !sorted.isEmpty else { return "" }
+        if sorted.count == 1, let only = sorted.first {
+            return "\(only.name) → v\(only.version)"
+        }
+        let preview = sorted.prefix(2).map { "\($0.name) v\($0.version)" }.joined(separator: "、")
+        return sorted.count > 2 ? "\(preview) 等 \(sorted.count) 个主题" : preview
+    }
+
+    func dismissHotThemeUpdateBanner() {
+        hotThemeUpdateBannerDismissed = true
+    }
+
+    func checkHotThemeUpdates(manual: Bool = false) {
+        guard !isCheckingHotThemeUpdates else { return }
+        hasTriggeredInitialHotThemeUpdateCheck = true
+        let installed = hotThemeStore.installedThemes()
+        let hasOnlineThemes = installed.contains { $0.sourceKind == .registry || $0.sourceKind == .git }
+        guard manual || hasOnlineThemes else { return }
+
+        isCheckingHotThemeUpdates = true
+        let client = themeRegistryClient
+        Task { [weak self] in
+            let updates = await client.checkInstalledThemeUpdates(installed: installed, forceRefresh: true)
+            await MainActor.run {
+                guard let self else { return }
+                self.isCheckingHotThemeUpdates = false
+                let previousKeys = Set(self.availableHotThemeUpdates.keys)
+                let newKeys = Set(updates.keys)
+                self.availableHotThemeUpdates = updates
+                if !updates.isEmpty && (manual || newKeys != previousKeys) {
+                    self.hotThemeUpdateBannerDismissed = false
+                }
+                self.hotThemeChangeCounter &+= 1
+                if !updates.isEmpty {
+                    let summary = self.hotThemeUpdateSummaryText
+                    self.appendLog("发现 \(updates.count) 个热加载主题有更新：\(summary)", category: "UPD")
+                } else if manual {
+                    self.appendLog("已安装的热加载主题均已是最新版本", category: "UPD")
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    func updateInstalledHotTheme(installId: String) async throws -> InstalledHotTheme? {
+        guard let entry = availableHotThemeUpdates[installId] else { return nil }
+        let shouldActivate = (activeThemeSelection == .hot(installId))
+        if entry.commitSha.isEmpty {
+            let outcome = try await importHotThemeFromGitURL(
+                entry.repo,
+                selectedSubpath: entry.subpath.isEmpty ? nil : entry.subpath,
+                activate: shouldActivate
+            )
+            availableHotThemeUpdates.removeValue(forKey: installId)
+            hotThemeChangeCounter &+= 1
+            if case .installed(let inst, _) = outcome {
+                return inst
+            }
+            return hotThemeStore.installedTheme(for: installId)
+        } else {
+            return try await installHotThemeFromRegistry(entry, activate: shouldActivate)
+        }
+    }
+
+    func updateAllHotThemes() async {
+        guard !isUpdatingHotThemes else { return }
+        let pendingIds = Array(availableHotThemeUpdates.keys)
+        guard !pendingIds.isEmpty else { return }
+        isUpdatingHotThemes = true
+        defer { isUpdatingHotThemes = false }
+
+        var succeeded = 0
+        var failedNames: [String] = []
+        for id in pendingIds {
+            let name = availableHotThemeUpdates[id]?.name ?? id
+            do {
+                _ = try await updateInstalledHotTheme(installId: id)
+                succeeded += 1
+            } catch {
+                failedNames.append("\(name)（\(error.localizedDescription)）")
+            }
+        }
+        if failedNames.isEmpty {
+            appendLog("已完成 \(succeeded) 个热加载主题更新", category: "UPD")
+        } else {
+            let msg = succeeded > 0
+                ? "已更新 \(succeeded) 个主题，以下更新失败：\(failedNames.joined(separator: "；"))"
+                : "主题更新失败：\(failedNames.joined(separator: "；"))"
+            pendingImportedThemeNotice = msg
+            appendLog(msg, category: "UPD")
+        }
     }
 
     @discardableResult
@@ -1260,6 +1368,7 @@ final class DashboardController: ObservableObject {
                 sourceURL: downloaded.sourceURL,
                 ownerSlug: downloaded.ownerSlug,
                 subpath: downloaded.subpath,
+                originSubpath: downloaded.originSubpath,
                 sourceRef: downloaded.sourceRef,
                 commitSha: downloaded.commitSha,
                 overrideInstallId: downloaded.overrideInstallId
@@ -1293,12 +1402,14 @@ final class DashboardController: ObservableObject {
                     sourceURL: downloaded.sourceURL,
                     ownerSlug: downloaded.ownerSlug,
                     subpath: downloaded.subpath,
+                    originSubpath: downloaded.originSubpath,
                     sourceRef: downloaded.sourceRef,
                     commitSha: downloaded.commitSha,
                     overrideInstallId: downloaded.overrideInstallId
                 )
             }.value
             pipeline.evictHotThemeSprites(installId: installed.installId)
+            availableHotThemeUpdates.removeValue(forKey: installed.installId)
             refreshInstalledHotThemesList()
             if activate {
                 selectThemeSelection(.hot(installed.installId))
@@ -2378,6 +2489,9 @@ final class DashboardController: ObservableObject {
     func onHomeAppear() {
         if !hasTriggeredInitialUpdateCheck {
             checkForUpdates(manual: false)
+        }
+        if !hasTriggeredInitialHotThemeUpdateCheck {
+            checkHotThemeUpdates(manual: false)
         }
     }
 

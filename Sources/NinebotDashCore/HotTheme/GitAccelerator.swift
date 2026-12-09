@@ -330,11 +330,22 @@ public final class GitAccelerator: @unchecked Sendable {
         return URL(string: combined)
     }
 
+    public static func isImmutableCommitSha(_ ref: String) -> Bool {
+        let trimmed = ref.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count == 40 else { return false }
+        for b in trimmed.utf8 {
+            let isHex = (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
+            if !isHex { return false }
+        }
+        return true
+    }
+
     public func buildRawFileCandidates(
         source: ParsedGitSource,
         ref: String,
         filePath: String,
-        mirrors: [ParsedGitSource] = []
+        mirrors: [ParsedGitSource] = [],
+        preferFreshBranchRead: Bool = false
     ) -> [GitAccelerationCandidate] {
         let cfg = config
         var list: [GitAccelerationCandidate] = []
@@ -403,9 +414,11 @@ public final class GitAccelerator: @unchecked Sendable {
             return list
         }
 
+        let useFreshBranchOrder = preferFreshBranchRead && !Self.isImmutableCommitSha(ref)
+
         // 3. Custom proxy
         if let customProxy = cfg.normalizedCustomProxy, let raw = githubRaw {
-            let customTier = (cfg.mode == .customProxy) ? 1 : 2
+            let customTier = (cfg.mode == .customProxy || useFreshBranchOrder) ? 1 : 2
             append(
                 "custom_proxy",
                 "自定义代理",
@@ -414,37 +427,68 @@ public final class GitAccelerator: @unchecked Sendable {
             )
         }
 
-        // 4. jsDelivr multi-domain pool
-        let cdnTier = (cfg.mode == .customProxy) ? 2 : 1
-        for node in Self.jsDelivrDomains {
-            append(
-                node.id,
-                node.name,
-                tier: cdnTier,
-                url: GitRepoLocator.jsDelivrFileURL(
-                    domain: node.domain,
-                    owner: source.owner,
-                    repo: source.repo,
-                    ref: ref,
-                    filePath: filePath
-                )
-            )
-        }
-
-        // 5. Built-in gh-proxy pool
-        if let raw = githubRaw {
-            for node in Self.ghProxyNodes {
+        if useFreshBranchOrder {
+            // Mutable branch read (e.g. `registry-dist` index or `@main` update check):
+            // prefer gh-proxy & GitHub raw before jsDelivr `@branch` (which caches up to 12h),
+            // while keeping jsDelivr as a domestic fallback if proxies/direct fail.
+            if let raw = githubRaw {
+                for node in Self.ghProxyNodes {
+                    append(
+                        node.id,
+                        node.name,
+                        tier: 2,
+                        url: Self.applyProxy(template: node.prefix, targetURL: raw)
+                    )
+                }
+            }
+            append("github_direct", "GitHub 直连", tier: 3, url: githubRaw)
+            for node in Self.jsDelivrDomains {
                 append(
                     node.id,
                     node.name,
-                    tier: 3,
-                    url: Self.applyProxy(template: node.prefix, targetURL: raw)
+                    tier: 4,
+                    url: GitRepoLocator.jsDelivrFileURL(
+                        domain: node.domain,
+                        owner: source.owner,
+                        repo: source.repo,
+                        ref: ref,
+                        filePath: filePath
+                    )
                 )
             }
-        }
+        } else {
+            // 4. jsDelivr multi-domain pool
+            let cdnTier = (cfg.mode == .customProxy) ? 2 : 1
+            for node in Self.jsDelivrDomains {
+                append(
+                    node.id,
+                    node.name,
+                    tier: cdnTier,
+                    url: GitRepoLocator.jsDelivrFileURL(
+                        domain: node.domain,
+                        owner: source.owner,
+                        repo: source.repo,
+                        ref: ref,
+                        filePath: filePath
+                    )
+                )
+            }
 
-        // 6. Direct GitHub fallback
-        append("github_direct", "GitHub 直连", tier: 4, url: githubRaw)
+            // 5. Built-in gh-proxy pool
+            if let raw = githubRaw {
+                for node in Self.ghProxyNodes {
+                    append(
+                        node.id,
+                        node.name,
+                        tier: 3,
+                        url: Self.applyProxy(template: node.prefix, targetURL: raw)
+                    )
+                }
+            }
+
+            // 6. Direct GitHub fallback
+            append("github_direct", "GitHub 直连", tier: 4, url: githubRaw)
+        }
         return list
     }
 

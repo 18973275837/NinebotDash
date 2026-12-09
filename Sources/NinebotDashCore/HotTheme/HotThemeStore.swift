@@ -261,6 +261,7 @@ public final class HotThemeStore: @unchecked Sendable {
         sourceURL: String? = nil,
         ownerSlug: String? = nil,
         subpath: String? = nil,
+        originSubpath: String? = nil,
         sourceRef: String? = nil,
         commitSha: String? = nil,
         overrideInstallId: String? = nil,
@@ -276,7 +277,7 @@ public final class HotThemeStore: @unchecked Sendable {
             sourceKind: sourceKind,
             sourceURL: sourceURL,
             ownerSlug: ownerSlug,
-            subpath: subpath,
+            subpath: originSubpath ?? subpath,
             sourceRef: sourceRef,
             commitSha: commitSha,
             overrideInstallId: overrideInstallId

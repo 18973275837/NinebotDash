@@ -352,6 +352,9 @@ struct ContentView: View {
                    let release = controller.latestReleaseInfo {
                     updateNotificationBanner(release: release)
                 }
+                if !controller.availableHotThemeUpdates.isEmpty && !controller.hotThemeUpdateBannerDismissed {
+                    hotThemeUpdateBanner
+                }
                 heroCard
                 streamAlerts
 
@@ -514,6 +517,52 @@ struct ContentView: View {
         .overlay(
             RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
                 .stroke(DS.accent.opacity(0.35), lineWidth: 1)
+        )
+    }
+
+    private var hotThemeUpdateBanner: some View {
+        let count = controller.availableHotThemeUpdates.count
+        return HStack(spacing: 12) {
+            IconTile(systemName: "sparkles.rectangle.stack", tint: DS.purple)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("发现 \(count) 个主题有更新")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DS.textPrimary)
+                Text(controller.hotThemeUpdateSummaryText)
+                    .font(.caption)
+                    .foregroundStyle(DS.textSecondary)
+                    .lineLimit(1)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                switchPrimaryTab(.themes)
+            }
+            Spacer(minLength: 4)
+            PillButton(title: controller.isUpdatingHotThemes ? "更新中…" : "一键更新") {
+                guard !controller.isUpdatingHotThemes else { return }
+                Task {
+                    await controller.updateAllHotThemes()
+                }
+            }
+            .disabled(controller.isUpdatingHotThemes)
+            Button {
+                controller.dismissHotThemeUpdateBanner()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(DS.textTertiary)
+                    .frame(width: 28, height: 28)
+            }
+            .accessibilityLabel("关闭主题更新提示")
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.vertical, 12)
+        .background(DS.surface)
+        .clipShape(RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
+                .stroke(DS.purple.opacity(0.42), lineWidth: 1)
         )
     }
 

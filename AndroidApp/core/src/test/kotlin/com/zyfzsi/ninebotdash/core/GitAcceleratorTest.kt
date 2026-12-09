@@ -13,11 +13,14 @@ import com.zyfzsi.ninebotdash.core.hottheme.GitHttpTransport
 import com.zyfzsi.ninebotdash.core.hottheme.GitImportResult
 import com.zyfzsi.ninebotdash.core.hottheme.GitRepoLocator
 import com.zyfzsi.ninebotdash.core.hottheme.GitRepoLocatorException
+import com.zyfzsi.ninebotdash.core.hottheme.HotThemeCapabilityFlags
 import com.zyfzsi.ninebotdash.core.hottheme.HotThemeManifest
 import com.zyfzsi.ninebotdash.core.hottheme.HotThemeSourceKind
 import com.zyfzsi.ninebotdash.core.hottheme.InstalledHotTheme
 import com.zyfzsi.ninebotdash.core.hottheme.MirrorHealthTracker
 import com.zyfzsi.ninebotdash.core.hottheme.ThemeRegistryClient
+import com.zyfzsi.ninebotdash.core.hottheme.ThemeRegistryEntry
+import com.zyfzsi.ninebotdash.core.hottheme.ThemeRegistryFileDigest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -202,5 +205,63 @@ class GitAcceleratorTest {
         assertEquals("1.2.0", updates["hot.alice.pulse_wave"]?.version)
         assertTrue(ThemeRegistryClient.isAppVersionCompatible("1.6.0", "1.7.0"))
         assertFalse(ThemeRegistryClient.isAppVersionCompatible("2.0.0", "1.7.0"))
+    }
+
+    @Test
+    fun freshBranchOrderingAndSourceShaUpdateDetection() {
+        val accel = GitAccelerator()
+        val src = GitRepoLocator.parse("https://github.com/zyfzsi/NinebotDash-Themes")
+
+        val branchCands = accel.buildRawFileCandidates(
+            source = src,
+            ref = "registry-dist",
+            filePath = "dist/index.v1.json",
+            preferFreshBranchRead = true
+        )
+        val firstProxyIdx = branchCands.indexOfFirst { it.nodeId.startsWith("gh_") || it.nodeId == "ghfast_top" }
+        val firstCdnIdx = branchCands.indexOfFirst { it.nodeId.startsWith("jsdelivr_") }
+        assertTrue(firstProxyIdx >= 0 && firstCdnIdx >= 0 && firstProxyIdx < firstCdnIdx)
+
+        val shaCands = accel.buildRawFileCandidates(
+            source = src,
+            ref = "1c6141f26284dad9ce9d1ca422e52e74eb5faabe",
+            filePath = "themes/misport/MiSportTheme.swift",
+            preferFreshBranchRead = true
+        )
+        assertTrue(shaCands.first().nodeId.startsWith("jsdelivr_"))
+
+        val installedDirect = InstalledHotTheme(
+            installId = "hot.zyfzsi.misport",
+            manifest = HotThemeManifest(
+                id = "misport", version = "1.0.0", name = "MiSport", shortTag = "MISPORT",
+                subtitle = "Sub", description = "Desc", author = "@Fancy",
+                entryFile = "MiSportTheme.swift", entry = "drawMiSportTheme"
+            ),
+            sourceKind = HotThemeSourceKind.GIT,
+            sourceUrl = "https://github.com/zyfzsi/NinebotDash-Themes",
+            sourceSubpath = "themes/misport",
+            sourceRef = "main",
+            commitSha = null,
+            sourceSha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            installedAtEpochSec = 0.0,
+            packageByteSize = 100
+        )
+        val remoteChanged = ThemeRegistryEntry(
+            installId = "hot.zyfzsi.misport", id = "misport", name = "MiSport", shortTag = "MISPORT",
+            subtitle = "Sub", description = "Desc", author = "@Fancy", authorUrl = null,
+            license = "GPL-3.0-only", version = "1.0.0", minAppVersion = null, appearance = "dark",
+            brands = listOf("all"), screens = listOf("all"), tags = emptyList(),
+            repo = "https://github.com/zyfzsi/NinebotDash-Themes", subpath = "themes/misport",
+            mirrors = emptyList(), ref = "main", commitSha = "1c6141f26284dad9ce9d1ca422e52e74eb5faabe",
+            entryFile = "MiSportTheme.swift", entry = "drawMiSportTheme", nitroEntry = null,
+            previewPath = null, packageSizeBytes = 120, capabilities = HotThemeCapabilityFlags(),
+            files = listOf(ThemeRegistryFileDigest("MiSportTheme.swift", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", 120))
+        )
+        assertTrue(ThemeRegistryClient.isRemoteEntryNewer(remoteChanged, installedDirect))
+
+        val remoteSame = remoteChanged.copy(
+            files = listOf(ThemeRegistryFileDigest("MiSportTheme.swift", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 120))
+        )
+        assertFalse(ThemeRegistryClient.isRemoteEntryNewer(remoteSame, installedDirect))
     }
 }

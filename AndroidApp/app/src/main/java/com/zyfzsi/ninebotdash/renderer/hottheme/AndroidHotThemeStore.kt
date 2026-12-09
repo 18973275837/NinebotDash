@@ -159,6 +159,7 @@ class AndroidHotThemeStore(private val baseDir: File) {
         sourceUrl: String? = null,
         ownerSlug: String? = null,
         subpath: String? = null,
+        originSubpath: String? = null,
         sourceRef: String? = null,
         commitSha: String? = null,
         overrideInstallId: String? = null,
@@ -170,7 +171,7 @@ class AndroidHotThemeStore(private val baseDir: File) {
             sourceKind = sourceKind,
             sourceUrl = sourceUrl,
             ownerSlug = ownerSlug,
-            subpath = subpath,
+            subpath = originSubpath ?: subpath,
             sourceRef = sourceRef,
             commitSha = commitSha,
             overrideInstallId = overrideInstallId

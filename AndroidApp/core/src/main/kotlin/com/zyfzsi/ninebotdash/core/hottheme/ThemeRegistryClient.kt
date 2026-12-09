@@ -23,6 +23,7 @@ data class DownloadedHotThemeFiles(
     val sourceUrl: String,
     val ownerSlug: String,
     val subpath: String = "",
+    val originSubpath: String = subpath,
     val sourceRef: String? = null,
     val commitSha: String? = null,
     val overrideInstallId: String? = null,
@@ -87,7 +88,12 @@ class ThemeRegistryClient(
 
         var lastError: Exception? = null
         for (branch in branches) {
-            val candidates = accelerator.buildRawFileCandidates(repoSource, branch, "dist/index.v1.json")
+            val candidates = accelerator.buildRawFileCandidates(
+                source = repoSource,
+                ref = branch,
+                filePath = "dist/index.v1.json",
+                preferFreshBranchRead = true
+            )
             try {
                 val fetched = accelerator.fetchWithFailover(
                     candidates = candidates,
@@ -207,6 +213,7 @@ class ThemeRegistryClient(
                 sourceUrl = source.canonicalRepoUrl,
                 ownerSlug = source.ownerSlug,
                 subpath = "",
+                originSubpath = cleanSubpath,
                 sourceRef = entry.ref,
                 commitSha = entry.commitSha,
                 overrideInstallId = entry.installId,
@@ -423,6 +430,7 @@ class ThemeRegistryClient(
             sourceUrl = source.canonicalRepoUrl,
             ownerSlug = source.ownerSlug,
             subpath = "",
+            originSubpath = source.subpath,
             sourceRef = ref,
             usedNodeName = lastNode
         )
@@ -479,8 +487,146 @@ class ThemeRegistryClient(
             sourceUrl = source.canonicalRepoUrl,
             ownerSlug = source.ownerSlug,
             subpath = "",
+            originSubpath = source.subpath,
             sourceRef = ref,
             usedNodeName = lastNode
+        )
+    }
+
+    fun checkInstalledThemeUpdates(
+        installed: List<InstalledHotTheme>,
+        forceRefresh: Boolean = true
+    ): Map<String, ThemeRegistryEntry> {
+        val onlineInstalled = installed.filter {
+            it.sourceKind == HotThemeSourceKind.REGISTRY || it.sourceKind == HotThemeSourceKind.GIT
+        }
+        if (onlineInstalled.isEmpty()) return emptyMap()
+
+        val updates = LinkedHashMap<String, ThemeRegistryEntry>()
+        var registryKnownIds = emptySet<String>()
+        try {
+            val reg = fetchRegistryIndex(forceRefresh = forceRefresh)
+            updates.putAll(availableUpdates(onlineInstalled, reg.index))
+            registryKnownIds = reg.index.themes.map { it.installId }.toSet()
+        } catch (_: Exception) {
+        }
+
+        for (item in onlineInstalled) {
+            if (item.sourceKind == HotThemeSourceKind.GIT && item.installId !in registryKnownIds) {
+                checkDirectGitThemeUpdate(item)?.let { updates[item.installId] = it }
+            }
+        }
+        return updates
+    }
+
+    private fun checkDirectGitThemeUpdate(item: InstalledHotTheme): ThemeRegistryEntry? {
+        val repoUrl = item.sourceUrl?.trim().orEmpty()
+        if (repoUrl.isEmpty()) return null
+        var source = runCatching { GitRepoLocator.parse(repoUrl) }.getOrNull() ?: return null
+        when (source.platform) {
+            GitHostPlatform.GITHUB, GitHostPlatform.GITEE, GitHostPlatform.GITCODE, GitHostPlatform.ATOMGIT -> Unit
+            GitHostPlatform.DIRECT_ARCHIVE, GitHostPlatform.DIRECT_MANIFEST -> return null
+        }
+
+        val savedSub = item.sourceSubpath?.trim().orEmpty()
+        if (savedSub.isNotEmpty()) {
+            source = runCatching { source.withSubpath(savedSub) }.getOrDefault(source)
+        }
+        val ref = item.sourceRef?.trim()?.takeIf { it.isNotEmpty() } ?: source.ref ?: "main"
+        val mirrors = item.manifest.mirrors.mapNotNull { runCatching { GitRepoLocator.parse(it) }.getOrNull() }
+        val entryFile = item.manifest.entryFile
+        if (entryFile.isEmpty()) return null
+
+        val entryRepoPath = GitRepoLocator.joinRepoPath(source.subpath, entryFile)
+        val swiftCands = accelerator.buildRawFileCandidates(
+            source = source,
+            ref = ref,
+            filePath = entryRepoPath,
+            mirrors = mirrors,
+            preferFreshBranchRead = true
+        )
+        val swiftRes = runCatching {
+            accelerator.fetchWithFailover(
+                candidates = swiftCands,
+                expected = GitExpectedPayload.SWIFT_SOURCE,
+                timeoutMs = GitAccelerator.METADATA_TIMEOUT_MS,
+                maxBytes = HotThemeQuota.MAX_SWIFT_SOURCE_BYTES
+            )
+        }.getOrNull() ?: return null
+
+        val remoteSwiftSha = GitAccelerator.sha256Hex(swiftRes.data).lowercase()
+        var remoteVersion = item.manifest.version
+
+        val manifestRepoPath = GitRepoLocator.joinRepoPath(source.subpath, "theme.json")
+        val manifestCands = accelerator.buildRawFileCandidates(
+            source = source,
+            ref = ref,
+            filePath = manifestRepoPath,
+            mirrors = mirrors,
+            preferFreshBranchRead = true
+        )
+        val manifestRes = runCatching {
+            accelerator.fetchWithFailover(
+                candidates = manifestCands,
+                expected = GitExpectedPayload.JSON,
+                timeoutMs = GitAccelerator.METADATA_TIMEOUT_MS,
+                maxBytes = 128 * 1024
+            )
+        }.getOrNull()
+        if (manifestRes != null) {
+            val v = runCatching {
+                (MiniJson.parseObject(String(manifestRes.data, StandardCharsets.UTF_8))["version"] as? String)?.trim()
+            }.getOrNull()
+            if (!v.isNullOrEmpty()) remoteVersion = v
+        } else {
+            val swiftText = String(swiftRes.data, StandardCharsets.UTF_8)
+            val v = HotThemePackageParser.parseNinebotThemeHeader(swiftText)?.get("version")?.trim()
+            if (!v.isNullOrEmpty()) remoteVersion = v
+        }
+
+        val rVer = AppSemanticVersion.parse(remoteVersion)
+        val lVer = AppSemanticVersion.parse(item.manifest.version)
+        val isNewer = if (rVer != null && lVer != null) {
+            when {
+                rVer > lVer -> true
+                rVer < lVer -> false
+                else -> item.sourceSha256.isNotEmpty() && remoteSwiftSha != item.sourceSha256.lowercase()
+            }
+        } else {
+            (remoteVersion != item.manifest.version) ||
+                (item.sourceSha256.isNotEmpty() && remoteSwiftSha != item.sourceSha256.lowercase())
+        }
+        if (!isNewer) return null
+
+        val m = item.manifest
+        return ThemeRegistryEntry(
+            installId = item.installId,
+            id = m.id,
+            name = m.name,
+            shortTag = m.shortTag,
+            subtitle = m.subtitle,
+            description = m.description,
+            author = m.author,
+            authorUrl = m.authorUrl,
+            license = m.license,
+            version = remoteVersion,
+            minAppVersion = m.minAppVersion,
+            appearance = m.appearance,
+            brands = m.brands,
+            screens = m.screens,
+            tags = m.tags,
+            repo = source.canonicalRepoUrl,
+            subpath = source.subpath,
+            mirrors = m.mirrors,
+            ref = ref,
+            commitSha = "",
+            entryFile = m.entryFile,
+            entry = m.entry,
+            nitroEntry = m.nitroEntry,
+            previewPath = null,
+            packageSizeBytes = swiftRes.data.size,
+            capabilities = m.capabilities,
+            files = emptyList()
         )
     }
 
@@ -613,6 +759,16 @@ class ThemeRegistryClient(
             val localSha = installed.commitSha.orEmpty()
             if (localSha.isNotEmpty() && remote.commitSha.isNotEmpty() && localSha != remote.commitSha) {
                 return true
+            }
+            if (localSha.isEmpty()) {
+                val entryDigest = remote.files.firstOrNull { it.path == remote.entryFile }
+                if (entryDigest != null &&
+                    entryDigest.sha256.isNotEmpty() &&
+                    installed.sourceSha256.isNotEmpty() &&
+                    !entryDigest.sha256.equals(installed.sourceSha256, ignoreCase = true)
+                ) {
+                    return true
+                }
             }
             return false
         }

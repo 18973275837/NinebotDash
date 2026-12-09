@@ -188,6 +188,8 @@ data class DashboardUiState(
     val installedHotThemes: List<InstalledHotTheme> = emptyList(),
     val availableHotThemeUpdates: Map<String, ThemeRegistryEntry> = emptyMap(),
     val hotThemeChangeCounter: Int = 0,
+    val hotThemeUpdateBannerDismissed: Boolean = false,
+    val isUpdatingHotThemes: Boolean = false,
     val gitAccelerationConfig: GitAccelerationConfig = GitAccelerationConfig(),
     val pendingImportedThemeNotice: String? = null,
     /** User-starred themes (pinned on the home strip, filterable in the gallery). */
@@ -382,6 +384,11 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     private val renderLock = Any()
 
     val hotThemeStore = AndroidHotThemeStore(appContext)
+    private val hotThemeIoExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "NinebotDash-HotThemeIO").apply { isDaemon = true }
+    }
+    @Volatile
+    private var isHotThemeUpdateCheckRunning = false
     val themeRegistryClient: ThemeRegistryClient by lazy {
         ThemeRegistryClient(
             accelerator = GitAccelerator(loadStoredGitAccelerationConfig()),
@@ -686,6 +693,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         startRenderTimer(_uiState.value.targetFps)
         syncBackgroundPowerState()
         checkForUpdates(manual = false)
+        checkHotThemeUpdates(manual = false)
     }
 
     private fun loadStoredGitAccelerationConfig(): GitAccelerationConfig {
@@ -1173,29 +1181,68 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             themeRegistryClient.fetchRegistryIndex(forceRefresh = force)
         }
         val updates = ThemeRegistryClient.availableUpdates(hotThemeStore.installedThemes(), res.index)
-        refreshHotThemeCatalogState(updatesOverride = updates)
+        val merged = LinkedHashMap(_uiState.value.availableHotThemeUpdates)
+        val registryIds = res.index.themes.map { it.installId }.toSet()
+        for (id in registryIds) {
+            val upd = updates[id]
+            if (upd != null) merged[id] = upd else merged.remove(id)
+        }
+        refreshHotThemeCatalogState(updatesOverride = merged)
         return res
     }
 
-    suspend fun installHotThemeFromRegistry(
+    fun dismissHotThemeUpdateBanner() {
+        _uiState.update { it.copy(hotThemeUpdateBannerDismissed = true) }
+    }
+
+    fun checkHotThemeUpdates(manual: Boolean = false) {
+        if (isHotThemeUpdateCheckRunning) return
+        val installed = hotThemeStore.installedThemes()
+        val hasOnlineThemes = installed.any {
+            it.sourceKind == com.zyfzsi.ninebotdash.core.hottheme.HotThemeSourceKind.REGISTRY ||
+                it.sourceKind == com.zyfzsi.ninebotdash.core.hottheme.HotThemeSourceKind.GIT
+        }
+        if (!manual && !hasOnlineThemes) return
+        isHotThemeUpdateCheckRunning = true
+        hotThemeIoExecutor.execute {
+            try {
+                val updates = themeRegistryClient.checkInstalledThemeUpdates(installed, forceRefresh = true)
+                val prevKeys = _uiState.value.availableHotThemeUpdates.keys
+                refreshHotThemeCatalogState(updatesOverride = updates)
+                if (updates.isNotEmpty()) {
+                    if (manual || updates.keys != prevKeys) {
+                        _uiState.update { it.copy(hotThemeUpdateBannerDismissed = false) }
+                    }
+                    val summary = updates.values
+                        .sortedBy { it.name.lowercase() }
+                        .joinToString("、") { "${it.name} v${it.version}" }
+                    appendLog("发现 ${updates.size} 个热加载主题有更新：$summary", "UPD")
+                } else if (manual) {
+                    appendLog("已安装的热加载主题均已是最新版本", "UPD")
+                }
+            } catch (_: Throwable) {
+            } finally {
+                isHotThemeUpdateCheckRunning = false
+            }
+        }
+    }
+
+    private fun installRegistryEntryBlocking(
         entry: ThemeRegistryEntry,
-        activate: Boolean = true
+        activate: Boolean
     ): InstalledHotTheme {
-        val downloaded = withContext(Dispatchers.IO) {
-            themeRegistryClient.downloadTheme(entry)
-        }
-        val installed = withContext(Dispatchers.IO) {
-            hotThemeStore.installFromFileMap(
-                files = downloaded.files,
-                sourceKind = downloaded.sourceKind,
-                sourceUrl = downloaded.sourceUrl,
-                ownerSlug = downloaded.ownerSlug,
-                subpath = downloaded.subpath,
-                sourceRef = downloaded.sourceRef,
-                commitSha = downloaded.commitSha,
-                overrideInstallId = downloaded.overrideInstallId
-            )
-        }
+        val downloaded = themeRegistryClient.downloadTheme(entry)
+        val installed = hotThemeStore.installFromFileMap(
+            files = downloaded.files,
+            sourceKind = downloaded.sourceKind,
+            sourceUrl = downloaded.sourceUrl,
+            ownerSlug = downloaded.ownerSlug,
+            subpath = downloaded.subpath,
+            originSubpath = downloaded.originSubpath,
+            sourceRef = downloaded.sourceRef,
+            commitSha = downloaded.commitSha,
+            overrideInstallId = downloaded.overrideInstallId
+        )
         synchronized(renderLock) {
             renderer.evictHotThemeSprites(installed.installId)
         }
@@ -1204,8 +1251,92 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         if (activate) {
             selectThemeSelection(ThemeSelection.Hot(installed.installId))
         }
-        appendLog("已从官方市场安装热加载主题「${installed.manifest.name}」v${installed.manifest.version}（节点：${downloaded.usedNodeName}）", "SYS")
+        appendLog("已从官方市场更新/安装热加载主题「${installed.manifest.name}」v${installed.manifest.version}（节点：${downloaded.usedNodeName}）", "SYS")
         return installed
+    }
+
+    private fun updateInstalledHotThemeBlocking(installId: String): InstalledHotTheme? {
+        val entry = _uiState.value.availableHotThemeUpdates[installId] ?: return null
+        val shouldActivate = (_uiState.value.activeThemeSelection == ThemeSelection.Hot(installId))
+        if (entry.commitSha.isEmpty()) {
+            val result = themeRegistryClient.importFromUrl(
+                entry.repo,
+                entry.subpath.takeIf { it.isNotEmpty() }
+            )
+            if (result is GitImportResult.Package) {
+                val downloaded = result.downloaded
+                val installed = hotThemeStore.installFromFileMap(
+                    files = downloaded.files,
+                    sourceKind = downloaded.sourceKind,
+                    sourceUrl = downloaded.sourceUrl,
+                    ownerSlug = downloaded.ownerSlug,
+                    subpath = downloaded.subpath,
+                    originSubpath = downloaded.originSubpath,
+                    sourceRef = downloaded.sourceRef,
+                    commitSha = downloaded.commitSha,
+                    overrideInstallId = downloaded.overrideInstallId
+                )
+                synchronized(renderLock) {
+                    renderer.evictHotThemeSprites(installed.installId)
+                }
+                val nextUpdates = _uiState.value.availableHotThemeUpdates - installId
+                refreshHotThemeCatalogState(updatesOverride = nextUpdates)
+                if (shouldActivate) {
+                    selectThemeSelection(ThemeSelection.Hot(installed.installId))
+                }
+                appendLog("已从 Git 更新热加载主题「${installed.manifest.name}」v${installed.manifest.version}（节点：${downloaded.usedNodeName}）", "UPD")
+                return installed
+            }
+            return null
+        }
+        return installRegistryEntryBlocking(entry, activate = shouldActivate)
+    }
+
+    suspend fun updateInstalledHotTheme(installId: String): InstalledHotTheme? =
+        withContext(Dispatchers.IO) {
+            updateInstalledHotThemeBlocking(installId)
+        }
+
+    fun triggerUpdateAllHotThemes() {
+        if (_uiState.value.isUpdatingHotThemes) return
+        val pendingIds = _uiState.value.availableHotThemeUpdates.keys.toList()
+        if (pendingIds.isEmpty()) return
+        _uiState.update { it.copy(isUpdatingHotThemes = true) }
+        hotThemeIoExecutor.execute {
+            var succeeded = 0
+            val failed = ArrayList<String>()
+            try {
+                for (id in pendingIds) {
+                    val name = _uiState.value.availableHotThemeUpdates[id]?.name ?: id
+                    try {
+                        updateInstalledHotThemeBlocking(id)
+                        succeeded++
+                    } catch (e: Throwable) {
+                        failed.add("$name（${e.message ?: "更新失败"}）")
+                    }
+                }
+                if (failed.isEmpty()) {
+                    appendLog("已完成 $succeeded 个热加载主题更新", "UPD")
+                } else {
+                    val msg = if (succeeded > 0) {
+                        "已更新 $succeeded 个主题，以下更新失败：${failed.joinToString("；")}"
+                    } else {
+                        "主题更新失败：${failed.joinToString("；")}"
+                    }
+                    appendLog(msg, "UPD")
+                    showImportedThemeNotice(msg)
+                }
+            } finally {
+                _uiState.update { it.copy(isUpdatingHotThemes = false) }
+            }
+        }
+    }
+
+    suspend fun installHotThemeFromRegistry(
+        entry: ThemeRegistryEntry,
+        activate: Boolean = true
+    ): InstalledHotTheme = withContext(Dispatchers.IO) {
+        installRegistryEntryBlocking(entry, activate = activate)
     }
 
     suspend fun importHotThemeFromGitUrl(
@@ -1228,6 +1359,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                         sourceUrl = downloaded.sourceUrl,
                         ownerSlug = downloaded.ownerSlug,
                         subpath = downloaded.subpath,
+                        originSubpath = downloaded.originSubpath,
                         sourceRef = downloaded.sourceRef,
                         commitSha = downloaded.commitSha,
                         overrideInstallId = downloaded.overrideInstallId
@@ -1236,7 +1368,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 synchronized(renderLock) {
                     renderer.evictHotThemeSprites(installed.installId)
                 }
-                refreshHotThemeCatalogState()
+                val nextUpdates = _uiState.value.availableHotThemeUpdates - installed.installId
+                refreshHotThemeCatalogState(updatesOverride = nextUpdates)
                 if (activate) {
                     selectThemeSelection(ThemeSelection.Hot(installed.installId))
                 }

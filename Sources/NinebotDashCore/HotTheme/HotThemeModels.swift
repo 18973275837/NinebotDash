@@ -407,6 +407,64 @@ public struct ThemeRegistryEntry: Codable, Equatable, Sendable, Identifiable {
     public let capabilities: HotThemeCapabilityFlags
     public let files: [ThemeRegistryFileDigest]
 
+    public init(
+        installId: String,
+        id: String,
+        name: String,
+        shortTag: String,
+        subtitle: String,
+        description: String,
+        author: String,
+        authorUrl: String? = nil,
+        license: String = "GPL-3.0-only",
+        version: String = "1.0.0",
+        minAppVersion: String? = nil,
+        appearance: String = "dark",
+        brands: [String] = ["all"],
+        screens: [String] = ["all"],
+        tags: [String] = [],
+        repo: String,
+        subpath: String = "",
+        mirrors: [String] = [],
+        ref: String = "main",
+        commitSha: String = "",
+        entryFile: String,
+        entry: String,
+        nitroEntry: String? = nil,
+        previewPath: String? = nil,
+        packageSizeBytes: Int = 0,
+        capabilities: HotThemeCapabilityFlags = HotThemeCapabilityFlags(),
+        files: [ThemeRegistryFileDigest] = []
+    ) {
+        self.installId = installId
+        self.id = id
+        self.name = name
+        self.shortTag = shortTag
+        self.subtitle = subtitle
+        self.description = description
+        self.author = author
+        self.authorUrl = authorUrl
+        self.license = license
+        self.version = version
+        self.minAppVersion = minAppVersion
+        self.appearance = appearance
+        self.brands = brands
+        self.screens = screens
+        self.tags = tags
+        self.repo = repo
+        self.subpath = subpath
+        self.mirrors = mirrors
+        self.ref = ref
+        self.commitSha = commitSha
+        self.entryFile = entryFile
+        self.entry = entry
+        self.nitroEntry = nitroEntry
+        self.previewPath = previewPath
+        self.packageSizeBytes = packageSizeBytes
+        self.capabilities = capabilities
+        self.files = files
+    }
+
     public var stableKey: String { installId }
 
     public var resolvedStyleTags: [ThemeStyleTag] {

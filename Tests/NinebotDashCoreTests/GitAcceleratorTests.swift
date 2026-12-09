@@ -268,4 +268,104 @@ final class GitAcceleratorTests: XCTestCase {
         XCTAssertTrue(ThemeRegistryClient.isAppVersionCompatible(minAppVersion: "1.6.0", currentAppVersion: "1.7.0"))
         XCTAssertFalse(ThemeRegistryClient.isAppVersionCompatible(minAppVersion: "2.0.0", currentAppVersion: "1.7.0"))
     }
+
+    func testFreshBranchOrderingAndSourceShaUpdateDetection() throws {
+        let accel = GitAccelerator()
+        let src = try GitRepoLocator.parse("https://github.com/zyfzsi/NinebotDash-Themes")
+
+        // Mutable branch ref with preferFreshBranchRead=true should prioritize gh-proxy / GitHub raw before jsDelivr.
+        let branchCands = accel.buildRawFileCandidates(
+            source: src,
+            ref: "registry-dist",
+            filePath: "dist/index.v1.json",
+            preferFreshBranchRead: true
+        )
+        let firstProxyIdx = branchCands.firstIndex { $0.nodeId.hasPrefix("gh_") || $0.nodeId == "ghfast_top" }
+        let firstCdnIdx = branchCands.firstIndex { $0.nodeId.hasPrefix("jsdelivr_") }
+        XCTAssertNotNil(firstProxyIdx)
+        XCTAssertNotNil(firstCdnIdx)
+        XCTAssertLessThan(firstProxyIdx!, firstCdnIdx!)
+
+        // Immutable 40-char commit SHA should still keep jsDelivr at the top tier even if preferFreshBranchRead=true.
+        let shaCands = accel.buildRawFileCandidates(
+            source: src,
+            ref: "1c6141f26284dad9ce9d1ca422e52e74eb5faabe",
+            filePath: "themes/misport/MiSportTheme.swift",
+            preferFreshBranchRead: true
+        )
+        XCTAssertTrue(shaCands.first?.nodeId.hasPrefix("jsdelivr_") == true)
+
+        // Direct-Git installed theme (nil commitSha, same version) should still detect entryFile SHA-256 change.
+        let installedDirect = InstalledHotTheme(
+            installId: "hot.zyfzsi.misport",
+            manifest: HotThemeManifest(
+                id: "misport",
+                version: "1.0.0",
+                name: "MiSport",
+                shortTag: "MISPORT",
+                subtitle: "Sub",
+                description: "Desc",
+                author: "@Fancy",
+                entryFile: "MiSportTheme.swift",
+                entry: "drawMiSportTheme"
+            ),
+            sourceKind: .git,
+            sourceURL: "https://github.com/zyfzsi/NinebotDash-Themes",
+            sourceSubpath: "themes/misport",
+            sourceRef: "main",
+            commitSha: nil,
+            sourceSha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            installedAtEpochSec: 0,
+            packageByteSize: 100
+        )
+        let remoteSameVerNewCode = ThemeRegistryEntry(
+            installId: "hot.zyfzsi.misport",
+            id: "misport",
+            name: "MiSport",
+            shortTag: "MISPORT",
+            subtitle: "Sub",
+            description: "Desc",
+            author: "@Fancy",
+            version: "1.0.0",
+            repo: "https://github.com/zyfzsi/NinebotDash-Themes",
+            subpath: "themes/misport",
+            ref: "main",
+            commitSha: "1c6141f26284dad9ce9d1ca422e52e74eb5faabe",
+            entryFile: "MiSportTheme.swift",
+            entry: "drawMiSportTheme",
+            files: [
+                ThemeRegistryFileDigest(
+                    path: "MiSportTheme.swift",
+                    sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    size: 120
+                )
+            ]
+        )
+        XCTAssertTrue(ThemeRegistryClient.isRemoteEntryNewer(remote: remoteSameVerNewCode, installed: installedDirect))
+
+        let remoteSameCode = ThemeRegistryEntry(
+            installId: "hot.zyfzsi.misport",
+            id: "misport",
+            name: "MiSport",
+            shortTag: "MISPORT",
+            subtitle: "Sub",
+            description: "Desc",
+            author: "@Fancy",
+            version: "1.0.0",
+            repo: "https://github.com/zyfzsi/NinebotDash-Themes",
+            subpath: "themes/misport",
+            ref: "main",
+            commitSha: "1c6141f26284dad9ce9d1ca422e52e74eb5faabe",
+            entryFile: "MiSportTheme.swift",
+            entry: "drawMiSportTheme",
+            files: [
+                ThemeRegistryFileDigest(
+                    path: "MiSportTheme.swift",
+                    sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    size: 120
+                )
+            ]
+        )
+        XCTAssertFalse(ThemeRegistryClient.isRemoteEntryNewer(remote: remoteSameCode, installed: installedDirect))
+    }
 }

@@ -108,9 +108,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import com.zyfzsi.ninebotdash.core.hottheme.AnyThemeDescriptor
 import com.zyfzsi.ninebotdash.core.hottheme.ThemeRegistryEntry
 import com.zyfzsi.ninebotdash.core.hottheme.ThemeSelection
@@ -657,6 +659,7 @@ fun ThemeGalleryPage(
     val hotRuntimeError = remember(inspectedDescriptor, hotThemeChangeCounter) {
         if (inspectedDescriptor.isHotLoaded) runtime.hotThemeStore.lastRuntimeError(inspectedDescriptor.id) else null
     }
+    var isUpdatingInspected by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
@@ -680,6 +683,22 @@ fun ThemeGalleryPage(
                     maxPreviewHeight = maxPreviewHeight,
                     descriptor = inspectedDescriptor,
                     runtimeError = hotRuntimeError,
+                    isUpdatingTheme = isUpdatingInspected,
+                    onUpdateHotTheme = {
+                        if (!isUpdatingInspected && inspectedDescriptor.hasUpdate) {
+                            isUpdatingInspected = true
+                            val targetId = inspectedDescriptor.id
+                            scope.launch {
+                                try {
+                                    runtime.updateInstalledHotTheme(targetId)
+                                } catch (e: Throwable) {
+                                    runtime.showImportedThemeNotice("更新主题失败：${e.message ?: "网络异常"}")
+                                } finally {
+                                    isUpdatingInspected = false
+                                }
+                            }
+                        }
+                    },
                     isActive = inspectedDescriptor.selection == activeSelection,
                     isFavorite = inspectedDescriptor.id in favoriteThemeIds,
                     hasCustomWallpaper = inspectedHasWallpaper,
@@ -882,6 +901,8 @@ private fun GalleryPreviewStage(
     maxPreviewHeight: Dp,
     descriptor: AnyThemeDescriptor,
     runtimeError: String?,
+    isUpdatingTheme: Boolean,
+    onUpdateHotTheme: () -> Unit,
     isActive: Boolean,
     isFavorite: Boolean,
     hasCustomWallpaper: Boolean,
@@ -1088,6 +1109,49 @@ private fun GalleryPreviewStage(
                 }
             }
 
+            if (descriptor.hasUpdate) {
+                val targetVer = descriptor.availableUpdateVersion ?: "新版本"
+                Surface(
+                    color = DashColors.Purple.copy(alpha = 0.16f),
+                    shape = DashShapes.Small,
+                    border = BorderStroke(1.dp, DashColors.Purple.copy(alpha = 0.40f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(DashShapes.Small)
+                        .clickable(enabled = !isUpdatingTheme, onClick = onUpdateHotTheme)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = null,
+                            tint = DashColors.Purple,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            if (isUpdatingTheme) "正在更新主题…" else "发现新版本 v$targetVer · 点击立即更新",
+                            color = DashColors.Purple,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = DashColors.Purple.copy(alpha = 0.8f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
             if (!runtimeError.isNullOrBlank()) {
                 Surface(
                     color = DashColors.Amber.copy(alpha = 0.12f),
@@ -1250,10 +1314,11 @@ private fun GalleryFilterSection(
                 }
             }
 
+            val marketTint = if (updateCount > 0) DashColors.Purple else DashColors.Cyan
             Surface(
-                color = DashColors.Cyan.copy(alpha = 0.16f),
+                color = marketTint.copy(alpha = 0.18f),
                 shape = DashShapes.Pill,
-                border = BorderStroke(1.dp, DashColors.Cyan.copy(alpha = 0.42f)),
+                border = BorderStroke(1.dp, marketTint.copy(alpha = 0.45f)),
                 modifier = Modifier.clip(DashShapes.Pill).clickable(onClick = onOpenMarket)
             ) {
                 Row(
@@ -1261,10 +1326,15 @@ private fun GalleryFilterSection(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Default.AddCircle, contentDescription = null, tint = DashColors.Cyan, modifier = Modifier.size(14.dp))
+                    Icon(
+                        if (updateCount > 0) Icons.Default.Refresh else Icons.Default.AddCircle,
+                        contentDescription = null,
+                        tint = marketTint,
+                        modifier = Modifier.size(14.dp)
+                    )
                     Text(
-                        if (updateCount > 0) "市场($updateCount)" else "主题市场 / 导入",
-                        color = DashColors.Cyan,
+                        if (updateCount > 0) "可更新($updateCount)" else "主题市场 / 导入",
+                        color = marketTint,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
