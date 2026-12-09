@@ -1647,17 +1647,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     /**
      * Resolves and applies demand-driven `DIS 0x01:0x09` polling mode ([NinebotGearPollingMode.OFF]
-     * for non-gear themes or whenever an external controller already supplies live gear).
+     * for non-gear themes; vehicle gear is strictly read from Ninebot BLE and never suppressed by external controllers).
      */
     private fun syncGearPollingModeToBleClient() {
         val state = _uiState.value
-        val ctrlSuppliesGear = state.externalControllerConfig.enabled &&
-            state.controllerState.isConnected &&
-            state.controllerTelemetry.gear?.let { VehicleGearReading.fromExternalControllerRaw(it).hasData } == true
         val mode = NinebotBLETelemetryClient.resolveGearPollingMode(
             themeCapabilities = state.activeThemeDescriptor.capabilities,
-            diagnosticProbeActive = bleGearDiagnosticProbeActive,
-            externalControllerSuppliesGear = ctrlSuppliesGear
+            diagnosticProbeActive = bleGearDiagnosticProbeActive
         )
         val shouldApply = synchronized(gearPollingSyncLock) {
             if (lastAppliedGearPollingMode == mode) {

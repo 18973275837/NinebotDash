@@ -8265,18 +8265,17 @@ final class NinebotDashCoreTests: XCTestCase {
             XCTAssertFalse(theme.capabilities.usesGear, "\(theme.rawValue) does not render gear and must stay usesGear=false")
         }
 
-        // 2. Policy truth table: non-gear themes & external-controller gear -> .off; BLE advanced diagnostics -> .standard; motoSport -> .standard; gearShift -> .fast
+        // 2. Policy truth table: non-gear themes -> .off; BLE advanced diagnostics -> .standard; motoSport -> .standard; gearShift -> .fast
         let nonGearCaps = DashboardTheme.cyberSport.capabilities
         let gearBadgeCaps = DashboardTheme.motoSport.capabilities
         let gearCinemaCaps = DashboardTheme.gearShift.capabilities
 
-        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: nonGearCaps, diagnosticProbeActive: false, externalControllerSuppliesGear: false), .off)
-        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: nonGearCaps, diagnosticProbeActive: true, externalControllerSuppliesGear: false), .standard)
-        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearBadgeCaps, diagnosticProbeActive: false, externalControllerSuppliesGear: false), .standard)
-        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearCinemaCaps, diagnosticProbeActive: false, externalControllerSuppliesGear: false), .fast)
-        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearCinemaCaps, diagnosticProbeActive: false, externalControllerSuppliesGear: true), .off)
-        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearCinemaCaps, diagnosticProbeActive: true, externalControllerSuppliesGear: true), .standard)
-        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearCinemaCaps, diagnosticProbeActive: true, externalControllerSuppliesGear: false), .fast)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: nonGearCaps, diagnosticProbeActive: false), .off)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: nonGearCaps, diagnosticProbeActive: true), .standard)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearBadgeCaps, diagnosticProbeActive: false), .standard)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearBadgeCaps, diagnosticProbeActive: true), .standard)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearCinemaCaps, diagnosticProbeActive: false), .fast)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearCinemaCaps, diagnosticProbeActive: true), .fast)
 
         // 3. Default `.off` mode MUST send ZERO `0x01:0x09` reads even on a scooter that supports gear
         let transport = MockBLETransport()
@@ -8381,10 +8380,10 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(ctrlNoGear.snapshot.vehicleGear.label, "D")
         XCTAssertEqual(ctrlNoGear.snapshot.vehicleGear.source, .ninebotBLE)
 
-        // External controller online WITH valid gear takes priority
+        // External controller online WITH a gear value MUST NOT override Ninebot BLE gear
         var ext = ExternalControllerTelemetry()
         ext.gear = 4
-        let ctrlWins = TelemetrySourceArbiter.merge(
+        let nbStillWins = TelemetrySourceArbiter.merge(
             baseGpsSnapshot: TelemetrySnapshot(),
             nowUptime: 51.0,
             preferNinebotBLE: true,
@@ -8399,9 +8398,28 @@ final class NinebotDashCoreTests: XCTestCase {
             speedHistory: &history,
             lastHistoryUptime: &lastHistory
         )
-        XCTAssertEqual(ctrlWins.snapshot.vehicleGear.rawValue, 4)
-        XCTAssertEqual(ctrlWins.snapshot.vehicleGear.label, "4")
-        XCTAssertEqual(ctrlWins.snapshot.vehicleGear.source, .externalController)
+        XCTAssertEqual(nbStillWins.snapshot.vehicleGear.rawValue, 2)
+        XCTAssertEqual(nbStillWins.snapshot.vehicleGear.label, "D")
+        XCTAssertEqual(nbStillWins.snapshot.vehicleGear.source, .ninebotBLE)
+
+        // External controller online alone (Ninebot BLE disconnected) MUST leave vehicleGear empty
+        let ctrlAloneNoGear = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: TelemetrySnapshot(),
+            nowUptime: 51.0,
+            preferNinebotBLE: true,
+            ninebotConnected: false,
+            ninebotTelemetry: VehicleBLETelemetry(),
+            ninebotSpeedHz: 0,
+            controllerEnabled: true,
+            useControllerSpeed: true,
+            controllerConnected: true,
+            controllerTelemetry: ext,
+            controllerSpeedHz: 10.0,
+            speedHistory: &history,
+            lastHistoryUptime: &lastHistory
+        )
+        XCTAssertFalse(ctrlAloneNoGear.snapshot.vehicleGear.hasData)
+        XCTAssertEqual(ctrlAloneNoGear.snapshot.vehicleGear.source, .none)
 
         // Frame gate must immediately emit AND hold full FPS for 0.90s on a parked gear transition
         let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)

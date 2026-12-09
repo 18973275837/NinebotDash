@@ -1669,16 +1669,12 @@ final class DashboardController: ObservableObject {
         syncGearPollingModeToBLEClient()
     }
 
-    /// Resolves and applies demand-driven `DIS 0x01:0x09` polling mode (`.off` for non-gear themes
-    /// or whenever an external controller already supplies live gear).
+    /// Resolves and applies demand-driven `DIS 0x01:0x09` polling mode (`.off` for non-gear themes;
+    /// vehicle gear is strictly read from Ninebot BLE and never suppressed by external controllers).
     private func syncGearPollingModeToBLEClient() {
-        let ctrlSuppliesGear = externalControllerConfig.enabled
-            && controllerState.isConnected
-            && (controllerTelemetry.gear.map { VehicleGearReading.fromExternalControllerRaw($0).hasData } ?? false)
         let mode = NinebotBLETelemetryClient.resolveGearPollingMode(
             themeCapabilities: activeThemeDescriptor.capabilities,
-            diagnosticProbeActive: bleGearDiagnosticProbeActive,
-            externalControllerSuppliesGear: ctrlSuppliesGear
+            diagnosticProbeActive: bleGearDiagnosticProbeActive
         )
         guard mode != lastAppliedGearPollingMode else { return }
         lastAppliedGearPollingMode = mode

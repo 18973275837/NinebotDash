@@ -135,7 +135,7 @@ NinebotDash 的主题层与数据源完全解耦：你只需从 `TelemetrySnapsh
    - **仅手机测速态（GPS+IMU，无蓝牙）**：功率组件自动切纵向 `±G`；**不要把手机电量（`99%`）误标为车辆电量**；无胎压与无档位数据时建议 0 像素隐藏（尽量不要常驻 `--` 占位，且胎压数值省略 `bar` 单位）。
    - **跨品牌 / 改装车混合态（电压估算 / 蓝牙 BMS / 小哈锂电）**：只要存在有效电压（`ctx.battery.voltageText != nil`），**推荐展示实时电压（如 `73.9V`）**；里程统一读取 `s.displayedTripDistanceKm`（或 `MetricKind.tripDistance`）。
    - **推荐显示与精简建议**：推荐显示当前时间（`snapshotClockText(s)` / `MetricKind.clock`）；尽量不要在仪表画面中堆砌「骑行时长」「海拔」以及无真实数据源的硬编码静态假档位占位，并尽量避免网页式卡片容器（`drawSolidCard` / `drawGlassCard` / 带描边 `drawPill` 目前由自动化门禁默认拦截）。
-   - **实车档位与切档动效（已适配，按需开启）**：凡是准备读取/展示实车档位的主题，请在头部声明 `// usesGear: true`（未声明的主题默认关闭九号 `0x01:0x09` 轮询以节省蓝牙空口；外接控制器若本身上报档位，则自动优先采用外控档位）。当 `s.vehicleGear.hasData == true`（`ctx.signals.hasVehicleGear`）时，可直接读取实车档位（`s.vehicleGear.label` 如九号原厂 `A / E / D / S / 4 / X1 / X2` 或外接控制器 `R / N / 1..15`、`s.vehicleGear.rawValue`、`s.vehicleGear.source`）；`ctx.fx`（`ReactiveThemeState`）已内置跨端 dt 解耦的切档动效总线：
+   - **实车档位与切档动效（已适配，按需开启）**：凡是准备读取/展示实车档位的主题，请在头部声明 `// usesGear: true`（未声明的主题默认关闭九号 `0x01:0x09` 轮询以节省蓝牙空口；实车档位仅读取九号原厂 BLE `DIS 0x01:0x09`，不从外接控制器读取）。当 `s.vehicleGear.hasData == true`（`ctx.signals.hasVehicleGear`）时，可直接读取实车档位（`s.vehicleGear.label` 如九号原厂 `A / E / D / S / 4 / X1 / X2`、`s.vehicleGear.rawValue`、`s.vehicleGear.source`）；`ctx.fx`（`ReactiveThemeState`）已内置跨端 dt 解耦的切档动效总线：
      - `ctx.fx.gearMix`（`0.0...1.0` 出现/消失淡入淡出）与 `ctx.effectiveGear`（淡出期间保底显示上一有效档位）
      - `ctx.fx.previousGearLabel` → `ctx.fx.activeGearLabel`（旧档位滑出 / 新档位滑入）
      - `ctx.fx.gearShiftDirection`（`+1` 升档 / `-1` 降档 / `0` 静止）

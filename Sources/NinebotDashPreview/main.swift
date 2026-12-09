@@ -1521,7 +1521,7 @@ if CommandLine.arguments.contains("--self-test") {
                 print("[PASS] 20/21 Nitro Boost (pluggable custom Nitro, 0..3s strobe delay, immediate entry, realtime sensitivity & urban algorithm)")
             }
 
-            // 21. Vehicle gear data source (`DIS 0x01:0x09` + External Controller priority + parked frame gate)
+            // 21. Vehicle gear data source (`DIS 0x01:0x09` Ninebot-only + parked frame gate)
             do {
                 check(NinebotVehicleProfile.defaultTwoWheeler.gearReg == NinebotRegisterSpec(board: 0x01, register: 0x09, length: 2), "Default gearReg is DIS 0x01:0x09")
                 var gTel = VehicleBLETelemetry()
@@ -1556,7 +1556,7 @@ if CommandLine.arguments.contains("--self-test") {
 
                 var extTel = ExternalControllerTelemetry()
                 extTel.gear = 3
-                let extWins = TelemetrySourceArbiter.merge(
+                let nbPreserved = TelemetrySourceArbiter.merge(
                     baseGpsSnapshot: TelemetrySnapshot(),
                     nowUptime: 31.0,
                     preferNinebotBLE: true,
@@ -1571,7 +1571,24 @@ if CommandLine.arguments.contains("--self-test") {
                     speedHistory: &hist,
                     lastHistoryUptime: &lastHist
                 )
-                check(extWins.snapshot.vehicleGear.label == "3" && extWins.snapshot.vehicleGear.source == .externalController, "Arbiter prefers external controller gear when connected")
+                check(nbPreserved.snapshot.vehicleGear.label == "S" && nbPreserved.snapshot.vehicleGear.source == .ninebotBLE, "Arbiter keeps Ninebot DIS:0x09 gear even when external controller reports gear")
+
+                let extAlone = TelemetrySourceArbiter.merge(
+                    baseGpsSnapshot: TelemetrySnapshot(),
+                    nowUptime: 31.0,
+                    preferNinebotBLE: true,
+                    ninebotConnected: false,
+                    ninebotTelemetry: VehicleBLETelemetry(),
+                    ninebotSpeedHz: 0,
+                    controllerEnabled: true,
+                    useControllerSpeed: true,
+                    controllerConnected: true,
+                    controllerTelemetry: extTel,
+                    controllerSpeedHz: 10.0,
+                    speedHistory: &hist,
+                    lastHistoryUptime: &lastHist
+                )
+                check(!extAlone.snapshot.vehicleGear.hasData && extAlone.snapshot.vehicleGear.source == .none, "Arbiter never surfaces external controller gear")
 
                 let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
                 var parked = TelemetrySnapshot(speedKmh: 0, vehicleGear: VehicleGearReading.fromNinebotRaw(2))
