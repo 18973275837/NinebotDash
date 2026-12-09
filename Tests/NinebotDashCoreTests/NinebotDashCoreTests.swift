@@ -6425,7 +6425,7 @@ final class NinebotDashCoreTests: XCTestCase {
 
     func testPluggableNitroEffectDispatchDefaultAndCustomOverride() throws {
         // 1. Themes declaring `// nitroEntry:` opt into custom Nitro effects; others default to built-in Nitro
-        let customNitroThemes: Set<DashboardTheme> = [.freedom, .outProud]
+        let customNitroThemes: Set<DashboardTheme> = [.freedom, .outProud, .sixStars]
         for theme in DashboardTheme.allCases {
             if customNitroThemes.contains(theme) {
                 XCTAssertTrue(theme.capabilities.hasCustomNitroEffect, "\(theme.rawValue) declares custom nitroEntry")

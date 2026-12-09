@@ -498,7 +498,7 @@ class DashCanvasMathTest {
 
     @Test
     fun pluggableNitroEffectDispatchAndActiveMixChannels() {
-        val customNitroThemes = setOf(DashboardTheme.FREEDOM, DashboardTheme.OUT_PROUD)
+        val customNitroThemes = setOf(DashboardTheme.FREEDOM, DashboardTheme.OUT_PROUD, DashboardTheme.SIX_STARS)
         for (theme in DashboardTheme.entries) {
             if (theme in customNitroThemes) {
                 assertTrue("${theme.rawValue} declares custom nitroEntry", theme.capabilities.hasCustomNitroEffect)

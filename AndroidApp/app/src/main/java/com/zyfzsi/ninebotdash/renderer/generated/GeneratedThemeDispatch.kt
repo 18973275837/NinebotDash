@@ -110,6 +110,6 @@ fun dispatchGeneratedNitroEffect(
         DashboardTheme.CLAUDE_NOBLE -> drawDefaultNitroEffect(canvas = canvas, ctx = ctx)
         DashboardTheme.PAPAYA_720 -> drawDefaultNitroEffect(canvas = canvas, ctx = ctx)
         DashboardTheme.OUT_PROUD -> drawChromaticRush(canvas = canvas, ctx = ctx)
-        DashboardTheme.SIX_STARS -> drawDefaultNitroEffect(canvas = canvas, ctx = ctx)
+        DashboardTheme.SIX_STARS -> drawSixStarMode(canvas = canvas, ctx = ctx)
     }
 }

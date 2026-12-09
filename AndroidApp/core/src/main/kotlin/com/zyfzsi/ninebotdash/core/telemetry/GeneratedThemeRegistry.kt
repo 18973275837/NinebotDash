@@ -87,7 +87,7 @@ enum class DashboardTheme(
             CLAUDE_NOBLE -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false, hasCustomNitroEffect = false, nitroOpaqueTakeover = false, supportsCustomWallpaper = false)
             PAPAYA_720 -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = true, hasCustomNitroEffect = false, nitroOpaqueTakeover = false, supportsCustomWallpaper = false)
             OUT_PROUD -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = true, hasCustomNitroEffect = true, nitroOpaqueTakeover = false, supportsCustomWallpaper = false)
-            SIX_STARS -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = true, hasCustomNitroEffect = false, nitroOpaqueTakeover = false, supportsCustomWallpaper = false)
+            SIX_STARS -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = true, hasCustomNitroEffect = true, nitroOpaqueTakeover = false, supportsCustomWallpaper = false)
         }
 
     val compatibility: ThemeCompatibility

@@ -237,6 +237,10 @@
 		518664A2A3BEF338A9B74985 /* sixstars_coast_feather.png in Resources */ = {isa = PBXBuildFile; fileRef = E685FE985B3E40E567F91BE5 /* sixstars_coast_feather.png */; };
 		0E1EA02BF4DA8A16B15682F1 /* sixstars_coast_left.png in Resources */ = {isa = PBXBuildFile; fileRef = 3D10AEB82DF5C2B061342304 /* sixstars_coast_left.png */; };
 		2573A7944BD7341243197A60 /* sixstars_coast_right.png in Resources */ = {isa = PBXBuildFile; fileRef = C7A595E955A1861F775FCB40 /* sixstars_coast_right.png */; };
+		7B116599433F5F945B9A0B11 /* sixstars_midnight_extension.png in Resources */ = {isa = PBXBuildFile; fileRef = B5BDBC5B3D80894973B324C2 /* sixstars_midnight_extension.png */; };
+		00AB1E1BB5358D2B16F42F6F /* sixstars_midnight_feather.png in Resources */ = {isa = PBXBuildFile; fileRef = E8063AFCD18629230091941C /* sixstars_midnight_feather.png */; };
+		39DE28AD4197F8FA5344DE2A /* sixstars_midnight_left.png in Resources */ = {isa = PBXBuildFile; fileRef = E362517887D43C892DA63879 /* sixstars_midnight_left.png */; };
+		50C5FE1FB04470D3368CA987 /* sixstars_midnight_right.png in Resources */ = {isa = PBXBuildFile; fileRef = 7C85C3406B04A89EE9919610 /* sixstars_midnight_right.png */; };
 		77AC19BA822A36558E872458 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 8DF494B08EFE863EF94FD574 /* LICENSE */; };
 		88DEF819B7A3305D6049D524 /* NOTICE in Resources */ = {isa = PBXBuildFile; fileRef = E99C112CD7462D14E2AA6772 /* NOTICE */; };
 /* End PBXBuildFile section */
@@ -474,6 +478,10 @@
 		E685FE985B3E40E567F91BE5 /* sixstars_coast_feather.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "sixstars_coast_feather.png"; path = "Sources/NinebotDashCore/Resources/SixStars/sixstars_coast_feather.png"; sourceTree = "<group>"; };
 		3D10AEB82DF5C2B061342304 /* sixstars_coast_left.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "sixstars_coast_left.png"; path = "Sources/NinebotDashCore/Resources/SixStars/sixstars_coast_left.png"; sourceTree = "<group>"; };
 		C7A595E955A1861F775FCB40 /* sixstars_coast_right.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "sixstars_coast_right.png"; path = "Sources/NinebotDashCore/Resources/SixStars/sixstars_coast_right.png"; sourceTree = "<group>"; };
+		B5BDBC5B3D80894973B324C2 /* sixstars_midnight_extension.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "sixstars_midnight_extension.png"; path = "Sources/NinebotDashCore/Resources/SixStars/sixstars_midnight_extension.png"; sourceTree = "<group>"; };
+		E8063AFCD18629230091941C /* sixstars_midnight_feather.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "sixstars_midnight_feather.png"; path = "Sources/NinebotDashCore/Resources/SixStars/sixstars_midnight_feather.png"; sourceTree = "<group>"; };
+		E362517887D43C892DA63879 /* sixstars_midnight_left.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "sixstars_midnight_left.png"; path = "Sources/NinebotDashCore/Resources/SixStars/sixstars_midnight_left.png"; sourceTree = "<group>"; };
+		7C85C3406B04A89EE9919610 /* sixstars_midnight_right.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "sixstars_midnight_right.png"; path = "Sources/NinebotDashCore/Resources/SixStars/sixstars_midnight_right.png"; sourceTree = "<group>"; };
 		8DF494B08EFE863EF94FD574 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; name = "LICENSE"; path = "LICENSE"; sourceTree = "<group>"; };
 		E99C112CD7462D14E2AA6772 /* NOTICE */ = {isa = PBXFileReference; lastKnownFileType = text; name = "NOTICE"; path = "NOTICE"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -714,6 +722,10 @@
 				E685FE985B3E40E567F91BE5 /* sixstars_coast_feather.png */,
 				3D10AEB82DF5C2B061342304 /* sixstars_coast_left.png */,
 				C7A595E955A1861F775FCB40 /* sixstars_coast_right.png */,
+				B5BDBC5B3D80894973B324C2 /* sixstars_midnight_extension.png */,
+				E8063AFCD18629230091941C /* sixstars_midnight_feather.png */,
+				E362517887D43C892DA63879 /* sixstars_midnight_left.png */,
+				7C85C3406B04A89EE9919610 /* sixstars_midnight_right.png */,
 			);
 			name = NinebotDashCore;
 			sourceTree = "<group>";
@@ -920,6 +932,10 @@
 				518664A2A3BEF338A9B74985 /* sixstars_coast_feather.png in Resources */,
 				0E1EA02BF4DA8A16B15682F1 /* sixstars_coast_left.png in Resources */,
 				2573A7944BD7341243197A60 /* sixstars_coast_right.png in Resources */,
+				7B116599433F5F945B9A0B11 /* sixstars_midnight_extension.png in Resources */,
+				00AB1E1BB5358D2B16F42F6F /* sixstars_midnight_feather.png in Resources */,
+				39DE28AD4197F8FA5344DE2A /* sixstars_midnight_left.png in Resources */,
+				50C5FE1FB04470D3368CA987 /* sixstars_midnight_right.png in Resources */,
 				77AC19BA822A36558E872458 /* LICENSE in Resources */,
 				88DEF819B7A3305D6049D524 /* NOTICE in Resources */,
 			);

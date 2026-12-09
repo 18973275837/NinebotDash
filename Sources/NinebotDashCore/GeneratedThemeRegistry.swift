@@ -161,7 +161,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .claudeNoble: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false, supportsCustomWallpaper: false)
         case .papaya720: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: true, hasCustomNitroEffect: false, nitroOpaqueTakeover: false, supportsCustomWallpaper: false)
         case .outProud: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: true, hasCustomNitroEffect: true, nitroOpaqueTakeover: false, supportsCustomWallpaper: false)
-        case .sixStars: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: true, hasCustomNitroEffect: false, nitroOpaqueTakeover: false, supportsCustomWallpaper: false)
+        case .sixStars: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: true, hasCustomNitroEffect: true, nitroOpaqueTakeover: false, supportsCustomWallpaper: false)
         }
     }
 
@@ -582,6 +582,6 @@ public func dispatchRegisteredNitroEffect(
     case .claudeNoble: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
     case .papaya720: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
     case .outProud: drawChromaticRush(canvas: canvas, ctx: ctx)
-    case .sixStars: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .sixStars: drawSixStarMode(canvas: canvas, ctx: ctx)
     }
 }

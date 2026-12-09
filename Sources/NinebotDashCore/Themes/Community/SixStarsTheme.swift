@@ -16,6 +16,8 @@ import Foundation
 // screens: all
 // tags: racing, navigation
 // entry: drawSixStarsTheme
+// nitroEntry: drawSixStarMode
+// nitroOpaqueTakeover: false
 // reactive: true
 // navigation: true
 // mapBackdrop: true
@@ -204,14 +206,44 @@ private func sixFooter(canvas: DashCanvas, ctx: DashThemeContext, iconAspect: Do
     sixText(canvas: canvas, text: snapshotClockText(ctx.s), x: 923.0, y: 545.0, size: 27.0, span: 76.0, color: ink)
 }
 
-private func sixArt(canvas: DashCanvas, visible: DashRect, pictureWidth: Double, pixelAspect: Double, navMix: Double, navDockedLeft: Bool) {
-    let shift = navDockedLeft ? 0.37 : 0.14
+private func sixNitroElapsed(_ nitroMix: Double) -> Double {
+    if nitroMix <= 0.0 {
+        return 0.0
+    }
+    if nitroMix >= 0.9999 {
+        return 2.0
+    }
+    var lo = 0.0
+    var hi = 2.0
+    for step in 0..<14 {
+        let mid = (lo + hi) * 0.5
+        let valMix = 1.0 - dExp(-mid / 0.12)
+        if valMix < nitroMix && step >= 0 {
+            lo = mid
+        } else {
+            hi = mid
+        }
+    }
+    return (lo + hi) * 0.5
+}
+
+private func sixArtRightTile(canvas: DashCanvas, name: String, x: Double, y: Double, tileW: Double, artH: Double, rightEdge: Double, needsRightFill: Bool, alpha: Double) {
+    canvas.drawImage(name: name, cx: x, cy: y, width: tileW, height: artH, anchorX: 0.0, anchorY: 0.0, rotationDeg: 0.0, alpha: alpha)
+    if needsRightFill {
+        canvas.drawImage(name: name, cx: rightEdge - 1.0, cy: y, width: tileW, height: artH, anchorX: 1.0, anchorY: 0.0, rotationDeg: 0.0, scaleX: -1.0, scaleY: 1.0, alpha: alpha)
+    }
+}
+
+private func sixArt(canvas: DashCanvas, visible: DashRect, pictureWidth: Double, pixelAspect: Double, navMix: Double, navDockedLeft: Bool, nightMix: Double) {
+    let shift = navDockedLeft ? 0.31 : 0.14
     let artX = visible.x + pictureWidth * shift * navMix
-    let artW = pictureWidth * dLerp(1.075, 0.76, navMix)
+    let artW = pictureWidth * dLerp(1.075, 0.93, navMix)
     let artH = artW * (466.0 / 792.0) * pixelAspect
-    let artY = visible.y - artH * dLerp(0.227, 0.19, navMix)
-    let sky = rgba(127.0, 42.0, 107.0)
-    let dark = rgba(37.0, 17.0, 44.0)
+    let artY = visible.y - artH * dLerp(0.227, 0.13, navMix)
+    let daySky = rgba(127.0, 42.0, 107.0)
+    let dayDark = rgba(37.0, 17.0, 44.0)
+    let sky = nightMix > 0.001 ? mixColor(daySky, rgba(24.0, 18.0, 62.0), nightMix) : daySky
+    let dark = nightMix > 0.001 ? mixColor(dayDark, rgba(15.0, 11.0, 34.0), nightMix) : dayDark
     canvas.fillLinearGradient(rect: visible, x1: visible.midX, y1: visible.y, x2: visible.midX, y2: visible.maxY, colors: [sky, dark], locations: [0.0, 1.0])
     canvas.save()
     canvas.clipRect(rect: visible)
@@ -219,29 +251,84 @@ private func sixArt(canvas: DashCanvas, visible: DashRect, pictureWidth: Double,
         // Extend the same shoreline behind the map, then blend into the character artwork.
         let extensionWidth = artX - visible.minX + artW * 0.10
         let extensionHeight = dMax(visible.height, extensionWidth * 500.0 / 232.0 * pixelAspect)
-        canvas.drawImage(name: "sixstars_coast_extension", cx: visible.minX, cy: visible.y - extensionHeight * 0.12,
-            width: extensionWidth, height: extensionHeight, anchorX: 0.0, anchorY: 0.0, rotationDeg: 0.0, alpha: navMix)
+        let extY = visible.y - extensionHeight * 0.12
+        if nightMix <= 0.001 {
+            canvas.drawImage(name: "sixstars_coast_extension", cx: visible.minX, cy: extY,
+                width: extensionWidth, height: extensionHeight, anchorX: 0.0, anchorY: 0.0, rotationDeg: 0.0, alpha: navMix)
+        } else if nightMix >= 0.999 {
+            canvas.drawImage(name: "sixstars_midnight_extension", cx: visible.minX, cy: extY,
+                width: extensionWidth, height: extensionHeight, anchorX: 0.0, anchorY: 0.0, rotationDeg: 0.0, alpha: navMix)
+        } else {
+            canvas.drawImage(name: "sixstars_coast_extension", cx: visible.minX, cy: extY,
+                width: extensionWidth, height: extensionHeight, anchorX: 0.0, anchorY: 0.0, rotationDeg: 0.0, alpha: navMix)
+            canvas.drawImage(name: "sixstars_midnight_extension", cx: visible.minX, cy: extY,
+                width: extensionWidth, height: extensionHeight, anchorX: 0.0, anchorY: 0.0, rotationDeg: 0.0, alpha: navMix * nightMix)
+        }
         canvas.fillRect(rect: DashRect(x: visible.minX, y: visible.minY, width: extensionWidth, height: visible.height),
             color: rgba(27.0, 13.0, 32.0, 0.34 * navMix))
     }
     // The two art tiles overlap by eight source pixels so fractional scale leaves no seam.
     let tileW = artW * 400.0 / 792.0
     let tileStep = artW * 392.0 / 792.0
-    if navMix > 0.004 {
-        canvas.drawImage(name: "sixstars_coast_feather", cx: artX, cy: artY, width: tileW, height: artH, anchorX: 0.0, anchorY: 0.0, rotationDeg: 0.0, alpha: 1.0)
+    let leftAlpha = 1.0 - navMix
+    let rightEdge = artX + tileStep + tileW
+    let needsRightFill = visible.maxX > rightEdge
+    if nightMix <= 0.001 {
+        if navMix > 0.004 {
+            canvas.drawImage(name: "sixstars_coast_feather", cx: artX, cy: artY, width: tileW, height: artH, anchorX: 0.0, anchorY: 0.0, rotationDeg: 0.0, alpha: 1.0)
+        }
+        canvas.drawImage(name: "sixstars_coast_left", cx: artX, cy: artY, width: tileW, height: artH, anchorX: 0.0, anchorY: 0.0, rotationDeg: 0.0, alpha: leftAlpha)
+        sixArtRightTile(canvas: canvas, name: "sixstars_coast_right", x: artX + tileStep, y: artY, tileW: tileW, artH: artH, rightEdge: rightEdge, needsRightFill: needsRightFill, alpha: 1.0)
+    } else if nightMix >= 0.999 {
+        if navMix > 0.004 {
+            canvas.drawImage(name: "sixstars_midnight_feather", cx: artX, cy: artY, width: tileW, height: artH, anchorX: 0.0, anchorY: 0.0, rotationDeg: 0.0, alpha: 1.0)
+        }
+        if leftAlpha > 0.004 {
+            canvas.drawImage(name: "sixstars_midnight_left", cx: artX, cy: artY, width: tileW, height: artH, anchorX: 0.0, anchorY: 0.0, rotationDeg: 0.0, alpha: leftAlpha)
+        }
+        sixArtRightTile(canvas: canvas, name: "sixstars_midnight_right", x: artX + tileStep, y: artY, tileW: tileW, artH: artH, rightEdge: rightEdge, needsRightFill: needsRightFill, alpha: 1.0)
+    } else {
+        if navMix > 0.004 {
+            // Balance RGBA feather crossfade to avoid double-darkening or day bleed at steady state.
+            let dayFeatherAlpha = dClamp(1.0 - nightMix * nightMix, 0.0, 1.0)
+            canvas.drawImage(name: "sixstars_coast_feather", cx: artX, cy: artY, width: tileW, height: artH, anchorX: 0.0, anchorY: 0.0, rotationDeg: 0.0, alpha: dayFeatherAlpha)
+            canvas.drawImage(name: "sixstars_midnight_feather", cx: artX, cy: artY, width: tileW, height: artH, anchorX: 0.0, anchorY: 0.0, rotationDeg: 0.0, alpha: nightMix)
+        }
+        if leftAlpha > 0.004 {
+            canvas.drawImage(name: "sixstars_coast_left", cx: artX, cy: artY, width: tileW, height: artH, anchorX: 0.0, anchorY: 0.0, rotationDeg: 0.0, alpha: leftAlpha)
+            canvas.drawImage(name: "sixstars_midnight_left", cx: artX, cy: artY, width: tileW, height: artH, anchorX: 0.0, anchorY: 0.0, rotationDeg: 0.0, alpha: leftAlpha * nightMix)
+        }
+        sixArtRightTile(canvas: canvas, name: "sixstars_coast_right", x: artX + tileStep, y: artY, tileW: tileW, artH: artH, rightEdge: rightEdge, needsRightFill: needsRightFill, alpha: 1.0)
+        sixArtRightTile(canvas: canvas, name: "sixstars_midnight_right", x: artX + tileStep, y: artY, tileW: tileW, artH: artH, rightEdge: rightEdge, needsRightFill: needsRightFill, alpha: nightMix)
     }
-    canvas.drawImage(name: "sixstars_coast_left", cx: artX, cy: artY, width: tileW, height: artH, anchorX: 0.0, anchorY: 0.0, rotationDeg: 0.0, alpha: 1.0 - navMix)
-    canvas.drawImage(name: "sixstars_coast_right", cx: artX + tileStep, cy: artY, width: tileW, height: artH, anchorX: 0.0, anchorY: 0.0, rotationDeg: 0.0, alpha: 1.0)
     canvas.fillLinearGradient(rect: DashRect(x: visible.x, y: visible.y, width: visible.width, height: 68.0),
         x1: visible.midX, y1: visible.y, x2: visible.midX, y2: visible.y + 68.0,
         colors: [rgba(22.0, 8.0, 25.0, 0.66), rgba(22.0, 8.0, 25.0, 0.0)], locations: [0.0, 1.0])
     canvas.restore()
 }
 
-private func sixSignature(canvas: DashCanvas, top: DashRect, iconAspect: Double) {
+private func sixSignature(canvas: DashCanvas, top: DashRect, iconAspect: Double, nitroOn: Bool, nitroMix: Double, nitroElapsed: Double, didSnap: Bool) {
     let x = top.maxX - 248.0
     for i in 0..<6 {
-        sixIconStar(canvas: canvas, x: x + toDouble(i) * 37.0, y: top.y + 12.0, size: 36.0, iconAspect: iconAspect)
+        var lit = 0.0
+        var pop = 0.0
+        if nitroOn {
+            if didSnap {
+                lit = 1.0
+                pop = 0.0
+            } else {
+                let tStart = toDouble(i) * 0.042
+                lit = smoothstep(dClamp((nitroElapsed - tStart) / 0.06, 0.0, 1.0))
+                let u = dClamp((nitroElapsed - tStart) / 0.11, 0.0, 1.0)
+                if u > 0.0 && u < 1.0 {
+                    pop = dSin(u * DASH_PI)
+                }
+            }
+        } else if nitroMix > 0.006 {
+            lit = smoothstep(nitroMix)
+            pop = 0.0
+        }
+        sixIconStar(canvas: canvas, x: x + toDouble(i) * 37.0, y: top.y + 12.0, size: 36.0, iconAspect: iconAspect, lit: lit, pop: pop)
     }
 }
 
@@ -369,11 +456,20 @@ public func drawSixStarsTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiv
     let artLeft = (upper.minX - work.minX) / sx
     let artRight = (upper.maxX - work.minX) / sx
     let art = DashRect(x: artLeft, y: 58.0, width: artRight - artLeft, height: 397.0)
-    let artRenderRight = sp.floatingAnchor == KeepoutAnchor.topRight ? dMin(1024.0, artRight + 68.0) : artRight
+    let artRenderRight = sp.floatingAnchor == KeepoutAnchor.topRight ? 1024.0 : artRight
     let artRenderRect = DashRect(x: art.minX, y: art.y, width: artRenderRight - art.minX, height: art.height)
     let iconAspect = sx / sy
+    let nitroOn = ctx.signals.isNitroActive
+    let nitroMix = dClamp(ctx.fx.nitroMix, 0.0, 1.0)
+    let nitroElapsed = nitroOn ? (ctx.fx.didSnap ? 2.0 : sixNitroElapsed(nitroMix)) : 0.0
+    let nightMix: Double
+    if nitroOn {
+        nightMix = ctx.fx.didSnap ? 1.0 : smoothstep(dClamp((nitroElapsed - 0.30) / 0.50, 0.0, 1.0))
+    } else {
+        nightMix = nitroMix <= 0.006 ? 0.0 : smoothstep(nitroMix)
+    }
     sixArt(canvas: canvas, visible: artRenderRect, pictureWidth: art.width, pixelAspect: iconAspect,
-        navMix: stage.navMixEase, navDockedLeft: stage.navDockedLeft)
+        navMix: stage.navMixEase, navDockedLeft: stage.navDockedLeft, nightMix: nightMix)
     sixDeck(canvas: canvas)
 
     if ctx.signals.isNavActive {
@@ -385,7 +481,7 @@ public func drawSixStarsTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiv
         let mapHeight = dMin(mapBottom - mapTop, dMax(90.0, upper.height / sy - 85.0))
         sixNavModule(canvas: canvas, nav: nav, x: mapX, y: mapBottom - mapHeight, height: mapHeight, iconAspect: iconAspect)
     }
-    sixSignature(canvas: canvas, top: art, iconAspect: iconAspect)
+    sixSignature(canvas: canvas, top: art, iconAspect: iconAspect, nitroOn: nitroOn, nitroMix: nitroMix, nitroElapsed: nitroElapsed, didSnap: ctx.fx.didSnap)
 
     canvas.save()
     if sp.floatingAnchor == KeepoutAnchor.topLeft {
@@ -397,6 +493,319 @@ public func drawSixStarsTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiv
     sixPeakSpeed(canvas: canvas, maxSpeedKmh: s.maxSpeedKmh)
     sixLoad(canvas: canvas, ctx: ctx, iconAspect: iconAspect)
     sixFooter(canvas: canvas, ctx: ctx, iconAspect: iconAspect)
+    canvas.restore()
+}
+
+private func sixModeSpeedLines(canvas: DashCanvas, skyClip: DashRect, phase: Double, mix: Double) {
+    guard mix > 0.006 && skyClip.width > 90.0 && skyClip.height > 40.0 else { return }
+    canvas.save()
+    canvas.clipRect(rect: skyClip)
+    let yFracs: [Double] = [0.08, 0.20, 0.34, 0.48, 0.62, 0.76, 0.88]
+    let lenFracs: [Double] = [0.34, 0.24, 0.40, 0.28, 0.36, 0.22, 0.32]
+    let speedMult: [Double] = [1.0, 1.35, 0.88, 1.25, 1.10, 1.42, 0.94]
+    let offsets: [Double] = [0.06, 0.42, 0.74, 0.20, 0.58, 0.88, 0.33]
+    let weights: [Double] = [2.4, 2.0, 3.0, 2.2, 2.6, 2.0, 2.8]
+    let alphas: [Double] = [0.24, 0.18, 0.28, 0.20, 0.26, 0.18, 0.24]
+    let span = skyClip.width + 180.0
+    for i in 0..<7 {
+        let u = dRem(phase * speedMult[i] + offsets[i], 1.0)
+        let xHead = skyClip.maxX + 60.0 - u * span
+        let segLen = skyClip.width * lenFracs[i]
+        let y0 = skyClip.minY + skyClip.height * yFracs[i]
+        let slantDy = segLen * 0.045
+        let tint: DashColor
+        if i == 0 || i == 3 || i == 6 {
+            tint = rgba(255.0, 57.0, 121.0, alphas[i] * mix)
+        } else if i == 1 || i == 4 {
+            tint = rgba(191.0, 157.0, 255.0, alphas[i] * mix)
+        } else {
+            tint = rgba(119.0, 242.0, 217.0, alphas[i] * mix)
+        }
+        canvas.drawLine(x1: xHead, y1: y0, x2: xHead + segLen, y2: y0 - slantDy, color: tint, width: weights[i], cap: DashLineCap.round)
+    }
+    canvas.restore()
+}
+
+private func sixIconNitroCircle(canvas: DashCanvas, mix: Double) {
+    canvas.fillCircle(cx: 32.0, cy: 32.0, radius: 30.5, color: rgba(117.0, 54.0, 62.0, mix))
+    canvas.drawArc(cx: 32.0, cy: 32.0, radius: 30.5, startDeg: 0.0, endDeg: 360.0, color: rgba(102.0, 52.0, 60.0, mix), lineWidth: 1.5, cap: DashLineCap.butt)
+}
+
+private func sixIconNitroHanger(canvas: DashCanvas, x: Double, y: Double, size: Double, iconAspect: Double, mix: Double) {
+    canvas.save()
+    sixIconTransform(canvas: canvas, x: x, y: y, size: size, iconAspect: iconAspect)
+    sixIconNitroCircle(canvas: canvas, mix: mix)
+    let p = DashPath()
+    p.moveTo(27.1, 18.8)
+    p.quadTo(27.20, 15.16, 29.25, 13.57)
+    p.quadTo(31.30, 11.99, 34.10, 13.00)
+    p.quadTo(37.17, 14.27, 37.44, 17.12)
+    p.quadTo(37.71, 19.98, 35.30, 22.60)
+    p.quadTo(33.52, 24.41, 32.75, 25.94)
+    p.quadTo(31.98, 27.47, 32.00, 29.50)
+    p.lineTo(47.5, 41.8)
+    p.quadTo(50.8, 44.5, 47.0, 47.0)
+    p.lineTo(17.0, 47.0)
+    p.quadTo(13.2, 44.5, 16.5, 41.8)
+    p.lineTo(32.0, 29.5)
+    canvas.strokePath(path: p, color: rgba(242.0, 229.0, 224.0, mix), lineWidth: 4.6, cap: DashLineCap.round, join: DashLineJoin.round, dash: nil)
+    canvas.restore()
+}
+
+private func sixIconNitroPerson(canvas: DashCanvas, x: Double, y: Double, size: Double, iconAspect: Double, mix: Double) {
+    canvas.save()
+    sixIconTransform(canvas: canvas, x: x, y: y, size: size, iconAspect: iconAspect)
+    sixIconNitroCircle(canvas: canvas, mix: mix)
+    let p = DashPath()
+    p.moveTo(32.0, 12.6)
+    p.quadTo(26.03, 12.77, 23.25, 16.70)
+    p.quadTo(20.47, 20.63, 20.50, 26.20)
+    p.quadTo(20.64, 31.64, 23.24, 35.56)
+    p.quadTo(25.83, 39.48, 29.20, 41.40)
+    p.quadTo(32.0, 43.2, 34.8, 41.4)
+    p.quadTo(38.17, 39.48, 40.76, 35.56)
+    p.quadTo(43.36, 31.64, 43.50, 26.20)
+    p.quadTo(43.53, 20.63, 40.75, 16.70)
+    p.quadTo(37.97, 12.77, 32.00, 12.60)
+    p.close()
+    p.moveTo(20.7, 47.6)
+    p.quadTo(20.7, 44.3, 25.8, 43.8)
+    p.lineTo(29.0, 43.5)
+    p.quadTo(32.0, 45.3, 35.0, 43.5)
+    p.lineTo(38.2, 43.8)
+    p.quadTo(43.3, 44.3, 43.3, 47.6)
+    p.lineTo(43.3, 49.8)
+    p.lineTo(20.7, 49.8)
+    p.close()
+    canvas.fillPath(path: p, color: rgba(242.0, 229.0, 224.0, mix))
+    canvas.restore()
+}
+
+private func sixIconNitroCar(canvas: DashCanvas, x: Double, y: Double, size: Double, iconAspect: Double, mix: Double) {
+    canvas.save()
+    sixIconTransform(canvas: canvas, x: x, y: y, size: size, iconAspect: iconAspect)
+    sixIconNitroCircle(canvas: canvas, mix: mix)
+    let p = DashPath()
+    p.moveTo(14.0, 44.0)
+    p.lineTo(14.0, 27.0)
+    p.quadTo(14.0, 22.7, 18.0, 19.3)
+    p.lineTo(23.0, 15.6)
+    p.quadTo(24.6, 14.2, 27.5, 14.2)
+    p.lineTo(36.5, 14.2)
+    p.quadTo(39.4, 14.2, 41.0, 15.6)
+    p.lineTo(46.0, 19.3)
+    p.quadTo(50.0, 22.7, 50.0, 27.0)
+    p.lineTo(50.0, 44.5)
+    p.quadTo(50.0, 48.0, 47.3, 48.0)
+    p.lineTo(42.7, 43.4)
+    p.quadTo(41.5, 42.2, 39.3, 42.2)
+    p.lineTo(24.7, 42.2)
+    p.quadTo(22.5, 42.2, 21.3, 43.4)
+    p.lineTo(16.7, 48.0)
+    p.quadTo(14.0, 48.0, 14.0, 44.0)
+    p.close()
+    p.moveTo(19.0, 26.2)
+    p.lineTo(22.6, 20.5)
+    p.quadTo(24.3, 18.4, 27.3, 18.4)
+    p.lineTo(36.7, 18.4)
+    p.quadTo(39.7, 18.4, 41.4, 20.5)
+    p.lineTo(45.0, 26.2)
+    p.close()
+    p.moveTo(16.8, 33.5)
+    p.lineTo(21.4, 33.5)
+    p.lineTo(21.4, 28.9)
+    p.lineTo(24.0, 28.9)
+    p.lineTo(24.0, 37.5)
+    p.lineTo(16.8, 37.5)
+    p.close()
+    p.moveTo(47.2, 33.5)
+    p.lineTo(42.6, 33.5)
+    p.lineTo(42.6, 28.9)
+    p.lineTo(40.0, 28.9)
+    p.lineTo(40.0, 37.5)
+    p.lineTo(47.2, 37.5)
+    p.close()
+    canvas.clipPath(path: p, evenOdd: true)
+    canvas.fillRect(rect: DashRect(x: 0.0, y: 0.0, width: 64.0, height: 64.0), color: rgba(242.0, 229.0, 224.0, mix))
+    canvas.restore()
+}
+
+private func sixModeBadge(canvas: DashCanvas, top: DashRect, mix: Double, iconAspect: Double, isCompact: Bool, navDockedRight: Bool, mapTop: Double) {
+    guard mix > 0.006 && top.width >= 250.0 else { return }
+    let starsRight = top.maxX - 27.0
+    let starsLeft = top.maxX - 248.0
+    let iconSize = isCompact ? 28.5 : 30.0
+    let iconGap = isCompact ? 5.0 : 6.0
+    let iconsTotalW = iconSize * 3.0 + iconGap * 2.0
+    let rowY = top.y + 52.0
+    if navDockedRight && rowY + iconSize > mapTop - 4.0 {
+        return
+    }
+
+    let iconsLeft = starsRight - iconsTotalW
+    sixIconNitroHanger(canvas: canvas, x: iconsLeft, y: rowY, size: iconSize, iconAspect: iconAspect, mix: mix)
+    sixIconNitroPerson(canvas: canvas, x: iconsLeft + iconSize + iconGap, y: rowY, size: iconSize, iconAspect: iconAspect, mix: mix)
+    sixIconNitroCar(canvas: canvas, x: iconsLeft + (iconSize + iconGap) * 2.0, y: rowY, size: iconSize, iconAspect: iconAspect, mix: mix)
+
+    // Place SIX STAR MODE text side-by-side to the left of the 3 icons when space permits; omit on compact screens.
+    let badgeGap = 8.0
+    let badgeW = iconsLeft - badgeGap - starsLeft
+    guard !isCompact && badgeW >= 96.0 else { return }
+    let badgeH = 24.0
+    let badgeX = starsLeft
+    let badgeY = rowY + (iconSize - badgeH) * 0.5
+    let lean = 6.0
+    let scrim = DashPath()
+    scrim.moveTo(badgeX + lean, badgeY)
+    scrim.lineTo(badgeX + badgeW, badgeY)
+    scrim.lineTo(badgeX + badgeW - lean, badgeY + badgeH)
+    scrim.lineTo(badgeX, badgeY + badgeH)
+    scrim.close()
+    canvas.fillPath(path: scrim, color: rgba(18.0, 9.0, 32.0, 0.62 * mix))
+
+    let accent = DashPath()
+    accent.moveTo(badgeX + lean, badgeY)
+    accent.lineTo(badgeX + lean + 5.0, badgeY)
+    accent.lineTo(badgeX + 5.0, badgeY + badgeH)
+    accent.lineTo(badgeX, badgeY + badgeH)
+    accent.close()
+    canvas.fillPath(path: accent, color: rgba(255.0, 57.0, 121.0, 0.94 * mix))
+
+    canvas.drawLine(
+        x1: badgeX + 5.0,
+        y1: badgeY + badgeH - 1.0,
+        x2: badgeX + badgeW - lean,
+        y2: badgeY + badgeH - 1.0,
+        color: rgba(255.0, 57.0, 121.0, 0.55 * mix),
+        width: 1.8,
+        cap: DashLineCap.butt
+    )
+
+    let textSize = dMin(13.8, (badgeW - 14.0) / 8.2)
+    canvas.drawText(
+        text: "SIX STAR MODE",
+        x: badgeX + badgeW * 0.5 + 2.5,
+        y: badgeY + badgeH * 0.5,
+        size: textSize,
+        weight: DashFontWeight.heavy,
+        color: withAlpha(sixCream(), mix),
+        align: DashTextAlign.center,
+        monoDigits: false,
+        skew: 0.16
+    )
+}
+
+public func drawSixStarMode(canvas: DashCanvas, ctx: NitroEffectContext) {
+    guard isNitroOverlayFXVisible(ctx.fx) else { return }
+    let nitroOn = ctx.s.nitro.isEnabled && ctx.s.nitro.isActive
+    let steadyMix: Double
+    if nitroOn {
+        let elapsed = ctx.fx.didSnap ? 2.0 : ctx.fx.effectTime
+        steadyMix = ctx.fx.didSnap ? 1.0 : smoothstep(dClamp((elapsed - 0.30) / 0.50, 0.0, 1.0))
+    } else {
+        steadyMix = smoothstep(dClamp(ctx.fx.activeMix, 0.0, 1.0))
+    }
+    guard steadyMix > 0.006 else { return }
+
+    let sp = ctx.screen
+    let isZeeho = sp.id == "zeeho_6.2inch"
+    let work: DashRect
+    let upper: DashRect
+    let keepsRightBottom: Bool
+    let deckRight: Double
+    let navDockedLeft: Bool
+    let isNavActive = isNavigationSessionActive(ctx.s.navigation)
+    let topRightAnchor = sp.floatingAnchor == KeepoutAnchor.topRight
+
+    canvas.save()
+    if isZeeho {
+        let srcW = DASH_WIDTH
+        let srcH = DASH_HEIGHT
+        let cropTop = 48.0
+        let activeH = srcH - cropTop
+        let scale = dMin(sp.width / srcW, sp.height / activeH)
+        let fitW = srcW * scale
+        let fitH = activeH * scale
+        let dx = (sp.width - fitW) * 0.5
+        let dy = (sp.height - fitH) * 0.5
+        canvas.clipRect(rect: DashRect(x: dx, y: dy, width: fitW, height: fitH))
+        canvas.translate(dx: dx, dy: dy - cropTop * scale)
+        canvas.scale(sx: scale, sy: scale)
+        work = DashRect(x: 0.0, y: cropTop, width: srcW, height: activeH)
+        upper = DashRect(x: 0.0, y: cropTop, width: srcW, height: activeH * 0.509)
+        keepsRightBottom = false
+        deckRight = work.maxX
+        navDockedLeft = true
+    } else {
+        canvas.clipOutKeepouts()
+        let workX0 = sp.leftInset
+        let workX1 = dMax(workX0 + 120.0, sp.width - sp.rightInset)
+        let workY0 = sp.topInset
+        let workY1 = dMax(workY0 + 100.0, sp.height - sp.bottomInset)
+        work = DashRect(x: workX0, y: workY0, width: workX1 - workX0, height: workY1 - workY0)
+        var upperBotY = workY0 + work.height * 0.509
+        if sp.floatingAnchor == KeepoutAnchor.topRight || sp.floatingAnchor == KeepoutAnchor.topLeft {
+            if let fk = sp.floatingKeepout {
+                upperBotY = dClamp(fk.maxY, workY0 + work.height * 0.42, workY0 + work.height * 0.62)
+            }
+        }
+        var upX0 = workX0
+        var upX1 = workX1
+        var dockLeft = true
+        if sp.floatingAnchor == KeepoutAnchor.topRight {
+            if let fk = sp.floatingKeepout {
+                upX1 = dMax(workX0 + 180.0, fk.minX - mWx(ctx.metrics, 4.0))
+            }
+        } else if sp.floatingAnchor == KeepoutAnchor.topLeft {
+            dockLeft = false
+            if let fk = sp.floatingKeepout {
+                upX0 = dMin(workX1 - 180.0, fk.maxX + mWx(ctx.metrics, 4.0))
+            }
+        }
+        upper = DashRect(x: upX0, y: workY0, width: dMax(140.0, upX1 - upX0), height: dMax(64.0, upperBotY - workY0))
+        keepsRightBottom = sp.floatingAnchor == KeepoutAnchor.bottomRight
+        if keepsRightBottom {
+            if let fk = sp.floatingKeepout {
+                deckRight = dMax(workX0 + 220.0, fk.minX - mWx(ctx.metrics, 18.0))
+            } else {
+                deckRight = work.maxX
+            }
+        } else {
+            deckRight = work.maxX
+        }
+        navDockedLeft = dockLeft
+    }
+
+    let sx = dMax(1.0, deckRight - work.minX) / 1024.0
+    let sy = work.height / 542.0
+    canvas.translate(dx: work.minX, dy: work.minY - 58.0 * sy)
+    canvas.scale(sx: sx, sy: sy)
+
+    let artLeft = (upper.minX - work.minX) / sx
+    let artRight = (upper.maxX - work.minX) / sx
+    let art = DashRect(x: artLeft, y: 58.0, width: artRight - artLeft, height: 397.0)
+    let artRenderRight = topRightAnchor ? dMin(1024.0, artRight + 68.0) : artRight
+
+    let mapBottom = 325.0
+    let mapTop = 137.0
+    let mapHeight = dMin(mapBottom - mapTop, dMax(90.0, upper.height / sy - 85.0))
+    let actualMapTop = mapBottom - mapHeight
+
+    // Keep speed lines strictly inside the open midnight sky/coast, clear of character faces, stars, badge, nav, and deck.
+    let navEase = smoothstep(dClamp(ctx.reactiveFX.navMix, 0.0, 1.0))
+    let charRight = art.minX + art.width * (navDockedLeft ? dLerp(0.45, 0.64, navEase) : dLerp(0.45, 0.56, navEase))
+    var lineMinX = charRight
+    var lineMaxX = artRenderRight
+    if isNavActive {
+        if navDockedLeft {
+            lineMinX = dMax(lineMinX, art.minX + 242.0)
+        } else {
+            lineMaxX = dMin(lineMaxX, art.maxX - 242.0)
+        }
+    }
+    let skyClip = DashRect(x: lineMinX, y: art.y + 88.0, width: dMax(0.0, lineMaxX - lineMinX), height: 112.0)
+    sixModeSpeedLines(canvas: canvas, skyClip: skyClip, phase: ctx.fx.shuttlePhase, mix: steadyMix)
+    sixModeBadge(canvas: canvas, top: art, mix: steadyMix, iconAspect: sx / sy, isCompact: ctx.metrics.isCompactScreen, navDockedRight: isNavActive && !navDockedLeft, mapTop: actualMapTop)
     canvas.restore()
 }
 
@@ -412,9 +821,9 @@ private func sixIconTransform(canvas: DashCanvas, x: Double, y: Double, size: Do
 private func sixDeck(canvas: DashCanvas) {
     let shape0 = DashPath()
     shape0.moveTo(0.0, 331.0)
-    shape0.lineTo(244.0, 331.0)
-    shape0.lineTo(336.0, 265.0)
-    shape0.quadTo(340.0, 263.0, 348.0, 263.0)
+    shape0.lineTo(228.0, 331.0)
+    shape0.lineTo(302.0, 265.0)
+    shape0.quadTo(306.0, 263.0, 314.0, 263.0)
     shape0.lineTo(624.0, 263.0)
     shape0.lineTo(643.0, 271.0)
     shape0.lineTo(666.0, 298.0)
@@ -1508,7 +1917,7 @@ private func sixIconRight(canvas: DashCanvas, x: Double, y: Double, size: Double
     canvas.restore()
 }
 
-private func sixIconStar(canvas: DashCanvas, x: Double, y: Double, size: Double, iconAspect: Double) {
+private func sixIconStar(canvas: DashCanvas, x: Double, y: Double, size: Double, iconAspect: Double, lit: Double, pop: Double) {
     canvas.save()
     sixIconTransform(canvas: canvas, x: x, y: y, size: size, iconAspect: iconAspect)
     let shape26 = DashPath()
@@ -1524,8 +1933,30 @@ private func sixIconStar(canvas: DashCanvas, x: Double, y: Double, size: Double,
     shape26.lineTo(24.0, 24.0)
     shape26.lineTo(32.0, 5.0)
     shape26.close()
-    canvas.fillPath(path: shape26, color: rgba(159.0, 24.0, 34.0))
-    canvas.strokePath(path: shape26, color: rgba(57.0, 52.0, 56.0), lineWidth: 3.4, cap: DashLineCap.round, join: DashLineJoin.round, dash: nil)
+    if lit <= 0.001 && pop <= 0.001 {
+        canvas.fillPath(path: shape26, color: rgba(159.0, 24.0, 34.0))
+        canvas.strokePath(path: shape26, color: rgba(57.0, 52.0, 56.0), lineWidth: 3.4, cap: DashLineCap.round, join: DashLineJoin.round, dash: nil)
+    } else {
+        if pop > 0.001 {
+            let starScale = 1.0 + 0.12 * pop
+            canvas.translate(dx: 32.0, dy: 32.0)
+            canvas.scale(sx: starScale, sy: starScale)
+            canvas.translate(dx: -32.0, dy: -32.0)
+        }
+        canvas.drawRadialGlow(
+            cx: 32.0,
+            cy: 32.0,
+            radius: 34.0,
+            innerColor: rgba(255.0, 57.0, 121.0, 0.28 * lit + 0.22 * pop),
+            outerColor: rgba(255.0, 57.0, 121.0, 0.0)
+        )
+        let activeFill = mixColor(rgba(218.0, 32.0, 54.0), rgba(246.0, 52.0, 82.0), pop)
+        let fillInk = mixColor(rgba(159.0, 24.0, 34.0), activeFill, lit)
+        let activeStroke = mixColor(rgba(249.0, 237.0, 212.0), rgba(255.0, 246.0, 228.0), pop)
+        let strokeInk = mixColor(rgba(57.0, 52.0, 56.0), activeStroke, lit)
+        canvas.fillPath(path: shape26, color: fillInk)
+        canvas.strokePath(path: shape26, color: strokeInk, lineWidth: 3.4 + 0.8 * lit + 0.6 * pop, cap: DashLineCap.round, join: DashLineJoin.round, dash: nil)
+    }
     canvas.restore()
 }
 
