@@ -274,11 +274,19 @@ class AndroidDashboardRenderer(
         screenProfile: DashScreenProfile = DashScreenProfile.FIVE_INCH,
         drawKeepoutGuides: Boolean = false
     ): Bitmap {
-        val renderW = max(64, screenProfile.width.roundToInt())
-        val renderH = max(64, screenProfile.height.roundToInt())
+        val logicalW = max(64, screenProfile.width.roundToInt())
+        val logicalH = max(64, screenProfile.height.roundToInt())
+        val renderW = screenProfile.backingPixelWidth
+        val renderH = screenProfile.backingPixelHeight
         ensureBitmapSize(renderW, renderH)
 
         rawCanvas.drawColor(Color.BLACK)
+        val scaleX = (renderW.toDouble() / max(1.0, screenProfile.width)).toFloat()
+        val scaleY = (renderH.toDouble() / max(1.0, screenProfile.height)).toFloat()
+        rawCanvas.save()
+        if (scaleX != 1f || scaleY != 1f) {
+            rawCanvas.scale(scaleX, scaleY)
+        }
         val boundWp = activeWallpaper?.takeIf {
             theme.capabilities.supportsCustomWallpaper &&
                 it.themeId == theme.rawValue &&
@@ -312,7 +320,7 @@ class AndroidDashboardRenderer(
         }
         if (!nitroFullyOpaque) {
             val needsZeehoViewport = screenProfile.id == DashScreenProfile.ZEEHO_SIX_TWO_INCH.id
-            val needsLegacyViewport = !needsZeehoViewport && !theme.capabilities.isReactiveLayout && (renderW != WIDTH || renderH != HEIGHT)
+            val needsLegacyViewport = !needsZeehoViewport && !theme.capabilities.isReactiveLayout && (logicalW != WIDTH || logicalH != HEIGHT)
             if (needsZeehoViewport) {
                 // Render themes in their native 16:9 reference coordinate space (848x480 with 48px top bar
                 // cropped away since ZEEHO 6.2" draws its own native top/bottom bars outside the 1024x480
@@ -322,11 +330,11 @@ class AndroidDashboardRenderer(
                 val srcH = HEIGHT.toDouble()
                 val cropTop = 48.0
                 val activeH = srcH - cropTop
-                val s = kotlin.math.min(renderW.toDouble() / srcW, renderH.toDouble() / activeH)
+                val s = kotlin.math.min(logicalW.toDouble() / srcW, logicalH.toDouble() / activeH)
                 val fitW = srcW * s
                 val fitH = activeH * s
-                val dx = (renderW.toDouble() - fitW) * 0.5
-                val dy = (renderH.toDouble() - fitH) * 0.5
+                val dx = (logicalW.toDouble() - fitW) * 0.5
+                val dy = (logicalH.toDouble() - fitH) * 0.5
                 val virtualProfile = DashScreenProfile(
                     id = screenProfile.id,
                     displayName = screenProfile.displayName,
@@ -345,7 +353,7 @@ class AndroidDashboardRenderer(
                 dashCanvas.scale(s, s)
                 dashCanvas.screen = virtualProfile
             } else if (needsLegacyViewport) {
-                val fit = NinebotDashboardModel.aspectFitRect(WIDTH, HEIGHT, renderW, renderH)
+                val fit = NinebotDashboardModel.aspectFitRect(WIDTH, HEIGHT, logicalW, logicalH)
                 val s = fit.width.toDouble() / WIDTH.toDouble()
                 dashCanvas.save()
                 dashCanvas.clipRect(DashRect(fit.x.toDouble(), fit.y.toDouble(), fit.width.toDouble(), fit.height.toDouble()))
@@ -384,6 +392,7 @@ class AndroidDashboardRenderer(
         if (drawKeepoutGuides) {
             drawKeepoutDebugOverlay(dashCanvas)
         }
+        rawCanvas.restore()
         return bitmap
     }
 
@@ -410,11 +419,19 @@ class AndroidDashboardRenderer(
         val installed = store?.installedTheme(installId)
             ?: return renderFrame(snapshot, DashboardTheme.CYBER_SPORT, screenProfile, drawKeepoutGuides)
         val desc = AnyThemeDescriptor.fromHot(installed)
-        val renderW = max(64, screenProfile.width.roundToInt())
-        val renderH = max(64, screenProfile.height.roundToInt())
+        val logicalW = max(64, screenProfile.width.roundToInt())
+        val logicalH = max(64, screenProfile.height.roundToInt())
+        val renderW = screenProfile.backingPixelWidth
+        val renderH = screenProfile.backingPixelHeight
         ensureBitmapSize(renderW, renderH)
 
         rawCanvas.drawColor(Color.BLACK)
+        val scaleX = (renderW.toDouble() / max(1.0, screenProfile.width)).toFloat()
+        val scaleY = (renderH.toDouble() / max(1.0, screenProfile.height)).toFloat()
+        rawCanvas.save()
+        if (scaleX != 1f || scaleY != 1f) {
+            rawCanvas.scale(scaleX, scaleY)
+        }
         val boundWp = activeWallpaper?.takeIf {
             desc.capabilities.supportsCustomWallpaper &&
                 it.themeId == installId &&
@@ -446,17 +463,17 @@ class AndroidDashboardRenderer(
         val instance = store.executable(installId)
         if (!nitroFullyOpaque) {
             val needsZeehoViewport = screenProfile.id == DashScreenProfile.ZEEHO_SIX_TWO_INCH.id
-            val needsLegacyViewport = !needsZeehoViewport && !desc.capabilities.isReactiveLayout && (renderW != WIDTH || renderH != HEIGHT)
+            val needsLegacyViewport = !needsZeehoViewport && !desc.capabilities.isReactiveLayout && (logicalW != WIDTH || logicalH != HEIGHT)
             if (needsZeehoViewport) {
                 val srcW = WIDTH.toDouble()
                 val srcH = HEIGHT.toDouble()
                 val cropTop = 48.0
                 val activeH = srcH - cropTop
-                val s = kotlin.math.min(renderW.toDouble() / srcW, renderH.toDouble() / activeH)
+                val s = kotlin.math.min(logicalW.toDouble() / srcW, logicalH.toDouble() / activeH)
                 val fitW = srcW * s
                 val fitH = activeH * s
-                val dx = (renderW.toDouble() - fitW) * 0.5
-                val dy = (renderH.toDouble() - fitH) * 0.5
+                val dx = (logicalW.toDouble() - fitW) * 0.5
+                val dy = (logicalH.toDouble() - fitH) * 0.5
                 val virtualProfile = DashScreenProfile(
                     id = screenProfile.id, displayName = screenProfile.displayName,
                     width = srcW, height = srcH, physicalInches = screenProfile.physicalInches,
@@ -469,7 +486,7 @@ class AndroidDashboardRenderer(
                 dashCanvas.scale(s, s)
                 dashCanvas.screen = virtualProfile
             } else if (needsLegacyViewport) {
-                val fit = NinebotDashboardModel.aspectFitRect(WIDTH, HEIGHT, renderW, renderH)
+                val fit = NinebotDashboardModel.aspectFitRect(WIDTH, HEIGHT, logicalW, logicalH)
                 val s = fit.width.toDouble() / WIDTH.toDouble()
                 dashCanvas.save()
                 dashCanvas.clipRect(DashRect(fit.x.toDouble(), fit.y.toDouble(), fit.width.toDouble(), fit.height.toDouble()))
@@ -510,6 +527,7 @@ class AndroidDashboardRenderer(
         if (drawKeepoutGuides) {
             drawKeepoutDebugOverlay(dashCanvas)
         }
+        rawCanvas.restore()
         return bitmap
     }
 

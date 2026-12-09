@@ -9065,6 +9065,52 @@ final class NinebotDashCoreTests: XCTestCase {
             XCTAssertEqual(CVPixelBufferGetWidth(pb), 1170)
             XCTAssertEqual(CVPixelBufferGetHeight(pb), 540)
         }
+
+        // 4. Native HiDPI backing scale (Issue #117): logical layout stays at 540px while backing rasterizes crisply
+        XCTAssertEqual(p169.backingScale, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(p169.backingPixelWidth, 960)
+        XCTAssertEqual(p169.backingPixelHeight, 540)
+        for castProfile in [DashScreenProfile.fourThreeInch, .fiveInch, .sevenInch, .zeehoSixTwoInch, .zeehoAE3FiveInch] {
+            XCTAssertEqual(castProfile.backingScale, 1.0, accuracy: 1e-6)
+            XCTAssertEqual(castProfile.backingPixelWidth, Int(castProfile.width))
+            XCTAssertEqual(castProfile.backingPixelHeight, Int(castProfile.height))
+        }
+
+        let pRetinaAir = DashScreenProfile.phoneFullScreen(
+            aspectRatio: 2736.0 / 1260.0,
+            leftSafeFraction: 0.06,
+            rightSafeFraction: 0.02,
+            bottomSafeFraction: 0.05,
+            targetPixelHeight: 1260.0
+        )
+        XCTAssertEqual(pRetinaAir.height, 540.0)
+        XCTAssertEqual(pRetinaAir.backingPixelHeight, 1260)
+        XCTAssertEqual(pRetinaAir.backingPixelWidth % 2, 0)
+        XCTAssertGreaterThanOrEqual(pRetinaAir.backingPixelWidth, 2730)
+        XCTAssertEqual(pRetinaAir.backingScale, 1260.0 / 540.0, accuracy: 1e-4)
+
+        let pCapped4K = DashScreenProfile.phoneFullScreen(aspectRatio: 16.0 / 9.0, targetPixelHeight: 2400.0)
+        XCTAssertEqual(pCapped4K.backingPixelHeight, 1440)
+        XCTAssertEqual(pCapped4K.backingPixelWidth, 2560)
+
+        let pSub540 = DashScreenProfile.phoneFullScreen(aspectRatio: 16.0 / 9.0, targetPixelHeight: 320.0)
+        XCTAssertEqual(pSub540.backingScale, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(pSub540.backingPixelHeight, 540)
+        let pNaNTarget = DashScreenProfile.phoneFullScreen(aspectRatio: 16.0 / 9.0, targetPixelHeight: .nan)
+        XCTAssertEqual(pNaNTarget.backingScale, 1.0, accuracy: 1e-6)
+
+        let hiDpiPB = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: snap, theme: .outProud, screenProfile: pRetinaAir))
+        XCTAssertEqual(CVPixelBufferGetWidth(hiDpiPB), pRetinaAir.backingPixelWidth)
+        XCTAssertEqual(CVPixelBufferGetHeight(hiDpiPB), 1260)
+        let hiDpiCG = try XCTUnwrap(renderer.makeCGImage(from: hiDpiPB))
+        XCTAssertEqual(hiDpiCG.width, pRetinaAir.backingPixelWidth)
+        XCTAssertEqual(hiDpiCG.height, 1260)
+
+        // Casting profile stays unaffected at exact 848x480 and oversized HiDPI pools release cleanly
+        renderer.releaseOversizedPixelBufferPools()
+        let castPB = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: snap, theme: .outProud, screenProfile: .fiveInch))
+        XCTAssertEqual(CVPixelBufferGetWidth(castPB), 848)
+        XCTAssertEqual(CVPixelBufferGetHeight(castPB), 480)
     }
 
     func testFreedomGundamThemeBootShiftOverdriveRegenAndCustomNitro() throws {

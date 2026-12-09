@@ -237,6 +237,7 @@ data class DashboardUiState(
     val demoNitroState: String = "auto",
     val isStreamingToNinebot: Boolean = false,
     val isPhoneDashboardActive: Boolean = false,
+    val phoneDashboardHiDPIEnabled: Boolean = true,
     val isAutoConnectingP2p: Boolean = false,
     val httpPreviewEnabled: Boolean = false,
     val isPreviewServerRunning: Boolean = false,
@@ -730,6 +731,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val fps = prefs.getInt("nd_fps", 15).coerceIn(12, maxSelectableFps)
         val imuFusion = prefs.getBoolean("nd_imu_fusion", true)
         val weatherAlert = prefs.getBoolean("nd_weather_alert", true)
+        val phoneDashHiDPI = prefs.getBoolean("nd_phone_dash_hidpi", true)
         val nitroEnabled = prefs.getBoolean("nd_nitro_enabled", false)
         val nitroMode = NitroTriggerMode.fromRaw(prefs.getString("nd_nitro_mode", NitroTriggerMode.AUTO.rawValue))
         val nitroSens = NitroSensitivity.fromRaw(prefs.getString("nd_nitro_sensitivity", NitroSensitivity.STANDARD.rawValue))
@@ -810,6 +812,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             targetFps = fps,
             imuFusionEnabled = imuFusion,
             weatherAlertEnabled = weatherAlert,
+            phoneDashboardHiDPIEnabled = phoneDashHiDPI,
             nitroEnabled = nitroEnabled,
             nitroMode = nitroMode,
             nitroSensitivity = nitroSens,
@@ -1931,8 +1934,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 sensorProvider.start()
                 val fps = effectiveRenderFps()
                 startRenderTimer(fps)
+                val qualityTag = if (resolved.normalizedBackingScale > 1.01) "原生高清" else "1x 省电"
                 appendLog(
-                    "进入手机全屏仪表（${resolved.width.toInt()}×${resolved.height.toInt()}，$fps FPS）",
+                    "进入手机全屏仪表（${resolved.backingPixelWidth}×${resolved.backingPixelHeight} · $qualityTag，$fps FPS）",
                     "SYS"
                 )
             }
@@ -1947,9 +1951,27 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
     }
 
+    fun setPhoneDashboardHiDPIEnabled(enabled: Boolean) {
+        if (_uiState.value.phoneDashboardHiDPIEnabled == enabled) return
+        prefs.edit().putBoolean("nd_phone_dash_hidpi", enabled).apply()
+        _uiState.update { it.copy(phoneDashboardHiDPIEnabled = enabled) }
+        appendLog(
+            "手机全屏仪表画质切换为：${if (enabled) "原生高清" else "1x 省电"}",
+            "SYS"
+        )
+    }
+
     fun updatePhoneDashboardProfile(profile: DashScreenProfile) {
         if (!_uiState.value.isPhoneDashboardActive || phoneDashboardProfile == profile) return
+        val prev = phoneDashboardProfile
         phoneDashboardProfile = profile
+        if (prev != null && (prev.backingPixelWidth != profile.backingPixelWidth || prev.backingPixelHeight != profile.backingPixelHeight)) {
+            val qualityTag = if (profile.normalizedBackingScale > 1.01) "原生高清" else "1x 省电"
+            appendLog(
+                "手机全屏仪表分辨率已更新：${profile.backingPixelWidth}×${profile.backingPixelHeight}（$qualityTag）",
+                "SYS"
+            )
+        }
     }
 
     fun setImuFusionEnabled(enabled: Boolean) {

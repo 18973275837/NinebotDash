@@ -234,6 +234,12 @@ private final class RenderPipeline {
         }
     }
 
+    func releaseOversizedBuffers() {
+        queue.async { [weak self] in
+            self?.renderer.releaseOversizedPixelBufferPools()
+        }
+    }
+
     func setCustomWallpaper(
         _ image: CGImage?,
         forThemeId themeId: String?,
@@ -1743,6 +1749,16 @@ final class DashboardController: ObservableObject {
     }
 
     @Published private(set) var isPhoneDashboardActive: Bool = false
+    @Published var phoneDashboardHiDPIEnabled: Bool = true {
+        didSet {
+            guard oldValue != phoneDashboardHiDPIEnabled else { return }
+            UserDefaults.standard.set(phoneDashboardHiDPIEnabled, forKey: "nd_phone_dash_hidpi")
+            appendLog(
+                "手机全屏仪表画质切换为：\(phoneDashboardHiDPIEnabled ? "原生高清" : "1x 省电")",
+                category: "SYS"
+            )
+        }
+    }
     private var activePhoneDashboardProfile: DashScreenProfile? = nil
 
     private var effectiveRenderFps: Int {
@@ -1767,8 +1783,9 @@ final class DashboardController: ObservableObject {
                 sensorProvider.start()
                 pipeline.startTimer(fps: effectiveRenderFps)
                 syncIdleTimerDisabled()
+                let qualityTag = resolved.normalizedBackingScale > 1.01 ? "原生高清" : "1x 省电"
                 appendLog(
-                    "进入手机全屏仪表（\(Int(resolved.width))×\(Int(resolved.height))，\(effectiveRenderFps) FPS）",
+                    "进入手机全屏仪表（\(resolved.backingPixelWidth)×\(resolved.backingPixelHeight) · \(qualityTag)，\(effectiveRenderFps) FPS）",
                     category: "SYS"
                 )
             }
@@ -1777,6 +1794,7 @@ final class DashboardController: ObservableObject {
             isPhoneDashboardActive = false
             activePhoneDashboardProfile = nil
             pipeline.update(clearPhoneDashboardProfile: true)
+            pipeline.releaseOversizedBuffers()
             pipeline.startTimer(fps: effectiveRenderFps)
             syncIdleTimerDisabled()
             appendLog("退出手机全屏仪表", category: "SYS")
@@ -1785,8 +1803,20 @@ final class DashboardController: ObservableObject {
 
     func updatePhoneDashboardProfile(_ profile: DashScreenProfile) {
         guard isPhoneDashboardActive, activePhoneDashboardProfile != profile else { return }
+        let prev = activePhoneDashboardProfile
         activePhoneDashboardProfile = profile
         pipeline.update(phoneDashboardProfile: profile)
+        if profile.normalizedBackingScale <= 1.01 {
+            pipeline.releaseOversizedBuffers()
+        }
+        if let prev,
+           (prev.backingPixelWidth != profile.backingPixelWidth || prev.backingPixelHeight != profile.backingPixelHeight) {
+            let qualityTag = profile.normalizedBackingScale > 1.01 ? "原生高清" : "1x 省电"
+            appendLog(
+                "手机全屏仪表分辨率已更新：\(profile.backingPixelWidth)×\(profile.backingPixelHeight)（\(qualityTag)）",
+                category: "SYS"
+            )
+        }
     }
 
     /// Rain alert banner (Amap weather, Spec §5.2). Off = no weather requests at all.
@@ -2355,6 +2385,9 @@ final class DashboardController: ObservableObject {
         }
         if d.object(forKey: "nd_weather_alert") != nil {
             weatherAlertEnabled = d.bool(forKey: "nd_weather_alert")
+        }
+        if d.object(forKey: "nd_phone_dash_hidpi") != nil {
+            phoneDashboardHiDPIEnabled = d.bool(forKey: "nd_phone_dash_hidpi")
         }
         if d.object(forKey: "nd_nitro_enabled") != nil {
             nitroEnabled = d.bool(forKey: "nd_nitro_enabled")
