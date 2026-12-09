@@ -82,8 +82,8 @@
 
 ### 主要特性
 
-- **双端一致、内置主题与原生热加载主题市场**：仪表主题以 Swift（`DashCanvas`）为单一真源，除内置 **30 套主题（16 套官方 + 14 套社区）** 外，还搭载纯原生无第三方依赖的 **FluxVM 矢量沙盒引擎**，支持从去中心化官方主题市场（[`zyfzsi/NinebotDash-Themes`](https://github.com/zyfzsi/NinebotDash-Themes)）、任意 GitHub / Gitee / GitCode / AtomGit 仓库或本地 `.ndtheme` / `.zip` 离线包**免发版热加载安装、每次启动自动检测更新并一键更新、随时一键删除**；内置国内 Git 多源智能加速（国内镜像直连 / 自定义代理 / jsDelivr / gh-proxy 自动容灾与 SHA-256 防篡改校验）；支持锁屏后台持续推流、**手机全屏横屏仪表模式（支持原生 HiDPI 高清矢量渲染）** 与非投屏状态休眠；内置静默版本检查（仅提示前往 Releases 手动下载，离线静默跳过）。
-- **全主题可插拔高德骑行导航（含双端语音播报与北向朝上）**：配置个人免费高德「Web服务」Key 后，**全部 30 套内置主题及所有热加载主题**均原生支持高德导航视口动态热插拔与无框暗角融合（支持电动车 / 自行车 / 摩托车模式、最多 3 条备选路线挑选、跨城长距离规划、偏航重算、路口转向提示与暗黑街景底图），并支持 **双端对齐的导航语音播报**（可调音量与语速，播报自动压低/恢复背景音乐，关闭时纯视觉不打断音频）、**北向朝上 / 车头朝上地图方向切换** 以及适合 4.3 寸小屏或强光环境的 **简易导航模式**；投屏走仪表 Wi-Fi、导航走手机蜂窝数据。
+- **双端一致、内置主题、自定义壁纸与原生热加载主题市场**：仪表主题以 Swift（`DashCanvas`）为单一真源，除内置 **31 套主题（16 套官方 + 15 套社区）** 外，还搭载纯原生无第三方依赖的 **FluxVM 矢量沙盒引擎**，支持从去中心化官方主题市场（[`zyfzsi/NinebotDash-Themes`](https://github.com/zyfzsi/NinebotDash-Themes)）、任意 GitHub / Gitee / GitCode / AtomGit 仓库或本地 `.ndtheme` / `.zip` 离线包**免发版热加载安装、每次启动自动检测更新并一键更新、随时一键删除**；内置深色主题及支持壁纸的热加载主题均可**独立自定义静态壁纸**（含裁剪缩放与骑行可读性压暗遮罩）；内置国内 Git 多源智能加速（国内镜像直连 / 自定义代理 / jsDelivr / gh-proxy 自动容灾与 SHA-256 防篡改校验）；支持锁屏后台持续推流、**手机全屏横屏仪表模式（支持原生 HiDPI 高清矢量渲染）** 与非投屏状态休眠；内置静默版本检查（仅提示前往 Releases 手动下载，离线静默跳过）。
+- **全主题可插拔高德骑行导航（含双端语音播报与北向朝上）**：配置个人免费高德「Web服务」Key 后，**全部 31 套内置主题及所有热加载主题**均原生支持高德导航视口动态热插拔与无框暗角融合（支持电动车 / 自行车 / 摩托车模式、最多 3 条备选路线挑选、跨城长距离规划、偏航重算、路口转向提示与暗黑街景底图），并支持 **双端对齐的导航语音播报**（可调音量与语速，播报自动压低/恢复背景音乐，关闭时纯视觉不打断音频）、**北向朝上 / 车头朝上地图方向切换** 以及适合 4.3 寸小屏或强光环境的 **简易导航模式**；投屏走仪表 Wi-Fi、导航走手机蜂窝数据。
 - **跨车型响应式座舱与多尺寸联动**：主力支持 **九号 5 寸屏（`848×480` H.264/UDP）**，实验性支持 **九号 4.3 寸（`480×272` JPEG/UDP）**、**九号 7 寸（`1024×600` H.264/KCP）** 以及 **极核 6.2 寸（`1024×480` / AE6 `1024×484` / 高分 `2048×968`）与极核 AE3 5 寸（`1600×770` 原生渲染，PXC/TCP 自动发现，支持 Full-Range 黑场优化、等比视口与独立 `60 FPS` 选项）**；同时支持 **手机全屏横屏仪表模式**，无需投屏即可将手机横放支架直出全屏实时仪表；全部主题遵循无框车机座舱 HMI 架构（[设计规范 v3.5](docs/DASHBOARD_DESIGN_SPEC.md)），可根据不同尺寸及原生状态栏/悬浮窗位置自动重排安全区与导航镜像；支持仪表网段识别、Wi-Fi 自动联动、可选实验性 **BLE 投屏开屏（`0x23:0x71` 白名单）** 与热开关机重连。
 - **低延迟与链路保护**：默认 `15 FPS` 低延迟档位，内置 `5013` 心跳积压排空、动态关键帧画质保护与静止低帧保活；支持端口占用检测、防抢屏保活以及 Android Wi-Fi Direct 蓝牙 MAC 同号段核验与断线重连。
 - **多来源电量与原厂胎压优显**：支持原厂电量、蓝牙智能 BMS / 计量模块直连、无库仑计车型 **48V / 60V / 72V 实时电压 + 容量估算** 以及 **小哈锂电 BLE 广播读取**（支持绑定防串台与锁屏保持）；连入带原厂胎压车型（`0x04:0x8A`）时，全量主题优先以紧凑无框副状态栏呈现前后胎压与胎温并支持高低压/高温异常告警变色，无胎压车型自动零像素折叠不留空白。
@@ -138,7 +138,7 @@ flowchart LR
 
 ## 内置主题
 
-基于 **FluxCluster 流光座舱引擎** 构建，支持在 App 内实时切换（含 **16 套官方主题 + 14 套社区内置主题**，共 30 套，另可在 App 内「主题市场 / 导入」随时热加载更多社区作品）；均采用无框车机座舱 UI（Spec v3.5），原生支持 **可插拔高德导航视口（含语音播报与北向朝上）**、**紧凑胎压胎温优显**、**功率 `W` ↔ 纵向 `±G` 同组件切换**、**主题专属/默认氮气爆发特效** 以及 `60 / 80 / 100 / 120 km/h` 最高刻度调节，以下为官方内置主题（另内置「流萤 · 萨姆」动态主题）：
+基于 **FluxCluster 流光座舱引擎** 构建，支持在 App 内实时切换（含 **16 套官方主题 + 15 套社区内置主题**，共 31 套，另可在 App 内「主题市场 / 导入」随时热加载更多社区作品）；均采用无框车机座舱 UI（Spec v3.5），原生支持 **可插拔高德导航视口（含语音播报与北向朝上）**、**紧凑胎压胎温优显**、**功率 `W` ↔ 纵向 `±G` 同组件切换**、**自定义静态壁纸（含骑行可读性压暗遮罩）**、**主题专属/默认氮气爆发特效** 以及 `60 / 80 / 100 / 120 km/h` 最高刻度调节，以下为官方内置主题（另内置「流萤 · 萨姆」动态主题）：
 
 | 主题 | 预览 | 简介 | 作者 / 来源 |
 | :--- | :---: | :--- | :--- |
@@ -231,7 +231,7 @@ NinebotDash 已在 iOS / Android 双端内置独立的 **「仪表主题画廊�
 
 ## 高德骑行导航
 
-> 可选功能。不配置高德 Key 仍可正常使用全部 30 套内置主题、所有热加载主题（含「战机导航」巡航视图与手机全屏横屏仪表模式）。
+> 可选功能。不配置高德 Key 仍可正常使用全部 31 套内置主题、所有热加载主题（含「战机导航」巡航视图与手机全屏横屏仪表模式）。
 
 1. **申请高德 Key**：登录 [高德开放平台控制台](https://console.amap.com/dev/key/app) 完成个人实名认证 → 创建应用 → 添加 Key，**服务平台选择「Web服务」**（个人免费额度可满足日常骑行）。
    > 注意：请勿选择「Web端(JS API)」「iOS平台」或「Android平台」；创建「Web服务」Key 时 IP 白名单留空即可，无需配置数字签名或安全密钥。
@@ -398,7 +398,7 @@ swift run NinebotDashPreview --target 192.168.1.1 --fps 30 --theme motosport
 - **[skywind3000/kcp](https://github.com/skywind3000/kcp)**：参考 KCP 线协议规范实现 7 寸仪表零依赖 Swift / Kotlin 兼容客户端。
 - **[patman15/aiobmsble](https://github.com/patman15/aiobmsble)**（Apache-2.0）、**[syssi/esphome-jk-bms](https://github.com/syssi/esphome-jk-bms)** 系列（Apache-2.0）、**[yosle/ant-bms-ble](https://github.com/yosle/ant-bms-ble)**、**[gunnicom/NIUyy](https://github.com/gunnicom/NIUyy)**、**[mr-manuel/venus-os_dbus-serialbattery](https://github.com/mr-manuel/venus-os_dbus-serialbattery)**（`heltecmodbus.py`）与 **[lswlc33/maibms](https://github.com/lswlc33/maibms)**（MIT，`LanBaoProtocol` / `LuXingProtocol`）：参考其开源 BLE/Modbus BMS 及计量模块只读协议帧格式、UUID、寄存器映射、校验算法、电流符号约定与测试向量，实现极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳 / 蓝宝计量板 / 陆行电量计双端只读接入（感谢 [@deanwu333](https://github.com/deanwu333) 在 [#45](https://github.com/zyfzsi/NinebotDash/issues/45) 提供陆行 EM2APP 接入方案与实车验证，以及 [@502134796](https://github.com/502134796) 在 [#48](https://github.com/zyfzsi/NinebotDash/pull/48) 贡献极核 AE3 5 寸 `1600×770` 实车适配与陆行 EM02 实机测试）。
 - **[liberty322/NinebotKey](https://github.com/liberty322/NinebotKey)**：仅作蓝牙离线凭证获取的第三方免费开源项目指路参考（与本项目无隶属关系，获取与使用风险自负）。
-- **社区功能贡献者与实车反馈车友**：特别感谢 [@NYK555](https://github.com/NYK555)（双端导航语音播报与北向朝上地图切换）、[@chang797](https://github.com/chang797)（Ferrari Giallo & McLaren 720S 主题及超跑档位/测速源体验打磨）、[@SilenceXSJ](https://github.com/SilenceXSJ)（明日香座舱动效、流光速域主题与九号蓝牙重连兼容）、[@JZSTAR01](https://github.com/JZSTAR01)、[@cixiangtao](https://github.com/cixiangtao)、[@shaun071212-cell](https://github.com/shaun071212-cell)（社区主题共创）、[@NaCIZil](https://github.com/NaCIZil)（手机全屏横屏仪表模式思路）与 [@iffy1](https://github.com/iffy1)（小米投屏闪退定位），以及所有在九号 5 寸 / 4.3 寸 / 7 寸、极核 6.2 寸 / AE3 5 寸仪表、iOS / Android / 鸿蒙真机、小哈锂电及外接控制器/BMS 上参与实测反馈的车友。
+- **社区功能贡献者与实车反馈车友**：特别感谢 [@dowevip](https://github.com/dowevip)（OUT & PROUD、六星通缉 SIX STARS 主题与专属氮气特效）、[@NYK555](https://github.com/NYK555)（双端导航语音播报与北向朝上地图切换）、[@chang797](https://github.com/chang797)（Ferrari Giallo & McLaren 720S 主题及超跑档位/测速源体验打磨）、[@SilenceXSJ](https://github.com/SilenceXSJ)（明日香座舱动效、流光速域、官方主题市场首款热门作品 EVA 六档座舱与九号蓝牙重连兼容）、[@JZSTAR01](https://github.com/JZSTAR01)、[@cixiangtao](https://github.com/cixiangtao)、[@shaun071212-cell](https://github.com/shaun071212-cell)（社区主题共创）、[@NaCIZil](https://github.com/NaCIZil)（手机全屏横屏仪表模式思路）与 [@iffy1](https://github.com/iffy1)（小米投屏闪退定位），以及所有在九号 5 寸 / 4.3 寸 / 7 寸、极核 6.2 寸 / AE3 5 寸仪表、iOS / Android / 鸿蒙真机、小哈锂电及外接控制器/BMS 上参与实测反馈的车友。
 
 ---
 
