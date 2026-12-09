@@ -63,6 +63,19 @@ import com.zyfzsi.ninebotdash.core.controller.ExternalControllerKind
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerRegistry
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerTelemetry
 import com.zyfzsi.ninebotdash.core.controller.TelemetrySourceArbiter
+import com.zyfzsi.ninebotdash.core.hottheme.AccelerationNodeProbeResult
+import com.zyfzsi.ninebotdash.core.hottheme.AnyThemeDescriptor
+import com.zyfzsi.ninebotdash.core.hottheme.GitAccelerationConfig
+import com.zyfzsi.ninebotdash.core.hottheme.GitAccelerator
+import com.zyfzsi.ninebotdash.core.hottheme.GitImportResult
+import com.zyfzsi.ninebotdash.core.hottheme.InstalledHotTheme
+import com.zyfzsi.ninebotdash.core.hottheme.MiniJson
+import com.zyfzsi.ninebotdash.core.hottheme.ParsedGitSource
+import com.zyfzsi.ninebotdash.core.hottheme.RegistryFetchResult
+import com.zyfzsi.ninebotdash.core.hottheme.ThemeRegistryClient
+import com.zyfzsi.ninebotdash.core.hottheme.ThemeRegistryEntry
+import com.zyfzsi.ninebotdash.core.hottheme.ThemeSelection
+import com.zyfzsi.ninebotdash.renderer.hottheme.AndroidHotThemeStore
 import com.zyfzsi.ninebotdash.core.navigation.AmapKeyRedactor
 import com.zyfzsi.ninebotdash.core.navigation.AmapNavigationException
 import com.zyfzsi.ninebotdash.core.navigation.AmapWebServiceClient
@@ -162,14 +175,30 @@ data class UpdateCheckUiState(
     val statusText: String = "尚未检测"
 )
 
+sealed class AndroidGitImportOutcome {
+    data class Installed(val theme: InstalledHotTheme, val usedNodeName: String) : AndroidGitImportOutcome()
+    data class MonorepoSelection(val source: ParsedGitSource, val ref: String, val subpaths: List<String>) : AndroidGitImportOutcome()
+}
+
 data class DashboardUiState(
     val selectedTheme: DashboardTheme = DashboardTheme.CYBER_SPORT,
+    val activeThemeSelection: ThemeSelection = ThemeSelection.Builtin(DashboardTheme.CYBER_SPORT),
+    val activeThemeDescriptor: AnyThemeDescriptor = AnyThemeDescriptor.fromBuiltin(DashboardTheme.CYBER_SPORT),
+    val allThemeDescriptors: List<AnyThemeDescriptor> = DashboardTheme.entries.map { AnyThemeDescriptor.fromBuiltin(it) },
+    val installedHotThemes: List<InstalledHotTheme> = emptyList(),
+    val availableHotThemeUpdates: Map<String, ThemeRegistryEntry> = emptyMap(),
+    val hotThemeChangeCounter: Int = 0,
+    val gitAccelerationConfig: GitAccelerationConfig = GitAccelerationConfig(),
+    val pendingImportedThemeNotice: String? = null,
     /** User-starred themes (pinned on the home strip, filterable in the gallery). */
     val favoriteThemes: Set<DashboardTheme> = emptySet(),
+    val favoriteThemeIds: Set<String> = emptySet(),
     /** Themes that currently have a persisted per-theme static wallpaper image on disk. */
     val wallpaperThemesWithImage: Set<DashboardTheme> = emptySet(),
+    val wallpaperThemeIdsWithImage: Set<String> = emptySet(),
     /** Persisted per-theme static wallpaper framing & readability configs. */
     val wallpaperConfigs: Map<DashboardTheme, CustomWallpaperConfig> = emptyMap(),
+    val wallpaperConfigsById: Map<String, CustomWallpaperConfig> = emptyMap(),
     /** Monotonic counter bumped on any wallpaper mutation so gallery previews refresh immediately. */
     val wallpaperChangeCounter: Int = 0,
     val isDemoMode: Boolean = false,
@@ -283,7 +312,7 @@ data class DashboardUiState(
             dashboardModel.supportsTFTNaviTheme &&
             (vehicleProfile.tftBoard and 0xFF) == 0x23
         ) {
-            bleTFTNaviThemeMode.resolvedAppearance(selectedTheme.isLightAppearance)
+            bleTFTNaviThemeMode.resolvedAppearance(activeThemeDescriptor.isLightAppearance)
         } else {
             null
         }
@@ -352,14 +381,22 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     }
     private val renderLock = Any()
 
-    private val renderer = AndroidDashboardRenderer(appContext)
+    val hotThemeStore = AndroidHotThemeStore(appContext)
+    val themeRegistryClient: ThemeRegistryClient by lazy {
+        ThemeRegistryClient(
+            accelerator = GitAccelerator(loadStoredGitAccelerationConfig()),
+            cacheDirectory = File(appContext.cacheDir, "theme_registry_cache")
+        )
+    }
+
+    private val renderer = AndroidDashboardRenderer(appContext, hotThemeStore = hotThemeStore)
     val wallpaperStore = AndroidCustomWallpaperStore(appContext)
     private val wallpaperIoExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "NinebotDash-WallpaperIO").apply { isDaemon = true }
     }
     private val wallpaperLoadGeneration = AtomicLong(0L)
     @Volatile
-    private var activeWallpaperTheme: DashboardTheme? = null
+    private var activeWallpaperThemeId: String? = null
     @Volatile
     private var activeWallpaperPresentation: WallpaperPresentation = WallpaperPresentation()
     private val simulator = DemoRideSimulator()
@@ -651,10 +688,24 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         checkForUpdates(manual = false)
     }
 
+    private fun loadStoredGitAccelerationConfig(): GitAccelerationConfig {
+        val raw = prefs.getString("nd_git_accel_config", null)?.takeIf { it.isNotBlank() } ?: return GitAccelerationConfig()
+        return runCatching {
+            GitAccelerationConfig.fromJsonMap(MiniJson.parseObject(raw))
+        }.getOrDefault(GitAccelerationConfig())
+    }
+
     private fun loadInitialUiState(): DashboardUiState {
-        val theme = DashboardTheme.fromRaw(prefs.getString("nd_theme", DashboardTheme.CYBER_SPORT.rawValue) ?: DashboardTheme.CYBER_SPORT.rawValue)
-            ?: DashboardTheme.CYBER_SPORT
-        val favoriteThemes = ThemeFavorites.decode(prefs.getString(ThemeFavorites.STORAGE_KEY, null))
+        val gitAccelCfg = loadStoredGitAccelerationConfig()
+        val installedHot = hotThemeStore.installedThemes()
+        val restoredSelection = ThemeSelection.fromSaved(prefs.getString("nd_theme", null)) {
+            hotThemeStore.isInstalled(it)
+        }
+        val theme = restoredSelection.builtinThemeOrNull ?: DashboardTheme.CYBER_SPORT
+        val activeDesc = hotThemeStore.descriptorFor(restoredSelection)
+        val allDescs = hotThemeStore.allDescriptors()
+        val favoriteIds = ThemeFavorites.decodeIds(prefs.getString(ThemeFavorites.STORAGE_KEY, null))
+        val favoriteThemes = favoriteIds.mapNotNull { DashboardTheme.fromRaw(it) }.toSet()
         val demo = prefs.getBoolean("nd_demo", false)
         val hasSeenWelcome = prefs.getBoolean("nd_has_seen_welcome_guide_v1", false)
         val showWelcome = !hasSeenWelcome
@@ -720,11 +771,28 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val navVoiceDensity = VoiceAnnounceDensity.fromRaw(prefs.getString("nd_nav_voice_density", null))
         val extCtrlCfg = loadStoredExternalControllerConfig()
         val bmsCfg = loadStoredBmsConfig()
+        val wpBuiltinSet = wallpaperStore.themesWithImage()
+        val wpIdSet = buildSet {
+            wpBuiltinSet.forEach { add(it.rawValue) }
+            installedHot.forEach { hot ->
+                if (wallpaperStore.hasImage(hot.installId, hot.manifest.resolvedCapabilities.supportsCustomWallpaper)) {
+                    add(hot.installId)
+                }
+            }
+        }
         return DashboardUiState(
             selectedTheme = theme,
+            activeThemeSelection = restoredSelection,
+            activeThemeDescriptor = activeDesc,
+            allThemeDescriptors = allDescs,
+            installedHotThemes = installedHot,
+            gitAccelerationConfig = gitAccelCfg,
             favoriteThemes = favoriteThemes,
-            wallpaperThemesWithImage = wallpaperStore.themesWithImage(),
+            favoriteThemeIds = favoriteIds,
+            wallpaperThemesWithImage = wpBuiltinSet,
+            wallpaperThemeIdsWithImage = wpIdSet,
             wallpaperConfigs = wallpaperStore.allConfigs(),
+            wallpaperConfigsById = wallpaperStore.allConfigsById(),
             isDemoMode = demo,
             linkMode = linkMode,
             dashboardModel = dashboardModel,
@@ -1058,12 +1126,196 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     // MARK: - Settings Mutators
 
-    fun selectTheme(theme: DashboardTheme) {
-        prefs.edit().putString("nd_theme", theme.rawValue).apply()
-        _uiState.update { it.copy(selectedTheme = theme) }
+    fun selectThemeSelection(selection: ThemeSelection) {
+        val resolved = when (selection) {
+            is ThemeSelection.Builtin -> selection
+            is ThemeSelection.Hot -> if (hotThemeStore.isInstalled(selection.installId)) selection else ThemeSelection.Builtin(DashboardTheme.CYBER_SPORT)
+        }
+        prefs.edit().putString("nd_theme", resolved.storageKey).apply()
+        val updMap = _uiState.value.availableHotThemeUpdates
+        val desc = when (resolved) {
+            is ThemeSelection.Builtin -> AnyThemeDescriptor.fromBuiltin(resolved.theme)
+            is ThemeSelection.Hot -> hotThemeStore.installedTheme(resolved.installId)?.let {
+                val u = updMap[it.installId]?.version
+                AnyThemeDescriptor.fromHot(it, hasUpdate = u != null, availableUpdateVersion = u)
+            } ?: AnyThemeDescriptor.fromBuiltin(DashboardTheme.CYBER_SPORT)
+        }
+        _uiState.update { cur ->
+            cur.copy(
+                selectedTheme = resolved.builtinThemeOrNull ?: cur.selectedTheme,
+                activeThemeSelection = resolved,
+                activeThemeDescriptor = desc
+            )
+        }
         syncActiveThemeWallpaperToRenderer()
         syncGearPollingModeToBleClient()
         syncTFTNaviThemeToBleClient(forceSend = false)
+    }
+
+    fun selectTheme(theme: DashboardTheme) {
+        selectThemeSelection(ThemeSelection.Builtin(theme))
+    }
+
+    fun updateGitAccelerationConfig(config: GitAccelerationConfig) {
+        prefs.edit().putString("nd_git_accel_config", MiniJson.stringify(config.toJsonMap())).apply()
+        themeRegistryClient.accelerator.config = config
+        themeRegistryClient.accelerator.healthTracker.reset()
+        _uiState.update { it.copy(gitAccelerationConfig = config) }
+    }
+
+    suspend fun probeGitAccelerationNodes(): List<AccelerationNodeProbeResult> =
+        withContext(Dispatchers.IO) {
+            themeRegistryClient.accelerator.probeAccelerationNodes()
+        }
+
+    suspend fun refreshThemeRegistry(force: Boolean = false): RegistryFetchResult {
+        val res = withContext(Dispatchers.IO) {
+            themeRegistryClient.fetchRegistryIndex(forceRefresh = force)
+        }
+        val updates = ThemeRegistryClient.availableUpdates(hotThemeStore.installedThemes(), res.index)
+        refreshHotThemeCatalogState(updatesOverride = updates)
+        return res
+    }
+
+    suspend fun installHotThemeFromRegistry(
+        entry: ThemeRegistryEntry,
+        activate: Boolean = true
+    ): InstalledHotTheme {
+        val downloaded = withContext(Dispatchers.IO) {
+            themeRegistryClient.downloadTheme(entry)
+        }
+        val installed = withContext(Dispatchers.IO) {
+            hotThemeStore.installFromFileMap(
+                files = downloaded.files,
+                sourceKind = downloaded.sourceKind,
+                sourceUrl = downloaded.sourceUrl,
+                ownerSlug = downloaded.ownerSlug,
+                subpath = downloaded.subpath,
+                sourceRef = downloaded.sourceRef,
+                commitSha = downloaded.commitSha,
+                overrideInstallId = downloaded.overrideInstallId
+            )
+        }
+        synchronized(renderLock) {
+            renderer.evictHotThemeSprites(installed.installId)
+        }
+        val nextUpdates = _uiState.value.availableHotThemeUpdates - installed.installId
+        refreshHotThemeCatalogState(updatesOverride = nextUpdates)
+        if (activate) {
+            selectThemeSelection(ThemeSelection.Hot(installed.installId))
+        }
+        appendLog("已从官方市场安装热加载主题「${installed.manifest.name}」v${installed.manifest.version}（节点：${downloaded.usedNodeName}）", "SYS")
+        return installed
+    }
+
+    suspend fun importHotThemeFromGitUrl(
+        rawUrl: String,
+        selectedSubpath: String? = null,
+        activate: Boolean = true
+    ): AndroidGitImportOutcome {
+        val result = withContext(Dispatchers.IO) {
+            themeRegistryClient.importFromUrl(rawUrl, selectedSubpath)
+        }
+        return when (result) {
+            is GitImportResult.MonorepoSelection ->
+                AndroidGitImportOutcome.MonorepoSelection(result.source, result.ref, result.subpaths)
+            is GitImportResult.Package -> {
+                val downloaded = result.downloaded
+                val installed = withContext(Dispatchers.IO) {
+                    hotThemeStore.installFromFileMap(
+                        files = downloaded.files,
+                        sourceKind = downloaded.sourceKind,
+                        sourceUrl = downloaded.sourceUrl,
+                        ownerSlug = downloaded.ownerSlug,
+                        subpath = downloaded.subpath,
+                        sourceRef = downloaded.sourceRef,
+                        commitSha = downloaded.commitSha,
+                        overrideInstallId = downloaded.overrideInstallId
+                    )
+                }
+                synchronized(renderLock) {
+                    renderer.evictHotThemeSprites(installed.installId)
+                }
+                refreshHotThemeCatalogState()
+                if (activate) {
+                    selectThemeSelection(ThemeSelection.Hot(installed.installId))
+                }
+                appendLog("已从 Git/链接导入热加载主题「${installed.manifest.name}」v${installed.manifest.version}（节点：${downloaded.usedNodeName}）", "SYS")
+                AndroidGitImportOutcome.Installed(installed, downloaded.usedNodeName)
+            }
+        }
+    }
+
+    suspend fun importHotThemeFromUri(uri: Uri, activate: Boolean = true): InstalledHotTheme {
+        val bytes = withContext(Dispatchers.IO) {
+            appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw IllegalArgumentException("无法读取所选主题压缩包文件")
+        }
+        val installed = withContext(Dispatchers.IO) {
+            hotThemeStore.installFromZipData(
+                zipData = bytes,
+                sourceKind = com.zyfzsi.ninebotdash.core.hottheme.HotThemeSourceKind.ZIP,
+                sourceUrl = uri.lastPathSegment ?: "local.ndtheme",
+                ownerSlug = "local"
+            )
+        }
+        synchronized(renderLock) {
+            renderer.evictHotThemeSprites(installed.installId)
+        }
+        refreshHotThemeCatalogState()
+        if (activate) {
+            selectThemeSelection(ThemeSelection.Hot(installed.installId))
+        }
+        appendLog("已从本地压缩包导入热加载主题「${installed.manifest.name}」v${installed.manifest.version}", "SYS")
+        return installed
+    }
+
+    fun uninstallHotTheme(installId: String) {
+        val name = hotThemeStore.installedTheme(installId)?.manifest?.name ?: installId
+        val wasActive = _uiState.value.activeThemeSelection == ThemeSelection.Hot(installId)
+        synchronized(renderLock) {
+            renderer.evictHotThemeSprites(installId)
+        }
+        hotThemeStore.uninstall(installId)
+        wallpaperIoExecutor.execute { wallpaperStore.clearWallpaper(installId) }
+        if (installId in _uiState.value.favoriteThemeIds) {
+            toggleFavoriteThemeId(installId)
+        }
+        val nextUpdates = _uiState.value.availableHotThemeUpdates - installId
+        refreshHotThemeCatalogState(updatesOverride = nextUpdates)
+        if (wasActive) {
+            selectThemeSelection(ThemeSelection.Builtin(DashboardTheme.CYBER_SPORT))
+        }
+        appendLog("已卸载热加载主题「$name」", "SYS")
+    }
+
+    fun showImportedThemeNotice(message: String) {
+        _uiState.update { it.copy(pendingImportedThemeNotice = message) }
+    }
+
+    fun dismissPendingImportedThemeNotice() {
+        _uiState.update { it.copy(pendingImportedThemeNotice = null) }
+    }
+
+    private fun refreshHotThemeCatalogState(
+        updatesOverride: Map<String, ThemeRegistryEntry>? = null
+    ) {
+        val installed = hotThemeStore.installedThemes()
+        _uiState.update { cur ->
+            val updMap = updatesOverride ?: cur.availableHotThemeUpdates
+            val updVersions = updMap.mapValues { it.value.version }
+            val allDescs = hotThemeStore.allDescriptors(updVersions)
+            val activeSel = cur.activeThemeSelection
+            val activeDesc = allDescs.firstOrNull { it.selection == activeSel }
+                ?: AnyThemeDescriptor.fromBuiltin(DashboardTheme.CYBER_SPORT)
+            cur.copy(
+                installedHotThemes = installed,
+                availableHotThemeUpdates = updMap,
+                allThemeDescriptors = allDescs,
+                activeThemeDescriptor = activeDesc,
+                hotThemeChangeCounter = cur.hotThemeChangeCounter + 1
+            )
+        }
     }
 
     fun wallpaperConfigFor(theme: DashboardTheme): CustomWallpaperConfig =
@@ -1093,13 +1345,15 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             _uiState.update { cur ->
                 cur.copy(
                     wallpaperThemesWithImage = cur.wallpaperThemesWithImage + theme,
+                    wallpaperThemeIdsWithImage = cur.wallpaperThemeIdsWithImage + theme.rawValue,
                     wallpaperConfigs = cur.wallpaperConfigs + (theme to cfg),
+                    wallpaperConfigsById = cur.wallpaperConfigsById + (theme.rawValue to cfg),
                     wallpaperChangeCounter = cur.wallpaperChangeCounter + 1
                 )
             }
-            if (theme == _uiState.value.selectedTheme) {
+            if (_uiState.value.activeThemeSelection == ThemeSelection.Builtin(theme)) {
                 wallpaperLoadGeneration.incrementAndGet()
-                applyActiveWallpaperToRenderer(bmp, theme, cfg)
+                applyActiveWallpaperToRenderer(bmp, theme.rawValue, true, cfg)
             }
             val lumaPct = (cfg.imageLuminance * 100.0).roundToInt()
             appendLog("已为「${theme.displayName}」保存自定义静态壁纸（亮度 ${lumaPct}%）", "SYS")
@@ -1119,20 +1373,21 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         _uiState.update { cur ->
             cur.copy(
                 wallpaperConfigs = cur.wallpaperConfigs + (theme to next),
+                wallpaperConfigsById = cur.wallpaperConfigsById + (theme.rawValue to next),
                 wallpaperChangeCounter = cur.wallpaperChangeCounter + 1
             )
         }
         wallpaperIoExecutor.execute {
             wallpaperStore.updateConfig(next, theme)
         }
-        if (theme == _uiState.value.selectedTheme) {
+        if (_uiState.value.activeThemeSelection == ThemeSelection.Builtin(theme)) {
             val hasImg = theme in _uiState.value.wallpaperThemesWithImage
             if (!next.isEnabled || !hasImg) {
                 wallpaperLoadGeneration.incrementAndGet()
-                applyActiveWallpaperToRenderer(null, null, next)
+                applyActiveWallpaperToRenderer(null, null, false, next)
             } else if (loadedBitmap != null && !loadedBitmap.isRecycled) {
                 wallpaperLoadGeneration.incrementAndGet()
-                applyActiveWallpaperToRenderer(loadedBitmap, theme, next)
+                applyActiveWallpaperToRenderer(loadedBitmap, theme.rawValue, true, next)
             } else {
                 syncActiveThemeWallpaperToRenderer()
             }
@@ -1143,54 +1398,58 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         _uiState.update { cur ->
             cur.copy(
                 wallpaperThemesWithImage = cur.wallpaperThemesWithImage - theme,
+                wallpaperThemeIdsWithImage = cur.wallpaperThemeIdsWithImage - theme.rawValue,
                 wallpaperConfigs = cur.wallpaperConfigs - theme,
+                wallpaperConfigsById = cur.wallpaperConfigsById - theme.rawValue,
                 wallpaperChangeCounter = cur.wallpaperChangeCounter + 1
             )
         }
         wallpaperIoExecutor.execute {
             wallpaperStore.clearWallpaper(theme)
         }
-        if (theme == _uiState.value.selectedTheme) {
+        if (_uiState.value.activeThemeSelection == ThemeSelection.Builtin(theme)) {
             wallpaperLoadGeneration.incrementAndGet()
-            applyActiveWallpaperToRenderer(null, null, CustomWallpaperConfig(isEnabled = false))
+            applyActiveWallpaperToRenderer(null, null, false, CustomWallpaperConfig(isEnabled = false))
         }
         appendLog("已清除「${theme.displayName}」自定义壁纸，恢复纯黑背景", "SYS")
     }
 
     private fun applyActiveWallpaperToRenderer(
         bitmap: Bitmap?,
-        theme: DashboardTheme?,
+        themeId: String?,
+        supportsWallpaper: Boolean,
         config: CustomWallpaperConfig
     ) {
-        val valid = bitmap != null && !bitmap.isRecycled && theme != null && theme.capabilities.supportsCustomWallpaper && config.isEnabled
-        renderer.setCustomWallpaper(if (valid) bitmap else null, if (valid) theme else null, config)
-        activeWallpaperTheme = if (valid) theme else null
+        val valid = bitmap != null && !bitmap.isRecycled && themeId != null && supportsWallpaper && config.isEnabled
+        renderer.setCustomWallpaper(if (valid) bitmap else null, if (valid) themeId else null, valid, config)
+        activeWallpaperThemeId = if (valid) themeId else null
         activeWallpaperPresentation = config.toPresentation(hasImage = valid)
         renderExecutor.execute { frameGate.reset() }
     }
 
     private fun syncActiveThemeWallpaperToRenderer() {
         val gen = wallpaperLoadGeneration.incrementAndGet()
-        val targetTheme = _uiState.value.selectedTheme
-        if (!targetTheme.capabilities.supportsCustomWallpaper || targetTheme !in _uiState.value.wallpaperThemesWithImage) {
-            applyActiveWallpaperToRenderer(null, null, CustomWallpaperConfig(isEnabled = false))
+        val desc = _uiState.value.activeThemeDescriptor
+        val targetId = desc.id
+        if (!desc.capabilities.supportsCustomWallpaper || targetId !in _uiState.value.wallpaperThemeIdsWithImage) {
+            applyActiveWallpaperToRenderer(null, null, false, CustomWallpaperConfig(isEnabled = false))
             return
         }
-        val cfg = wallpaperConfigFor(targetTheme)
+        val cfg = (_uiState.value.wallpaperConfigsById[targetId] ?: wallpaperStore.configFor(targetId)).clamped()
         if (!cfg.isEnabled) {
-            applyActiveWallpaperToRenderer(null, null, cfg)
+            applyActiveWallpaperToRenderer(null, null, false, cfg)
             return
         }
         wallpaperIoExecutor.execute {
-            val decoded = wallpaperStore.loadBitmap(targetTheme)
-            if (wallpaperLoadGeneration.get() != gen || _uiState.value.selectedTheme != targetTheme) {
+            val decoded = wallpaperStore.loadBitmap(targetId, true)
+            if (wallpaperLoadGeneration.get() != gen || _uiState.value.activeThemeDescriptor.id != targetId) {
                 return@execute
             }
-            val latestCfg = wallpaperConfigFor(targetTheme)
+            val latestCfg = (_uiState.value.wallpaperConfigsById[targetId] ?: wallpaperStore.configFor(targetId)).clamped()
             if (decoded != null && latestCfg.isEnabled) {
-                applyActiveWallpaperToRenderer(decoded, targetTheme, latestCfg)
+                applyActiveWallpaperToRenderer(decoded, targetId, true, latestCfg)
             } else {
-                applyActiveWallpaperToRenderer(null, null, latestCfg)
+                applyActiveWallpaperToRenderer(null, null, false, latestCfg)
             }
         }
     }
@@ -1212,7 +1471,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             state.controllerState.isConnected &&
             state.controllerTelemetry.gear?.let { VehicleGearReading.fromExternalControllerRaw(it).hasData } == true
         val mode = NinebotBLETelemetryClient.resolveGearPollingMode(
-            themeCapabilities = state.selectedTheme.capabilities,
+            themeCapabilities = state.activeThemeDescriptor.capabilities,
             diagnosticProbeActive = bleGearDiagnosticProbeActive,
             externalControllerSuppliesGear = ctrlSuppliesGear
         )
@@ -1229,10 +1488,16 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
     }
 
+    fun toggleFavoriteThemeId(id: String) {
+        val nextIds = ThemeFavorites.togglingId(id, _uiState.value.favoriteThemeIds)
+        val catalogIds = _uiState.value.allThemeDescriptors.map { it.id }
+        prefs.edit().putString(ThemeFavorites.STORAGE_KEY, ThemeFavorites.encodeIds(nextIds, catalogIds)).apply()
+        val nextBuiltins = nextIds.mapNotNull { DashboardTheme.fromRaw(it) }.toSet()
+        _uiState.update { it.copy(favoriteThemeIds = nextIds, favoriteThemes = nextBuiltins) }
+    }
+
     fun toggleFavoriteTheme(theme: DashboardTheme) {
-        val next = ThemeFavorites.toggling(theme, _uiState.value.favoriteThemes)
-        prefs.edit().putString(ThemeFavorites.STORAGE_KEY, ThemeFavorites.encode(next)).apply()
-        _uiState.update { it.copy(favoriteThemes = next) }
+        toggleFavoriteThemeId(theme.rawValue)
     }
 
     fun setDemoMode(enabled: Boolean) {
@@ -3265,12 +3530,12 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             val navSessionActive = navStatusNow == NavigationStatus.PLANNING ||
                 navStatusNow == NavigationStatus.NAVIGATING ||
                 navStatusNow == NavigationStatus.REROUTING
-            val fullScreenMap = state.selectedTheme.capabilities.usesFullScreenMap
+            val fullScreenMap = state.activeThemeDescriptor.capabilities.usesFullScreenMap
             val effectiveSimpleNav = state.navSimpleModeEnabled && !fullScreenMap
-            val wantsMapTiles = state.selectedTheme.capabilities.usesMapBackdrop &&
+            val wantsMapTiles = state.activeThemeDescriptor.capabilities.usesMapBackdrop &&
                 (fullScreenMap || (navSessionActive && !effectiveSimpleNav && state.navDarkMapBackdropEnabled))
             if (wantsMapTiles && tileQueryGcj != null && curKey.isNotEmpty()) {
-                val tileStyle = if (fullScreenMap && state.selectedTheme.isLightAppearance) {
+                val tileStyle = if (fullScreenMap && state.activeThemeDescriptor.isLightAppearance) {
                     AndroidDarkMapTileManager.StyleMode.ORIGINAL_DAYLIGHT
                 } else {
                     AndroidDarkMapTileManager.StyleMode.DARK_COCKPIT
@@ -3416,7 +3681,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             }
         }
 
-        snap = if (state.selectedTheme.capabilities.supportsCustomWallpaper && activeWallpaperTheme == state.selectedTheme) {
+        snap = if (state.activeThemeDescriptor.capabilities.supportsCustomWallpaper && activeWallpaperThemeId == state.activeThemeDescriptor.id) {
             snap.copy(wallpaper = activeWallpaperPresentation)
         } else {
             snap.copy(wallpaper = WallpaperPresentation())
@@ -3426,7 +3691,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val needHttpStatus = hasHttpStream && (now - lastHttpStatusUpdateUptime) >= 0.25
         val shouldSendNinebot = streamerReady && frameGate.shouldSend(
             snapshot = snap,
-            theme = state.selectedTheme,
+            themeId = state.activeThemeDescriptor.id,
+            capabilities = state.activeThemeDescriptor.capabilities,
             uptime = now,
             antiPreempt = state.antiPreemptKeepalive || stats.portConflictDetected,
             antiPreemptInterval = if (state.dashboardModel.codec == NinebotTransportCodec.JPEG_UDP) 0.30 else 0.20
@@ -3447,7 +3713,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 val drawKeepouts = if (activePhoneProfile != null) false else state.drawKeepoutGuides
                 val bmp = renderer.renderFrame(
                     snap,
-                    state.selectedTheme,
+                    state.activeThemeSelection,
                     renderProfile,
                     drawKeepouts
                 )
@@ -3483,7 +3749,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     ): PreviewStatusPayload {
         val endpoint = linkManager.resolveEndpoint()
         return PreviewStatusPayload(
-            theme = state.selectedTheme.rawValue,
+            theme = state.activeThemeDescriptor.id,
             demoMode = state.isDemoMode,
             demoNavEnabled = state.demoNavigationEnabled,
             demoTirePressureEnabled = state.demoTirePressureEnabled,
@@ -4366,13 +4632,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         previewServer.onRenderSnapshot = { reqTheme, keepout ->
             val state = _uiState.value
             val snap = resolveOnDemandSnapshot(state, streamer.stats)
-            val theme = reqTheme ?: state.selectedTheme
-            val local = AndroidDashboardRenderer(appContext)
+            val selection = reqTheme?.let { ThemeSelection.Builtin(it) } ?: state.activeThemeSelection
+            val local = AndroidDashboardRenderer(appContext, hotThemeStore = hotThemeStore)
             val activePhoneProfile = if (!state.isStreamingToNinebot) phoneDashboardProfile else null
             val renderProfile = activePhoneProfile ?: state.dashboardModel.screenProfile
             val bmp = local.renderStandaloneBitmap(
                 snap,
-                theme,
+                selection,
                 renderProfile,
                 if (activePhoneProfile != null) false else keepout
             )
@@ -4638,7 +4904,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             "电量来源与电压" to "${s.resolvedBattery.summaryText} | 电压寄存器=${s.bleTelemetry.activeVoltageSourceDesc ?: String.format(Locale.US, "0x%02X:0x%02X", s.vehicleProfile.voltageReg.board, s.vehicleProfile.voltageReg.register)} | 小哈=${if (s.batterySettings.xiaohaEnabled) "开" else "关"} | 容量=${s.batterySettings.batteryCapacityAh.toInt()}Ah | BMS能量积分=${if (s.batterySettings.preferIntegratedSOC) "开" else "关"}",
             "后台保活与省电" to "锁屏保活=${if (s.keepAliveEnabled) "开" else "关"} | 电池无限制=${if (isIgnoringBatteryOptimizations()) "已开启" else "未开启(锁屏易冻结)"}",
             "定位权限" to "精确定位=${if (s.hasFineLocationPermission) "已授予" else "未授予"} | 后台始终允许=${if (s.hasBackgroundLocationPermission) "已授予" else "未授予"}",
-            "主题与模式" to "${s.selectedTheme.displayName} (${s.selectedTheme.rawValue}) · 模拟骑行=${s.isDemoMode} · BLE优先=${s.preferBleTelemetry} · IMU融合=${s.imuFusionEnabled} · 省电模式=${if (s.powerSavingEnabled) "开" else "关"} · 帧率=${s.targetFps} FPS",
+            "主题与模式" to "${s.activeThemeDescriptor.displayName} (${s.activeThemeDescriptor.id}) · 模拟骑行=${s.isDemoMode} · BLE优先=${s.preferBleTelemetry} · IMU融合=${s.imuFusionEnabled} · 省电模式=${if (s.powerSavingEnabled) "开" else "关"} · 帧率=${s.targetFps} FPS",
             "HTTP 预览" to if (s.isPreviewServerRunning) s.httpPreviewUrl else "已关闭"
         )
     }
@@ -4647,7 +4913,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val allIps = AndroidNetworkAddress.allIPv4Summary().joinToString(", ")
         val s = _uiState.value
         appendLog(
-            "$reason | NinebotDash ${s.appVersionLabel} | ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE} | IPs=[$allIps] | 模式=${s.linkMode.id} | 主题=${s.selectedTheme.rawValue} | 模拟=${s.isDemoMode}",
+            "$reason | NinebotDash ${s.appVersionLabel} | ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE} | IPs=[$allIps] | 模式=${s.linkMode.id} | 主题=${s.activeThemeDescriptor.id} | 模拟=${s.isDemoMode}",
             "SYS"
         )
     }
@@ -5425,7 +5691,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         clearNavigationCandidates()
 
         if (autoSwitchTheme) {
-            if (!_uiState.value.selectedTheme.capabilities.supportsNavigation) {
+            if (!_uiState.value.activeThemeDescriptor.capabilities.supportsNavigation) {
                 selectTheme(DashboardTheme.NAV_HUD)
             }
             if (_uiState.value.isDemoMode) {
@@ -5495,7 +5761,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             )
         }
         if (autoSwitchTheme) {
-            if (!_uiState.value.selectedTheme.capabilities.supportsNavigation) {
+            if (!_uiState.value.activeThemeDescriptor.capabilities.supportsNavigation) {
                 selectTheme(DashboardTheme.NAV_HUD)
             }
             if (_uiState.value.isDemoMode) {

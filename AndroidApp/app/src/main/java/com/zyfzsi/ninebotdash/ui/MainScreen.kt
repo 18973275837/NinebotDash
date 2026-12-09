@@ -124,6 +124,7 @@ import com.zyfzsi.ninebotdash.core.controller.ExternalControllerConnectionState
 import com.zyfzsi.ninebotdash.core.navigation.NavigationStatus
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
+import com.zyfzsi.ninebotdash.core.hottheme.AnyThemeDescriptor
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
@@ -232,16 +233,20 @@ fun MainScreen(
     ) { padding ->
         if (primaryTab == MainPrimaryTab.THEMES) {
             ThemeGalleryPage(
-                selectedTheme = state.selectedTheme,
-                favoriteThemes = state.favoriteThemes,
+                runtime = runtime,
+                activeSelection = state.activeThemeSelection,
+                allDescriptors = state.allThemeDescriptors,
+                favoriteThemeIds = state.favoriteThemeIds,
+                availableHotThemeUpdates = state.availableHotThemeUpdates,
+                hotThemeChangeCounter = state.hotThemeChangeCounter,
                 currentDashboardModel = state.dashboardModel,
                 wallpaperStore = runtime.wallpaperStore,
                 wallpaperThemesWithImage = state.wallpaperThemesWithImage,
                 wallpaperConfigs = state.wallpaperConfigs,
                 wallpaperChangeCounter = state.wallpaperChangeCounter,
                 isActiveTab = true,
-                onApplyTheme = { runtime.selectTheme(it) },
-                onToggleFavorite = { runtime.toggleFavoriteTheme(it) },
+                onApplySelection = { runtime.selectThemeSelection(it) },
+                onToggleFavoriteId = { runtime.toggleFavoriteThemeId(it) },
                 onEditWallpaper = { theme, profile ->
                     wallpaperEditorTheme = theme
                     wallpaperEditorProfile = profile
@@ -286,11 +291,14 @@ fun MainScreen(
                     onSwitchSuggestedModel = { runtime.setDashboardModel(it) }
                 )
 
-                if (state.favoriteThemes.isNotEmpty()) {
+                val favDescriptors = remember(state.allThemeDescriptors, state.favoriteThemeIds) {
+                    state.allThemeDescriptors.filter { it.id in state.favoriteThemeIds }
+                }
+                if (favDescriptors.isNotEmpty()) {
                     FavoriteThemeQuickStrip(
-                        selected = state.selectedTheme,
-                        favorites = state.favoriteThemes,
-                        onSelect = { runtime.selectTheme(it) },
+                        selectedId = state.activeThemeDescriptor.id,
+                        favorites = favDescriptors,
+                        onSelect = { runtime.selectThemeSelection(it.selection) },
                         onOpenGallery = { primaryTab = MainPrimaryTab.THEMES }
                     )
                 }
@@ -1061,7 +1069,7 @@ private fun HeroCard(
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        state.selectedTheme.displayName,
+                        state.activeThemeDescriptor.displayName,
                         color = DashColors.Cyan,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1240,12 +1248,11 @@ private fun DashboardLinkCard(
 
 @Composable
 private fun FavoriteThemeQuickStrip(
-    selected: DashboardTheme,
-    favorites: Set<DashboardTheme>,
-    onSelect: (DashboardTheme) -> Unit,
+    selectedId: String,
+    favorites: List<AnyThemeDescriptor>,
+    onSelect: (AnyThemeDescriptor) -> Unit,
     onOpenGallery: () -> Unit
 ) {
-    val ordered = ThemeFavorites.ordered(favorites)
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -1266,15 +1273,15 @@ private fun FavoriteThemeQuickStrip(
                 Text("收藏", color = DashColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-        items(ordered, key = { it.name }) { theme ->
-            val isSel = theme == selected
+        items(favorites, key = { it.id }) { item ->
+            val isSel = item.id == selectedId
             val border by animateColorAsState(if (isSel) DashColors.Cyan else DashColors.CardBorder, label = "favPillBorder")
             Row(
                 modifier = Modifier
                     .clip(DashShapes.Pill)
                     .background(if (isSel) DashColors.Cyan.copy(alpha = 0.12f) else DashColors.CardSurface)
                     .border(if (isSel) 1.3.dp else 1.dp, border, DashShapes.Pill)
-                    .clickable { onSelect(theme) }
+                    .clickable { onSelect(item) }
                     .padding(horizontal = 11.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1283,7 +1290,7 @@ private fun FavoriteThemeQuickStrip(
                     Box(Modifier.size(6.dp).clip(CircleShape).background(DashColors.Cyan))
                 }
                 Text(
-                    theme.displayName,
+                    item.displayName,
                     color = if (isSel) DashColors.Cyan else DashColors.TextPrimary,
                     fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
                     fontSize = 12.sp,
@@ -1443,7 +1450,7 @@ private fun NavigationRow(
             ) {
                 Text(state.navigationSummaryLine, color = tint, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    if (!state.selectedTheme.capabilities.supportsNavigation) {
+                    if (!state.activeThemeDescriptor.capabilities.supportsNavigation) {
                         OutlinedButton(
                             onClick = onSwitchToNavTheme,
                             modifier = Modifier.weight(1f),

@@ -3,6 +3,8 @@
 欢迎为 **NinebotDash** 创作自定义仪表盘主题！  
 基于自研的 **FluxCluster（流光座舱引擎）**，你只需编写 **1 个纯矢量 Swift 主题文件**，经由 `Tools/sync_themes.py` 自动转译与注册后，即可原生运行在 **iOS / Android / macOS** 全平台，并在 App 内的 **「仪表主题画廊 → 社区主题」** 中展示你的署名、简介、适配范围与实时预览效果。
 
+> **想独立发布可热加载的社区主题，无需等待主 App 发版？** 请阅读 [**热加载主题仓库与主题市场规范（Theme Package Spec v1）**](HOT_THEME_REPO_SPEC.md) —— 支持独立 GitHub / Gitee / GitCode / AtomGit 仓库一键收录进官方主题市场，或直接打包 `.ndtheme` / `.zip` 离线导入，双端原生 `FluxVM` 沙盒直接运行你的 `*Theme.swift` 代码！
+>
 > 阅读本指南前，请先通读核心设计规范：[仪表盘设计规范 v3.5](DASHBOARD_DESIGN_SPEC.md)（包含 5 寸实车人因字高建议、车机无框设计原则、原生遮挡避让与动态主题全屏扩散动效规范、胎压省略 `bar` 适度放大优显、实车档位与切档动效总线、可插拔专属氮气特效 `nitroEntry`，以及功率 ↔ 纵向 G 同组件复用建议）。
 
 ---

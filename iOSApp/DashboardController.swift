@@ -28,7 +28,7 @@ private final class RenderPipeline {
     private let queue = DispatchQueue(label: "NinebotDash.render", qos: .userInitiated)
     private let lock = NSLock()
 
-    private let renderer = DashboardRenderer()
+    private let renderer: DashboardRenderer
     private let simulator = DemoRideSimulator()
     private let displayAnimator = DisplayTelemetryAnimator()
     private let nitroEngine = NitroBoostEngine()
@@ -48,7 +48,8 @@ private final class RenderPipeline {
     /// Demo-mode rain alert anchor so the shared banner can be previewed without a Key.
     private var demoWeatherSinceSec: Double = 0
 
-    private var theme: DashboardTheme = .cyberSport
+    private var themeSelection: ThemeSelection = .builtin(.cyberSport)
+    private var themeDescriptor: AnyThemeDescriptor = AnyThemeDescriptor(builtin: .cyberSport)
     private var dashboardModel: NinebotDashboardModel = .fiveInch
     private var phoneDashboardProfile: DashScreenProfile? = nil
     private var demoMode: Bool = false
@@ -74,7 +75,7 @@ private final class RenderPipeline {
     private var navSimpleModeEnabled: Bool = false
     private var weatherAlertEnabled: Bool = true
     private var nitroConfig: NitroBoostConfig = .default
-    private var activeWallpaperTheme: DashboardTheme? = nil
+    private var activeWallpaperThemeId: String? = nil
     private var activeWallpaperPresentation: WallpaperPresentation = WallpaperPresentation()
     private var wasNitroActive: Bool = false
     private var bleSpeedHistory: [Double] = []
@@ -110,6 +111,7 @@ private final class RenderPipeline {
     var onDiagnosticLog: ((String, String) -> Void)?
 
     init(
+        hotThemeStore: HotThemeStore,
         streamer: NinebotStreamer,
         previewServer: HTTPPreviewServer,
         sensorProvider: LocationMotionProvider,
@@ -120,6 +122,7 @@ private final class RenderPipeline {
         navEngine: CyclingNavigationEngine,
         tileProcessor: DarkMapTileProcessor
     ) {
+        self.renderer = DashboardRenderer(hotThemeStore: hotThemeStore)
         self.streamer = streamer
         self.previewServer = previewServer
         self.sensorProvider = sensorProvider
@@ -131,8 +134,13 @@ private final class RenderPipeline {
         self.tileProcessor = tileProcessor
     }
 
+    func evictHotThemeSprites(installId: String) {
+        renderer.evictHotThemeSprites(installId: installId)
+    }
+
     func update(
-        theme: DashboardTheme? = nil,
+        themeSelection: ThemeSelection? = nil,
+        themeDescriptor: AnyThemeDescriptor? = nil,
         dashboardModel: NinebotDashboardModel? = nil,
         demoMode: Bool? = nil,
         demoNavigationEnabled: Bool? = nil,
@@ -162,7 +170,8 @@ private final class RenderPipeline {
         clearPhoneDashboardProfile: Bool = false
     ) {
         lock.withLock {
-            if let theme { self.theme = theme }
+            if let themeSelection { self.themeSelection = themeSelection }
+            if let themeDescriptor { self.themeDescriptor = themeDescriptor }
             if let dashboardModel { self.dashboardModel = dashboardModel }
             if clearPhoneDashboardProfile {
                 self.phoneDashboardProfile = nil
@@ -227,13 +236,19 @@ private final class RenderPipeline {
 
     func setCustomWallpaper(
         _ image: CGImage?,
-        for theme: DashboardTheme?,
+        forThemeId themeId: String?,
+        supportsWallpaper: Bool,
         config: CustomWallpaperConfig
     ) {
         let presentation = config.toPresentation(hasImage: image != nil)
-        renderer.setCustomWallpaper(image, for: theme, config: config)
+        renderer.setCustomWallpaper(
+            image,
+            forThemeId: themeId,
+            supportsCustomWallpaper: supportsWallpaper,
+            config: config
+        )
         lock.withLock {
-            self.activeWallpaperTheme = (image != nil && theme?.capabilities.supportsCustomWallpaper == true) ? theme : nil
+            self.activeWallpaperThemeId = (image != nil && supportsWallpaper) ? themeId : nil
             self.activeWallpaperPresentation = presentation
         }
         queue.async { [weak self] in
@@ -289,17 +304,19 @@ private final class RenderPipeline {
         var curDemoNitroState = "auto"
         var curPhoneProfile: DashScreenProfile? = nil
         var curNorthUp = false
-        var curWallpaperTheme: DashboardTheme? = nil
+        var curWallpaperThemeId: String? = nil
         var curWallpaperPresentation = WallpaperPresentation()
-        let (curTheme, curModel, curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curStreaming, curAntiPreempt, curForeground, curTarget, curBat, curChg, curBatCfg, curXiaoha, curAmapKey, curDarkMap, curSimpleNav) = lock.withLock {
+        var curSelection: ThemeSelection = .builtin(.cyberSport)
+        let (curThemeDesc, curModel, curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curStreaming, curAntiPreempt, curForeground, curTarget, curBat, curChg, curBatCfg, curXiaoha, curAmapKey, curDarkMap, curSimpleNav) = lock.withLock {
             curWeatherAlert = weatherAlertEnabled
             curNitroCfg = nitroConfig
             curDemoNitroState = demoNitroState
             curPhoneProfile = phoneDashboardProfile
             curNorthUp = navNorthUpEnabled
-            curWallpaperTheme = activeWallpaperTheme
+            curWallpaperThemeId = activeWallpaperThemeId
             curWallpaperPresentation = activeWallpaperPresentation
-            return (theme, dashboardModel, demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, streaming, antiPreemptKeepalive, appForeground, targetIP, batteryLevel, isCharging, batterySettings, xiaohaReading, amapKey, darkMapBackdropEnabled, navSimpleModeEnabled)
+            curSelection = themeSelection
+            return (themeDescriptor, dashboardModel, demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, streaming, antiPreemptKeepalive, appForeground, targetIP, batteryLevel, isCharging, batterySettings, xiaohaReading, amapKey, darkMapBackdropEnabled, navSimpleModeEnabled)
         }
         let hasHTTPStream = previewServer.hasActiveStreamClients
         let streamerReady = curStreaming && streamer.acceptsVideoFrames
@@ -546,12 +563,12 @@ private final class RenderPipeline {
             let navSessionActive = navStatusNow == .planning
                 || navStatusNow == .navigating
                 || navStatusNow == .rerouting
-            let fullScreenMap = curTheme.capabilities.usesFullScreenMap
+            let fullScreenMap = curThemeDesc.capabilities.usesFullScreenMap
             let effectiveSimpleNav = curSimpleNav && !fullScreenMap
-            let wantsMapTiles = curTheme.capabilities.usesMapBackdrop
+            let wantsMapTiles = curThemeDesc.capabilities.usesMapBackdrop
                 && (fullScreenMap || (navSessionActive && !effectiveSimpleNav && curDarkMap))
             if wantsMapTiles, let tileGcj = tileQueryGcj, !curAmapKey.isEmpty {
-                let tileStyle: MapTileStyleMode = (fullScreenMap && curTheme.isLightAppearance)
+                let tileStyle: MapTileStyleMode = (fullScreenMap && curThemeDesc.isLightAppearance)
                     ? .originalDaylight
                     : .darkCockpit
                 let tile = tileProcessor.resolveTile(
@@ -689,7 +706,7 @@ private final class RenderPipeline {
             }
         }
 
-        if curTheme.capabilities.supportsCustomWallpaper && curWallpaperTheme == curTheme {
+        if curThemeDesc.capabilities.supportsCustomWallpaper && curWallpaperThemeId == curThemeDesc.id {
             snap.wallpaper = curWallpaperPresentation
         } else {
             snap.wallpaper = WallpaperPresentation()
@@ -701,7 +718,8 @@ private final class RenderPipeline {
         let needHTTPStatus = hasHTTPStream && (now - lastHTTPStatusUpdateUptime) >= 0.25
         let shouldSendNinebot = streamerReady && frameGate.shouldSend(
             snapshot: snap,
-            theme: curTheme,
+            themeId: curThemeDesc.id,
+            capabilities: curThemeDesc.capabilities,
             uptime: now,
             antiPreempt: curAntiPreempt || stats.portConflictDetected,
             antiPreemptInterval: curModel.codec == .jpegUDP ? 0.30 : 0.20
@@ -720,7 +738,7 @@ private final class RenderPipeline {
                 : curModel.screenProfile
             guard let pb = renderer.renderPixelBuffer(
                 snapshot: snap,
-                theme: curTheme,
+                selection: curSelection,
                 screenProfile: activeProfile
             ) else { return }
             if shouldSendNinebot {
@@ -738,7 +756,7 @@ private final class RenderPipeline {
             let payload = makePreviewStatusPayloadOnQueue(
                 snap: snap,
                 stats: stats,
-                curTheme: curTheme,
+                curThemeId: curThemeDesc.id,
                 curDemo: curDemo,
                 curDemoNav: curDemoNav,
                 curDemoTire: curDemoTire,
@@ -763,8 +781,8 @@ private final class RenderPipeline {
     func renderOnDemandJPEG() -> Data? {
         queue.sync {
             let now = ProcessInfo.processInfo.systemUptime
-            let (curTheme, curModel, curStreaming, curPhoneProfile) = lock.withLock {
-                (theme, dashboardModel, streaming, phoneDashboardProfile)
+            let (curSelection, curModel, curStreaming, curPhoneProfile) = lock.withLock {
+                (themeSelection, dashboardModel, streaming, phoneDashboardProfile)
             }
             let stats = streamer.stats
             let snap = onDemandSnapshotOnQueue(now: now, stats: stats)
@@ -773,7 +791,7 @@ private final class RenderPipeline {
                 : curModel.screenProfile
             guard let pb = renderer.renderPixelBuffer(
                 snapshot: snap,
-                theme: curTheme,
+                selection: curSelection,
                 screenProfile: activeProfile
             ),
                   let cg = renderer.makeCGImage(from: pb),
@@ -791,10 +809,10 @@ private final class RenderPipeline {
             let now = ProcessInfo.processInfo.systemUptime
             var curDemoNitroState = "auto"
             var curNitroColor = NitroColorPreset.purple.rawValue
-            let (curTheme, curDemo, curDemoNav, curDemoTire, curTarget) = lock.withLock {
+            let (curThemeId, curDemo, curDemoNav, curDemoTire, curTarget) = lock.withLock {
                 curDemoNitroState = demoNitroState
                 curNitroColor = nitroConfig.colorPreset.rawValue
-                return (theme, demoMode, demoNavigationEnabled, demoTirePressureEnabled, targetIP)
+                return (themeDescriptor.id, demoMode, demoNavigationEnabled, demoTirePressureEnabled, targetIP)
             }
             let stats = streamer.stats
             let snap = onDemandSnapshotOnQueue(now: now, stats: stats)
@@ -806,7 +824,7 @@ private final class RenderPipeline {
             return makePreviewStatusPayloadOnQueue(
                 snap: snap,
                 stats: stats,
-                curTheme: curTheme,
+                curThemeId: curThemeId,
                 curDemo: curDemo,
                 curDemoNav: curDemoNav,
                 curDemoTire: curDemoTire,
@@ -821,16 +839,16 @@ private final class RenderPipeline {
         now: Double,
         stats: NinebotStreamStats
     ) -> TelemetrySnapshot {
-        var curTheme: DashboardTheme = .motoSport
+        var curThemeDesc = AnyThemeDescriptor(builtin: .motoSport)
         var curDarkMap = true
         var curNorthUp = false
-        var curWallpaperTheme: DashboardTheme? = nil
+        var curWallpaperThemeId: String? = nil
         var curWallpaperPresentation = WallpaperPresentation()
         let (curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curBat, curChg, curBatCfg, curXiaoha, curSimpleNav, curForeground, curStreaming, curWeatherAlert, curAmapKey) = lock.withLock {
-            curTheme = theme
+            curThemeDesc = themeDescriptor
             curDarkMap = darkMapBackdropEnabled
             curNorthUp = navNorthUpEnabled
-            curWallpaperTheme = activeWallpaperTheme
+            curWallpaperThemeId = activeWallpaperThemeId
             curWallpaperPresentation = activeWallpaperPresentation
             return (demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, batteryLevel, isCharging, batterySettings, xiaohaReading, navSimpleModeEnabled, appForeground, streaming, weatherAlertEnabled, amapKey)
         }
@@ -932,17 +950,17 @@ private final class RenderPipeline {
             let navSessionActive = navStatusNow == .planning
                 || navStatusNow == .navigating
                 || navStatusNow == .rerouting
-            let fullScreenMap = curTheme.capabilities.usesFullScreenMap
+            let fullScreenMap = curThemeDesc.capabilities.usesFullScreenMap
             if navStatusNow != .idle || fullScreenMap {
                 let liveCoord = sensorProvider.latestCoordinate
                 let wgsPt = liveCoord.map { NavigationGeoPoint(latitude: $0.latitude, longitude: $0.longitude) }
                 let tileQueryGcj = wgsPt.map { GeoCoordMath.wgs84ToGcj02($0) } ?? navEngine.currentRoute?.origin
                 let effectiveSimpleNav = curSimpleNav && !fullScreenMap
-                let wantsMapTiles = curTheme.capabilities.usesMapBackdrop
+                let wantsMapTiles = curThemeDesc.capabilities.usesMapBackdrop
                     && (fullScreenMap || (navSessionActive && !effectiveSimpleNav && curDarkMap))
                 var tileAlign: NavigationTileAlignment?
                 if wantsMapTiles, let tileGcj = tileQueryGcj, !curAmapKey.isEmpty {
-                    let tileStyle: MapTileStyleMode = (fullScreenMap && curTheme.isLightAppearance)
+                    let tileStyle: MapTileStyleMode = (fullScreenMap && curThemeDesc.isLightAppearance)
                         ? .originalDaylight
                         : .darkCockpit
                     let tile = tileProcessor.resolveTile(
@@ -1024,7 +1042,7 @@ private final class RenderPipeline {
                 alertSinceSec: demoWeatherSinceSec
             )
         }
-        if curTheme.capabilities.supportsCustomWallpaper && curWallpaperTheme == curTheme {
+        if curThemeDesc.capabilities.supportsCustomWallpaper && curWallpaperThemeId == curThemeDesc.id {
             snap.wallpaper = curWallpaperPresentation
         } else {
             snap.wallpaper = WallpaperPresentation()
@@ -1037,7 +1055,7 @@ private final class RenderPipeline {
     private func makePreviewStatusPayloadOnQueue(
         snap: TelemetrySnapshot,
         stats: NinebotStreamStats,
-        curTheme: DashboardTheme,
+        curThemeId: String,
         curDemo: Bool,
         curDemoNav: Bool,
         curDemoTire: Bool,
@@ -1046,7 +1064,7 @@ private final class RenderPipeline {
         curTarget: String
     ) -> PreviewStatusPayload {
         PreviewStatusPayload(
-            theme: curTheme.rawValue,
+            theme: curThemeId,
             demoMode: curDemo,
             demoNavEnabled: curDemoNav,
             demoTirePressureEnabled: curDemoTire,
@@ -1141,16 +1159,195 @@ final class AccessoryDeviceScan: ObservableObject {
     }
 }
 
+enum GitImportOutcome: Sendable {
+    case installed(InstalledHotTheme, usedNodeName: String)
+    case monorepoSelection(source: ParsedGitSource, ref: String, subpaths: [String])
+}
+
 @MainActor
 final class DashboardController: ObservableObject {
+    let hotThemeStore = HotThemeStore()
+    lazy var themeRegistryClient = ThemeRegistryClient(
+        accelerator: GitAccelerator(config: gitAccelerationConfig)
+    )
+
+    private var isSyncingThemeSelection: Bool = false
+
+    @Published private(set) var activeThemeSelection: ThemeSelection = .builtin(.cyberSport)
+    @Published private(set) var installedHotThemes: [InstalledHotTheme] = []
+    @Published private(set) var availableHotThemeUpdates: [String: ThemeRegistryEntry] = [:]
+    @Published private(set) var hotThemeChangeCounter: Int = 0
+    @Published var pendingImportedThemeNotice: String? = nil
+
+    @Published var gitAccelerationConfig: GitAccelerationConfig = GitAccelerationConfig() {
+        didSet {
+            guard oldValue != gitAccelerationConfig else { return }
+            themeRegistryClient.accelerator.config = gitAccelerationConfig
+            if let data = try? JSONEncoder().encode(gitAccelerationConfig) {
+                UserDefaults.standard.set(data, forKey: "nd_git_accel_config")
+            }
+        }
+    }
+
+    var activeThemeDescriptor: AnyThemeDescriptor {
+        let upd = activeThemeSelection.hotInstallId.flatMap { availableHotThemeUpdates[$0]?.version }
+        switch activeThemeSelection {
+        case .builtin(let t):
+            return AnyThemeDescriptor(builtin: t)
+        case .hot(let installId):
+            if let installed = hotThemeStore.installedTheme(for: installId) {
+                return AnyThemeDescriptor(hot: installed, hasUpdate: upd != nil, availableUpdateVersion: upd)
+            }
+            return AnyThemeDescriptor(builtin: .cyberSport)
+        }
+    }
+
+    var allThemeDescriptors: [AnyThemeDescriptor] {
+        let updVersions = availableHotThemeUpdates.mapValues(\.version)
+        return hotThemeStore.allDescriptors(updateVersions: updVersions)
+    }
+
     @Published var selectedTheme: DashboardTheme = .cyberSport {
         didSet {
-            UserDefaults.standard.set(selectedTheme.rawValue, forKey: "nd_theme")
-            pipeline.update(theme: selectedTheme)
-            syncActiveThemeWallpaperToPipeline()
-            syncGearPollingModeToBLEClient()
-            syncTFTNaviThemeToBLEClient(forceSend: false)
+            guard !isSyncingThemeSelection else { return }
+            selectThemeSelection(.builtin(selectedTheme))
         }
+    }
+
+    func selectThemeSelection(_ selection: ThemeSelection) {
+        let resolved: ThemeSelection
+        switch selection {
+        case .builtin(let t):
+            resolved = .builtin(t)
+        case .hot(let installId):
+            resolved = hotThemeStore.isInstalled(installId) ? .hot(installId) : .builtin(.cyberSport)
+        }
+        activeThemeSelection = resolved
+        if case .builtin(let t) = resolved, selectedTheme != t {
+            isSyncingThemeSelection = true
+            selectedTheme = t
+            isSyncingThemeSelection = false
+        }
+        let desc = activeThemeDescriptor
+        UserDefaults.standard.set(resolved.storageKey, forKey: "nd_theme")
+        pipeline.update(themeSelection: resolved, themeDescriptor: desc)
+        syncActiveThemeWallpaperToPipeline()
+        syncGearPollingModeToBLEClient()
+        syncTFTNaviThemeToBLEClient(forceSend: false)
+    }
+
+    func refreshInstalledHotThemesList() {
+        installedHotThemes = hotThemeStore.installedThemes()
+        hotThemeChangeCounter &+= 1
+    }
+
+    func refreshThemeRegistry(force: Bool = false) async throws -> RegistryFetchResult {
+        let res = try await themeRegistryClient.fetchRegistryIndex(forceRefresh: force)
+        let updates = ThemeRegistryClient.availableUpdates(installed: hotThemeStore.installedThemes(), index: res.index)
+        availableHotThemeUpdates = updates
+        hotThemeChangeCounter &+= 1
+        return res
+    }
+
+    @discardableResult
+    func installHotThemeFromRegistry(_ entry: ThemeRegistryEntry, activate: Bool = true) async throws -> InstalledHotTheme {
+        let downloaded = try await themeRegistryClient.downloadTheme(from: entry)
+        let store = hotThemeStore
+        let installed = try await Task.detached(priority: .userInitiated) {
+            try store.installFromFileMap(
+                downloaded.files,
+                sourceKind: downloaded.sourceKind,
+                sourceURL: downloaded.sourceURL,
+                ownerSlug: downloaded.ownerSlug,
+                subpath: downloaded.subpath,
+                sourceRef: downloaded.sourceRef,
+                commitSha: downloaded.commitSha,
+                overrideInstallId: downloaded.overrideInstallId
+            )
+        }.value
+        pipeline.evictHotThemeSprites(installId: installed.installId)
+        availableHotThemeUpdates.removeValue(forKey: installed.installId)
+        refreshInstalledHotThemesList()
+        if activate {
+            selectThemeSelection(.hot(installed.installId))
+        }
+        appendLog("已从官方市场安装热加载主题「\(installed.manifest.name)」v\(installed.manifest.version)（节点：\(downloaded.usedNodeName)）", category: "SYS")
+        return installed
+    }
+
+    func importHotThemeFromGitURL(
+        _ rawURL: String,
+        selectedSubpath: String? = nil,
+        activate: Bool = true
+    ) async throws -> GitImportOutcome {
+        let result = try await themeRegistryClient.importFromURL(rawURL, selectedSubpath: selectedSubpath)
+        switch result {
+        case .monorepoSelection(let source, let ref, let subpaths):
+            return .monorepoSelection(source: source, ref: ref, subpaths: subpaths)
+        case .package(let downloaded):
+            let store = hotThemeStore
+            let installed = try await Task.detached(priority: .userInitiated) {
+                try store.installFromFileMap(
+                    downloaded.files,
+                    sourceKind: downloaded.sourceKind,
+                    sourceURL: downloaded.sourceURL,
+                    ownerSlug: downloaded.ownerSlug,
+                    subpath: downloaded.subpath,
+                    sourceRef: downloaded.sourceRef,
+                    commitSha: downloaded.commitSha,
+                    overrideInstallId: downloaded.overrideInstallId
+                )
+            }.value
+            pipeline.evictHotThemeSprites(installId: installed.installId)
+            refreshInstalledHotThemesList()
+            if activate {
+                selectThemeSelection(.hot(installed.installId))
+            }
+            appendLog("已从 Git/链接导入热加载主题「\(installed.manifest.name)」v\(installed.manifest.version)（节点：\(downloaded.usedNodeName)）", category: "SYS")
+            return .installed(installed, usedNodeName: downloaded.usedNodeName)
+        }
+    }
+
+    @discardableResult
+    func importHotThemeFromLocalFileURL(_ url: URL, activate: Bool = true) throws -> InstalledHotTheme {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer {
+            if scoped { url.stopAccessingSecurityScopedResource() }
+        }
+        let data = try Data(contentsOf: url)
+        let installed = try hotThemeStore.installFromZipData(
+            data,
+            sourceKind: .zip,
+            sourceURL: url.lastPathComponent,
+            ownerSlug: "local"
+        )
+        pipeline.evictHotThemeSprites(installId: installed.installId)
+        refreshInstalledHotThemesList()
+        if activate {
+            selectThemeSelection(.hot(installed.installId))
+        }
+        appendLog("已从本地压缩包导入热加载主题「\(installed.manifest.name)」v\(installed.manifest.version)", category: "SYS")
+        return installed
+    }
+
+    func uninstallHotTheme(installId: String) {
+        let name = hotThemeStore.installedTheme(for: installId)?.manifest.name ?? installId
+        let wasActive = (activeThemeSelection == .hot(installId))
+        pipeline.evictHotThemeSprites(installId: installId)
+        hotThemeStore.uninstall(installId: installId)
+        availableHotThemeUpdates.removeValue(forKey: installId)
+        wallpaperThemeIdsWithImage.remove(installId)
+        wallpaperConfigsById.removeValue(forKey: installId)
+        let store = wallpaperStore
+        wallpaperIOQueue.async { store.clearWallpaper(forThemeId: installId) }
+        if favoriteThemeIds.contains(installId) {
+            toggleFavorite(id: installId)
+        }
+        refreshInstalledHotThemesList()
+        if wasActive {
+            selectThemeSelection(.builtin(.cyberSport))
+        }
+        appendLog("已卸载热加载主题「\(name)」", category: "SYS")
     }
 
     /// Per-theme custom static wallpaper store & published metadata (only the active theme's
@@ -1158,9 +1355,24 @@ final class DashboardController: ObservableObject {
     let wallpaperStore = CustomWallpaperStore()
     @Published private(set) var wallpaperThemesWithImage: Set<DashboardTheme> = []
     @Published private(set) var wallpaperConfigs: [DashboardTheme: CustomWallpaperConfig] = [:]
+    @Published private(set) var wallpaperThemeIdsWithImage: Set<String> = []
+    @Published private(set) var wallpaperConfigsById: [String: CustomWallpaperConfig] = [:]
     @Published private(set) var wallpaperChangeCounter: Int = 0
     private let wallpaperIOQueue = DispatchQueue(label: "NinebotDash.wallpaperIO", qos: .userInitiated)
     private var wallpaperLoadGeneration: UInt64 = 0
+
+    func wallpaperConfig(forThemeId themeId: String) -> CustomWallpaperConfig {
+        (wallpaperConfigsById[themeId] ?? wallpaperStore.config(forThemeId: themeId)).clamped()
+    }
+
+    func hasCustomWallpaperImage(forThemeId themeId: String, supportsWallpaper: Bool) -> Bool {
+        supportsWallpaper && wallpaperThemeIdsWithImage.contains(themeId)
+    }
+
+    func isCustomWallpaperActive(for descriptor: AnyThemeDescriptor) -> Bool {
+        hasCustomWallpaperImage(forThemeId: descriptor.id, supportsWallpaper: descriptor.capabilities.supportsCustomWallpaper)
+            && wallpaperConfig(forThemeId: descriptor.id).isEnabled
+    }
 
     func wallpaperConfig(for theme: DashboardTheme) -> CustomWallpaperConfig {
         (wallpaperConfigs[theme] ?? wallpaperStore.config(for: theme)).clamped()
@@ -1197,10 +1409,12 @@ final class DashboardController: ObservableObject {
         }
         wallpaperThemesWithImage.insert(theme)
         wallpaperConfigs[theme] = result.config
+        wallpaperThemeIdsWithImage.insert(theme.rawValue)
+        wallpaperConfigsById[theme.rawValue] = result.config
         wallpaperChangeCounter &+= 1
-        if theme == selectedTheme {
+        if activeThemeSelection == .builtin(theme) {
             wallpaperLoadGeneration &+= 1
-            pipeline.setCustomWallpaper(result.image, for: theme, config: result.config)
+            pipeline.setCustomWallpaper(result.image, forThemeId: theme.rawValue, supportsWallpaper: true, config: result.config)
         }
         appendLog("已为「\(theme.displayName)」保存自定义静态壁纸（亮度 \(Int((result.config.imageLuminance * 100.0).rounded()))%）", category: "SYS")
         return (result.image, result.config)
@@ -1216,6 +1430,7 @@ final class DashboardController: ObservableObject {
         var next = config.clamped()
         next.revision = max(prevRev + 1, next.revision)
         wallpaperConfigs[theme] = next
+        wallpaperConfigsById[theme.rawValue] = next
         wallpaperChangeCounter &+= 1
 
         let store = wallpaperStore
@@ -1223,13 +1438,13 @@ final class DashboardController: ObservableObject {
             store.updateConfig(next, for: theme)
         }
 
-        if theme == selectedTheme {
+        if activeThemeSelection == .builtin(theme) {
             if !next.isEnabled || !wallpaperThemesWithImage.contains(theme) {
                 wallpaperLoadGeneration &+= 1
-                pipeline.setCustomWallpaper(nil, for: nil, config: next)
+                pipeline.setCustomWallpaper(nil, forThemeId: nil, supportsWallpaper: false, config: next)
             } else if let img = loadedImage {
                 wallpaperLoadGeneration &+= 1
-                pipeline.setCustomWallpaper(img, for: theme, config: next)
+                pipeline.setCustomWallpaper(img, forThemeId: theme.rawValue, supportsWallpaper: true, config: next)
             } else {
                 syncActiveThemeWallpaperToPipeline()
             }
@@ -1239,14 +1454,16 @@ final class DashboardController: ObservableObject {
     func clearCustomWallpaper(for theme: DashboardTheme) {
         wallpaperThemesWithImage.remove(theme)
         wallpaperConfigs.removeValue(forKey: theme)
+        wallpaperThemeIdsWithImage.remove(theme.rawValue)
+        wallpaperConfigsById.removeValue(forKey: theme.rawValue)
         wallpaperChangeCounter &+= 1
         let store = wallpaperStore
         wallpaperIOQueue.async {
             store.clearWallpaper(for: theme)
         }
-        if theme == selectedTheme {
+        if activeThemeSelection == .builtin(theme) {
             wallpaperLoadGeneration &+= 1
-            pipeline.setCustomWallpaper(nil, for: nil, config: CustomWallpaperConfig(isEnabled: false))
+            pipeline.setCustomWallpaper(nil, forThemeId: nil, supportsWallpaper: false, config: CustomWallpaperConfig(isEnabled: false))
         }
         appendLog("已清除「\(theme.displayName)」自定义壁纸，恢复纯黑背景", category: "SYS")
     }
@@ -1254,27 +1471,28 @@ final class DashboardController: ObservableObject {
     private func syncActiveThemeWallpaperToPipeline() {
         wallpaperLoadGeneration &+= 1
         let gen = wallpaperLoadGeneration
-        let targetTheme = selectedTheme
-        guard targetTheme.capabilities.supportsCustomWallpaper,
-              wallpaperThemesWithImage.contains(targetTheme) else {
-            pipeline.setCustomWallpaper(nil, for: nil, config: CustomWallpaperConfig(isEnabled: false))
+        let desc = activeThemeDescriptor
+        let targetId = desc.id
+        guard desc.capabilities.supportsCustomWallpaper,
+              wallpaperThemeIdsWithImage.contains(targetId) else {
+            pipeline.setCustomWallpaper(nil, forThemeId: nil, supportsWallpaper: false, config: CustomWallpaperConfig(isEnabled: false))
             return
         }
-        let cfg = wallpaperConfig(for: targetTheme)
+        let cfg = wallpaperConfig(forThemeId: targetId)
         guard cfg.isEnabled else {
-            pipeline.setCustomWallpaper(nil, for: nil, config: cfg)
+            pipeline.setCustomWallpaper(nil, forThemeId: nil, supportsWallpaper: false, config: cfg)
             return
         }
         let store = wallpaperStore
         wallpaperIOQueue.async { [weak self] in
-            let decoded = store.loadImage(for: targetTheme)
+            let decoded = store.loadImage(forThemeId: targetId, supportsCustomWallpaper: true)
             Task { @MainActor [weak self] in
-                guard let self, self.wallpaperLoadGeneration == gen, self.selectedTheme == targetTheme else { return }
-                let latestCfg = self.wallpaperConfig(for: targetTheme)
+                guard let self, self.wallpaperLoadGeneration == gen, self.activeThemeDescriptor.id == targetId else { return }
+                let latestCfg = self.wallpaperConfig(forThemeId: targetId)
                 if let decoded, latestCfg.isEnabled {
-                    self.pipeline.setCustomWallpaper(decoded, for: targetTheme, config: latestCfg)
+                    self.pipeline.setCustomWallpaper(decoded, forThemeId: targetId, supportsWallpaper: true, config: latestCfg)
                 } else {
-                    self.pipeline.setCustomWallpaper(nil, for: nil, config: latestCfg)
+                    self.pipeline.setCustomWallpaper(nil, forThemeId: nil, supportsWallpaper: false, config: latestCfg)
                 }
             }
         }
@@ -1297,7 +1515,7 @@ final class DashboardController: ObservableObject {
             && controllerState.isConnected
             && (controllerTelemetry.gear.map { VehicleGearReading.fromExternalControllerRaw($0).hasData } ?? false)
         let mode = NinebotBLETelemetryClient.resolveGearPollingMode(
-            themeCapabilities: selectedTheme.capabilities,
+            themeCapabilities: activeThemeDescriptor.capabilities,
             diagnosticProbeActive: bleGearDiagnosticProbeActive,
             externalControllerSuppliesGear: ctrlSuppliesGear
         )
@@ -1306,16 +1524,30 @@ final class DashboardController: ObservableObject {
         bleClient.setGearPollingMode(mode)
     }
 
-    /// User-starred themes (pinned to the front of the home strip, filterable in the gallery).
-    @Published private(set) var favoriteThemes: Set<DashboardTheme> = [] {
+    /// User-starred themes (supports both built-in IDs and hot-loaded `installId`s).
+    @Published private(set) var favoriteThemeIds: Set<String> = [] {
         didSet {
-            guard oldValue != favoriteThemes else { return }
-            UserDefaults.standard.set(ThemeFavorites.encode(favoriteThemes), forKey: ThemeFavorites.storageKey)
+            guard oldValue != favoriteThemeIds else { return }
+            UserDefaults.standard.set(
+                ThemeFavorites.encodeIds(favoriteThemeIds, orderedCatalogIds: allThemeDescriptors.map(\.id)),
+                forKey: ThemeFavorites.storageKey
+            )
+            favoriteThemes = Set(favoriteThemeIds.compactMap { DashboardTheme.fromSaved($0) })
         }
     }
 
+    @Published private(set) var favoriteThemes: Set<DashboardTheme> = []
+
+    func isFavorite(id: String) -> Bool {
+        favoriteThemeIds.contains(id)
+    }
+
+    func toggleFavorite(id: String) {
+        favoriteThemeIds = ThemeFavorites.togglingId(id, in: favoriteThemeIds)
+    }
+
     func toggleFavorite(_ theme: DashboardTheme) {
-        favoriteThemes = ThemeFavorites.toggling(theme, in: favoriteThemes)
+        toggleFavorite(id: theme.rawValue)
     }
 
     @Published var isDemoMode: Bool = false {
@@ -1672,7 +1904,7 @@ final class DashboardController: ObservableObject {
         guard hasEverConnectedBLE,
               dashboardModel.supportsTFTNaviTheme,
               vehicleProfile.tftBoard == 0x23 else { return nil }
-        return bleTFTNaviThemeMode.resolvedAppearance(forLightTheme: selectedTheme.isLightAppearance)
+        return bleTFTNaviThemeMode.resolvedAppearance(forLightTheme: activeThemeDescriptor.isLightAppearance)
     }
 
     private func syncTFTNaviThemeToBLEClient(forceSend: Bool) {
@@ -1911,6 +2143,7 @@ final class DashboardController: ObservableObject {
     private lazy var externalControllerClient = ExternalControllerBLEClient(transport: bleTransport.controllerChannel)
     private lazy var smartBMSClient = SmartBMSBLEClient(transport: bleTransport.bmsChannel)
     private lazy var pipeline = RenderPipeline(
+        hotThemeStore: hotThemeStore,
         streamer: streamer,
         previewServer: previewServer,
         sensorProvider: sensorProvider,
@@ -1935,10 +2168,23 @@ final class DashboardController: ObservableObject {
         UIDevice.current.isBatteryMonitoringEnabled = true
 
         let d = UserDefaults.standard
-        if let savedTheme = d.string(forKey: "nd_theme"), let t = DashboardTheme.fromSaved(savedTheme) {
-            selectedTheme = t
+        if let rawAccel = d.data(forKey: "nd_git_accel_config"),
+           let decoded = try? JSONDecoder().decode(GitAccelerationConfig.self, from: rawAccel) {
+            gitAccelerationConfig = decoded
         }
-        favoriteThemes = ThemeFavorites.decode(d.string(forKey: ThemeFavorites.storageKey))
+        installedHotThemes = hotThemeStore.installedThemes()
+        let restoredSelection = ThemeSelection.fromSaved(
+            d.string(forKey: "nd_theme"),
+            isInstalledHotTheme: { hotThemeStore.isInstalled($0) }
+        )
+        activeThemeSelection = restoredSelection
+        if case .builtin(let t) = restoredSelection {
+            isSyncingThemeSelection = true
+            selectedTheme = t
+            isSyncingThemeSelection = false
+        }
+        favoriteThemeIds = ThemeFavorites.decodeIds(d.string(forKey: ThemeFavorites.storageKey))
+        favoriteThemes = Set(favoriteThemeIds.compactMap { DashboardTheme.fromSaved($0) })
         if d.object(forKey: "nd_demo") != nil {
             isDemoMode = d.bool(forKey: "nd_demo")
         }
@@ -2063,11 +2309,18 @@ final class DashboardController: ObservableObject {
         loadStoredBMSConfig()
         wallpaperThemesWithImage = wallpaperStore.themesWithImage()
         wallpaperConfigs = wallpaperStore.allConfigs()
+        wallpaperConfigsById = wallpaperStore.allConfigsById()
+        var wpIds = Set(wallpaperThemesWithImage.map(\.rawValue))
+        for hot in installedHotThemes where wallpaperStore.hasImage(forThemeId: hot.installId, supportsCustomWallpaper: hot.manifest.resolvedCapabilities.supportsCustomWallpaper) {
+            wpIds.insert(hot.installId)
+        }
+        wallpaperThemeIdsWithImage = wpIds
 
         let inBackground = UIApplication.shared.applicationState == .background
         isInBackgroundState = inBackground
         pipeline.update(
-            theme: selectedTheme,
+            themeSelection: activeThemeSelection,
+            themeDescriptor: activeThemeDescriptor,
             dashboardModel: dashboardModel,
             demoMode: isDemoMode,
             demoNavigationEnabled: demoNavigationEnabled,
@@ -3411,7 +3664,7 @@ final class DashboardController: ObservableObject {
             ("BLE 0x23:0x71 开屏", "开关=\(bleProjectionTriggerEnabled ? "开(\(bleProjectionMode.shortName))" : "关") | 状态=\(tftProjectionState.statusText) | 探活应答=\(bleClient.tftProjectionStats.keepaliveRepliesSent) 次 | 退屏ACK=\(bleClient.tftProjectionStats.exitAcksSent) 次 | 仪表WiFi自动联动=\(autoConnectAndCastOnDashboardWiFi ? "开" : "关")"),
             ("TFT字体颜色", "模式=\(bleTFTNaviThemeMode.shortName) | 当前目标=\(effectiveTFTNaviThemeAppearance?.displayName ?? "不控制") | 已提交=\(bleClient.tftNaviThemeStats.sentCount) 次 | 最近=\(bleClient.tftNaviThemeStats.lastEventSummary ?? "无")"),
             ("电量来源与电压", "\(resolvedBattery.summaryText) | 电压寄存器=\(bleTelemetry.activeVoltageSourceDesc ?? String(format: "0x%02X:0x%02X", vehicleProfile.voltageReg.board, vehicleProfile.voltageReg.register)) | 小哈=\(batterySettings.xiaohaEnabled ? "开" : "关") | 容量=\(Int(batterySettings.batteryCapacityAh))Ah | BMS能量积分=\(batterySettings.preferIntegratedSOC ? "开" : "关")"),
-            ("主题与模式", "\(selectedTheme.displayName) (\(selectedTheme.rawValue)) · 模拟骑行=\(isDemoMode) · BLE优先=\(preferBLETelemetry) · IMU融合=\(imuFusionEnabled) · 省电模式=\(powerSavingEnabled ? "开" : "关") · 帧率=\(targetFps) FPS"),
+            ("主题与模式", "\(activeThemeDescriptor.displayName) (\(activeThemeDescriptor.id)) · 模拟骑行=\(isDemoMode) · BLE优先=\(preferBLETelemetry) · IMU融合=\(imuFusionEnabled) · 省电模式=\(powerSavingEnabled ? "开" : "关") · 帧率=\(targetFps) FPS"),
             ("HTTP 预览", isPreviewServerRunning ? "http://\(localIP):\(activeHttpPort)" : "已关闭")
         ]
     }
@@ -3420,7 +3673,7 @@ final class DashboardController: ObservableObject {
         let wifi = LocalNetworkAddress.wifiIPv4() ?? "无"
         let allIPs = LocalNetworkAddress.allIPv4().joined(separator: ", ")
         let dev = UIDevice.current
-        appendLog("\(reason) | NinebotDash \(appVersionLabel) | \(dev.model) \(dev.systemName) \(dev.systemVersion) | en0=\(wifi) | IPs=[\(allIPs)] | 目标=\(targetIP) | 主题=\(selectedTheme.rawValue) | 模拟=\(isDemoMode)", category: "SYS")
+        appendLog("\(reason) | NinebotDash \(appVersionLabel) | \(dev.model) \(dev.systemName) \(dev.systemVersion) | en0=\(wifi) | IPs=[\(allIPs)] | 目标=\(targetIP) | 主题=\(activeThemeDescriptor.id) | 模拟=\(isDemoMode)", category: "SYS")
     }
 
     private func setupCallbacks() {
@@ -4389,8 +4642,8 @@ final class DashboardController: ObservableObject {
         clearNavigationCandidates()
 
         if autoSwitchTheme {
-            if !selectedTheme.capabilities.supportsNavigation {
-                selectedTheme = .navHud
+            if !activeThemeDescriptor.capabilities.supportsNavigation {
+                selectThemeSelection(.builtin(.navHud))
             }
             if isDemoMode {
                 isDemoMode = false
@@ -4447,8 +4700,8 @@ final class DashboardController: ObservableObject {
         navEngine.markPlanning(destinationName: poi.name, mode: mode)
         navHUDState = NavigationHUDState(status: .planning, travelMode: mode, destinationName: poi.name)
         if autoSwitchTheme {
-            if !selectedTheme.capabilities.supportsNavigation {
-                selectedTheme = .navHud
+            if !activeThemeDescriptor.capabilities.supportsNavigation {
+                selectThemeSelection(.builtin(.navHud))
             }
             if isDemoMode {
                 isDemoMode = false

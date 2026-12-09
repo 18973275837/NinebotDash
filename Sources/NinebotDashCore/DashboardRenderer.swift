@@ -78,9 +78,14 @@ public final class DashboardRenderer {
     private let reactiveFX = ReactiveThemeState()
     private let nitroFX = NitroOverlayFXState()
     public var nitroEffectOverride: NitroEffectOverride? = nil
+    public var hotThemeStore: HotThemeStore? = nil
 
-    public init(spriteCacheByteLimit: Int = DashboardRenderer.defaultSpriteCacheByteLimit) {
+    public init(
+        spriteCacheByteLimit: Int = DashboardRenderer.defaultSpriteCacheByteLimit,
+        hotThemeStore: HotThemeStore? = nil
+    ) {
         self.spriteCacheByteLimit = max(1, spriteCacheByteLimit)
+        self.hotThemeStore = hotThemeStore
         let defaultKey = PoolSizeKey(width: Self.width, height: Self.height)
         if let pool = Self.createPool(width: Self.width, height: Self.height) {
             pixelBufferPools[defaultKey] = pool
@@ -106,6 +111,19 @@ public final class DashboardRenderer {
         }
     }
 
+    /// Evicts cached sprites belonging to a specific hot-loaded theme (call on update or uninstall).
+    public func evictHotThemeSprites(installId: String) {
+        let prefix = "__hot__/\(installId)/"
+        imageCacheLock.withLock {
+            for key in imageCache.keys where key.hasPrefix(prefix) {
+                if let removed = imageCache.removeValue(forKey: key) {
+                    imageCacheBytes = max(0, imageCacheBytes - removed.bytes)
+                }
+            }
+            missingImages = missingImages.filter { !$0.hasPrefix(prefix) }
+        }
+    }
+
     /// Thread-safely updates the live dark-styled map tile rendered inside navigation widgets.
     public func setDynamicMapBackdrop(_ image: CGImage?) {
         imageCacheLock.withLock {
@@ -121,10 +139,24 @@ public final class DashboardRenderer {
         for theme: DashboardTheme?,
         config: CustomWallpaperConfig = CustomWallpaperConfig()
     ) {
+        setCustomWallpaper(
+            image,
+            forThemeId: theme?.rawValue,
+            supportsCustomWallpaper: theme?.capabilities.supportsCustomWallpaper ?? false,
+            config: config
+        )
+    }
+
+    public func setCustomWallpaper(
+        _ image: CGImage?,
+        forThemeId themeId: String?,
+        supportsCustomWallpaper: Bool,
+        config: CustomWallpaperConfig = CustomWallpaperConfig()
+    ) {
         let safeConfig = config.clamped()
         imageCacheLock.withLock {
-            if let image, let theme, theme.capabilities.supportsCustomWallpaper {
-                customWallpaperThemeId = theme.rawValue
+            if let image, let themeId, supportsCustomWallpaper {
+                customWallpaperThemeId = themeId
                 customWallpaperImage = image
                 customWallpaperConfig = safeConfig
             } else {
@@ -133,6 +165,220 @@ public final class DashboardRenderer {
                 customWallpaperConfig = CustomWallpaperConfig(isEnabled: false)
             }
         }
+    }
+
+    /// Unified entry point supporting both built-in `DashboardTheme` cases and dynamically loaded hot themes.
+    public func renderPixelBuffer(
+        snapshot: TelemetrySnapshot,
+        selection: ThemeSelection,
+        screenProfile: DashScreenProfile = .fiveInch,
+        drawKeepoutGuides: Bool = false
+    ) -> CVPixelBuffer? {
+        switch selection {
+        case .builtin(let theme):
+            return renderPixelBuffer(
+                snapshot: snapshot,
+                theme: theme,
+                screenProfile: screenProfile,
+                drawKeepoutGuides: drawKeepoutGuides
+            )
+        case .hot(let installId):
+            return renderHotThemePixelBuffer(
+                snapshot: snapshot,
+                installId: installId,
+                screenProfile: screenProfile,
+                drawKeepoutGuides: drawKeepoutGuides
+            )
+        }
+    }
+
+    private func renderHotThemePixelBuffer(
+        snapshot: TelemetrySnapshot,
+        installId: String,
+        screenProfile: DashScreenProfile,
+        drawKeepoutGuides: Bool
+    ) -> CVPixelBuffer? {
+        guard let store = hotThemeStore, let installed = store.installedTheme(for: installId) else {
+            return renderPixelBuffer(
+                snapshot: snapshot,
+                theme: .cyberSport,
+                screenProfile: screenProfile,
+                drawKeepoutGuides: drawKeepoutGuides
+            )
+        }
+        let desc = AnyThemeDescriptor(hot: installed)
+        let renderW = max(64, Int(screenProfile.width.rounded()))
+        let renderH = max(64, Int(screenProfile.height.rounded()))
+        guard let buffer = leasePixelBuffer(width: renderW, height: renderH) else { return nil }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+
+        guard let baseAddress = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        guard let ctx = CGContext(
+            data: baseAddress,
+            width: renderW,
+            height: renderH,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else { return nil }
+
+        ctx.translateBy(x: 0, y: CGFloat(renderH))
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+        ctx.setAllowsFontSmoothing(true)
+        ctx.setShouldSmoothFonts(true)
+        ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: renderW, height: renderH))
+
+        let boundWallpaper: (image: CGImage, config: CustomWallpaperConfig)? = imageCacheLock.withLock {
+            guard desc.capabilities.supportsCustomWallpaper,
+                  customWallpaperThemeId == installId,
+                  customWallpaperConfig.isEnabled,
+                  let img = customWallpaperImage else {
+                return nil
+            }
+            return (img, customWallpaperConfig)
+        }
+
+        var effectiveSnapshot = snapshot
+        if let wp = boundWallpaper {
+            if !effectiveSnapshot.wallpaper.hasWallpaper {
+                effectiveSnapshot.wallpaper = wp.config.toPresentation(hasImage: true)
+            }
+        } else if effectiveSnapshot.wallpaper.hasWallpaper {
+            effectiveSnapshot.wallpaper.hasWallpaper = false
+        }
+
+        let canvas = CoreGraphicsDashCanvas(
+            ctx: ctx,
+            screen: screenProfile,
+            colorSpace: colorSpace,
+            fontProvider: self,
+            customWallpaperImage: boundWallpaper?.image,
+            customWallpaperConfig: boundWallpaper?.config
+        )
+
+        stepNitroOverlayFX(fx: nitroFX, s: effectiveSnapshot, themeKey: installId)
+        let nitroFullyOpaque: Bool
+        if let override = nitroEffectOverride {
+            nitroFullyOpaque = override.opaqueTakeover && defaultNitroEffectIsFullyOpaque(nitroFX)
+        } else if !desc.capabilities.hasCustomNitroEffect {
+            nitroFullyOpaque = defaultNitroEffectIsFullyOpaque(nitroFX)
+        } else {
+            nitroFullyOpaque = desc.capabilities.nitroOpaqueTakeover && defaultNitroEffectIsFullyOpaque(nitroFX)
+        }
+
+        let instance = store.executable(for: installId)
+        if !nitroFullyOpaque {
+            let needsZeehoViewport = (screenProfile.id == DashScreenProfile.zeehoSixTwoInch.id)
+            let needsLegacyViewport = !needsZeehoViewport && !desc.capabilities.isReactiveLayout && (renderW != Self.width || renderH != Self.height)
+            if needsZeehoViewport {
+                let srcW = Double(Self.width)
+                let srcH = Double(Self.height)
+                let cropTop = 48.0
+                let activeH = srcH - cropTop
+                let s = min(Double(renderW) / srcW, Double(renderH) / activeH)
+                let fitW = srcW * s
+                let fitH = activeH * s
+                let dx = (Double(renderW) - fitW) * 0.5
+                let dy = (Double(renderH) - fitH) * 0.5
+                let virtualProfile = DashScreenProfile(
+                    id: screenProfile.id,
+                    displayName: screenProfile.displayName,
+                    width: srcW,
+                    height: srcH,
+                    physicalInches: screenProfile.physicalInches,
+                    topInset: cropTop,
+                    floatingAnchor: .none,
+                    floatingKeepout: nil,
+                    brand: screenProfile.brand,
+                    screenSize: screenProfile.screenSize
+                )
+                canvas.save()
+                canvas.clipRect(rect: DashRect(x: dx, y: dy, width: fitW, height: fitH))
+                canvas.translate(dx: dx, dy: dy - cropTop * s)
+                canvas.scale(sx: s, sy: s)
+                canvas.screen = virtualProfile
+            } else if needsLegacyViewport {
+                let fit = NinebotDashboardModel.aspectFitRect(
+                    sourceWidth: Self.width,
+                    sourceHeight: Self.height,
+                    targetWidth: renderW,
+                    targetHeight: renderH
+                )
+                let s = fit.width / Double(Self.width)
+                canvas.save()
+                canvas.clipRect(rect: DashRect(x: fit.x, y: fit.y, width: fit.width, height: fit.height))
+                canvas.translate(dx: fit.x, dy: fit.y)
+                canvas.scale(sx: s, sy: s)
+                canvas.screen = .fiveInch
+            }
+
+            if let instance {
+                if let err = FluxRuntime.renderTheme(
+                    instance: instance,
+                    installId: installId,
+                    canvas: canvas,
+                    powerFX: powerFX,
+                    reactiveFX: reactiveFX,
+                    snapshot: effectiveSnapshot
+                ) {
+                    store.recordRuntimeError(err.localizedDescription, for: installId)
+                }
+            } else {
+                FluxRuntime.drawFailSafeSpeedHUD(
+                    canvas: canvas,
+                    snapshot: effectiveSnapshot,
+                    errorSummary: store.lastRuntimeError(for: installId) ?? "主题加载失败"
+                )
+            }
+            drawWeatherAlertBanner(canvas: canvas, s: effectiveSnapshot)
+
+            if needsZeehoViewport || needsLegacyViewport {
+                canvas.restore()
+                canvas.screen = screenProfile
+            }
+        }
+
+        if let override = nitroEffectOverride {
+            if isNitroOverlayFXVisible(nitroFX) {
+                let nitroCtx = makeNitroEffectContext(
+                    canvas: canvas,
+                    nitroFX: nitroFX,
+                    powerFX: powerFX,
+                    reactiveFX: reactiveFX,
+                    s: snapshot,
+                    isLightTheme: desc.isLightAppearance
+                )
+                override.draw(canvas, nitroCtx)
+            }
+        } else if isNitroOverlayFXVisible(nitroFX) {
+            let nitroCtx = makeNitroEffectContext(
+                canvas: canvas,
+                nitroFX: nitroFX,
+                powerFX: powerFX,
+                reactiveFX: reactiveFX,
+                s: snapshot,
+                isLightTheme: desc.isLightAppearance
+            )
+            if desc.capabilities.hasCustomNitroEffect, let instance {
+                if let err = FluxRuntime.renderNitro(instance: instance, installId: installId, canvas: canvas, ctx: nitroCtx) {
+                    store.recordRuntimeError(err.localizedDescription, for: installId)
+                }
+            } else {
+                drawDefaultNitroEffect(canvas: canvas, ctx: nitroCtx)
+            }
+        }
+
+        if drawKeepoutGuides {
+            drawKeepoutDebugOverlay(canvas: canvas)
+        }
+        return buffer
     }
 
     /// Renders a telemetry frame into a newly leased 32BGRA CVPixelBuffer matching `screenProfile`.
@@ -582,27 +828,31 @@ public final class DashboardRenderer {
         if cachedHit.1 { return nil }
 
         var foundURL = cachedHit.2
-        if !cachedHit.3 {
-            let built = Self.buildSpriteURLIndex()
-            foundURL = imageCacheLock.withLock {
-                if spriteURLIndex == nil {
-                    spriteURLIndex = built
+        if name.hasPrefix("__hot__/") {
+            foundURL = hotThemeStore?.resolveAssetURL(scopedKey: name)
+        } else {
+            if !cachedHit.3 {
+                let built = Self.buildSpriteURLIndex()
+                foundURL = imageCacheLock.withLock {
+                    if spriteURLIndex == nil {
+                        spriteURLIndex = built
+                    }
+                    return spriteURLIndex?[name]
                 }
-                return spriteURLIndex?[name]
             }
-        }
-        if foundURL == nil {
-            var fallbackBundles: [Bundle] = []
-            #if SWIFT_PACKAGE
-            fallbackBundles.append(Bundle.module)
-            #endif
-            fallbackBundles.append(Bundle.main)
-            fallbackBundles.append(Bundle(for: DashboardRenderer.self))
-            for bundle in fallbackBundles {
-                if let url = bundle.url(forResource: name, withExtension: "png") {
-                    foundURL = url
-                    imageCacheLock.withLock { spriteURLIndex?[name] = url }
-                    break
+            if foundURL == nil {
+                var fallbackBundles: [Bundle] = []
+                #if SWIFT_PACKAGE
+                fallbackBundles.append(Bundle.module)
+                #endif
+                fallbackBundles.append(Bundle.main)
+                fallbackBundles.append(Bundle(for: DashboardRenderer.self))
+                for bundle in fallbackBundles {
+                    if let url = bundle.url(forResource: name, withExtension: "png") {
+                        foundURL = url
+                        imageCacheLock.withLock { spriteURLIndex?[name] = url }
+                        break
+                    }
                 }
             }
         }

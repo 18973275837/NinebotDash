@@ -439,14 +439,15 @@ fun SettingsSheet(
                 val activeWallpaperCount = state.wallpaperThemesWithImage.count { t ->
                     t.capabilities.supportsCustomWallpaper && (state.wallpaperConfigs[t]?.isEnabled != false)
                 }
-                val currentWallpaperActive = state.selectedTheme.capabilities.supportsCustomWallpaper &&
-                    state.selectedTheme in state.wallpaperThemesWithImage &&
-                    (state.wallpaperConfigs[state.selectedTheme]?.isEnabled != false)
+                val activeDesc = state.activeThemeDescriptor
+                val currentWallpaperActive = activeDesc.capabilities.supportsCustomWallpaper &&
+                    activeDesc.id in state.wallpaperThemeIdsWithImage &&
+                    (state.wallpaperConfigsById[activeDesc.id]?.isEnabled != false)
                 val wallpaperSubtitle = when {
-                    state.selectedTheme.capabilities.supportsCustomWallpaper && currentWallpaperActive ->
-                        "当前「${state.selectedTheme.displayName}」已启用壁纸 · 共 $activeWallpaperCount 款主题生效"
-                    state.selectedTheme.capabilities.supportsCustomWallpaper ->
-                        "为「${state.selectedTheme.displayName}」等 9 款暗色主题分别设置静态照片壁纸"
+                    activeDesc.capabilities.supportsCustomWallpaper && currentWallpaperActive ->
+                        "当前「${activeDesc.displayName}」已启用壁纸 · 共 $activeWallpaperCount 款主题生效"
+                    activeDesc.capabilities.supportsCustomWallpaper ->
+                        "为「${activeDesc.displayName}」等 9 款暗色主题分别设置静态照片壁纸"
                     activeWallpaperCount > 0 ->
                         "已为 $activeWallpaperCount 款暗色主题配置壁纸（当前主题使用专属背景）"
                     else ->
@@ -467,7 +468,7 @@ fun SettingsSheet(
                 val displayDelaySec = ((nitroStrobeDelayDraft * 10f).roundToInt() / 10.0)
                     .coerceIn(NitroBoostConfig.MIN_STROBE_DELAY_SEC, NitroBoostConfig.MAX_STROBE_DELAY_SEC)
                 val nitroImmediate = displayDelaySec <= 0.01
-                val nitroDelayBrief = if (state.selectedTheme.capabilities.hasCustomNitroEffect) {
+                val nitroDelayBrief = if (activeDesc.capabilities.hasCustomNitroEffect) {
                     "当前主题内置专属氮气特效（其他主题使用默认氮气）"
                 } else if (nitroImmediate) {
                     "检测到触发立即进入纯氮气"

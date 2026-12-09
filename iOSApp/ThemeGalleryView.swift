@@ -16,6 +16,7 @@ private enum GalleryCategory: String, CaseIterable, Identifiable {
     case favorites = "favorites"
     case official = "official"
     case community = "community"
+    case installed = "installed"
 
     var id: String { rawValue }
 
@@ -25,6 +26,7 @@ private enum GalleryCategory: String, CaseIterable, Identifiable {
         case .favorites: return "收藏"
         case .official: return "官方"
         case .community: return "社区"
+        case .installed: return "已安装"
         }
     }
 }
@@ -206,7 +208,7 @@ private enum GalleryPreviewScreen: String, CaseIterable, Identifiable, Hashable 
 }
 
 private struct GalleryThumbnailKey: Hashable {
-    let theme: DashboardTheme
+    let themeId: String
     let screen: GalleryPreviewScreen
     let scenario: GalleryPreviewScenario
 }
@@ -230,7 +232,7 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
     private var thumbGeneration: UInt64 = 0
     private var simTimer: DispatchSourceTimer?
     private var lastSimTick: TimeInterval = 0
-    private var activeSimConfig: (theme: DashboardTheme, scenario: GalleryPreviewScenario, screen: GalleryPreviewScreen, keepout: Bool)?
+    private var activeSimConfig: (selection: ThemeSelection, scenario: GalleryPreviewScenario, screen: GalleryPreviewScreen, keepout: Bool)?
     private var boundLiveWallpaperKey: String = ""
 
     private static var referenceThumbnailDate: Date {
@@ -241,40 +243,60 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
         simTimer?.cancel()
     }
 
+    func attachHotThemeStore(_ store: HotThemeStore) {
+        queue.async { [weak self] in
+            self?.liveRenderer.hotThemeStore = store
+            self?.thumbnailRenderer.hotThemeStore = store
+        }
+    }
+
+    func invalidateHotThumbnails(installId: String? = nil) {
+        if let installId {
+            thumbnails = thumbnails.filter { $0.key.themeId != installId }
+            queue.async { [weak self] in
+                self?.liveRenderer.evictHotThemeSprites(installId: installId)
+                self?.thumbnailRenderer.evictHotThemeSprites(installId: installId)
+            }
+        } else {
+            thumbnails = thumbnails.filter { !$0.key.themeId.hasPrefix(ThemeSelection.hotPrefix) }
+        }
+    }
+
     private func bindWallpaperOnQueue(
         renderer: DashboardRenderer,
-        theme: DashboardTheme,
+        descriptor: AnyThemeDescriptor,
         store: CustomWallpaperStore,
         trackLiveCache: Bool
     ) {
-        guard theme.capabilities.supportsCustomWallpaper, store.hasImage(for: theme) else {
+        guard descriptor.capabilities.supportsCustomWallpaper,
+              store.hasImage(forThemeId: descriptor.id, supportsCustomWallpaper: true) else {
             if !trackLiveCache || boundLiveWallpaperKey != "" {
-                renderer.setCustomWallpaper(nil, for: nil)
+                renderer.setCustomWallpaper(nil, forThemeId: nil, supportsCustomWallpaper: false)
                 if trackLiveCache { boundLiveWallpaperKey = "" }
             }
             return
         }
-        let cfg = store.config(for: theme)
+        let cfg = store.config(forThemeId: descriptor.id)
         guard cfg.isEnabled else {
             if !trackLiveCache || boundLiveWallpaperKey != "" {
-                renderer.setCustomWallpaper(nil, for: nil)
+                renderer.setCustomWallpaper(nil, forThemeId: nil, supportsCustomWallpaper: false)
                 if trackLiveCache { boundLiveWallpaperKey = "" }
             }
             return
         }
-        let key = "\(theme.rawValue)|\(cfg.revision)"
+        let key = "\(descriptor.id)|\(cfg.revision)"
         if trackLiveCache && boundLiveWallpaperKey == key {
             return
         }
-        let img = store.loadImage(for: theme)
-        renderer.setCustomWallpaper(img, for: theme, config: cfg)
+        let img = store.loadImage(forThemeId: descriptor.id, supportsCustomWallpaper: true)
+        renderer.setCustomWallpaper(img, forThemeId: descriptor.id, supportsCustomWallpaper: true, config: cfg)
         if trackLiveCache {
             boundLiveWallpaperKey = img != nil ? key : ""
         }
     }
 
     func updatePreview(
-        theme: DashboardTheme,
+        descriptor: AnyThemeDescriptor,
         scenario: GalleryPreviewScenario,
         screen: GalleryPreviewScreen,
         keepoutGuides: Bool,
@@ -287,15 +309,15 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
 
         queue.async { [weak self] in
             guard let self else { return }
-            self.activeSimConfig = (theme, scenario, screen, keepoutGuides)
-            self.bindWallpaperOnQueue(renderer: self.liveRenderer, theme: theme, store: wallpaperStore, trackLiveCache: true)
+            self.activeSimConfig = (descriptor.selection, scenario, screen, keepoutGuides)
+            self.bindWallpaperOnQueue(renderer: self.liveRenderer, descriptor: descriptor, store: wallpaperStore, trackLiveCache: true)
 
             if simulateRide {
                 self.ensureSimulationTimerOnQueue()
                 let snap = scenario.makeSimulatedSnapshot(using: self.simulator, dt: 1.0 / 60.0)
                 if let pb = self.liveRenderer.renderPixelBuffer(
                     snapshot: snap,
-                    theme: theme,
+                    selection: descriptor.selection,
                     screenProfile: profile,
                     drawKeepoutGuides: keepoutGuides
                 ), let cg = self.liveRenderer.makeCGImage(from: pb) {
@@ -309,7 +331,7 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
                 let snap = scenario.makeStaticSnapshot()
                 guard let pb = self.liveRenderer.renderPixelBuffer(
                     snapshot: snap,
-                    theme: theme,
+                    selection: descriptor.selection,
                     screenProfile: profile,
                     drawKeepoutGuides: keepoutGuides
                 ), let cg = self.liveRenderer.makeCGImage(from: pb) else {
@@ -324,8 +346,8 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
     }
 
     func invalidateWallpaperThumbnails() {
-        let supported = Set(DashboardTheme.allCases.filter { $0.capabilities.supportsCustomWallpaper })
-        thumbnails = thumbnails.filter { !supported.contains($0.key.theme) }
+        let supported = Set(DashboardTheme.allCases.filter { $0.capabilities.supportsCustomWallpaper }.map(\.rawValue))
+        thumbnails = thumbnails.filter { !supported.contains($0.key.themeId) }
         queue.async { [weak self] in
             self?.boundLiveWallpaperKey = ""
         }
@@ -338,7 +360,7 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
     }
 
     func warmThumbnails(
-        themes: [DashboardTheme],
+        descriptors: [AnyThemeDescriptor],
         screen: GalleryPreviewScreen,
         scenario: GalleryPreviewScenario,
         wallpaperStore: CustomWallpaperStore
@@ -346,7 +368,7 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
         thumbGeneration &+= 1
         let gen = thumbGeneration
         let existingKeys = Set(thumbnails.keys)
-        let missing = themes.filter { !existingKeys.contains(GalleryThumbnailKey(theme: $0, screen: screen, scenario: scenario)) }
+        let missing = descriptors.filter { !existingKeys.contains(GalleryThumbnailKey(themeId: $0.id, screen: screen, scenario: scenario)) }
         guard !missing.isEmpty else { return }
 
         let profile = screen.profile
@@ -356,24 +378,24 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
 
         queue.async { [weak self] in
             guard let self else { return }
-            for theme in missing {
+            for desc in missing {
                 if self.thumbGeneration != gen { return }
-                let key = GalleryThumbnailKey(theme: theme, screen: screen, scenario: scenario)
-                self.bindWallpaperOnQueue(renderer: self.thumbnailRenderer, theme: theme, store: wallpaperStore, trackLiveCache: false)
+                let key = GalleryThumbnailKey(themeId: desc.id, screen: screen, scenario: scenario)
+                self.bindWallpaperOnQueue(renderer: self.thumbnailRenderer, descriptor: desc, store: wallpaperStore, trackLiveCache: false)
                 guard let pb = self.thumbnailRenderer.renderPixelBuffer(
                     snapshot: snap,
-                    theme: theme,
+                    selection: desc.selection,
                     screenProfile: profile,
                     drawKeepoutGuides: false
                 ),
                       let fullCG = self.thumbnailRenderer.makeCGImage(from: pb),
                       let scaledCG = self.downscale(fullCG, width: thumbW, height: thumbH) else {
-                    self.thumbnailRenderer.setCustomWallpaper(nil, for: nil)
+                    self.thumbnailRenderer.setCustomWallpaper(nil, forThemeId: nil, supportsCustomWallpaper: false)
                     continue
                 }
-                self.thumbnailRenderer.setCustomWallpaper(nil, for: nil)
+                self.thumbnailRenderer.setCustomWallpaper(nil, forThemeId: nil, supportsCustomWallpaper: false)
                 DispatchQueue.main.async {
-                    if self.thumbnails.count >= 60 {
+                    if self.thumbnails.count >= 80 {
                         self.thumbnails = self.thumbnails.filter { $0.key.screen == screen && $0.key.scenario == scenario }
                     }
                     self.thumbnails[key] = scaledCG
@@ -411,7 +433,7 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
             let snap = cfg.scenario.makeSimulatedSnapshot(using: self.simulator, dt: dt)
             guard let pb = self.liveRenderer.renderPixelBuffer(
                 snapshot: snap,
-                theme: cfg.theme,
+                selection: cfg.selection,
                 screenProfile: cfg.screen.profile,
                 drawKeepoutGuides: cfg.keepout
             ), let cg = self.liveRenderer.makeCGImage(from: pb) else {
@@ -444,7 +466,7 @@ struct ThemeGalleryView: View {
     var isActiveTab: Bool = true
 
     @StateObject private var previewEngine = ThemeGalleryPreviewEngine()
-    @State private var inspectedTheme: DashboardTheme
+    @State private var inspectedSelection: ThemeSelection
     @State private var selectedCategory: GalleryCategory = .all
     @State private var selectedStyleTag: ThemeStyleTag? = nil
     @State private var previewScenario: GalleryPreviewScenario = .blePower
@@ -453,33 +475,44 @@ struct ThemeGalleryView: View {
     @State private var showKeepoutGuides: Bool = false
     @State private var showDetailSheet: Bool = false
     @State private var showWallpaperEditor: Bool = false
+    @State private var showHotThemeMarket: Bool = false
     @State private var isZoomed: Bool = false
     @Namespace private var categoryUnderlineNamespace
 
     init(controller: DashboardController, isActiveTab: Bool = true) {
         self.controller = controller
         self.isActiveTab = isActiveTab
-        _inspectedTheme = State(initialValue: controller.selectedTheme)
+        _inspectedSelection = State(initialValue: controller.activeThemeSelection)
         _previewScreen = State(initialValue: GalleryPreviewScreen.from(model: controller.dashboardModel))
     }
 
-    private func baseThemes(for category: GalleryCategory) -> [DashboardTheme] {
+    private var inspectedDescriptor: AnyThemeDescriptor {
+        let all = controller.allThemeDescriptors
+        if let found = all.first(where: { $0.selection == inspectedSelection }) {
+            return found
+        }
+        return controller.activeThemeDescriptor
+    }
+
+    private func baseDescriptors(for category: GalleryCategory) -> [AnyThemeDescriptor] {
+        let all = controller.allThemeDescriptors
         switch category {
-        case .all: return DashboardTheme.allCases
-        case .favorites: return ThemeFavorites.ordered(controller.favoriteThemes)
-        case .official: return DashboardTheme.officialThemes
-        case .community: return DashboardTheme.communityThemes
+        case .all: return all
+        case .favorites: return all.filter { controller.isFavorite(id: $0.id) }
+        case .official: return all.filter { !$0.isHotLoaded && $0.tier == .official }
+        case .community: return all.filter { $0.isHotLoaded || $0.tier == .community }
+        case .installed: return all.filter { $0.isHotLoaded }
         }
     }
 
-    private var filteredThemes: [DashboardTheme] {
-        let base = baseThemes(for: selectedCategory)
+    private var filteredThemes: [AnyThemeDescriptor] {
+        let base = baseDescriptors(for: selectedCategory)
         guard let tag = selectedStyleTag else { return base }
         return base.filter { $0.styleTags.contains(tag) }
     }
 
     private var inspectedIndex: Int? {
-        filteredThemes.firstIndex(of: inspectedTheme)
+        filteredThemes.firstIndex(where: { $0.selection == inspectedDescriptor.selection })
     }
 
     private var positionLabel: String {
@@ -495,7 +528,7 @@ struct ThemeGalleryView: View {
     }
 
     private var isInspectedCompatibleWithPreviewScreen: Bool {
-        previewScreen.profile.isCoveredBy(inspectedTheme.compatibility)
+        previewScreen.profile.isCoveredBy(inspectedDescriptor.compatibility)
     }
 
     private var shouldRunSimulation: Bool {
@@ -509,23 +542,23 @@ struct ThemeGalleryView: View {
         let count = list.count
         let next = ((base + delta) % count + count) % count
         withAnimation(.easeInOut(duration: 0.16)) {
-            inspectedTheme = list[next]
+            inspectedSelection = list[next].selection
         }
     }
 
     /// Stars / un-stars a theme. When un-starring the inspected theme inside the「收藏」tab,
     /// move the inspection to its neighbour so the preview never points at a vanished card.
-    private func toggleFavorite(_ theme: DashboardTheme) {
+    private func toggleFavorite(_ descriptor: AnyThemeDescriptor) {
         let before = filteredThemes
         withAnimation(.easeInOut(duration: 0.16)) {
-            controller.toggleFavorite(theme)
+            controller.toggleFavorite(id: descriptor.id)
             guard selectedCategory == .favorites,
-                  theme == inspectedTheme,
-                  !controller.favoriteThemes.contains(theme),
-                  let idx = before.firstIndex(of: theme) else { return }
+                  descriptor.selection == inspectedDescriptor.selection,
+                  !controller.isFavorite(id: descriptor.id),
+                  let idx = before.firstIndex(where: { $0.id == descriptor.id }) else { return }
             let after = filteredThemes
             if !after.isEmpty {
-                inspectedTheme = after[min(idx, after.count - 1)]
+                inspectedSelection = after[min(idx, after.count - 1)].selection
             }
         }
     }
@@ -566,10 +599,12 @@ struct ThemeGalleryView: View {
             bottomApplyBar
         }
         .onAppear {
+            previewEngine.attachHotThemeStore(controller.hotThemeStore)
             refreshPreviewAndThumbnails()
         }
         .onChange(of: isActiveTab) { active in
             if active {
+                previewEngine.attachHotThemeStore(controller.hotThemeStore)
                 refreshPreviewAndThumbnails()
             } else {
                 previewEngine.pauseSimulation()
@@ -581,12 +616,19 @@ struct ThemeGalleryView: View {
         .onChange(of: controller.dashboardModel) { model in
             previewScreen = GalleryPreviewScreen.from(model: model)
         }
-        .onChange(of: controller.selectedTheme) { activeTheme in
+        .onChange(of: controller.activeThemeSelection) { activeSelection in
             if !isActiveTab {
-                inspectedTheme = activeTheme
+                inspectedSelection = activeSelection
             }
         }
-        .onChange(of: inspectedTheme) { _ in syncPreviewState() }
+        .onChange(of: controller.hotThemeChangeCounter) { _ in
+            previewEngine.invalidateHotThumbnails()
+            if !controller.allThemeDescriptors.contains(where: { $0.selection == inspectedSelection }) {
+                inspectedSelection = controller.activeThemeSelection
+            }
+            refreshPreviewAndThumbnails()
+        }
+        .onChange(of: inspectedSelection) { _ in syncPreviewState() }
         .onChange(of: isSimulatingRide) { _ in syncPreviewState() }
         .onChange(of: previewScenario) { _ in refreshPreviewAndThumbnails() }
         .onChange(of: previewScreen) { _ in refreshPreviewAndThumbnails() }
@@ -596,25 +638,52 @@ struct ThemeGalleryView: View {
             refreshPreviewAndThumbnails()
         }
         .sheet(isPresented: $showDetailSheet) {
+            let desc = inspectedDescriptor
+            let updateEntry = desc.isHotLoaded ? controller.availableHotThemeUpdates[desc.id] : nil
+            let runtimeErr = desc.isHotLoaded ? controller.hotThemeStore.lastRuntimeError(for: desc.id) : nil
             ThemeDetailSheet(
-                theme: inspectedTheme,
+                descriptor: desc,
                 currentModel: controller.dashboardModel,
-                isFavorite: controller.favoriteThemes.contains(inspectedTheme),
-                onToggleFavorite: { toggleFavorite(inspectedTheme) }
+                isFavorite: controller.isFavorite(id: desc.id),
+                runtimeError: runtimeErr,
+                updateEntry: updateEntry,
+                onToggleFavorite: { toggleFavorite(desc) },
+                onUpdateHotTheme: updateEntry != nil ? { entry in
+                    _ = try await controller.installHotThemeFromRegistry(entry, activate: false)
+                    previewEngine.invalidateHotThumbnails(installId: entry.installId)
+                    refreshPreviewAndThumbnails()
+                } : nil,
+                onUninstallHotTheme: desc.isHotLoaded ? {
+                    controller.uninstallHotTheme(installId: desc.id)
+                    previewEngine.invalidateHotThumbnails(installId: desc.id)
+                    inspectedSelection = controller.activeThemeSelection
+                    showDetailSheet = false
+                } : nil
             )
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
-        .sheet(isPresented: $showWallpaperEditor) {
-            CustomWallpaperEditorView(
-                controller: controller,
-                theme: inspectedTheme,
-                initialScreenProfile: previewScreen.profile,
-                embedsInNavigationStack: true,
-                allowThemeSwitching: false
-            )
+        .sheet(isPresented: $showHotThemeMarket) {
+            HotThemeMarketView(controller: controller) { installedSelection in
+                inspectedSelection = installedSelection
+                previewEngine.invalidateHotThumbnails()
+                refreshPreviewAndThumbnails()
+            }
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showWallpaperEditor) {
+            if let builtin = inspectedDescriptor.selection.builtinTheme {
+                CustomWallpaperEditorView(
+                    controller: controller,
+                    theme: builtin,
+                    initialScreenProfile: previewScreen.profile,
+                    embedsInNavigationStack: true,
+                    allowThemeSwitching: false
+                )
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
         }
         .overlay {
             if isZoomed {
@@ -631,7 +700,7 @@ struct ThemeGalleryView: View {
             return
         }
         previewEngine.updatePreview(
-            theme: inspectedTheme,
+            descriptor: inspectedDescriptor,
             scenario: previewScenario,
             screen: previewScreen,
             keepoutGuides: showKeepoutGuides,
@@ -644,7 +713,7 @@ struct ThemeGalleryView: View {
         syncPreviewState()
         guard isActiveTab else { return }
         previewEngine.warmThumbnails(
-            themes: DashboardTheme.allCases,
+            descriptors: controller.allThemeDescriptors,
             screen: previewScreen,
             scenario: previewScenario,
             wallpaperStore: controller.wallpaperStore
@@ -664,7 +733,9 @@ struct ThemeGalleryView: View {
     // MARK: - Pinned Preview Stage
 
     private func previewStage(maxPreviewHeight: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let inspected = inspectedDescriptor
+        let hotRuntimeError = inspected.isHotLoaded ? controller.hotThemeStore.lastRuntimeError(for: inspected.id) : nil
+        return VStack(alignment: .leading, spacing: 8) {
             previewCanvas
                 .frame(maxWidth: max(140, maxPreviewHeight * previewAspectRatio))
                 .fixedSize(horizontal: false, vertical: true)
@@ -673,19 +744,22 @@ struct ThemeGalleryView: View {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                        Text(inspectedTheme.displayName)
+                        Text(inspected.displayName)
                             .font(.headline.weight(.bold))
                             .foregroundStyle(DS.textPrimary)
                             .lineLimit(1)
-                        if inspectedTheme == controller.selectedTheme {
+                        if inspected.isHotLoaded {
+                            GalleryBadge(text: "热加载 v\(inspected.version ?? "1.0")", color: DS.purple)
+                        }
+                        if inspected.selection == controller.activeThemeSelection {
                             GalleryBadge(text: "使用中", color: DS.green)
                         }
                         GalleryFavoriteButton(
-                            isFavorite: controller.favoriteThemes.contains(inspectedTheme),
-                            themeName: inspectedTheme.displayName,
+                            isFavorite: controller.isFavorite(id: inspected.id),
+                            themeName: inspected.displayName,
                             size: 28
                         ) {
-                            toggleFavorite(inspectedTheme)
+                            toggleFavorite(inspected)
                         }
                         Button {
                             showDetailSheet = true
@@ -704,11 +778,12 @@ struct ThemeGalleryView: View {
                         showDetailSheet = true
                     } label: {
                         HStack(spacing: 4) {
-                            Text("\(previewScreen.subtitleLabel) · \(inspectedTheme.tier.shortBadge) · \(inspectedTheme.author)")
+                            let badge = inspected.isHotLoaded ? (inspected.sourceKind?.displayName ?? "热加载") : inspected.tier.shortBadge
+                            Text("\(previewScreen.subtitleLabel) · \(badge) · \(inspected.author)")
                                 .font(.caption)
                                 .foregroundStyle(DS.textSecondary)
                                 .lineLimit(1)
-                            if inspectedTheme.authorURL != nil {
+                            if inspected.authorURL != nil || inspected.isHotLoaded {
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 9, weight: .bold))
                                     .foregroundStyle(DS.textTertiary)
@@ -731,6 +806,23 @@ struct ThemeGalleryView: View {
                 }
             }
 
+            if let hotRuntimeError {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(DS.amber)
+                        .font(.caption)
+                    Text("沙盒诊断：\(hotRuntimeError)")
+                        .font(.caption2)
+                        .foregroundStyle(DS.amber)
+                        .lineLimit(2)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(DS.amber.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
             HStack(spacing: 8) {
                 GallerySegmentedBar(
                     options: GalleryPreviewScenario.allCases.map { ($0, $0.title) },
@@ -740,16 +832,16 @@ struct ThemeGalleryView: View {
                 screenPickerMenu
             }
 
-            if inspectedTheme.capabilities.supportsCustomWallpaper {
-                let hasWallpaper = controller.hasCustomWallpaperImage(for: inspectedTheme)
-                let activeWallpaper = controller.isCustomWallpaperActive(for: inspectedTheme)
+            if let builtin = inspected.selection.builtinTheme, inspected.capabilities.supportsCustomWallpaper {
+                let hasWallpaper = controller.hasCustomWallpaperImage(for: builtin)
+                let activeWallpaper = controller.isCustomWallpaperActive(for: builtin)
                 Button {
                     showWallpaperEditor = true
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: activeWallpaper ? "photo.fill" : "photo.on.rectangle.angled")
                             .font(.caption.weight(.semibold))
-                        Text(activeWallpaper ? "已设置专属壁纸 · 调整构图与护读" : (hasWallpaper ? "专属壁纸已暂停 · 点击管理" : "自定义「\(inspectedTheme.displayName)」静态壁纸"))
+                        Text(activeWallpaper ? "已设置专属壁纸 · 调整构图与护读" : (hasWallpaper ? "专属壁纸已暂停 · 点击管理" : "自定义「\(inspected.displayName)」静态壁纸"))
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)
                         Spacer()
@@ -800,7 +892,7 @@ struct ThemeGalleryView: View {
             if !isInspectedCompatibleWithPreviewScreen {
                 let previewBrand = previewScreen.profile.brand
                 let label: String = {
-                    if let b = previewBrand, !inspectedTheme.compatibility.supports(brand: b) {
+                    if let b = previewBrand, !inspectedDescriptor.compatibility.supports(brand: b) {
                         return "不支持\(b.displayName)"
                     }
                     return "未声明适配此屏"
@@ -847,9 +939,10 @@ struct ThemeGalleryView: View {
     }
 
     private var screenPickerMenu: some View {
-        Menu {
+        let compat = inspectedDescriptor.compatibility
+        return Menu {
             ForEach(GalleryPreviewScreen.allCases) { screen in
-                let covered = screen.profile.isCoveredBy(inspectedTheme.compatibility)
+                let covered = screen.profile.isCoveredBy(compat)
                 let title = covered ? screen.title : "\(screen.title)（未声明适配）"
                 Button {
                     previewScreen = screen
@@ -889,47 +982,65 @@ struct ThemeGalleryView: View {
     // MARK: - Two-Layer Filter Bar
 
     private func filterSection(horizontalPadding: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 18) {
-                ForEach(GalleryCategory.allCases) { cat in
-                    let isSel = cat == selectedCategory
-                    Button {
-                        selectCategory(cat)
-                    } label: {
-                        VStack(spacing: 4) {
-                            HStack(spacing: 3) {
-                                if cat == .favorites {
-                                    Image(systemName: isSel || !controller.favoriteThemes.isEmpty ? "star.fill" : "star")
-                                        .font(.caption2)
-                                        .foregroundStyle(isSel ? DS.accentText : (!controller.favoriteThemes.isEmpty ? DS.amber : DS.textTertiary))
+        let updateCount = controller.availableHotThemeUpdates.count
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 14) {
+                        ForEach(GalleryCategory.allCases) { cat in
+                            let isSel = cat == selectedCategory
+                            Button {
+                                selectCategory(cat)
+                            } label: {
+                                VStack(spacing: 4) {
+                                    HStack(spacing: 3) {
+                                        if cat == .favorites {
+                                            Image(systemName: isSel || !controller.favoriteThemeIds.isEmpty ? "star.fill" : "star")
+                                                .font(.caption2)
+                                                .foregroundStyle(isSel ? DS.accentText : (!controller.favoriteThemeIds.isEmpty ? DS.amber : DS.textTertiary))
+                                        }
+                                        Text(cat == .installed && !controller.installedHotThemes.isEmpty ? "\(cat.title)(\(controller.installedHotThemes.count))" : cat.title)
+                                            .font(.subheadline.weight(isSel ? .bold : .medium))
+                                            .foregroundStyle(isSel ? DS.accentText : DS.textSecondary)
+                                    }
+                                    ZStack {
+                                        Capsule()
+                                            .fill(Color.clear)
+                                            .frame(height: 2.5)
+                                        if isSel {
+                                            Capsule()
+                                                .fill(DS.accent)
+                                                .frame(height: 2.5)
+                                                .matchedGeometryEffect(id: "galleryCategoryUnderline", in: categoryUnderlineNamespace)
+                                        }
+                                    }
                                 }
-                                Text(cat.title)
-                                    .font(.subheadline.weight(isSel ? .bold : .medium))
-                                    .foregroundStyle(isSel ? DS.accentText : DS.textSecondary)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .contentShape(Rectangle())
                             }
-                            ZStack {
-                                Capsule()
-                                    .fill(Color.clear)
-                                    .frame(height: 2.5)
-                                if isSel {
-                                    Capsule()
-                                        .fill(DS.accent)
-                                        .frame(height: 2.5)
-                                        .matchedGeometryEffect(id: "galleryCategoryUnderline", in: categoryUnderlineNamespace)
-                                }
-                            }
+                            .buttonStyle(.plain)
                         }
-                        .fixedSize(horizontal: true, vertical: false)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
                 }
 
-                Spacer(minLength: 4)
-
-                Text("\(filteredThemes.count) 款")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(DS.textTertiary)
+                Button {
+                    showHotThemeMarket = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.caption.weight(.bold))
+                        Text(updateCount > 0 ? "市场(\(updateCount))" : "主题市场 / 导入")
+                            .font(.caption.weight(.bold))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(DS.accent.opacity(0.16))
+                    .foregroundStyle(DS.accentText)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(DS.accent.opacity(0.42), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, horizontalPadding + 2)
 
@@ -972,8 +1083,8 @@ struct ThemeGalleryView: View {
 
     private func alignInspectionWithFilteredList() {
         let list = filteredThemes
-        if let first = list.first, !list.contains(inspectedTheme) {
-            inspectedTheme = first
+        if let first = list.first, !list.contains(where: { $0.selection == inspectedSelection }) {
+            inspectedSelection = first.selection
         }
     }
 
@@ -988,7 +1099,9 @@ struct ThemeGalleryView: View {
             ScrollView {
                 if filteredThemes.isEmpty {
                     VStack(spacing: 8) {
-                        if selectedCategory == .favorites && controller.favoriteThemes.isEmpty {
+                        if selectedCategory == .installed {
+                            installedHotEmptyStateCard
+                        } else if selectedCategory == .favorites && controller.favoriteThemeIds.isEmpty {
                             favoritesEmptyStateCard
                         } else if selectedStyleTag != nil {
                             filteredEmptyStateCard
@@ -1000,24 +1113,24 @@ struct ThemeGalleryView: View {
                     .padding(.bottom, 12)
                 } else {
                     LazyVGrid(columns: columns, spacing: 10) {
-                        ForEach(filteredThemes) { theme in
-                            let thumbKey = GalleryThumbnailKey(theme: theme, screen: previewScreen, scenario: previewScenario)
+                        ForEach(filteredThemes) { desc in
+                            let thumbKey = GalleryThumbnailKey(themeId: desc.id, screen: previewScreen, scenario: previewScenario)
                             GalleryThemeGridCard(
-                                theme: theme,
+                                descriptor: desc,
                                 thumbnail: previewEngine.thumbnails[thumbKey],
                                 aspectRatio: previewAspectRatio,
-                                isInspected: theme == inspectedTheme,
-                                isActive: theme == controller.selectedTheme,
-                                isFavorite: controller.favoriteThemes.contains(theme),
-                                isCompatible: theme.compatibility.supports(model: controller.dashboardModel),
+                                isInspected: desc.selection == inspectedDescriptor.selection,
+                                isActive: desc.selection == controller.activeThemeSelection,
+                                isFavorite: controller.isFavorite(id: desc.id),
+                                isCompatible: desc.compatibility.supports(model: controller.dashboardModel),
                                 onTap: {
                                     withAnimation(.easeInOut(duration: 0.16)) {
-                                        inspectedTheme = theme
+                                        inspectedSelection = desc.selection
                                     }
                                 },
-                                onToggleFavorite: { toggleFavorite(theme) }
+                                onToggleFavorite: { toggleFavorite(desc) }
                             )
-                            .id(theme)
+                            .id(desc.id)
                         }
                     }
                     .padding(.horizontal, horizontalPadding)
@@ -1028,17 +1141,54 @@ struct ThemeGalleryView: View {
             .scrollIndicators(.hidden)
             .onAppear {
                 if (inspectedIndex ?? 0) >= 2 {
-                    proxy.scrollTo(inspectedTheme, anchor: .top)
+                    proxy.scrollTo(inspectedDescriptor.id, anchor: .top)
                 }
             }
-            .onChange(of: inspectedTheme) { theme in
+            .onChange(of: inspectedSelection) { _ in
                 DispatchQueue.main.async {
                     withAnimation(.easeInOut(duration: 0.2)) {
-                        proxy.scrollTo(theme)
+                        proxy.scrollTo(inspectedDescriptor.id)
                     }
                 }
             }
         }
+    }
+
+    private var installedHotEmptyStateCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "sparkles.rectangle.stack.fill")
+                    .font(.title2)
+                    .foregroundStyle(DS.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("尚未安装热加载主题")
+                        .font(.headline)
+                        .foregroundStyle(DS.textPrimary)
+                    Text("可从官方市场一键安装，或直接导入任意 GitHub / Gitee 仓库与 .zip/.ndtheme 离线包")
+                        .font(.footnote)
+                        .foregroundStyle(DS.textSecondary)
+                }
+            }
+            Button {
+                showHotThemeMarket = true
+            } label: {
+                Label("打开主题市场 / 导入", systemImage: "plus.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 42)
+                    .background(DS.accent)
+                    .foregroundStyle(DS.onAccent)
+                    .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DS.surface)
+        .clipShape(RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
+                .stroke(DS.accent.opacity(0.35), lineWidth: 1)
+        )
     }
 
     private var favoritesEmptyStateCard: some View {
@@ -1150,7 +1300,7 @@ struct ThemeGalleryView: View {
             }
             VStack {
                 HStack(spacing: 8) {
-                    Text(inspectedTheme.displayName)
+                    Text(inspectedDescriptor.displayName)
                         .font(.headline.weight(.bold))
                         .foregroundStyle(.white)
                     Text(positionLabel)
@@ -1181,15 +1331,16 @@ struct ThemeGalleryView: View {
     // MARK: - Bottom CTA
 
     private var bottomApplyBar: some View {
-        let isAlreadyActive = inspectedTheme == controller.selectedTheme
-        let isBlockedByBrand = inspectedTheme.capabilities.requiresNinebotBLE
-            && !inspectedTheme.compatibility.supports(brand: controller.dashboardModel.brand)
+        let inspected = inspectedDescriptor
+        let isAlreadyActive = inspected.selection == controller.activeThemeSelection
+        let isBlockedByBrand = inspected.capabilities.requiresNinebotBLE
+            && !inspected.compatibility.supports(brand: controller.dashboardModel.brand)
         let isDisabled = isAlreadyActive || isBlockedByBrand
         return Button {
             guard !isDisabled else { return }
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             withAnimation(.easeInOut(duration: 0.16)) {
-                controller.selectedTheme = inspectedTheme
+                controller.selectThemeSelection(inspected.selection)
             }
         } label: {
             HStack(spacing: 8) {
@@ -1203,7 +1354,7 @@ struct ThemeGalleryView: View {
                 Text(
                     isBlockedByBrand
                         ? "仅支持九号蓝牙车型，不支持\(controller.dashboardModel.brand.displayName)"
-                        : (isAlreadyActive ? "当前已使用「\(inspectedTheme.displayName)」" : "应用「\(inspectedTheme.displayName)」")
+                        : (isAlreadyActive ? "当前已使用「\(inspected.displayName)」" : "应用「\(inspected.displayName)」")
                 )
                     .font(.headline)
                     .lineLimit(1)
@@ -1241,7 +1392,7 @@ struct ThemeGalleryView: View {
 // MARK: - Gallery Subviews
 
 private struct GalleryThemeGridCard: View {
-    let theme: DashboardTheme
+    let descriptor: AnyThemeDescriptor
     let thumbnail: CGImage?
     let aspectRatio: CGFloat
     let isInspected: Bool
@@ -1273,6 +1424,21 @@ private struct GalleryThemeGridCard: View {
                 }
                 .buttonStyle(.plain)
 
+                if descriptor.isHotLoaded {
+                    HStack {
+                        Text(descriptor.hasUpdate ? "有更新" : "热加载")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .background((descriptor.hasUpdate ? DS.amber : DS.purple).opacity(0.88))
+                            .clipShape(Capsule())
+                            .padding(5)
+                        Spacer()
+                    }
+                    .allowsHitTesting(false)
+                }
+
                 Button(action: onToggleFavorite) {
                     Image(systemName: isFavorite ? "star.fill" : "star")
                         .font(.system(size: 11, weight: .bold))
@@ -1283,14 +1449,14 @@ private struct GalleryThemeGridCard: View {
                 }
                 .buttonStyle(.plain)
                 .padding(5)
-                .accessibilityLabel(isFavorite ? "取消收藏「\(theme.displayName)」" : "收藏「\(theme.displayName)」")
+                .accessibilityLabel(isFavorite ? "取消收藏「\(descriptor.displayName)」" : "收藏「\(descriptor.displayName)」")
             }
             .padding(6)
 
             Button(action: onTap) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 4) {
-                        Text(theme.displayName)
+                        Text(descriptor.displayName)
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(isInspected ? DS.accentText : DS.textPrimary)
                             .lineLimit(1)
@@ -1310,7 +1476,8 @@ private struct GalleryThemeGridCard: View {
                         }
                     }
 
-                    Text("\(theme.primaryStyleLabel) · \(theme.author)")
+                    let styleLabel = descriptor.primaryStyleTag?.displayName ?? descriptor.shortTag
+                    Text("\(styleLabel) · \(descriptor.author)")
                         .font(.caption)
                         .foregroundStyle(DS.textSecondary)
                         .lineLimit(1)
@@ -1363,49 +1530,78 @@ private struct GalleryStyleChip: View {
 private struct ThemeDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    let theme: DashboardTheme
+    let descriptor: AnyThemeDescriptor
     let currentModel: NinebotDashboardModel
     let isFavorite: Bool
+    let runtimeError: String?
+    let updateEntry: ThemeRegistryEntry?
     let onToggleFavorite: () -> Void
+    let onUpdateHotTheme: ((ThemeRegistryEntry) async throws -> Void)?
+    let onUninstallHotTheme: (() -> Void)?
+
+    @State private var isUpdating: Bool = false
+    @State private var updateMessage: String? = nil
+    @State private var confirmUninstall: Bool = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 8) {
-                        Text(theme.displayName)
+                        Text(descriptor.displayName)
                             .font(.title3.weight(.bold))
                             .foregroundStyle(DS.textPrimary)
-                        GalleryBadge(
-                            text: theme.tier.displayName,
-                            color: theme.isCommunity ? DS.purple : DS.accentText
-                        )
+                        if descriptor.isHotLoaded {
+                            GalleryBadge(
+                                text: "热加载 v\(descriptor.version ?? "1.0.0")",
+                                color: DS.purple
+                            )
+                        } else {
+                            GalleryBadge(
+                                text: descriptor.tier.displayName,
+                                color: descriptor.tier == .community ? DS.purple : DS.accentText
+                            )
+                        }
                         Spacer()
                         GalleryFavoriteButton(
                             isFavorite: isFavorite,
-                            themeName: theme.displayName,
+                            themeName: descriptor.displayName,
                             action: onToggleFavorite
                         )
                     }
 
-                    Text(theme.themeDescription)
+                    if let runtimeError {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(DS.amber)
+                            Text("运行诊断错误：\(runtimeError)")
+                                .font(.caption)
+                                .foregroundStyle(DS.amber)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(DS.amber.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+
+                    Text(descriptor.galleryDescription)
                         .font(.subheadline)
                         .foregroundStyle(DS.textPrimary.opacity(0.92))
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
 
                     HStack(spacing: 10) {
-                        Label("作者：\(theme.author)", systemImage: "person.crop.circle")
+                        Label("作者：\(descriptor.author)", systemImage: "person.crop.circle")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(DS.textSecondary)
-                        if let urlStr = theme.authorURL,
-                           urlStr.hasPrefix("https://github.com/"),
+                        if let urlStr = descriptor.authorURL ?? descriptor.sourceRepoURL,
+                           urlStr.hasPrefix("https://"),
                            let url = URL(string: urlStr) {
                             Button {
                                 openURL(url)
                             } label: {
                                 HStack(spacing: 4) {
-                                    Text("GitHub 主页")
+                                    Text(descriptor.isHotLoaded ? "来源仓库" : "GitHub 主页")
                                     Image(systemName: "arrow.up.right")
                                         .font(.caption2.weight(.bold))
                                 }
@@ -1436,9 +1632,61 @@ private struct ThemeDetailSheet: View {
                             .stroke(DS.border, lineWidth: 1)
                     )
 
-                    if !theme.compatibility.supports(model: currentModel) {
-                        let mismatchText: String = !theme.compatibility.supports(brand: currentModel.brand)
-                            ? "当前设置为「\(currentModel.displayName)」，该主题仅支持\(theme.compatibility.compactBrandsSummary)，不支持\(currentModel.brand.displayName)。"
+                    if descriptor.isHotLoaded {
+                        VStack(spacing: 8) {
+                            if let entry = updateEntry, let onUpdateHotTheme {
+                                Button {
+                                    Task {
+                                        isUpdating = true
+                                        updateMessage = nil
+                                        do {
+                                            try await onUpdateHotTheme(entry)
+                                            updateMessage = "已成功更新至 v\(entry.version)"
+                                        } catch {
+                                            updateMessage = "更新失败：\(error.localizedDescription)"
+                                        }
+                                        isUpdating = false
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        if isUpdating { ProgressView().controlSize(.small) }
+                                        Text(isUpdating ? "正在更新主题…" : "更新到 v\(entry.version)")
+                                            .font(.subheadline.weight(.bold))
+                                    }
+                                    .frame(maxWidth: .infinity, minHeight: 42)
+                                    .background(DS.accent)
+                                    .foregroundStyle(DS.onAccent)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                }
+                                .disabled(isUpdating)
+                                .buttonStyle(.plain)
+                            }
+
+                            if let updateMessage {
+                                Text(updateMessage)
+                                    .font(.caption)
+                                    .foregroundStyle(DS.accentText)
+                            }
+
+                            if onUninstallHotTheme != nil {
+                                Button(role: .destructive) {
+                                    confirmUninstall = true
+                                } label: {
+                                    Label("卸载该热加载主题", systemImage: "trash")
+                                        .font(.subheadline.weight(.semibold))
+                                        .frame(maxWidth: .infinity, minHeight: 42)
+                                        .background(DS.red.opacity(0.14))
+                                        .foregroundStyle(DS.red)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    if !descriptor.compatibility.supports(model: currentModel) {
+                        let mismatchText: String = !descriptor.compatibility.supports(brand: currentModel.brand)
+                            ? "当前设置为「\(currentModel.displayName)」，该主题仅支持\(descriptor.compatibility.compactBrandsSummary)，不支持\(currentModel.brand.displayName)。"
                             : "你当前设置为「\(currentModel.displayName)」，该主题未声明适配此尺寸，切换后将使用兜底缩放。"
                         HStack(spacing: 6) {
                             Image(systemName: "exclamationmark.triangle.fill")
@@ -1449,7 +1697,7 @@ private struct ThemeDetailSheet: View {
                                 .foregroundStyle(DS.amber)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                    } else if theme.capabilities.requiresNinebotBLE {
+                    } else if descriptor.capabilities.requiresNinebotBLE {
                         HStack(spacing: 6) {
                             Image(systemName: "dot.radiowaves.left.and.right")
                                 .foregroundStyle(DS.accentText)
@@ -1472,6 +1720,14 @@ private struct ThemeDetailSheet: View {
                         .fontWeight(.semibold)
                 }
             }
+            .confirmationDialog("确定卸载「\(descriptor.displayName)」？", isPresented: $confirmUninstall, titleVisibility: .visible) {
+                Button("卸载主题", role: .destructive) {
+                    onUninstallHotTheme?()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将从本地删除该主题源码、贴图缓存与编译产物；如正在使用，会自动切回默认主题。")
+            }
         }
         .tint(DS.accent)
     }
@@ -1488,28 +1744,28 @@ private struct ThemeDetailSheet: View {
     }
 
     private var styleDetailTags: [(String, Color)] {
-        if theme.styleTags.isEmpty {
-            return [(theme.shortTag, DS.accentText)]
+        if descriptor.styleTags.isEmpty {
+            return [(descriptor.shortTag, DS.accentText)]
         }
-        return theme.styleTags.map { ($0.displayName, DS.accentText) }
+        return descriptor.styleTags.map { ($0.displayName, DS.accentText) }
     }
 
     private var brandDetailTags: [(String, Color)] {
-        var tags: [(String, Color)] = theme.compatibility.brands.map { brand in
+        var tags: [(String, Color)] = descriptor.compatibility.brands.map { brand in
             (brand.badgeLabel, brand.isCastingSupported ? DS.green : DS.blue)
         }
-        if theme.compatibility.supportsAllBrands {
+        if descriptor.compatibility.supportsAllBrands {
             tags.append(("全品牌自适应", DS.accentText))
         }
         return tags
     }
 
     private var screenDetailTags: [(String, Color)] {
-        var tags: [(String, Color)] = theme.compatibility.screens.map { sz in
+        var tags: [(String, Color)] = descriptor.compatibility.screens.map { sz in
             let isCurrent = sz == currentModel.screenSize
             return (sz.displayName, isCurrent ? DS.accentText : DS.textSecondary)
         }
-        if theme.compatibility.supportsAllScreens {
+        if descriptor.compatibility.supportsAllScreens {
             tags.append(("全尺寸响应式", DS.green))
         }
         return tags
@@ -1517,24 +1773,27 @@ private struct ThemeDetailSheet: View {
 
     private var capabilityDetailTags: [(String, Color)] {
         var tags: [(String, Color)] = []
-        if theme.capabilities.supportsNavigation {
+        if descriptor.isHotLoaded {
+            tags.append(("FluxVM 热加载沙盒", DS.purple))
+        }
+        if descriptor.capabilities.supportsNavigation {
             tags.append(("高德导航热插拔", DS.accentText))
         }
-        if theme.isLightAppearance {
+        if descriptor.isLightAppearance {
             tags.append(("强光浅色底", DS.amber))
         } else {
             tags.append(("深色座舱", DS.textSecondary))
         }
-        if theme.isContinuousDynamic {
+        if descriptor.capabilities.isContinuousDynamic {
             tags.append(("常驻动效", DS.purple))
         }
-        if theme.capabilities.supportsCustomWallpaper {
+        if descriptor.capabilities.supportsCustomWallpaper {
             tags.append(("支持自定义壁纸", DS.green))
         }
-        if theme.capabilities.hasCustomNitroEffect {
+        if descriptor.capabilities.hasCustomNitroEffect {
             tags.append(("专属氮气特效", DS.purple))
         }
-        if theme.capabilities.requiresNinebotBLE {
+        if descriptor.capabilities.requiresNinebotBLE {
             tags.append(("需九号蓝牙凭证", DS.amber))
         }
         return tags

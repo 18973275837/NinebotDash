@@ -1,0 +1,347 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
+import Foundation
+import XCTest
+@testable import NinebotDashCore
+
+/// Deterministic recording `DashCanvas` used to prove 1:1 draw-call parity between
+/// natively compiled Swift themes and dynamically hot-loaded `FluxVM` themes.
+final class RecordingDashCanvas: DashCanvas {
+    var screen: DashScreenProfile
+    var ops: [String] = []
+    var saveDepth: Int = 0
+    var hasCustomWallpaper: Bool = false
+
+    init(screen: DashScreenProfile = .fiveInch) {
+        self.screen = screen
+    }
+
+    private func q(_ v: Double) -> String {
+        if !v.isFinite { return "nan" }
+        let rounded = (v * 100.0).rounded() / 100.0
+        return String(format: "%.2f", rounded == 0 ? 0.0 : rounded)
+    }
+
+    private func qc(_ c: DashColor) -> String {
+        "\(q(c.r)),\(q(c.g)),\(q(c.b)),\(q(c.a))"
+    }
+
+    private func qr(_ r: DashRect) -> String {
+        "\(q(r.x)),\(q(r.y)),\(q(r.width)),\(q(r.height))"
+    }
+
+    func save() { saveDepth += 1; ops.append("save") }
+    func restore() { saveDepth -= 1; ops.append("restore") }
+    func translate(dx: Double, dy: Double) { ops.append("translate:\(q(dx)),\(q(dy))") }
+    func scale(sx: Double, sy: Double) { ops.append("scale:\(q(sx)),\(q(sy))") }
+    func clipRect(rect: DashRect) { ops.append("clipRect:\(qr(rect))") }
+    func clipPath(path: DashPath, evenOdd: Bool) { ops.append("clipPath:\(path.ops.count):\(evenOdd)") }
+    func clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {
+        ops.append("clipStrokedPath:\(path.ops.count):\(q(lineWidth)):\(cap.rawValue):\(join.rawValue)")
+    }
+    func clipOutKeepouts() { ops.append("clipOutKeepouts") }
+    func setShadow(blur: Double, color: DashColor) { ops.append("setShadow:\(q(blur)):\(qc(color))") }
+    func clearShadow() { ops.append("clearShadow") }
+    func setFontDesign(design: DashFontDesign) { ops.append("setFontDesign:\(design.rawValue)") }
+    func fillRect(rect: DashRect, color: DashColor) { ops.append("fillRect:\(qr(rect)):\(qc(color))") }
+    func fillPath(path: DashPath, color: DashColor) { ops.append("fillPath:\(path.ops.count):\(qc(color))") }
+    func strokePath(path: DashPath, color: DashColor, lineWidth: Double, cap: DashLineCap, join: DashLineJoin, dash: [Double]?) {
+        ops.append("strokePath:\(path.ops.count):\(qc(color)):\(q(lineWidth)):\(cap.rawValue):\(join.rawValue):\(dash?.count ?? -1)")
+    }
+    func fillCircle(cx: Double, cy: Double, radius: Double, color: DashColor) {
+        ops.append("fillCircle:\(q(cx)),\(q(cy)),\(q(radius)):\(qc(color))")
+    }
+    func drawLine(x1: Double, y1: Double, x2: Double, y2: Double, color: DashColor, width: Double, cap: DashLineCap) {
+        ops.append("drawLine:\(q(x1)),\(q(y1)),\(q(x2)),\(q(y2)):\(qc(color)):\(q(width)):\(cap.rawValue)")
+    }
+    func drawArc(cx: Double, cy: Double, radius: Double, startDeg: Double, endDeg: Double, color: DashColor, lineWidth: Double, cap: DashLineCap) {
+        ops.append("drawArc:\(q(cx)),\(q(cy)),\(q(radius)),\(q(startDeg)),\(q(endDeg)):\(qc(color)):\(q(lineWidth)):\(cap.rawValue)")
+    }
+    func drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {
+        ops.append("drawPill:\(qr(rect)):\(qc(fill)):\(qc(stroke)):\(q(radius))")
+    }
+    func drawSolidCard(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {
+        ops.append("drawSolidCard:\(qr(rect)):\(qc(fill)):\(qc(stroke)):\(q(radius))")
+    }
+    func drawGlassCard(rect: DashRect) { ops.append("drawGlassCard:\(qr(rect))") }
+    func fillLinearGradient(rect: DashRect, x1: Double, y1: Double, x2: Double, y2: Double, colors: [DashColor], locations: [Double]?) {
+        ops.append("fillLinearGradient:\(qr(rect)):\(q(x1)),\(q(y1)),\(q(x2)),\(q(y2)):\(colors.count):\(locations?.count ?? -1)")
+    }
+    func drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {
+        ops.append("drawRadialGlow:\(q(cx)),\(q(cy)),\(q(radius)):\(qc(innerColor)):\(qc(outerColor))")
+    }
+    func drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: [DashColor], locations: [Double]) {
+        ops.append("drawRadialGradient:\(q(cx)),\(q(cy)),\(q(radius)):\(colors.count):\(locations.count)")
+    }
+    func drawText(
+        text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor,
+        align: DashTextAlign, monoDigits: Bool, glowColor: DashColor?, skew: Double, kern: Double,
+        strokeColor: DashColor?, strokeWidthPercent: Double
+    ) {
+        ops.append("drawText:\(text):\(q(x)),\(q(y)),\(q(size)):\(weight.rawValue):\(qc(color)):\(align.rawValue):\(monoDigits)")
+    }
+    func drawGradientText(
+        text: String, x: Double, y: Double, size: Double, colors: [DashColor], glowColor: DashColor,
+        skew: Double, align: DashTextAlign, kern: Double, horizontal: Bool
+    ) {
+        ops.append("drawGradientText:\(text):\(q(x)),\(q(y)),\(q(size)):\(colors.count):\(align.rawValue):\(horizontal)")
+    }
+    func drawImage(
+        name: String, cx: Double, cy: Double, width: Double, height: Double,
+        anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double,
+        alpha: Double, additive: Bool
+    ) {
+        ops.append("drawImage:\(name):\(q(cx)),\(q(cy)),\(q(width)),\(q(height)):\(q(rotationDeg)):\(q(alpha)):\(additive)")
+    }
+    func drawCustomWallpaper(rect: DashRect) { ops.append("drawCustomWallpaper:\(qr(rect))") }
+}
+
+final class FluxVMParityTests: XCTestCase {
+    private static func repoRootURL() -> URL {
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { url.deleteLastPathComponent() }
+        return url
+    }
+
+    private func makeScenarios() -> [(String, TelemetrySnapshot)] {
+        let ts = Date(timeIntervalSinceReferenceDate: 750_000_000.0)
+        let ble = TelemetrySnapshot(
+            speedKmh: 48.2, maxSpeedKmh: 64.5, avgSpeedKmh: 36.8, tripDistanceKm: 12.64,
+            tripDurationSec: 1245, altitudeMeters: 42, headingDegrees: 128, gpsAccuracyMeters: 3.2,
+            hasGPSFix: true, longitudinalG: 0.34,
+            telemetrySource: .vehicleBLE, vehiclePowerWatts: 1480, peakPowerWatts: 2850,
+            peakRegenWatts: -720, vehicleBatteryPercent: 84, vehicleBatteryVoltage: 79.4,
+            batterySourceKind: .vehicleBLE, batteryNominalVoltage: 72,
+            vehicleRangeKm: 61.2, vehicleMainPowerOn: true, bleConnected: true, batteryLevel: 0.84,
+            speedHistory: [12, 22, 31, 38, 44, 48, 52, 49, 46, 48.2],
+            timestamp: ts, isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
+            tirePressure: .samplePreview, vehicleGear: .samplePreview
+        )
+        let gps = TelemetrySnapshot(
+            speedKmh: 52.4, maxSpeedKmh: 61.8, avgSpeedKmh: 35.4, tripDistanceKm: 8.42,
+            tripDurationSec: 856, altitudeMeters: 118, headingDegrees: 215, gpsAccuracyMeters: 4.2,
+            hasGPSFix: true, longitudinalG: 0.36,
+            telemetrySource: .gpsIMU, vehiclePowerWatts: nil, peakPowerWatts: 0,
+            peakRegenWatts: 0, vehicleBatteryPercent: nil, vehicleRangeKm: nil,
+            vehicleMainPowerOn: nil, bleConnected: false, batteryLevel: 0.88,
+            speedHistory: [18, 26, 35, 42, 49, 55, 51, 52.4],
+            timestamp: ts, isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+        )
+        let navState = NavigationHUDState(
+            status: .navigating, travelMode: .electrobike, destinationName: "王府井步行街",
+            maneuver: .left, nextTurnDistanceMeters: 120.0, nextRoadName: "阜荣街辅路",
+            remainingDistanceMeters: 6400.0, remainingDurationSeconds: 1180.0, mapHeadingDeg: 311.0,
+            upcomingPoints: [NavigationMapPoint(x: 0, y: 0), NavigationMapPoint(x: 0, y: -56), NavigationMapPoint(x: -58, y: -56)],
+            passedPoints: [NavigationMapPoint(x: 0, y: 52), NavigationMapPoint(x: 0, y: 0)],
+            hasNextTurnPoint: true, nextTurnX: 0, nextTurnY: -56, simpleMode: false
+        )
+        let nav = TelemetrySnapshot(
+            speedKmh: 43.2, maxSpeedKmh: 62.4, avgSpeedKmh: 34.8, tripDistanceKm: 6.84,
+            tripDurationSec: 720, altitudeMeters: 44, headingDegrees: 311, gpsAccuracyMeters: 3.4,
+            hasGPSFix: true, longitudinalG: 0.24,
+            telemetrySource: .vehicleBLE, vehiclePowerWatts: 1620, peakPowerWatts: 2940,
+            peakRegenWatts: -640, vehicleBatteryPercent: 84, vehicleBatteryVoltage: 79.4,
+            batterySourceKind: .vehicleBLE, batteryNominalVoltage: 72,
+            vehicleRangeKm: 56.4, vehicleMainPowerOn: true, bleConnected: true, batteryLevel: 0.86,
+            speedHistory: [18, 24, 30, 34, 39, 44, 41, 43.2],
+            timestamp: ts, isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
+            navigation: navState, tirePressure: .samplePreview, vehicleGear: .samplePreview
+        )
+        var nitro = ble
+        nitro.nitro = NitroReading(
+            isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+            levelPercent: 85.0, intensity: 1.0, isFactorySource: false, colorId: "purple", strobeDelaySec: 0.0
+        )
+        return [("ble", ble), ("gps", gps), ("nav", nav), ("nitro", nitro)]
+    }
+
+    func testAll14CommunityThemesCompileAndMatchNativeDrawCalls() throws {
+        let commDir = Self.repoRootURL().appendingPathComponent("Sources/NinebotDashCore/Themes/Community")
+        let fm = FileManager.default
+        let files = try fm.contentsOfDirectory(at: commDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+
+        XCTAssertEqual(files.count, 14, "Expected all 14 built-in community themes")
+        let scenarios = makeScenarios()
+
+        for fileURL in files {
+            let source = try String(contentsOf: fileURL, encoding: .utf8)
+            let header = try XCTUnwrap(
+                HotThemePackageParser.parseNinebotThemeHeader(from: source),
+                "Missing @ninebot-theme header in \(fileURL.lastPathComponent)"
+            )
+            let id = try XCTUnwrap(header["id"])
+            let entry = try XCTUnwrap(header["entry"])
+            let nitroEntry = header["nitroEntry"]
+            let builtinTheme = try XCTUnwrap(DashboardTheme(rawValue: id), "Unknown builtin id \(id)")
+
+            let program = try FluxCompiler.compile(source: source, entryName: entry, nitroEntryName: nitroEntry)
+            // Verify `.fluxbc` cache round-trip as well!
+            let cacheData = try program.encodeCacheData()
+            let decoded = try XCTUnwrap(FluxProgram.decodeCacheData(cacheData, expectedSha256: program.sourceSha256))
+            XCTAssertEqual(decoded, program, "Cache round-trip mismatch for \(fileURL.lastPathComponent)")
+
+            let instance = try FluxRuntime.instantiate(program: decoded)
+
+            for (scenarioName, snap) in scenarios {
+                let nativeCanvas = RecordingDashCanvas(screen: .fiveInch)
+                let nativePower = PowerFXState()
+                let nativeReactive = ReactiveThemeState()
+                dispatchRegisteredTheme(
+                    theme: builtinTheme,
+                    canvas: nativeCanvas,
+                    powerFX: nativePower,
+                    reactiveFX: nativeReactive,
+                    snapshot: snap
+                )
+
+                let vmCanvas = RecordingDashCanvas(screen: .fiveInch)
+                let vmPower = PowerFXState()
+                let vmReactive = ReactiveThemeState()
+                let err = FluxRuntime.renderTheme(
+                    instance: instance,
+                    installId: "", // Empty installId so drawImage names compare 1:1 with native!
+                    canvas: vmCanvas,
+                    powerFX: vmPower,
+                    reactiveFX: vmReactive,
+                    snapshot: snap
+                )
+                XCTAssertNil(err, "\(fileURL.lastPathComponent) [\(scenarioName)] runtime fault: \(err?.localizedDescription ?? "")")
+                XCTAssertEqual(vmCanvas.saveDepth, 0, "\(fileURL.lastPathComponent) unbalanced save depth")
+                XCTAssertEqual(
+                    vmCanvas.ops.count,
+                    nativeCanvas.ops.count,
+                    "\(fileURL.lastPathComponent) [\(scenarioName)] draw op count mismatch: VM=\(vmCanvas.ops.count) vs Native=\(nativeCanvas.ops.count)"
+                )
+                XCTAssertEqual(
+                    vmCanvas.ops,
+                    nativeCanvas.ops,
+                    "\(fileURL.lastPathComponent) [\(scenarioName)] draw call parity mismatch"
+                )
+
+                // Also verify custom nitroEntry parity if declared (e.g., OutProudTheme)
+                if nitroEntry != nil && scenarioName == "nitro" {
+                    let nativeNitroFX = NitroOverlayFXState()
+                    stepNitroOverlayFX(fx: nativeNitroFX, s: snap, themeKey: id)
+                    let nativeNitroCanvas = RecordingDashCanvas(screen: .fiveInch)
+                    dispatchRegisteredNitroEffect(
+                        theme: builtinTheme,
+                        canvas: nativeNitroCanvas,
+                        nitroFX: nativeNitroFX,
+                        powerFX: nativePower,
+                        reactiveFX: nativeReactive,
+                        snapshot: snap
+                    )
+
+                    let vmNitroFX = NitroOverlayFXState()
+                    stepNitroOverlayFX(fx: vmNitroFX, s: snap, themeKey: id)
+                    let vmNitroCanvas = RecordingDashCanvas(screen: .fiveInch)
+                    let nitroCtx = makeNitroEffectContext(
+                        canvas: vmNitroCanvas,
+                        nitroFX: vmNitroFX,
+                        powerFX: vmPower,
+                        reactiveFX: vmReactive,
+                        s: snap,
+                        isLightTheme: builtinTheme.isLightAppearance
+                    )
+                    let nErr = FluxRuntime.renderNitro(
+                        instance: instance,
+                        installId: "",
+                        canvas: vmNitroCanvas,
+                        ctx: nitroCtx
+                    )
+                    XCTAssertNil(nErr, "\(fileURL.lastPathComponent) nitroEntry fault: \(nErr?.localizedDescription ?? "")")
+                    XCTAssertEqual(vmNitroCanvas.ops, nativeNitroCanvas.ops, "\(fileURL.lastPathComponent) nitroEntry parity mismatch")
+                }
+            }
+        }
+    }
+
+    func testSandboxBlocksInfiniteLoopRecursionAndUnwindsSaveStack() throws {
+        let evilLoop = """
+        import Foundation
+        public func drawEvil(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
+            canvas.save()
+            canvas.save()
+            var i = 0
+            while true {
+                i += 1
+            }
+        }
+        """
+        let prog = try FluxCompiler.compile(source: evilLoop, entryName: "drawEvil")
+        let inst = try FluxRuntime.instantiate(program: prog)
+        let rec = RecordingDashCanvas()
+        let snap = TelemetrySnapshot(speedKmh: 36.0)
+        let err = FluxRuntime.renderTheme(
+            instance: inst,
+            installId: "hot.local.evil",
+            canvas: rec,
+            powerFX: PowerFXState(),
+            reactiveFX: ReactiveThemeState(),
+            snapshot: snap,
+            instructionLimit: 5_000
+        )
+        XCTAssertNotNil(err)
+        if case .instructionLimitExceeded = err {
+            // expected
+        } else {
+            XCTFail("Expected instructionLimitExceeded, got \(String(describing: err))")
+        }
+        XCTAssertEqual(rec.saveDepth, 0, "Unmatched save() calls must be unwound on sandbox fault")
+        XCTAssertTrue(rec.ops.contains(where: { $0.hasPrefix("drawText:36:") }), "Fail-safe speed HUD must render speed")
+    }
+
+    func testSandboxBlocksInfiniteRecursionAndScopedSprites() throws {
+        let src = """
+        import Foundation
+        private func recurse(_ n: Int) -> Int {
+            return recurse(n + 1)
+        }
+        public func drawRec(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
+            let _ = recurse(0)
+        }
+        """
+        let prog = try FluxCompiler.compile(source: src, entryName: "drawRec")
+        let inst = try FluxRuntime.instantiate(program: prog)
+        let err = FluxRuntime.renderTheme(
+            instance: inst,
+            installId: "hot.alice.rec",
+            canvas: RecordingDashCanvas(),
+            powerFX: PowerFXState(),
+            reactiveFX: ReactiveThemeState(),
+            snapshot: TelemetrySnapshot()
+        )
+        if case .callDepthExceeded = err {
+            // expected
+        } else {
+            XCTFail("Expected callDepthExceeded, got \(String(describing: err))")
+        }
+
+        // Verify drawImage sprite scoping
+        let spriteSrc = """
+        import Foundation
+        public func drawSprite(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
+            canvas.drawImage(name: "cat_idle", cx: 100.0, cy: 100.0, width: 64.0, height: 64.0)
+            canvas.drawImage(name: "__nav_map_backdrop", cx: 100.0, cy: 100.0, width: 64.0, height: 64.0)
+        }
+        """
+        let spProg = try FluxCompiler.compile(source: spriteSrc, entryName: "drawSprite")
+        let spInst = try FluxRuntime.instantiate(program: spProg)
+        let spRec = RecordingDashCanvas()
+        let spErr = FluxRuntime.renderTheme(
+            instance: spInst,
+            installId: "hot.alice.cat",
+            canvas: spRec,
+            powerFX: PowerFXState(),
+            reactiveFX: ReactiveThemeState(),
+            snapshot: TelemetrySnapshot()
+        )
+        XCTAssertNil(spErr)
+        XCTAssertTrue(spRec.ops.contains(where: { $0.hasPrefix("drawImage:__hot__/hot.alice.cat/cat_idle:") }))
+        XCTAssertTrue(spRec.ops.contains(where: { $0.hasPrefix("drawImage:__nav_map_backdrop:") }))
+    }
+}

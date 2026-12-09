@@ -49,6 +49,18 @@
 		E5C51264910B204A1608F857 /* GeneratedThemeRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D4ED95F2FABD99FE3EE75FA /* GeneratedThemeRegistry.swift */; };
 		DF5ED133A0509A6BC54DD46E /* GeneratedWhatsNew.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CCF6ED79DA86174D70CA302 /* GeneratedWhatsNew.swift */; };
 		5ECE4376EEF13A8025EEA451 /* HTTPPreviewServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25D96F07E19354B21637482D /* HTTPPreviewServer.swift */; };
+		0E32BCF8308FB486599BF9F0 /* FluxAST.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDE6A08102B8034F6F563FA8 /* FluxAST.swift */; };
+		E46E48146842817D4026E901 /* FluxCompiler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 185BFB6CC7F1325C01E25761 /* FluxCompiler.swift */; };
+		4B62E685353FBF4D091E45EE /* FluxHostBindings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6761D21FB3A27DA306C36E7B /* FluxHostBindings.swift */; };
+		BDBC0BD47365D36694F8E6F7 /* FluxParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5D3E8F619883DFAD3B20B06 /* FluxParser.swift */; };
+		CADC1483E746C0F79ED7D407 /* FluxRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61BE3DB7B15B2B0FF189C8C /* FluxRuntime.swift */; };
+		AA1749D1A6D5B1E53F5AB13E /* GitAccelerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1E4C35CD66592ED99BFFD57 /* GitAccelerator.swift */; };
+		8C86FC3424E7FA69B6490529 /* GitRepoLocator.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3CDF0CAA2EAE3A6D06C5556 /* GitRepoLocator.swift */; };
+		E2D31B7A90A9A527CE771322 /* HotThemeModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2790BB1DEEC12B5249EABA34 /* HotThemeModels.swift */; };
+		3605A1BCB556F0056BC1CE80 /* HotThemePackageParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB32DEB3296ABF49E7FED188 /* HotThemePackageParser.swift */; };
+		5AE4BA79F1317B211AA2B9FD /* HotThemeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84E96AA13D21F51449E8AB40 /* HotThemeStore.swift */; };
+		3D4E2B2CD3B1377D86548ACD /* SafeZipExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE8E891AA9757D85A063A353 /* SafeZipExtractor.swift */; };
+		EF570FF60B7E32BB28F9BB57 /* ThemeRegistryClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 008B0EBDAA3F719E6B174D03 /* ThemeRegistryClient.swift */; };
 		EA332B524C143416669C4E17 /* AmapWebServiceClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A6D49E54E7D4B57024979D /* AmapWebServiceClient.swift */; };
 		915F8FDAC9C17979F0BD28DE /* CyclingNavigationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7802C139C4EE797694C88331 /* CyclingNavigationEngine.swift */; };
 		1B1890B6A78A425A8C0DD160 /* DarkMapTileProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72061BE4A63D16DACDB2B49A /* DarkMapTileProcessor.swift */; };
@@ -120,6 +132,7 @@
 		E03364841312587357CF2AB4 /* CustomWallpaperEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57BFCA57BC2C61120809B874 /* CustomWallpaperEditorView.swift */; };
 		35F21487CD084E7E751A2D65 /* DashboardController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F9D2AC685C3B76EA674AEA1 /* DashboardController.swift */; };
 		0A435A5CDCEEE12BCDF67B79 /* ExternalControllerSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC8BFDC3BFEDB79D3AB333 /* ExternalControllerSettingsView.swift */; };
+		20819DD0D7F13D179915F482 /* HotThemeMarketView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 427D42ADB7592A621066E9B7 /* HotThemeMarketView.swift */; };
 		6BD883AB92227B6AB7EFD70E /* KeychainCredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5868001BE61ED271BD4BBFA0 /* KeychainCredentialStore.swift */; };
 		9A88D73233F8CA4D5AA34C10 /* LocationMotionProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC389918DA4F52DD0869990A /* LocationMotionProvider.swift */; };
 		E68A773862B90917018B6ABA /* NavigationSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AB440BA74E3CE915057FDAF /* NavigationSheetView.swift */; };
@@ -281,6 +294,18 @@
 		1D4ED95F2FABD99FE3EE75FA /* GeneratedThemeRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GeneratedThemeRegistry.swift"; path = "Sources/NinebotDashCore/GeneratedThemeRegistry.swift"; sourceTree = "<group>"; };
 		8CCF6ED79DA86174D70CA302 /* GeneratedWhatsNew.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GeneratedWhatsNew.swift"; path = "Sources/NinebotDashCore/GeneratedWhatsNew.swift"; sourceTree = "<group>"; };
 		25D96F07E19354B21637482D /* HTTPPreviewServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HTTPPreviewServer.swift"; path = "Sources/NinebotDashCore/HTTPPreviewServer.swift"; sourceTree = "<group>"; };
+		EDE6A08102B8034F6F563FA8 /* FluxAST.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FluxAST.swift"; path = "Sources/NinebotDashCore/HotTheme/FluxAST.swift"; sourceTree = "<group>"; };
+		185BFB6CC7F1325C01E25761 /* FluxCompiler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FluxCompiler.swift"; path = "Sources/NinebotDashCore/HotTheme/FluxCompiler.swift"; sourceTree = "<group>"; };
+		6761D21FB3A27DA306C36E7B /* FluxHostBindings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FluxHostBindings.swift"; path = "Sources/NinebotDashCore/HotTheme/FluxHostBindings.swift"; sourceTree = "<group>"; };
+		F5D3E8F619883DFAD3B20B06 /* FluxParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FluxParser.swift"; path = "Sources/NinebotDashCore/HotTheme/FluxParser.swift"; sourceTree = "<group>"; };
+		A61BE3DB7B15B2B0FF189C8C /* FluxRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FluxRuntime.swift"; path = "Sources/NinebotDashCore/HotTheme/FluxRuntime.swift"; sourceTree = "<group>"; };
+		C1E4C35CD66592ED99BFFD57 /* GitAccelerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GitAccelerator.swift"; path = "Sources/NinebotDashCore/HotTheme/GitAccelerator.swift"; sourceTree = "<group>"; };
+		D3CDF0CAA2EAE3A6D06C5556 /* GitRepoLocator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GitRepoLocator.swift"; path = "Sources/NinebotDashCore/HotTheme/GitRepoLocator.swift"; sourceTree = "<group>"; };
+		2790BB1DEEC12B5249EABA34 /* HotThemeModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HotThemeModels.swift"; path = "Sources/NinebotDashCore/HotTheme/HotThemeModels.swift"; sourceTree = "<group>"; };
+		DB32DEB3296ABF49E7FED188 /* HotThemePackageParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HotThemePackageParser.swift"; path = "Sources/NinebotDashCore/HotTheme/HotThemePackageParser.swift"; sourceTree = "<group>"; };
+		84E96AA13D21F51449E8AB40 /* HotThemeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HotThemeStore.swift"; path = "Sources/NinebotDashCore/HotTheme/HotThemeStore.swift"; sourceTree = "<group>"; };
+		CE8E891AA9757D85A063A353 /* SafeZipExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SafeZipExtractor.swift"; path = "Sources/NinebotDashCore/HotTheme/SafeZipExtractor.swift"; sourceTree = "<group>"; };
+		008B0EBDAA3F719E6B174D03 /* ThemeRegistryClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ThemeRegistryClient.swift"; path = "Sources/NinebotDashCore/HotTheme/ThemeRegistryClient.swift"; sourceTree = "<group>"; };
 		A4A6D49E54E7D4B57024979D /* AmapWebServiceClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AmapWebServiceClient.swift"; path = "Sources/NinebotDashCore/Navigation/AmapWebServiceClient.swift"; sourceTree = "<group>"; };
 		7802C139C4EE797694C88331 /* CyclingNavigationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CyclingNavigationEngine.swift"; path = "Sources/NinebotDashCore/Navigation/CyclingNavigationEngine.swift"; sourceTree = "<group>"; };
 		72061BE4A63D16DACDB2B49A /* DarkMapTileProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DarkMapTileProcessor.swift"; path = "Sources/NinebotDashCore/Navigation/DarkMapTileProcessor.swift"; sourceTree = "<group>"; };
@@ -352,6 +377,7 @@
 		57BFCA57BC2C61120809B874 /* CustomWallpaperEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CustomWallpaperEditorView.swift"; path = "iOSApp/CustomWallpaperEditorView.swift"; sourceTree = "<group>"; };
 		5F9D2AC685C3B76EA674AEA1 /* DashboardController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DashboardController.swift"; path = "iOSApp/DashboardController.swift"; sourceTree = "<group>"; };
 		33CC8BFDC3BFEDB79D3AB333 /* ExternalControllerSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ExternalControllerSettingsView.swift"; path = "iOSApp/ExternalControllerSettingsView.swift"; sourceTree = "<group>"; };
+		427D42ADB7592A621066E9B7 /* HotThemeMarketView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HotThemeMarketView.swift"; path = "iOSApp/HotThemeMarketView.swift"; sourceTree = "<group>"; };
 		5868001BE61ED271BD4BBFA0 /* KeychainCredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KeychainCredentialStore.swift"; path = "iOSApp/KeychainCredentialStore.swift"; sourceTree = "<group>"; };
 		EC389918DA4F52DD0869990A /* LocationMotionProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LocationMotionProvider.swift"; path = "iOSApp/LocationMotionProvider.swift"; sourceTree = "<group>"; };
 		3AB440BA74E3CE915057FDAF /* NavigationSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NavigationSheetView.swift"; path = "iOSApp/NavigationSheetView.swift"; sourceTree = "<group>"; };
@@ -534,6 +560,18 @@
 				1D4ED95F2FABD99FE3EE75FA /* GeneratedThemeRegistry.swift */,
 				8CCF6ED79DA86174D70CA302 /* GeneratedWhatsNew.swift */,
 				25D96F07E19354B21637482D /* HTTPPreviewServer.swift */,
+				EDE6A08102B8034F6F563FA8 /* FluxAST.swift */,
+				185BFB6CC7F1325C01E25761 /* FluxCompiler.swift */,
+				6761D21FB3A27DA306C36E7B /* FluxHostBindings.swift */,
+				F5D3E8F619883DFAD3B20B06 /* FluxParser.swift */,
+				A61BE3DB7B15B2B0FF189C8C /* FluxRuntime.swift */,
+				C1E4C35CD66592ED99BFFD57 /* GitAccelerator.swift */,
+				D3CDF0CAA2EAE3A6D06C5556 /* GitRepoLocator.swift */,
+				2790BB1DEEC12B5249EABA34 /* HotThemeModels.swift */,
+				DB32DEB3296ABF49E7FED188 /* HotThemePackageParser.swift */,
+				84E96AA13D21F51449E8AB40 /* HotThemeStore.swift */,
+				CE8E891AA9757D85A063A353 /* SafeZipExtractor.swift */,
+				008B0EBDAA3F719E6B174D03 /* ThemeRegistryClient.swift */,
 				A4A6D49E54E7D4B57024979D /* AmapWebServiceClient.swift */,
 				7802C139C4EE797694C88331 /* CyclingNavigationEngine.swift */,
 				72061BE4A63D16DACDB2B49A /* DarkMapTileProcessor.swift */,
@@ -717,6 +755,7 @@
 				57BFCA57BC2C61120809B874 /* CustomWallpaperEditorView.swift */,
 				5F9D2AC685C3B76EA674AEA1 /* DashboardController.swift */,
 				33CC8BFDC3BFEDB79D3AB333 /* ExternalControllerSettingsView.swift */,
+				427D42ADB7592A621066E9B7 /* HotThemeMarketView.swift */,
 				5868001BE61ED271BD4BBFA0 /* KeychainCredentialStore.swift */,
 				EC389918DA4F52DD0869990A /* LocationMotionProvider.swift */,
 				3AB440BA74E3CE915057FDAF /* NavigationSheetView.swift */,
@@ -954,6 +993,18 @@
 				E5C51264910B204A1608F857 /* GeneratedThemeRegistry.swift in Sources */,
 				DF5ED133A0509A6BC54DD46E /* GeneratedWhatsNew.swift in Sources */,
 				5ECE4376EEF13A8025EEA451 /* HTTPPreviewServer.swift in Sources */,
+				0E32BCF8308FB486599BF9F0 /* FluxAST.swift in Sources */,
+				E46E48146842817D4026E901 /* FluxCompiler.swift in Sources */,
+				4B62E685353FBF4D091E45EE /* FluxHostBindings.swift in Sources */,
+				BDBC0BD47365D36694F8E6F7 /* FluxParser.swift in Sources */,
+				CADC1483E746C0F79ED7D407 /* FluxRuntime.swift in Sources */,
+				AA1749D1A6D5B1E53F5AB13E /* GitAccelerator.swift in Sources */,
+				8C86FC3424E7FA69B6490529 /* GitRepoLocator.swift in Sources */,
+				E2D31B7A90A9A527CE771322 /* HotThemeModels.swift in Sources */,
+				3605A1BCB556F0056BC1CE80 /* HotThemePackageParser.swift in Sources */,
+				5AE4BA79F1317B211AA2B9FD /* HotThemeStore.swift in Sources */,
+				3D4E2B2CD3B1377D86548ACD /* SafeZipExtractor.swift in Sources */,
+				EF570FF60B7E32BB28F9BB57 /* ThemeRegistryClient.swift in Sources */,
 				EA332B524C143416669C4E17 /* AmapWebServiceClient.swift in Sources */,
 				915F8FDAC9C17979F0BD28DE /* CyclingNavigationEngine.swift in Sources */,
 				1B1890B6A78A425A8C0DD160 /* DarkMapTileProcessor.swift in Sources */,
@@ -1025,6 +1076,7 @@
 				E03364841312587357CF2AB4 /* CustomWallpaperEditorView.swift in Sources */,
 				35F21487CD084E7E751A2D65 /* DashboardController.swift in Sources */,
 				0A435A5CDCEEE12BCDF67B79 /* ExternalControllerSettingsView.swift in Sources */,
+				20819DD0D7F13D179915F482 /* HotThemeMarketView.swift in Sources */,
 				6BD883AB92227B6AB7EFD70E /* KeychainCredentialStore.swift in Sources */,
 				9A88D73233F8CA4D5AA34C10 /* LocationMotionProvider.swift in Sources */,
 				E68A773862B90917018B6ABA /* NavigationSheetView.swift in Sources */,
