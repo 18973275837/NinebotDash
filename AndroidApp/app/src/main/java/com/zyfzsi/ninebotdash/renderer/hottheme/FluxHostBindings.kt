@@ -26,10 +26,11 @@ class FluxArrayBox(val elements: MutableList<FluxValue> = ArrayList())
 class FluxInstanceBox(
     val typeId: Int,
     val isClass: Boolean,
+    val isMutableStruct: Boolean,
     val fields: Array<FluxValue>
 ) {
     fun copyIfStruct(): FluxInstanceBox =
-        if (isClass) this else FluxInstanceBox(typeId, false, fields.copyOf())
+        if (!isMutableStruct) this else FluxInstanceBox(typeId, false, true, fields.copyOf())
 }
 
 sealed class FluxValue {
@@ -80,9 +81,36 @@ sealed class FluxValue {
     }
 
     fun copyForValueSemantics(): FluxValue =
-        if (this is InstanceVal && !box.isClass) InstanceVal(box.copyIfStruct()) else this
+        if (this is InstanceVal && box.isMutableStruct) InstanceVal(box.copyIfStruct()) else this
 
     companion object {
+        @JvmField val TRUE: BoolVal = BoolVal(true)
+        @JvmField val FALSE: BoolVal = BoolVal(false)
+        @JvmField val DOUBLE_ZERO: DoubleVal = DoubleVal(0.0)
+        @JvmField val DOUBLE_ONE: DoubleVal = DoubleVal(1.0)
+        @JvmField val DOUBLE_NEG_ONE: DoubleVal = DoubleVal(-1.0)
+
+        private const val INT_CACHE_LOW = -32
+        private const val INT_CACHE_HIGH = 512
+        private val INT_CACHE: Array<IntVal> = Array(INT_CACHE_HIGH - INT_CACHE_LOW + 1) { i ->
+            IntVal(i + INT_CACHE_LOW)
+        }
+
+        fun boolOf(v: Boolean): BoolVal = if (v) TRUE else FALSE
+
+        fun intOf(v: Int): IntVal =
+            if (v in INT_CACHE_LOW..INT_CACHE_HIGH) INT_CACHE[v - INT_CACHE_LOW] else IntVal(v)
+
+        fun doubleOf(v: Double): DoubleVal {
+            val bits = java.lang.Double.doubleToRawLongBits(v)
+            return when (bits) {
+                0L -> DOUBLE_ZERO
+                0x3FF0000000000000L -> DOUBLE_ONE
+                -0x4010000000000000L -> DOUBLE_NEG_ONE
+                else -> DoubleVal(v)
+            }
+        }
+
         fun isEqual(lhs: FluxValue, rhs: FluxValue): Boolean = when {
             lhs === Null && rhs === Null -> true
             lhs is BoolVal && rhs is BoolVal -> lhs.v == rhs.v
@@ -376,283 +404,364 @@ object FluxHostSchema {
 }
 
 object FluxHostBindings {
+    private val CONST_DASH_WIDTH = FluxValue.DoubleVal(DASH_WIDTH)
+    private val CONST_DASH_HEIGHT = FluxValue.DoubleVal(DASH_HEIGHT)
+    private val CONST_DASH_PI = FluxValue.DoubleVal(DASH_PI)
+    private val CONST_NINEBOT_TOP_BAR = FluxValue.HostVal(NINEBOT_TOP_BAR)
+    private val CONST_NINEBOT_RIGHT_BOX = FluxValue.HostVal(NINEBOT_RIGHT_BOX)
+    private val CONST_NINEBOT_LEFT_NAV_BOX = FluxValue.HostVal(NINEBOT_LEFT_NAV_BOX)
+
     fun evalConstant(c: FluxHostConstant): FluxValue = when (c) {
-        FluxHostConstant.DASH_WIDTH -> FluxValue.DoubleVal(DASH_WIDTH)
-        FluxHostConstant.DASH_HEIGHT -> FluxValue.DoubleVal(DASH_HEIGHT)
-        FluxHostConstant.DASH_PI -> FluxValue.DoubleVal(DASH_PI)
-        FluxHostConstant.NINEBOT_TOP_BAR -> FluxValue.HostVal(NINEBOT_TOP_BAR)
-        FluxHostConstant.NINEBOT_RIGHT_BOX -> FluxValue.HostVal(NINEBOT_RIGHT_BOX)
-        FluxHostConstant.NINEBOT_LEFT_NAV_BOX -> FluxValue.HostVal(NINEBOT_LEFT_NAV_BOX)
+        FluxHostConstant.DASH_WIDTH -> CONST_DASH_WIDTH
+        FluxHostConstant.DASH_HEIGHT -> CONST_DASH_HEIGHT
+        FluxHostConstant.DASH_PI -> CONST_DASH_PI
+        FluxHostConstant.NINEBOT_TOP_BAR -> CONST_NINEBOT_TOP_BAR
+        FluxHostConstant.NINEBOT_RIGHT_BOX -> CONST_NINEBOT_RIGHT_BOX
+        FluxHostConstant.NINEBOT_LEFT_NAV_BOX -> CONST_NINEBOT_LEFT_NAV_BOX
     }
 
-    fun evalHostFunc(fn: FluxHostFunc, args: List<FluxValue>, line: Int): FluxValue = when (fn) {
-        FluxHostFunc.RGBA -> FluxValue.HostVal(rgba(args[0].asDouble(line), args[1].asDouble(line), args[2].asDouble(line), args[3].asDouble(line)))
-        FluxHostFunc.WITH_ALPHA -> FluxValue.HostVal(withAlpha(asColor(args[0], line), args[1].asDouble(line)))
-        FluxHostFunc.MIX_COLOR -> FluxValue.HostVal(mixColor(asColor(args[0], line), asColor(args[1], line), args[2].asDouble(line)))
-        FluxHostFunc.LIGHTEN_COLOR -> FluxValue.HostVal(lightenColor(asColor(args[0], line), args[1].asDouble(line)))
-        FluxHostFunc.D_MIN -> FluxValue.DoubleVal(dMin(args[0].asDouble(line), args[1].asDouble(line)))
-        FluxHostFunc.D_MAX -> FluxValue.DoubleVal(dMax(args[0].asDouble(line), args[1].asDouble(line)))
-        FluxHostFunc.D_CLAMP -> FluxValue.DoubleVal(dClamp(args[0].asDouble(line), args[1].asDouble(line), args[2].asDouble(line)))
-        FluxHostFunc.D_LERP -> FluxValue.DoubleVal(dLerp(args[0].asDouble(line), args[1].asDouble(line), args[2].asDouble(line)))
-        FluxHostFunc.SMOOTHSTEP -> FluxValue.DoubleVal(smoothstep(args[0].asDouble(line)))
-        FluxHostFunc.LERP_POINT -> FluxValue.HostVal(lerpPoint(asPoint(args[0], line), asPoint(args[1], line), args[2].asDouble(line)))
-        FluxHostFunc.LERP_RECT -> FluxValue.HostVal(lerpRect(asRect(args[0], line), asRect(args[1], line), args[2].asDouble(line)))
-        FluxHostFunc.STR_LEN -> FluxValue.IntVal(strLen(args[0].asString(line)))
-        FluxHostFunc.I_MIN -> FluxValue.IntVal(iMin(args[0].asInt(line), args[1].asInt(line)))
-        FluxHostFunc.I_MAX -> FluxValue.IntVal(iMax(args[0].asInt(line), args[1].asInt(line)))
-        FluxHostFunc.I_CLAMP -> FluxValue.IntVal(iClamp(args[0].asInt(line), args[1].asInt(line), args[2].asInt(line)))
-        FluxHostFunc.D_ABS -> FluxValue.DoubleVal(dAbs(args[0].asDouble(line)))
-        FluxHostFunc.D_SIN -> FluxValue.DoubleVal(dSin(args[0].asDouble(line)))
-        FluxHostFunc.D_COS -> FluxValue.DoubleVal(dCos(args[0].asDouble(line)))
-        FluxHostFunc.D_EXP -> FluxValue.DoubleVal(dExp(args[0].asDouble(line)))
+    fun evalHostFunc(fn: FluxHostFunc, args: Array<FluxValue>, off: Int, line: Int): FluxValue = when (fn) {
+        FluxHostFunc.RGBA -> FluxValue.HostVal(rgba(args[off].asDouble(line), args[off + 1].asDouble(line), args[off + 2].asDouble(line), args[off + 3].asDouble(line)))
+        FluxHostFunc.WITH_ALPHA -> FluxValue.HostVal(withAlpha(asColor(args[off], line), args[off + 1].asDouble(line)))
+        FluxHostFunc.MIX_COLOR -> FluxValue.HostVal(mixColor(asColor(args[off], line), asColor(args[off + 1], line), args[off + 2].asDouble(line)))
+        FluxHostFunc.LIGHTEN_COLOR -> FluxValue.HostVal(lightenColor(asColor(args[off], line), args[off + 1].asDouble(line)))
+        FluxHostFunc.D_MIN -> FluxValue.doubleOf(dMin(args[off].asDouble(line), args[off + 1].asDouble(line)))
+        FluxHostFunc.D_MAX -> FluxValue.doubleOf(dMax(args[off].asDouble(line), args[off + 1].asDouble(line)))
+        FluxHostFunc.D_CLAMP -> FluxValue.doubleOf(dClamp(args[off].asDouble(line), args[off + 1].asDouble(line), args[off + 2].asDouble(line)))
+        FluxHostFunc.D_LERP -> FluxValue.doubleOf(dLerp(args[off].asDouble(line), args[off + 1].asDouble(line), args[off + 2].asDouble(line)))
+        FluxHostFunc.SMOOTHSTEP -> FluxValue.doubleOf(smoothstep(args[off].asDouble(line)))
+        FluxHostFunc.LERP_POINT -> FluxValue.HostVal(lerpPoint(asPoint(args[off], line), asPoint(args[off + 1], line), args[off + 2].asDouble(line)))
+        FluxHostFunc.LERP_RECT -> FluxValue.HostVal(lerpRect(asRect(args[off], line), asRect(args[off + 1], line), args[off + 2].asDouble(line)))
+        FluxHostFunc.STR_LEN -> FluxValue.intOf(strLen(args[off].asString(line)))
+        FluxHostFunc.I_MIN -> FluxValue.intOf(iMin(args[off].asInt(line), args[off + 1].asInt(line)))
+        FluxHostFunc.I_MAX -> FluxValue.intOf(iMax(args[off].asInt(line), args[off + 1].asInt(line)))
+        FluxHostFunc.I_CLAMP -> FluxValue.intOf(iClamp(args[off].asInt(line), args[off + 1].asInt(line), args[off + 2].asInt(line)))
+        FluxHostFunc.D_ABS -> FluxValue.doubleOf(dAbs(args[off].asDouble(line)))
+        FluxHostFunc.D_SIN -> FluxValue.doubleOf(dSin(args[off].asDouble(line)))
+        FluxHostFunc.D_COS -> FluxValue.doubleOf(dCos(args[off].asDouble(line)))
+        FluxHostFunc.D_EXP -> FluxValue.doubleOf(dExp(args[off].asDouble(line)))
         FluxHostFunc.D_REM -> {
-            val denom = args[1].asDouble(line)
-            FluxValue.DoubleVal(if (denom == 0.0) 0.0 else dRem(args[0].asDouble(line), denom))
+            val denom = args[off + 1].asDouble(line)
+            FluxValue.doubleOf(if (denom == 0.0) 0.0 else dRem(args[off].asDouble(line), denom))
         }
-        FluxHostFunc.ROUND_INT -> FluxValue.IntVal(roundInt(args[0].asDouble(line)))
-        FluxHostFunc.CEIL_INT -> FluxValue.IntVal(ceilInt(args[0].asDouble(line)))
-        FluxHostFunc.CEIL_DOUBLE -> FluxValue.DoubleVal(ceilDouble(args[0].asDouble(line)))
-        FluxHostFunc.FLOOR_INT -> FluxValue.IntVal(floorInt(args[0].asDouble(line)))
-        FluxHostFunc.TO_DOUBLE -> FluxValue.DoubleVal(args[0].asDouble(line))
-        FluxHostFunc.TO_INT -> FluxValue.IntVal(args[0].asInt(line))
-        FluxHostFunc.FMT0 -> FluxValue.StringVal(fmt0(args[0].asDouble(line)))
-        FluxHostFunc.FMT1 -> FluxValue.StringVal(fmt1(args[0].asDouble(line)))
-        FluxHostFunc.FMT2 -> FluxValue.StringVal(fmt2(args[0].asDouble(line)))
-        FluxHostFunc.FMT_SIGNED2 -> FluxValue.StringVal(fmtSigned2(args[0].asDouble(line)))
-        FluxHostFunc.FMT_INT2 -> FluxValue.StringVal(fmtInt2(args[0].asInt(line)))
-        FluxHostFunc.FMT_DEG3 -> FluxValue.StringVal(fmtDeg3(args[0].asDouble(line)))
-        FluxHostFunc.FORMAT_POWER_COMPACT -> FluxValue.StringVal(formatPowerCompact(args[0].asOptionalDouble(line)))
-        FluxHostFunc.SNAPSHOT_CLOCK_SEC -> FluxValue.DoubleVal(snapshotClockSec(asTelemetry(args[0], line)))
-        FluxHostFunc.SNAPSHOT_CLOCK_TEXT -> FluxValue.StringVal(snapshotClockText(asTelemetry(args[0], line)))
-        FluxHostFunc.LIST_MAX_DOUBLE -> FluxValue.DoubleVal(listMaxDouble(asDoubleList(args[0], line), args[1].asDouble(line)))
-        FluxHostFunc.TRUNCATE_LABEL -> FluxValue.StringVal(truncateLabel(args[0].asString(line), args[1].asInt(line)))
-        FluxHostFunc.HASH_UNIT -> FluxValue.DoubleVal(hashUnit(args[0].asInt(line), args[1].asInt(line)))
+        FluxHostFunc.ROUND_INT -> FluxValue.intOf(roundInt(args[off].asDouble(line)))
+        FluxHostFunc.CEIL_INT -> FluxValue.intOf(ceilInt(args[off].asDouble(line)))
+        FluxHostFunc.CEIL_DOUBLE -> FluxValue.doubleOf(ceilDouble(args[off].asDouble(line)))
+        FluxHostFunc.FLOOR_INT -> FluxValue.intOf(floorInt(args[off].asDouble(line)))
+        FluxHostFunc.TO_DOUBLE -> FluxValue.doubleOf(args[off].asDouble(line))
+        FluxHostFunc.TO_INT -> FluxValue.intOf(args[off].asInt(line))
+        FluxHostFunc.FMT0 -> FluxValue.StringVal(fmt0(args[off].asDouble(line)))
+        FluxHostFunc.FMT1 -> FluxValue.StringVal(fmt1(args[off].asDouble(line)))
+        FluxHostFunc.FMT2 -> FluxValue.StringVal(fmt2(args[off].asDouble(line)))
+        FluxHostFunc.FMT_SIGNED2 -> FluxValue.StringVal(fmtSigned2(args[off].asDouble(line)))
+        FluxHostFunc.FMT_INT2 -> FluxValue.StringVal(fmtInt2(args[off].asInt(line)))
+        FluxHostFunc.FMT_DEG3 -> FluxValue.StringVal(fmtDeg3(args[off].asDouble(line)))
+        FluxHostFunc.FORMAT_POWER_COMPACT -> FluxValue.StringVal(formatPowerCompact(args[off].asOptionalDouble(line)))
+        FluxHostFunc.SNAPSHOT_CLOCK_SEC -> FluxValue.doubleOf(snapshotClockSec(asTelemetry(args[off], line)))
+        FluxHostFunc.SNAPSHOT_CLOCK_TEXT -> FluxValue.StringVal(snapshotClockText(asTelemetry(args[off], line)))
+        FluxHostFunc.LIST_MAX_DOUBLE -> FluxValue.doubleOf(listMaxDouble(asDoubleList(args[off], line), args[off + 1].asDouble(line)))
+        FluxHostFunc.TRUNCATE_LABEL -> FluxValue.StringVal(truncateLabel(args[off].asString(line), args[off + 1].asInt(line)))
+        FluxHostFunc.HASH_UNIT -> FluxValue.doubleOf(hashUnit(args[off].asInt(line), args[off + 1].asInt(line)))
         FluxHostFunc.COMPUTE_WALLPAPER_DRAW_RECT -> FluxValue.HostVal(
             computeWallpaperDrawRect(
-                imageWidth = args[0].asDouble(line),
-                imageHeight = args[1].asDouble(line),
-                target = asRect(args[2], line),
-                zoom = args[3].asDouble(line),
-                offsetX = args[4].asDouble(line),
-                offsetY = args[5].asDouble(line)
+                imageWidth = args[off].asDouble(line),
+                imageHeight = args[off + 1].asDouble(line),
+                target = asRect(args[off + 2], line),
+                zoom = args[off + 3].asDouble(line),
+                offsetX = args[off + 4].asDouble(line),
+                offsetY = args[off + 5].asDouble(line)
             )
         )
-        FluxHostFunc.MAKE_DASH_COLOR -> FluxValue.HostVal(DashColor(args[0].asDouble(line), args[1].asDouble(line), args[2].asDouble(line), args[3].asDouble(line)))
-        FluxHostFunc.MAKE_DASH_POINT -> FluxValue.HostVal(DashPoint(args[0].asDouble(line), args[1].asDouble(line)))
-        FluxHostFunc.MAKE_DASH_RECT -> FluxValue.HostVal(DashRect(args[0].asDouble(line), args[1].asDouble(line), args[2].asDouble(line), args[3].asDouble(line)))
+        FluxHostFunc.MAKE_DASH_COLOR -> FluxValue.HostVal(DashColor(args[off].asDouble(line), args[off + 1].asDouble(line), args[off + 2].asDouble(line), args[off + 3].asDouble(line)))
+        FluxHostFunc.MAKE_DASH_POINT -> FluxValue.HostVal(DashPoint(args[off].asDouble(line), args[off + 1].asDouble(line)))
+        FluxHostFunc.MAKE_DASH_RECT -> FluxValue.HostVal(DashRect(args[off].asDouble(line), args[off + 1].asDouble(line), args[off + 2].asDouble(line), args[off + 3].asDouble(line)))
         FluxHostFunc.MAKE_DASH_PATH -> FluxValue.HostVal(DashPath())
         FluxHostFunc.MAKE_DASH_SCREEN_PROFILE -> FluxValue.HostVal(DashScreenProfile.FIVE_INCH)
         FluxHostFunc.MAKE_DASH_THEME_PALETTE -> FluxValue.HostVal(
             DashThemePalette(
-                isDark = args[0].asBool(line),
-                bgPrimary = asColor(args[1], line),
-                surfaceFill = asColor(args[2], line),
-                surfaceStroke = asColor(args[3], line),
-                trackFill = asColor(args[4], line),
-                textPrimary = asColor(args[5], line),
-                textSecondary = asColor(args[6], line),
-                textMuted = asColor(args[7], line),
-                accentPrimary = asColor(args[8], line),
-                accentSecondary = asColor(args[9], line),
-                accentWarn = asColor(args[10], line),
-                accentDanger = asColor(args[11], line),
-                accentRegen = asColor(args[12], line)
+                isDark = args[off].asBool(line),
+                bgPrimary = asColor(args[off + 1], line),
+                surfaceFill = asColor(args[off + 2], line),
+                surfaceStroke = asColor(args[off + 3], line),
+                trackFill = asColor(args[off + 4], line),
+                textPrimary = asColor(args[off + 5], line),
+                textSecondary = asColor(args[off + 6], line),
+                textMuted = asColor(args[off + 7], line),
+                accentPrimary = asColor(args[off + 8], line),
+                accentSecondary = asColor(args[off + 9], line),
+                accentWarn = asColor(args[off + 10], line),
+                accentDanger = asColor(args[off + 11], line),
+                accentRegen = asColor(args[off + 12], line)
             )
         )
-        FluxHostFunc.MAKE_SLOT_PLACEMENT -> FluxValue.HostVal(SlotPlacement(asRect(args[0], line), args[1].asDouble(line), args[2].asDouble(line)))
-        FluxHostFunc.MAKE_COLOR_STOP -> FluxValue.HostVal(ColorStop(args[0].asDouble(line), args[1].asDouble(line), args[2].asDouble(line), args[3].asDouble(line)))
+        FluxHostFunc.MAKE_SLOT_PLACEMENT -> FluxValue.HostVal(SlotPlacement(asRect(args[off], line), args[off + 1].asDouble(line), args[off + 2].asDouble(line)))
+        FluxHostFunc.MAKE_COLOR_STOP -> FluxValue.HostVal(ColorStop(args[off].asDouble(line), args[off + 1].asDouble(line), args[off + 2].asDouble(line), args[off + 3].asDouble(line)))
         FluxHostFunc.MAKE_POWER_FX_STATE -> FluxValue.HostVal(PowerFXState())
         FluxHostFunc.MAKE_REACTIVE_THEME_STATE -> FluxValue.HostVal(ReactiveThemeState())
         FluxHostFunc.MAKE_NAV_HUD_STATE -> FluxValue.HostVal(NavigationHUDState())
-        FluxHostFunc.MAKE_NAV_MAP_POINT -> FluxValue.HostVal(NavigationMapPoint(args[0].asDouble(line), args[1].asDouble(line)))
+        FluxHostFunc.MAKE_NAV_MAP_POINT -> FluxValue.HostVal(NavigationMapPoint(args[off].asDouble(line), args[off + 1].asDouble(line)))
         FluxHostFunc.MAKE_TIRE_PRESSURE_READING -> FluxValue.HostVal(TirePressureReading())
         FluxHostFunc.MAKE_VEHICLE_GEAR_READING -> FluxValue.HostVal(VehicleGearReading())
-        FluxHostFunc.ADAPTIVE_POWER_OUTPUT_SCALE -> FluxValue.DoubleVal(adaptivePowerOutputScale(args[0].asDouble(line)))
-        FluxHostFunc.ADAPTIVE_POWER_REGEN_SCALE -> FluxValue.DoubleVal(adaptivePowerRegenScale(args[0].asDouble(line)))
-        FluxHostFunc.COMPUTE_POWER_READING -> FluxValue.HostVal(computePowerReading(asPowerFX(args[0], line), asTelemetry(args[1], line)))
-        FluxHostFunc.SPLIT_POWER_VALUE -> FluxValue.HostVal(splitPowerValue(args[0].asOptionalDouble(line)))
-        FluxHostFunc.POWER_REGEN_COLOR -> FluxValue.HostVal(powerRegenColor(args[0].asBool(line), args[1].asDouble(line)))
-        FluxHostFunc.POWER_HEAT_COLOR -> FluxValue.HostVal(powerHeatColor(args[0].asDouble(line), args[1].asBool(line), args[2].asDouble(line)))
-        FluxHostFunc.POWER_ACCENT -> FluxValue.HostVal(powerAccent(asPowerReading(args[0], line), args[1].asBool(line)))
+        FluxHostFunc.ADAPTIVE_POWER_OUTPUT_SCALE -> FluxValue.doubleOf(adaptivePowerOutputScale(args[off].asDouble(line)))
+        FluxHostFunc.ADAPTIVE_POWER_REGEN_SCALE -> FluxValue.doubleOf(adaptivePowerRegenScale(args[off].asDouble(line)))
+        FluxHostFunc.COMPUTE_POWER_READING -> FluxValue.HostVal(computePowerReading(asPowerFX(args[off], line), asTelemetry(args[off + 1], line)))
+        FluxHostFunc.SPLIT_POWER_VALUE -> FluxValue.HostVal(splitPowerValue(args[off].asOptionalDouble(line)))
+        FluxHostFunc.POWER_REGEN_COLOR -> FluxValue.HostVal(powerRegenColor(args[off].asBool(line), args[off + 1].asDouble(line)))
+        FluxHostFunc.POWER_HEAT_COLOR -> FluxValue.HostVal(powerHeatColor(args[off].asDouble(line), args[off + 1].asBool(line), args[off + 2].asDouble(line)))
+        FluxHostFunc.POWER_ACCENT -> FluxValue.HostVal(powerAccent(asPowerReading(args[off], line), args[off + 1].asBool(line)))
         FluxHostFunc.DRAW_POWER_ARC -> {
             drawPowerArc(
-                asCanvas(args[0], line), args[1].asDouble(line), args[2].asDouble(line), args[3].asDouble(line),
-                args[4].asDouble(line), args[5].asDouble(line), args[6].asDouble(line), args[7].asDouble(line),
-                args[8].asInt(line), asPowerReading(args[9], line), args[10].asBool(line)
+                asCanvas(args[off], line), args[off + 1].asDouble(line), args[off + 2].asDouble(line), args[off + 3].asDouble(line),
+                args[off + 4].asDouble(line), args[off + 5].asDouble(line), args[off + 6].asDouble(line), args[off + 7].asDouble(line),
+                args[off + 8].asInt(line), asPowerReading(args[off + 9], line), args[off + 10].asBool(line)
             )
             FluxValue.Null
         }
         FluxHostFunc.DRAW_POWER_BAR -> {
             drawPowerBar(
-                asCanvas(args[0], line), asRect(args[1], line), args[2].asInt(line), asPowerReading(args[3], line),
-                args[4].asBool(line), args[5].asDouble(line), args[6].asDouble(line)
+                asCanvas(args[off], line), asRect(args[off + 1], line), args[off + 2].asInt(line), asPowerReading(args[off + 3], line),
+                args[off + 4].asBool(line), args[off + 5].asDouble(line), args[off + 6].asDouble(line)
             )
             FluxValue.Null
         }
-        FluxHostFunc.COMPUTE_SCALE_METRICS -> FluxValue.HostVal(computeScaleMetrics(asScreen(args[0], line)))
-        FluxHostFunc.DASHBOARD_SPEED_TEXT -> FluxValue.StringVal(dashboardSpeedText(asTelemetry(args[0], line)))
-        FluxHostFunc.M_PX -> FluxValue.DoubleVal(mPx(asMetrics(args[0], line), args[1].asDouble(line)))
-        FluxHostFunc.M_WX -> FluxValue.DoubleVal(mWx(asMetrics(args[0], line), args[1].asDouble(line)))
-        FluxHostFunc.M_HY -> FluxValue.DoubleVal(mHy(asMetrics(args[0], line), args[1].asDouble(line)))
-        FluxHostFunc.M_SP -> FluxValue.DoubleVal(mSp(asMetrics(args[0], line), args[1].asDouble(line)))
-        FluxHostFunc.M_LINE -> FluxValue.DoubleVal(mLine(asMetrics(args[0], line), args[1].asDouble(line)))
-        FluxHostFunc.IS_NAVIGATION_SESSION_ACTIVE -> FluxValue.BoolVal(isNavigationSessionActive(if (args[0].isNull) null else asNavHUD(args[0], line)))
-        FluxHostFunc.EVALUATE_REACTIVE_SIGNALS -> FluxValue.HostVal(evaluateReactiveSignals(asTelemetry(args[0], line), asBattery(args[1], line)))
-        FluxHostFunc.REACTIVE_EXP_EASE -> FluxValue.DoubleVal(reactiveExpEase(args[0].asDouble(line), args[1].asDouble(line), args[2].asDouble(line), args[3].asDouble(line)))
+        FluxHostFunc.COMPUTE_SCALE_METRICS -> FluxValue.HostVal(computeScaleMetrics(asScreen(args[off], line)))
+        FluxHostFunc.DASHBOARD_SPEED_TEXT -> FluxValue.StringVal(dashboardSpeedText(asTelemetry(args[off], line)))
+        FluxHostFunc.M_PX -> FluxValue.doubleOf(mPx(asMetrics(args[off], line), args[off + 1].asDouble(line)))
+        FluxHostFunc.M_WX -> FluxValue.doubleOf(mWx(asMetrics(args[off], line), args[off + 1].asDouble(line)))
+        FluxHostFunc.M_HY -> FluxValue.doubleOf(mHy(asMetrics(args[off], line), args[off + 1].asDouble(line)))
+        FluxHostFunc.M_SP -> FluxValue.doubleOf(mSp(asMetrics(args[off], line), args[off + 1].asDouble(line)))
+        FluxHostFunc.M_LINE -> FluxValue.doubleOf(mLine(asMetrics(args[off], line), args[off + 1].asDouble(line)))
+        FluxHostFunc.IS_NAVIGATION_SESSION_ACTIVE -> FluxValue.boolOf(isNavigationSessionActive(if (args[off].isNull) null else asNavHUD(args[off], line)))
+        FluxHostFunc.EVALUATE_REACTIVE_SIGNALS -> FluxValue.HostVal(evaluateReactiveSignals(asTelemetry(args[off], line), asBattery(args[off + 1], line)))
+        FluxHostFunc.REACTIVE_EXP_EASE -> FluxValue.doubleOf(reactiveExpEase(args[off].asDouble(line), args[off + 1].asDouble(line), args[off + 2].asDouble(line), args[off + 3].asDouble(line)))
         FluxHostFunc.BEGIN_REACTIVE_THEME_FRAME -> FluxValue.HostVal(
             beginReactiveThemeFrame(
-                themeKey = args[0].asString(line),
-                canvas = asCanvas(args[1], line),
-                state = asReactiveState(args[2], line),
-                powerFX = asPowerFX(args[3], line),
-                s = asTelemetry(args[4], line)
+                themeKey = args[off].asString(line),
+                canvas = asCanvas(args[off + 1], line),
+                state = asReactiveState(args[off + 2], line),
+                powerFX = asPowerFX(args[off + 3], line),
+                s = asTelemetry(args[off + 4], line)
             )
         )
-        FluxHostFunc.SLOT_X -> FluxValue.DoubleVal(slotX(asSlot(args[0], line), args[1].asDouble(line)))
-        FluxHostFunc.SLOT_Y -> FluxValue.DoubleVal(slotY(asSlot(args[0], line), args[1].asDouble(line)))
-        FluxHostFunc.RESOLVE_RESPONSIVE_STAGE -> FluxValue.HostVal(resolveResponsiveStage(asThemeCtx(args[0], line), asUpperPolicy(args[1], line)))
-        FluxHostFunc.FORMAT_SINGLE_METRIC -> FluxValue.HostVal(formatSingleMetric(asMetricKind(args[0], line), asThemeCtx(args[1], line), asPalette(args[2], line)))
-        FluxHostFunc.RESOLVE_METRIC_SLOT -> FluxValue.HostVal(resolveMetricSlot(asMetricKind(args[0], line), asMetricKind(args[1], line), asThemeCtx(args[2], line), asPalette(args[3], line)))
+        FluxHostFunc.SLOT_X -> FluxValue.doubleOf(slotX(asSlot(args[off], line), args[off + 1].asDouble(line)))
+        FluxHostFunc.SLOT_Y -> FluxValue.doubleOf(slotY(asSlot(args[off], line), args[off + 1].asDouble(line)))
+        FluxHostFunc.RESOLVE_RESPONSIVE_STAGE -> FluxValue.HostVal(resolveResponsiveStage(asThemeCtx(args[off], line), asUpperPolicy(args[off + 1], line)))
+        FluxHostFunc.FORMAT_SINGLE_METRIC -> FluxValue.HostVal(formatSingleMetric(asMetricKind(args[off], line), asThemeCtx(args[off + 1], line), asPalette(args[off + 2], line)))
+        FluxHostFunc.RESOLVE_METRIC_SLOT -> FluxValue.HostVal(resolveMetricSlot(asMetricKind(args[off], line), asMetricKind(args[off + 1], line), asThemeCtx(args[off + 2], line), asPalette(args[off + 3], line)))
         FluxHostFunc.DRAW_SHARED_LOAD_READOUT_WIDGET -> {
-            drawSharedLoadReadoutWidget(asCanvas(args[0], line), asSlot(args[1], line), asThemeCtx(args[2], line), asPalette(args[3], line), args[4].asDouble(line), args[5].asBool(line))
+            drawSharedLoadReadoutWidget(asCanvas(args[off], line), asSlot(args[off + 1], line), asThemeCtx(args[off + 2], line), asPalette(args[off + 3], line), args[off + 4].asDouble(line), args[off + 5].asBool(line))
             FluxValue.Null
         }
         FluxHostFunc.DRAW_CRUISE_WING_WIDGET -> {
-            drawCruiseWingWidget(asCanvas(args[0], line), asSlot(args[1], line), asThemeCtx(args[2], line), asPalette(args[3], line))
+            drawCruiseWingWidget(asCanvas(args[off], line), asSlot(args[off + 1], line), asThemeCtx(args[off + 2], line), asPalette(args[off + 3], line))
             FluxValue.Null
         }
-        FluxHostFunc.HAS_PRIORITY_TIRE_PRESSURE -> FluxValue.BoolVal(hasPriorityTirePressure(asThemeCtx(args[0], line)))
+        FluxHostFunc.HAS_PRIORITY_TIRE_PRESSURE -> FluxValue.boolOf(hasPriorityTirePressure(asThemeCtx(args[off], line)))
         FluxHostFunc.DRAW_TIRE_PRESSURE_WIDGET -> {
-            drawTirePressureWidget(asCanvas(args[0], line), asRect(args[1], line), asThemeCtx(args[2], line), asPalette(args[3], line), args[4].asBool(line))
+            drawTirePressureWidget(asCanvas(args[off], line), asRect(args[off + 1], line), asThemeCtx(args[off + 2], line), asPalette(args[off + 3], line), args[off + 4].asBool(line))
             FluxValue.Null
         }
-        FluxHostFunc.RESOLVE_BATTERY_PRESENTATION -> FluxValue.HostVal(resolveBatteryPresentation(asTelemetry(args[0], line)))
-        FluxHostFunc.SOURCE_INDICATOR -> FluxValue.HostVal(sourceIndicator(asTelemetry(args[0], line), args[1].asBool(line)))
+        FluxHostFunc.RESOLVE_BATTERY_PRESENTATION -> FluxValue.HostVal(resolveBatteryPresentation(asTelemetry(args[off], line)))
+        FluxHostFunc.SOURCE_INDICATOR -> FluxValue.HostVal(sourceIndicator(asTelemetry(args[off], line), args[off + 1].asBool(line)))
         FluxHostFunc.DRAW_SUB_TOP_STATUS_PILL -> {
-            drawSubTopStatusPill(asCanvas(args[0], line), asRect(args[1], line), asTelemetry(args[2], line), args[3].asBool(line))
+            drawSubTopStatusPill(asCanvas(args[off], line), asRect(args[off + 1], line), asTelemetry(args[off + 2], line), args[off + 3].asBool(line))
             FluxValue.Null
         }
         FluxHostFunc.DRAW_G_FORCE_MINI_BAR -> {
-            drawGForceMiniBar(asCanvas(args[0], line), args[1].asDouble(line), args[2].asDouble(line), args[3].asDouble(line), args[4].asDouble(line), args[5].asBool(line))
+            drawGForceMiniBar(asCanvas(args[off], line), args[off + 1].asDouble(line), args[off + 2].asDouble(line), args[off + 3].asDouble(line), args[off + 4].asDouble(line), args[off + 5].asBool(line))
             FluxValue.Null
         }
-        FluxHostFunc.SPEED_ZONE_COLOR -> FluxValue.HostVal(speedZoneColor(args[0].asDouble(line)))
-        FluxHostFunc.DRAW_KEEPOUT_DEBUG_OVERLAY -> { drawKeepoutDebugOverlay(asCanvas(args[0], line)); FluxValue.Null }
-        FluxHostFunc.DRAW_THEME_BACKDROP -> FluxValue.BoolVal(drawThemeBackdrop(asCanvas(args[0], line), asThemeCtx(args[1], line), asColor(args[2], line)))
+        FluxHostFunc.SPEED_ZONE_COLOR -> FluxValue.HostVal(speedZoneColor(args[off].asDouble(line)))
+        FluxHostFunc.DRAW_KEEPOUT_DEBUG_OVERLAY -> { drawKeepoutDebugOverlay(asCanvas(args[off], line)); FluxValue.Null }
+        FluxHostFunc.DRAW_THEME_BACKDROP -> FluxValue.boolOf(drawThemeBackdrop(asCanvas(args[off], line), asThemeCtx(args[off + 1], line), asColor(args[off + 2], line)))
         FluxHostFunc.DRAW_NAV_VIEWPORT_WIDGET -> {
-            drawNavViewportWidget(asCanvas(args[0], line), asSlot(args[1], line), args[2].asDouble(line), asThemeCtx(args[3], line), asPalette(args[4], line), asNavFrameStyle(args[5], line))
+            drawNavViewportWidget(asCanvas(args[off], line), asSlot(args[off + 1], line), args[off + 2].asDouble(line), asThemeCtx(args[off + 3], line), asPalette(args[off + 4], line), asNavFrameStyle(args[off + 5], line))
             FluxValue.Null
         }
         FluxHostFunc.DRAW_NAV_TURN_GLYPH -> {
-            drawNavTurnGlyph(asCanvas(args[0], line), args[1].asDouble(line), args[2].asDouble(line), args[3].asDouble(line), asManeuver(args[4], line), asColor(args[5], line))
+            drawNavTurnGlyph(asCanvas(args[off], line), args[off + 1].asDouble(line), args[off + 2].asDouble(line), args[off + 3].asDouble(line), asManeuver(args[off + 4], line), asColor(args[off + 5], line))
             FluxValue.Null
         }
-        FluxHostFunc.NAV_MANEUVER_ACTION_LABEL -> FluxValue.StringVal(navManeuverActionLabel(asManeuver(args[0], line)))
-        FluxHostFunc.NAV_FORMAT_LARGE_TURN_DIST -> FluxValue.StringVal(navFormatLargeTurnDist(args[0].asDouble(line)))
-        FluxHostFunc.NAV_FORMAT_REMAINING_DIST -> FluxValue.StringVal(navFormatRemainingDist(args[0].asDouble(line)))
-        FluxHostFunc.NAV_FORMAT_REMAINING_TIME -> FluxValue.StringVal(navFormatRemainingTime(args[0].asDouble(line)))
+        FluxHostFunc.NAV_MANEUVER_ACTION_LABEL -> FluxValue.StringVal(navManeuverActionLabel(asManeuver(args[off], line)))
+        FluxHostFunc.NAV_FORMAT_LARGE_TURN_DIST -> FluxValue.StringVal(navFormatLargeTurnDist(args[off].asDouble(line)))
+        FluxHostFunc.NAV_FORMAT_REMAINING_DIST -> FluxValue.StringVal(navFormatRemainingDist(args[off].asDouble(line)))
+        FluxHostFunc.NAV_FORMAT_REMAINING_TIME -> FluxValue.StringVal(navFormatRemainingTime(args[off].asDouble(line)))
         FluxHostFunc.MAKE_NITRO_EFFECT_CONTEXT -> FluxValue.HostVal(
             makeNitroEffectContext(
-                asCanvas(args[0], line), asNitroFX(args[1], line), asPowerFX(args[2], line),
-                asReactiveState(args[3], line), asTelemetry(args[4], line), args[5].asBool(line)
+                asCanvas(args[off], line), asNitroFX(args[off + 1], line), asPowerFX(args[off + 2], line),
+                asReactiveState(args[off + 3], line), asTelemetry(args[off + 4], line), args[off + 5].asBool(line)
             )
         )
-        FluxHostFunc.IS_NITRO_OVERLAY_FX_VISIBLE -> FluxValue.BoolVal(isNitroOverlayFXVisible(asNitroFX(args[0], line)))
-        FluxHostFunc.DEFAULT_NITRO_EFFECT_IS_FULLY_OPAQUE -> FluxValue.BoolVal(defaultNitroEffectIsFullyOpaque(asNitroFX(args[0], line)))
-        FluxHostFunc.NITRO_PRISM_COLOR -> FluxValue.HostVal(nitroPrismColor(args[0].asDouble(line), args[1].asDouble(line), args[2].asDouble(line)))
-        FluxHostFunc.RESOLVE_NITRO_COLOR_SCHEME -> FluxValue.HostVal(resolveNitroColorScheme(args[0].asString(line)))
-        FluxHostFunc.NITRO_STROBE_PULSE_WAVE -> FluxValue.DoubleVal(nitroStrobePulseWave(args[0].asDouble(line)))
-        FluxHostFunc.HAS_NITRO_TANK_WIDGET -> FluxValue.BoolVal(hasNitroTankWidget(asTelemetry(args[0], line)))
+        FluxHostFunc.IS_NITRO_OVERLAY_FX_VISIBLE -> FluxValue.boolOf(isNitroOverlayFXVisible(asNitroFX(args[off], line)))
+        FluxHostFunc.DEFAULT_NITRO_EFFECT_IS_FULLY_OPAQUE -> FluxValue.boolOf(defaultNitroEffectIsFullyOpaque(asNitroFX(args[off], line)))
+        FluxHostFunc.NITRO_PRISM_COLOR -> FluxValue.HostVal(nitroPrismColor(args[off].asDouble(line), args[off + 1].asDouble(line), args[off + 2].asDouble(line)))
+        FluxHostFunc.RESOLVE_NITRO_COLOR_SCHEME -> FluxValue.HostVal(resolveNitroColorScheme(args[off].asString(line)))
+        FluxHostFunc.NITRO_STROBE_PULSE_WAVE -> FluxValue.doubleOf(nitroStrobePulseWave(args[off].asDouble(line)))
+        FluxHostFunc.HAS_NITRO_TANK_WIDGET -> FluxValue.boolOf(hasNitroTankWidget(asTelemetry(args[off], line)))
         FluxHostFunc.DRAW_NITRO_GAUGE_WIDGET -> {
-            drawNitroGaugeWidget(asCanvas(args[0], line), asRect(args[1], line), asMetrics(args[2], line), asPalette(args[3], line), asTelemetry(args[4], line), args[5].asBool(line))
+            drawNitroGaugeWidget(asCanvas(args[off], line), asRect(args[off + 1], line), asMetrics(args[off + 2], line), asPalette(args[off + 3], line), asTelemetry(args[off + 4], line), args[off + 5].asBool(line))
             FluxValue.Null
         }
-        FluxHostFunc.DRAW_DEFAULT_NITRO_EDGE_STROBES -> { drawDefaultNitroEdgeStrobes(asCanvas(args[0], line), asNitroCtx(args[1], line)); FluxValue.Null }
-        FluxHostFunc.DRAW_DEFAULT_NITRO_EFFECT -> { drawDefaultNitroEffect(asCanvas(args[0], line), asNitroCtx(args[1], line)); FluxValue.Null }
-        FluxHostFunc.TELEMETRY_FORMAT_POWER -> FluxValue.StringVal(TelemetrySnapshot.formatPower(args[0].asOptionalDouble(line), args[1].asBool(line)))
-        FluxHostFunc.WEATHER_ALERT_BANNER_ALPHA -> FluxValue.DoubleVal(weatherAlertBannerAlpha(asTelemetry(args[0], line)))
-        FluxHostFunc.DRAW_WEATHER_ALERT_BANNER -> { drawWeatherAlertBanner(asCanvas(args[0], line), asTelemetry(args[1], line)); FluxValue.Null }
+        FluxHostFunc.DRAW_DEFAULT_NITRO_EDGE_STROBES -> { drawDefaultNitroEdgeStrobes(asCanvas(args[off], line), asNitroCtx(args[off + 1], line)); FluxValue.Null }
+        FluxHostFunc.DRAW_DEFAULT_NITRO_EFFECT -> { drawDefaultNitroEffect(asCanvas(args[off], line), asNitroCtx(args[off + 1], line)); FluxValue.Null }
+        FluxHostFunc.TELEMETRY_FORMAT_POWER -> FluxValue.StringVal(TelemetrySnapshot.formatPower(args[off].asOptionalDouble(line), args[off + 1].asBool(line)))
+        FluxHostFunc.WEATHER_ALERT_BANNER_ALPHA -> FluxValue.doubleOf(weatherAlertBannerAlpha(asTelemetry(args[off], line)))
+        FluxHostFunc.DRAW_WEATHER_ALERT_BANNER -> { drawWeatherAlertBanner(asCanvas(args[off], line), asTelemetry(args[off + 1], line)); FluxValue.Null }
         FluxHostFunc.DRAW_MOTO_GEAR_BADGE -> {
             drawMotoGearBadge(
-                asCanvas(args[0], line), args[1].asDouble(line), args[2].asDouble(line),
-                args[3].asDouble(line), args[4].asDouble(line), args[5].asBool(line), asThemeCtx(args[6], line)
+                asCanvas(args[off], line), args[off + 1].asDouble(line), args[off + 2].asDouble(line),
+                args[off + 3].asDouble(line), args[off + 4].asDouble(line), args[off + 5].asBool(line), asThemeCtx(args[off + 6], line)
             )
             FluxValue.Null
         }
     }
 
-    fun evalCanvasMethod(canvas: DashCanvas, method: FluxCanvasMethod, args: List<FluxValue>, line: Int): FluxValue {
+    fun evalCanvasMethod(canvas: DashCanvas, method: FluxCanvasMethod, args: Array<FluxValue>, off: Int, line: Int): FluxValue {
         when (method) {
             FluxCanvasMethod.SAVE -> canvas.save()
             FluxCanvasMethod.RESTORE -> canvas.restore()
-            FluxCanvasMethod.TRANSLATE -> canvas.translate(args[0].asDouble(line), args[1].asDouble(line))
-            FluxCanvasMethod.SCALE -> canvas.scale(args[0].asDouble(line), args[1].asDouble(line))
-            FluxCanvasMethod.CLIP_RECT -> canvas.clipRect(asRect(args[0], line))
-            FluxCanvasMethod.CLIP_PATH -> canvas.clipPath(asPath(args[0], line), args[1].asBool(line))
-            FluxCanvasMethod.CLIP_STROKED_PATH -> canvas.clipStrokedPath(asPath(args[0], line), args[1].asDouble(line), asLineCap(args[2], line), asLineJoin(args[3], line))
+            FluxCanvasMethod.TRANSLATE -> canvas.translate(args[off].asDouble(line), args[off + 1].asDouble(line))
+            FluxCanvasMethod.SCALE -> canvas.scale(args[off].asDouble(line), args[off + 1].asDouble(line))
+            FluxCanvasMethod.CLIP_RECT -> canvas.clipRect(asRect(args[off], line))
+            FluxCanvasMethod.CLIP_PATH -> canvas.clipPath(asPath(args[off], line), args[off + 1].asBool(line))
+            FluxCanvasMethod.CLIP_STROKED_PATH -> canvas.clipStrokedPath(asPath(args[off], line), args[off + 1].asDouble(line), asLineCap(args[off + 2], line), asLineJoin(args[off + 3], line))
             FluxCanvasMethod.CLIP_OUT_KEEPOUTS -> canvas.clipOutKeepouts()
             FluxCanvasMethod.CLIP_OUT_NINEBOT_KEEPOUTS -> canvas.clipOutNinebotKeepouts()
-            FluxCanvasMethod.SET_SHADOW -> canvas.setShadow(args[0].asDouble(line), asColor(args[1], line))
+            FluxCanvasMethod.SET_SHADOW -> canvas.setShadow(args[off].asDouble(line), asColor(args[off + 1], line))
             FluxCanvasMethod.CLEAR_SHADOW -> canvas.clearShadow()
-            FluxCanvasMethod.SET_FONT_DESIGN -> canvas.setFontDesign(asFontDesign(args[0], line))
-            FluxCanvasMethod.FILL_RECT -> canvas.fillRect(asRect(args[0], line), asColor(args[1], line))
-            FluxCanvasMethod.FILL_PATH -> canvas.fillPath(asPath(args[0], line), asColor(args[1], line))
+            FluxCanvasMethod.SET_FONT_DESIGN -> canvas.setFontDesign(asFontDesign(args[off], line))
+            FluxCanvasMethod.FILL_RECT -> canvas.fillRect(asRect(args[off], line), asColor(args[off + 1], line))
+            FluxCanvasMethod.FILL_PATH -> canvas.fillPath(asPath(args[off], line), asColor(args[off + 1], line))
             FluxCanvasMethod.STROKE_PATH -> canvas.strokePath(
-                asPath(args[0], line), asColor(args[1], line), args[2].asDouble(line),
-                asLineCap(args[3], line), asLineJoin(args[4], line),
-                if (args[5].isNull) null else asDoubleList(args[5], line)
+                asPath(args[off], line), asColor(args[off + 1], line), args[off + 2].asDouble(line),
+                asLineCap(args[off + 3], line), asLineJoin(args[off + 4], line),
+                if (args[off + 5].isNull) null else asDoubleList(args[off + 5], line)
             )
-            FluxCanvasMethod.FILL_CIRCLE -> canvas.fillCircle(args[0].asDouble(line), args[1].asDouble(line), args[2].asDouble(line), asColor(args[3], line))
-            FluxCanvasMethod.DRAW_LINE -> canvas.drawLine(args[0].asDouble(line), args[1].asDouble(line), args[2].asDouble(line), args[3].asDouble(line), asColor(args[4], line), args[5].asDouble(line), asLineCap(args[6], line))
-            FluxCanvasMethod.DRAW_ARC -> canvas.drawArc(args[0].asDouble(line), args[1].asDouble(line), args[2].asDouble(line), args[3].asDouble(line), args[4].asDouble(line), asColor(args[5], line), args[6].asDouble(line), asLineCap(args[7], line))
-            FluxCanvasMethod.DRAW_PILL -> canvas.drawPill(asRect(args[0], line), asColor(args[1], line), asColor(args[2], line), args[3].asDouble(line))
-            FluxCanvasMethod.DRAW_SOLID_CARD -> canvas.drawSolidCard(asRect(args[0], line), asColor(args[1], line), asColor(args[2], line), args[3].asDouble(line))
-            FluxCanvasMethod.DRAW_GLASS_CARD -> canvas.drawGlassCard(asRect(args[0], line))
+            FluxCanvasMethod.FILL_CIRCLE -> canvas.fillCircle(args[off].asDouble(line), args[off + 1].asDouble(line), args[off + 2].asDouble(line), asColor(args[off + 3], line))
+            FluxCanvasMethod.DRAW_LINE -> canvas.drawLine(args[off].asDouble(line), args[off + 1].asDouble(line), args[off + 2].asDouble(line), args[off + 3].asDouble(line), asColor(args[off + 4], line), args[off + 5].asDouble(line), asLineCap(args[off + 6], line))
+            FluxCanvasMethod.DRAW_ARC -> canvas.drawArc(args[off].asDouble(line), args[off + 1].asDouble(line), args[off + 2].asDouble(line), args[off + 3].asDouble(line), args[off + 4].asDouble(line), asColor(args[off + 5], line), args[off + 6].asDouble(line), asLineCap(args[off + 7], line))
+            FluxCanvasMethod.DRAW_PILL -> canvas.drawPill(asRect(args[off], line), asColor(args[off + 1], line), asColor(args[off + 2], line), args[off + 3].asDouble(line))
+            FluxCanvasMethod.DRAW_SOLID_CARD -> canvas.drawSolidCard(asRect(args[off], line), asColor(args[off + 1], line), asColor(args[off + 2], line), args[off + 3].asDouble(line))
+            FluxCanvasMethod.DRAW_GLASS_CARD -> canvas.drawGlassCard(asRect(args[off], line))
             FluxCanvasMethod.FILL_LINEAR_GRADIENT -> canvas.fillLinearGradient(
-                asRect(args[0], line), args[1].asDouble(line), args[2].asDouble(line), args[3].asDouble(line), args[4].asDouble(line),
-                asColorList(args[5], line), if (args[6].isNull) null else asDoubleList(args[6], line)
+                asRect(args[off], line), args[off + 1].asDouble(line), args[off + 2].asDouble(line), args[off + 3].asDouble(line), args[off + 4].asDouble(line),
+                asColorList(args[off + 5], line), if (args[off + 6].isNull) null else asDoubleList(args[off + 6], line)
             )
-            FluxCanvasMethod.DRAW_RADIAL_GLOW -> canvas.drawRadialGlow(args[0].asDouble(line), args[1].asDouble(line), args[2].asDouble(line), asColor(args[3], line), asColor(args[4], line))
-            FluxCanvasMethod.DRAW_RADIAL_GRADIENT -> canvas.drawRadialGradient(args[0].asDouble(line), args[1].asDouble(line), args[2].asDouble(line), asColorList(args[3], line), asDoubleList(args[4], line))
+            FluxCanvasMethod.DRAW_RADIAL_GLOW -> canvas.drawRadialGlow(args[off].asDouble(line), args[off + 1].asDouble(line), args[off + 2].asDouble(line), asColor(args[off + 3], line), asColor(args[off + 4], line))
+            FluxCanvasMethod.DRAW_RADIAL_GRADIENT -> canvas.drawRadialGradient(args[off].asDouble(line), args[off + 1].asDouble(line), args[off + 2].asDouble(line), asColorList(args[off + 3], line), asDoubleList(args[off + 4], line))
             FluxCanvasMethod.DRAW_TEXT -> canvas.drawText(
-                text = args[0].asString(line), x = args[1].asDouble(line), y = args[2].asDouble(line),
-                size = args[3].asDouble(line), weight = asFontWeight(args[4], line),
-                color = asColor(args[5], line), align = asTextAlign(args[6], line),
-                monoDigits = args[7].asBool(line),
-                glowColor = if (args[8].isNull) null else asColor(args[8], line),
-                skew = args[9].asDouble(line), kern = args[10].asDouble(line),
-                strokeColor = if (args[11].isNull) null else asColor(args[11], line),
-                strokeWidthPercent = args[12].asDouble(line)
+                text = args[off].asString(line), x = args[off + 1].asDouble(line), y = args[off + 2].asDouble(line),
+                size = args[off + 3].asDouble(line), weight = asFontWeight(args[off + 4], line),
+                color = asColor(args[off + 5], line), align = asTextAlign(args[off + 6], line),
+                monoDigits = args[off + 7].asBool(line),
+                glowColor = if (args[off + 8].isNull) null else asColor(args[off + 8], line),
+                skew = args[off + 9].asDouble(line), kern = args[off + 10].asDouble(line),
+                strokeColor = if (args[off + 11].isNull) null else asColor(args[off + 11], line),
+                strokeWidthPercent = args[off + 12].asDouble(line)
             )
             FluxCanvasMethod.DRAW_GRADIENT_TEXT -> canvas.drawGradientText(
-                text = args[0].asString(line), x = args[1].asDouble(line), y = args[2].asDouble(line),
-                size = args[3].asDouble(line), colors = asColorList(args[4], line),
-                glowColor = asColor(args[5], line), skew = args[6].asDouble(line),
-                align = asTextAlign(args[7], line), kern = args[8].asDouble(line), horizontal = args[9].asBool(line)
+                text = args[off].asString(line), x = args[off + 1].asDouble(line), y = args[off + 2].asDouble(line),
+                size = args[off + 3].asDouble(line), colors = asColorList(args[off + 4], line),
+                glowColor = asColor(args[off + 5], line), skew = args[off + 6].asDouble(line),
+                align = asTextAlign(args[off + 7], line), kern = args[off + 8].asDouble(line), horizontal = args[off + 9].asBool(line)
             )
             FluxCanvasMethod.DRAW_IMAGE -> canvas.drawImage(
-                name = args[0].asString(line), cx = args[1].asDouble(line), cy = args[2].asDouble(line),
-                width = args[3].asDouble(line), height = args[4].asDouble(line),
-                anchorX = args[5].asDouble(line), anchorY = args[6].asDouble(line),
-                rotationDeg = args[7].asDouble(line), scaleX = args[8].asDouble(line),
-                scaleY = args[9].asDouble(line), alpha = args[10].asDouble(line), additive = args[11].asBool(line)
+                name = args[off].asString(line), cx = args[off + 1].asDouble(line), cy = args[off + 2].asDouble(line),
+                width = args[off + 3].asDouble(line), height = args[off + 4].asDouble(line),
+                anchorX = args[off + 5].asDouble(line), anchorY = args[off + 6].asDouble(line),
+                rotationDeg = args[off + 7].asDouble(line), scaleX = args[off + 8].asDouble(line),
+                scaleY = args[off + 9].asDouble(line), alpha = args[off + 10].asDouble(line), additive = args[off + 11].asBool(line)
             )
-            FluxCanvasMethod.DRAW_CUSTOM_WALLPAPER -> canvas.drawCustomWallpaper(asRect(args[0], line))
+            FluxCanvasMethod.DRAW_CUSTOM_WALLPAPER -> canvas.drawCustomWallpaper(asRect(args[off], line))
         }
         return FluxValue.Null
     }
 
-    fun evalPathMethod(path: DashPath, method: FluxPathMethod, args: List<FluxValue>, line: Int): FluxValue {
-        when (method) {
-            FluxPathMethod.MOVE_TO -> path.moveTo(args[0].asDouble(line), args[1].asDouble(line))
-            FluxPathMethod.LINE_TO -> path.lineTo(args[0].asDouble(line), args[1].asDouble(line))
-            FluxPathMethod.QUAD_TO -> path.quadTo(args[0].asDouble(line), args[1].asDouble(line), args[2].asDouble(line), args[3].asDouble(line))
-            FluxPathMethod.ADD_RECT -> path.addRect(asRect(args[0], line))
-            FluxPathMethod.ADD_ROUNDED_RECT -> path.addRoundedRect(asRect(args[0], line), args[1].asDouble(line))
-            FluxPathMethod.ADD_PATH -> path.addPath(asPath(args[0], line))
-            FluxPathMethod.CLOSE -> path.close()
+    fun getHostDouble(obj: Any, name: String, line: Int): Double = when (obj) {
+        is DashPoint -> when (name) {
+            "x" -> obj.x; "y" -> obj.y
+            else -> unknownProp(name, line)
         }
-        return FluxValue.Null
+        is DashRect -> when (name) {
+            "x" -> obj.x; "y" -> obj.y
+            "width" -> obj.width; "height" -> obj.height
+            "minX" -> obj.minX; "minY" -> obj.minY
+            "maxX" -> obj.maxX; "maxY" -> obj.maxY
+            "midX" -> obj.midX; "midY" -> obj.midY
+            else -> unknownProp(name, line)
+        }
+        is DashColor -> when (name) {
+            "r" -> obj.r; "g" -> obj.g; "b" -> obj.b; "a" -> obj.a
+            else -> unknownProp(name, line)
+        }
+        is DashScaleMetrics -> when (name) {
+            "widthScale" -> obj.widthScale; "heightScale" -> obj.heightScale
+            "geomScale" -> obj.geomScale; "fontScale" -> obj.fontScale
+            else -> getHostProperty(obj, name, line).asDouble(line)
+        }
+        is DashScreenProfile -> when (name) {
+            "width" -> obj.width; "height" -> obj.height; "physicalInches" -> obj.physicalInches
+            "topInset" -> obj.topInset; "bottomInset" -> obj.bottomInset
+            "leftInset" -> obj.leftInset; "rightInset" -> obj.rightInset
+            else -> getHostProperty(obj, name, line).asDouble(line)
+        }
+        is DashThemeContext -> when (name) {
+            "now" -> obj.now
+            else -> getHostProperty(obj, name, line).asDouble(line)
+        }
+        is SlotPlacement -> when (name) {
+            "alpha" -> obj.alpha; "scale" -> obj.scale
+            else -> getHostProperty(obj, name, line).asDouble(line)
+        }
+        is ResponsiveStage -> when (name) {
+            "navMixEase" -> obj.navMixEase; "navSlideOffsetX" -> obj.navSlideOffsetX
+            else -> getHostProperty(obj, name, line).asDouble(line)
+        }
+        is ReactiveThemeState -> when (name) {
+            "lastStamp" -> obj.lastStamp; "dt" -> obj.dt
+            "navMix" -> obj.navMix; "powerMix" -> obj.powerMix; "bleMix" -> obj.bleMix
+            "batteryMix" -> obj.batteryMix; "tireMix" -> obj.tireMix; "gearMix" -> obj.gearMix; "nitroMix" -> obj.nitroMix
+            "wallpaperRideMix" -> obj.wallpaperRideMix; "wallpaperRideTarget" -> obj.wallpaperRideTarget
+            "gearShiftElapsedSec" -> obj.gearShiftElapsedSec; "gearShiftProgress" -> obj.gearShiftProgress; "gearShiftPulse" -> obj.gearShiftPulse
+            "speedFrac" -> obj.speedFrac; "loadOutFrac" -> obj.loadOutFrac; "loadRegenFrac" -> obj.loadRegenFrac; "loadHoldFrac" -> obj.loadHoldFrac
+            "scaleKW" -> obj.scaleKW; "redlineGlow" -> obj.redlineGlow; "batFrac" -> obj.batFrac; "deltaSpeedFrac" -> obj.deltaSpeedFrac
+            "headingSmooth" -> obj.headingSmooth; "gPeak" -> obj.gPeak; "gPeakStamp" -> obj.gPeakStamp; "ambientPhase" -> obj.ambientPhase
+            "warpPhase" -> obj.warpPhase; "starPhase" -> obj.starPhase; "railPulsePhase" -> obj.railPulsePhase
+            "lastHeading" -> obj.lastHeading; "rollOffset" -> obj.rollOffset; "warpSurge" -> obj.warpSurge
+            "lastValidPowerWatts" -> obj.lastValidPowerWatts
+            "powerDialWattsSmooth" -> obj.powerDialWattsSmooth; "powerDialGSmooth" -> obj.powerDialGSmooth
+            "powerDialNeedleFrac" -> obj.powerDialNeedleFrac; "powerDialGearHoldSec" -> obj.powerDialGearHoldSec
+            "rheoPeakHoldSec" -> obj.rheoPeakHoldSec; "rheoW1" -> obj.rheoW1; "rheoW2" -> obj.rheoW2; "rheoW3" -> obj.rheoW3
+            "rheoSliderPos" -> obj.rheoSliderPos
+            else -> getHostProperty(obj, name, line).asDouble(line)
+        }
+        is PowerReading -> when (name) {
+            "outputScale" -> obj.outputScale; "regenScale" -> obj.regenScale
+            "outputFrac" -> obj.outputFrac; "regenFrac" -> obj.regenFrac; "holdFrac" -> obj.holdFrac
+            "flash" -> obj.flash
+            else -> getHostProperty(obj, name, line).asDouble(line)
+        }
+        is TelemetrySnapshot -> when (name) {
+            "speedKmh" -> obj.speedKmh; "maxSpeedKmh" -> obj.maxSpeedKmh; "avgSpeedKmh" -> obj.avgSpeedKmh
+            "tripDistanceKm" -> obj.tripDistanceKm; "tripDurationSec" -> obj.tripDurationSec
+            "altitudeMeters" -> obj.altitudeMeters; "headingDegrees" -> obj.headingDegrees
+            "gpsAccuracyMeters" -> obj.gpsAccuracyMeters; "longitudinalG" -> obj.longitudinalG
+            "peakPowerWatts" -> obj.peakPowerWatts; "peakRegenWatts" -> obj.peakRegenWatts
+            "batteryLevel" -> obj.batteryLevel; "maxScaleKmh" -> obj.maxScaleKmh
+            "leanAngleDeg" -> obj.leanAngleDeg; "maxLeftLeanDeg" -> obj.maxLeftLeanDeg; "maxRightLeanDeg" -> obj.maxRightLeanDeg
+            "displayedTripDistanceKm" -> obj.displayedTripDistanceKm; "displayedTripDurationSec" -> obj.displayedTripDurationSec
+            else -> getHostProperty(obj, name, line).asDouble(line)
+        }
+        is NitroOverlayFXState -> when (name) {
+            "lastStamp" -> obj.lastStamp; "dt" -> obj.dt; "activeMix" -> obj.activeMix
+            "strobeMix" -> obj.strobeMix; "edgeSteadyMix" -> obj.edgeSteadyMix
+            "shuttleMix" -> obj.shuttleMix; "takeoverMix" -> obj.takeoverMix
+            "entryElapsed" -> obj.entryElapsed; "effectTime" -> obj.effectTime
+            "ignitionFlash" -> obj.ignitionFlash; "shuttlePhase" -> obj.shuttlePhase
+            "strobePhase" -> obj.strobePhase; "smoothedIntensity" -> obj.smoothedIntensity
+            else -> getHostProperty(obj, name, line).asDouble(line)
+        }
+        else -> getHostProperty(obj, name, line).asDouble(line)
     }
 
     fun getHostProperty(obj: Any, name: String, line: Int): FluxValue = when (obj) {
@@ -1096,55 +1205,61 @@ object FluxHostBindings {
         ((v as? FluxValue.HostVal)?.obj as? T)
             ?: throw FluxVMException(FluxVMException.Kind.RUNTIME_ERROR, "第 $line 行运行错误：期望 $label 参数")
 
-    private fun asCanvas(v: FluxValue, line: Int): DashCanvas = unwrap(v, "DashCanvas", line)
-    private fun asPath(v: FluxValue, line: Int): DashPath = unwrap(v, "DashPath", line)
-    private fun asColor(v: FluxValue, line: Int): DashColor = unwrap(v, "DashColor", line)
-    private fun asPoint(v: FluxValue, line: Int): DashPoint = unwrap(v, "DashPoint", line)
-    private fun asRect(v: FluxValue, line: Int): DashRect = unwrap(v, "DashRect", line)
-    private fun asScreen(v: FluxValue, line: Int): DashScreenProfile = unwrap(v, "DashScreenProfile", line)
-    private fun asMetrics(v: FluxValue, line: Int): DashScaleMetrics = unwrap(v, "DashScaleMetrics", line)
-    private fun asReactiveState(v: FluxValue, line: Int): ReactiveThemeState = unwrap(v, "ReactiveThemeState", line)
-    private fun asPowerFX(v: FluxValue, line: Int): PowerFXState = unwrap(v, "PowerFXState", line)
-    private fun asPowerReading(v: FluxValue, line: Int): PowerReading = unwrap(v, "PowerReading", line)
-    private fun asPalette(v: FluxValue, line: Int): DashThemePalette = unwrap(v, "DashThemePalette", line)
-    private fun asThemeCtx(v: FluxValue, line: Int): DashThemeContext = unwrap(v, "DashThemeContext", line)
-    private fun asSlot(v: FluxValue, line: Int): SlotPlacement = unwrap(v, "SlotPlacement", line)
-    private fun asBattery(v: FluxValue, line: Int): BatteryPresentation = unwrap(v, "BatteryPresentation", line)
-    private fun asTelemetry(v: FluxValue, line: Int): TelemetrySnapshot = unwrap(v, "TelemetrySnapshot", line)
-    private fun asNavHUD(v: FluxValue, line: Int): NavigationHUDState = unwrap(v, "NavigationHUDState", line)
-    private fun asNitroFX(v: FluxValue, line: Int): NitroOverlayFXState = unwrap(v, "NitroOverlayFXState", line)
-    private fun asNitroCtx(v: FluxValue, line: Int): NitroEffectContext = unwrap(v, "NitroEffectContext", line)
+    internal fun asCanvas(v: FluxValue, line: Int): DashCanvas = unwrap(v, "DashCanvas", line)
+    internal fun asPath(v: FluxValue, line: Int): DashPath = unwrap(v, "DashPath", line)
+    internal fun asColor(v: FluxValue, line: Int): DashColor = unwrap(v, "DashColor", line)
+    internal fun asPoint(v: FluxValue, line: Int): DashPoint = unwrap(v, "DashPoint", line)
+    internal fun asRect(v: FluxValue, line: Int): DashRect = unwrap(v, "DashRect", line)
+    internal fun asScreen(v: FluxValue, line: Int): DashScreenProfile = unwrap(v, "DashScreenProfile", line)
+    internal fun asMetrics(v: FluxValue, line: Int): DashScaleMetrics = unwrap(v, "DashScaleMetrics", line)
+    internal fun asReactiveState(v: FluxValue, line: Int): ReactiveThemeState = unwrap(v, "ReactiveThemeState", line)
+    internal fun asPowerFX(v: FluxValue, line: Int): PowerFXState = unwrap(v, "PowerFXState", line)
+    internal fun asPowerReading(v: FluxValue, line: Int): PowerReading = unwrap(v, "PowerReading", line)
+    internal fun asPalette(v: FluxValue, line: Int): DashThemePalette = unwrap(v, "DashThemePalette", line)
+    internal fun asThemeCtx(v: FluxValue, line: Int): DashThemeContext = unwrap(v, "DashThemeContext", line)
+    internal fun asSlot(v: FluxValue, line: Int): SlotPlacement = unwrap(v, "SlotPlacement", line)
+    internal fun asBattery(v: FluxValue, line: Int): BatteryPresentation = unwrap(v, "BatteryPresentation", line)
+    internal fun asTelemetry(v: FluxValue, line: Int): TelemetrySnapshot = unwrap(v, "TelemetrySnapshot", line)
+    internal fun asNavHUD(v: FluxValue, line: Int): NavigationHUDState = unwrap(v, "NavigationHUDState", line)
+    internal fun asNitroFX(v: FluxValue, line: Int): NitroOverlayFXState = unwrap(v, "NitroOverlayFXState", line)
+    internal fun asNitroCtx(v: FluxValue, line: Int): NitroEffectContext = unwrap(v, "NitroEffectContext", line)
 
-    private fun asDoubleList(v: FluxValue, line: Int): List<Double> {
+    internal fun asDoubleList(v: FluxValue, line: Int): List<Double> {
         val box = (v as? FluxValue.ArrayVal)?.box
             ?: throw FluxVMException(FluxVMException.Kind.RUNTIME_ERROR, "第 $line 行运行错误：期望 [Double]")
-        return box.elements.map { it.asDouble(line) }
+        val elems = box.elements
+        val out = ArrayList<Double>(elems.size)
+        for (i in 0 until elems.size) out.add(elems[i].asDouble(line))
+        return out
     }
 
-    private fun asColorList(v: FluxValue, line: Int): List<DashColor> {
+    internal fun asColorList(v: FluxValue, line: Int): List<DashColor> {
         val box = (v as? FluxValue.ArrayVal)?.box
             ?: throw FluxVMException(FluxVMException.Kind.RUNTIME_ERROR, "第 $line 行运行错误：期望 [DashColor]")
-        return box.elements.map { asColor(it, line) }
+        val elems = box.elements
+        val out = ArrayList<DashColor>(elems.size)
+        for (i in 0 until elems.size) out.add(asColor(elems[i], line))
+        return out
     }
 
-    private fun asFontWeight(v: FluxValue, line: Int): DashFontWeight = when ((v as? FluxValue.HostEnumVal)?.caseName) {
+    internal fun asFontWeight(v: FluxValue, line: Int): DashFontWeight = when ((v as? FluxValue.HostEnumVal)?.caseName) {
         "medium" -> DashFontWeight.MEDIUM; "semibold" -> DashFontWeight.SEMIBOLD
         "bold" -> DashFontWeight.BOLD; "heavy" -> DashFontWeight.HEAVY
         else -> throw FluxVMException(FluxVMException.Kind.RUNTIME_ERROR, "第 $line 行运行错误：期望 DashFontWeight")
     }
-    private fun asFontDesign(v: FluxValue, line: Int): DashFontDesign = when ((v as? FluxValue.HostEnumVal)?.caseName) {
+    internal fun asFontDesign(v: FluxValue, line: Int): DashFontDesign = when ((v as? FluxValue.HostEnumVal)?.caseName) {
         "standard" -> DashFontDesign.STANDARD; "mecha" -> DashFontDesign.MECHA; "serifOS" -> DashFontDesign.SERIF_OS
         else -> throw FluxVMException(FluxVMException.Kind.RUNTIME_ERROR, "第 $line 行运行错误：期望 DashFontDesign")
     }
-    private fun asTextAlign(v: FluxValue, line: Int): DashTextAlign = when ((v as? FluxValue.HostEnumVal)?.caseName) {
+    internal fun asTextAlign(v: FluxValue, line: Int): DashTextAlign = when ((v as? FluxValue.HostEnumVal)?.caseName) {
         "left" -> DashTextAlign.LEFT; "center" -> DashTextAlign.CENTER; "right" -> DashTextAlign.RIGHT
         else -> throw FluxVMException(FluxVMException.Kind.RUNTIME_ERROR, "第 $line 行运行错误：期望 DashTextAlign")
     }
-    private fun asLineCap(v: FluxValue, line: Int): DashLineCap = when ((v as? FluxValue.HostEnumVal)?.caseName) {
+    internal fun asLineCap(v: FluxValue, line: Int): DashLineCap = when ((v as? FluxValue.HostEnumVal)?.caseName) {
         "butt" -> DashLineCap.BUTT; "round" -> DashLineCap.ROUND; "square" -> DashLineCap.SQUARE
         else -> throw FluxVMException(FluxVMException.Kind.RUNTIME_ERROR, "第 $line 行运行错误：期望 DashLineCap")
     }
-    private fun asLineJoin(v: FluxValue, line: Int): DashLineJoin = when ((v as? FluxValue.HostEnumVal)?.caseName) {
+    internal fun asLineJoin(v: FluxValue, line: Int): DashLineJoin = when ((v as? FluxValue.HostEnumVal)?.caseName) {
         "miter" -> DashLineJoin.MITER; "round" -> DashLineJoin.ROUND; "bevel" -> DashLineJoin.BEVEL
         else -> throw FluxVMException(FluxVMException.Kind.RUNTIME_ERROR, "第 $line 行运行错误：期望 DashLineJoin")
     }

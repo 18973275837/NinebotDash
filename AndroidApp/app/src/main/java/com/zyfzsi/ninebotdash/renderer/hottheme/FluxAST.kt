@@ -277,6 +277,7 @@ enum class FluxHostConstant {
 data class FluxCompiledStruct(
     val name: String,
     val isClass: Boolean,
+    val hasMutableFields: Boolean,
     val fieldNames: List<String>,
     val defaultExprs: List<FluxResolvedExpr?>,
     val computedPropFuncs: Map<String, Int>
@@ -303,13 +304,27 @@ data class FluxCompiledFunc(
 
 sealed class FluxResolvedExpr {
     object NilLit : FluxResolvedExpr()
-    data class BoolLit(val value: Boolean) : FluxResolvedExpr()
-    data class IntLit(val value: Int) : FluxResolvedExpr()
-    data class DoubleLit(val value: Double) : FluxResolvedExpr()
-    data class StringLit(val value: String) : FluxResolvedExpr()
-    data class HostEnum(val typeName: String, val caseName: String) : FluxResolvedExpr()
-    data class UserEnum(val enumTypeId: Int, val caseIndex: Int) : FluxResolvedExpr()
-    data class HostConst(val constant: FluxHostConstant) : FluxResolvedExpr()
+    data class BoolLit(val value: Boolean) : FluxResolvedExpr() {
+        @JvmField val boxed: FluxValue = FluxValue.boolOf(value)
+    }
+    data class IntLit(val value: Int) : FluxResolvedExpr() {
+        @JvmField val boxed: FluxValue = FluxValue.intOf(value)
+    }
+    data class DoubleLit(val value: Double) : FluxResolvedExpr() {
+        @JvmField val boxed: FluxValue = FluxValue.doubleOf(value)
+    }
+    data class StringLit(val value: String) : FluxResolvedExpr() {
+        @JvmField val boxed: FluxValue = FluxValue.StringVal(value)
+    }
+    data class HostEnum(val typeName: String, val caseName: String) : FluxResolvedExpr() {
+        @JvmField val boxed: FluxValue = FluxValue.HostEnumVal(typeName, caseName)
+    }
+    data class UserEnum(val enumTypeId: Int, val caseIndex: Int) : FluxResolvedExpr() {
+        @JvmField val boxed: FluxValue = FluxValue.UserEnumVal(enumTypeId, caseIndex)
+    }
+    data class HostConst(val constant: FluxHostConstant) : FluxResolvedExpr() {
+        @JvmField val boxed: FluxValue = FluxHostBindings.evalConstant(constant)
+    }
     data class LoadLocal(val slot: Int) : FluxResolvedExpr()
     data class LoadGlobal(val slot: Int) : FluxResolvedExpr()
     data class StringInterp(val parts: List<FluxResolvedExpr>) : FluxResolvedExpr()

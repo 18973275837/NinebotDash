@@ -140,6 +140,7 @@ object FluxCompiler {
                     FluxCompiledStruct(
                         name = s.name,
                         isClass = s.isClass,
+                        hasMutableFields = info.storedFields.any { it.isVar },
                         fieldNames = info.storedFields.map { it.name },
                         defaultExprs = defs,
                         computedPropFuncs = compFuncs

@@ -409,4 +409,45 @@ class FluxVmParityTest {
         val badNitroErr = FluxRuntime.renderNitro(badNitroInst, "hot.test.bad", RecordingDashCanvas(), nitroCtx)
         assertNotNull("NitroOverlayFXState.activeMix should stay read-only", badNitroErr)
     }
+
+    @Test
+    fun mutableStructPreservesValueSemanticsWhileImmutableStructElidesCopies() {
+        val src = """
+            import Foundation
+            private struct MutablePair {
+                var x: Double
+                let y: Double
+            }
+            private struct ImmutablePair {
+                let x: Double
+                let y: Double
+            }
+            private func mutateCopy(_ p: MutablePair) -> Double {
+                var q = p
+                q.x = q.x + 10.0
+                return q.x + q.y
+            }
+            private func sumImmutable(_ p: ImmutablePair) -> Double {
+                return p.x + p.y
+            }
+            public func drawSemantics(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
+                let a = MutablePair(x: 3.0, y: 4.0)
+                let after = mutateCopy(a)
+                let b = ImmutablePair(x: 5.0, y: 6.0)
+                let imm = sumImmutable(b)
+                reactiveFX.gearShiftProgress = a.x * 100.0 + after
+                reactiveFX.gearShiftPulse = imm
+            }
+        """.trimIndent()
+        val prog = FluxCompiler.compile(src, "drawSemantics")
+        assertTrue(prog.structs.first { it.name == "MutablePair" }.hasMutableFields)
+        assertTrue(!prog.structs.first { it.name == "ImmutablePair" }.hasMutableFields)
+        val inst = FluxRuntime.instantiate(prog)
+        val rfx = ReactiveThemeState()
+        val err = FluxRuntime.renderTheme(inst, "hot.test.semantics", RecordingDashCanvas(), PowerFXState(), rfx, TelemetrySnapshot())
+        assertNull(err)
+        // a.x must stay 3.0 (not mutated to 13.0), after = 13.0 + 4.0 = 17.0 -> 317.0
+        assertEquals(317.0, rfx.gearShiftProgress, 1e-4)
+        assertEquals(11.0, rfx.gearShiftPulse, 1e-4)
+    }
 }
