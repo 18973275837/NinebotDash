@@ -28,7 +28,7 @@ my-ninebot-theme/
 ├── preview.jpg             # 可选：市场卡片预览图（推荐 848×480 JPEG，<= 200 KB）
 ├── assets/                 # 可选：贴图资源目录（支持 .png / .jpg / .jpeg / .webp）
 │   └── badge.png           # 源码中直接写 canvas.drawImage(name: "badge", ...)
-└── LICENSE                 # GPL-3.0-only 协议文件
+└── LICENSE                 # 可选：协议文件（支持 UNLICENSED / MIT / GPL-3.0-only 等，也可不附）
 ```
 
 ### 1. `theme.json`（Schema v1）
@@ -72,7 +72,8 @@ my-ninebot-theme/
 }
 ```
 
-> `tags` 可选值（最多 3 个）：`racing`（竞速）、`mechanical`（机械）、`scifi`（科幻）、`minimal`（极简）、`pixel`（像素）、`navigation`（导航）。
+> `tags` 可选值（最多 3 个）：`racing`（竞速）、`mechanical`（机械）、`scifi`（科幻）、`minimal`（极简）、`pixel`（像素）、`navigation`（导航）。  
+> `license` 为可选字段，协议由作者自由决定（如 `"UNLICENSED"`、`"MIT"`、`"GPL-3.0-only"` 等，省略时在官方索引中默认记为 `"UNLICENSED"`）。
 
 ### 2. 零配置单文件模式（无 `theme.json`）
 
@@ -174,7 +175,7 @@ python3 Tools/theme_pkg.py pack ./my_neon_theme -o ./neon_pulse-v1.0.0.ndtheme
 }
 ```
 
-> **收录红线**：与内置社区主题一致，作品须为作者原创并遵循 `GPL-3.0-only` 开源许可，不含未经授权的第三方车企商标 Logo、动漫/游戏版权素材或商业引流外链（`authorUrl` 仅允许填写 `https://github.com/<username>`）。
+> **收录说明**：索引仓仅收录作者仓库地址，协议与题材均由作者自行决定（允许 `UNLICENSED` 或任意开源协议，不强制附带 `LICENSE` 文件，也允许同人及第三方 IP 题材）；`authorUrl` 仅允许填写代码托管主页（GitHub / Gitee / GitCode / AtomGit），不得包含微信/QQ/商业引流外链。
 
 PR 通过 `Verify Theme Submission` 自动检查并合并后，`Publish Registry Index` 会自动：
 1. 拉取你指定的 `repo` 与 `ref`，校验清单、配额、图片尺寸与安全红线；

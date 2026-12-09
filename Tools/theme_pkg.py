@@ -299,22 +299,23 @@ def cmd_init(args: argparse.Namespace) -> int:
     entry_file = f"{pascal}Theme.swift"
     entry_fn = f"draw{pascal}Theme"
 
+    license_str = (args.license or "").strip() or "UNLICENSED"
     manifest = {
         "schemaVersion": 1,
         "id": theme_id,
         "version": "1.0.0",
-        "minAppVersion": "1.7.0",
+        "minAppVersion": "1.6.8",
         "name": args.name,
         "shortTag": theme_id[:8].upper(),
         "subtitle": f"{args.name} · 自定义热加载仪表",
         "description": f"由 {args.author} 创作的 NinebotDash 响应式矢量热加载主题。",
         "author": args.author,
         "authorUrl": args.author_url or f"https://github.com/{args.author}",
-        "license": "GPL-3.0-only",
+        "license": license_str,
         "appearance": "dark",
         "brands": ["all"],
         "screens": ["all"],
-        "tags": ["cyber"],
+        "tags": ["scifi"],
         "entryFile": entry_file,
         "entry": entry_fn,
         "assets": [],
@@ -333,9 +334,9 @@ def cmd_init(args: argparse.Namespace) -> int:
     }
     (out_dir / "theme.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
+    spdx_line = "" if license_str.upper() == "UNLICENSED" else f"// SPDX-License-Identifier: {license_str}\n"
     swift_code = f"""// Copyright (c) 2026 {args.author}
-// SPDX-License-Identifier: GPL-3.0-only
-
+{spdx_line}
 // @ninebot-theme
 // id: {theme_id}
 // name: {args.name}
@@ -480,6 +481,7 @@ def main() -> int:
     p_init.add_argument("--name", required=True, help="主题展示名称")
     p_init.add_argument("--author", required=True, help="作者署名")
     p_init.add_argument("--author-url", default="", help="作者 GitHub/Gitee 主页链接")
+    p_init.add_argument("--license", default="UNLICENSED", help="协议标识（默认 UNLICENSED，也可填 MIT / GPL-3.0-only 等）")
     p_init.set_defaults(func=cmd_init)
 
     p_val = sub.add_parser("validate", help="校验主题目录或 .zip/.ndtheme 压缩包")

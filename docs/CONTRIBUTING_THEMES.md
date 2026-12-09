@@ -16,7 +16,7 @@
 
 ## 一、内置主题（路线 B）收录机制与基本红线
 
-> 如选择 **路线 A（官方热加载主题市场）**，可直接跳转阅读 [**HOT_THEME_REPO_SPEC.md**](HOT_THEME_REPO_SPEC.md) 与官方索引仓 [**`zyfzsi/NinebotDash-Themes`**](https://github.com/zyfzsi/NinebotDash-Themes)；以下为合入主仓库内置发布的收录红线（版权原创与 `GPL-3.0-only` 红线对路线 A 同样适用）：
+> 如选择 **路线 A（官方热加载主题市场）**，可直接跳转阅读 [**HOT_THEME_REPO_SPEC.md**](HOT_THEME_REPO_SPEC.md) 与官方索引仓 [**`zyfzsi/NinebotDash-Themes`**](https://github.com/zyfzsi/NinebotDash-Themes)（路线 A 代码留在作者独立仓库，允许 `UNLICENSED` 及同人/第三方 IP 题材；以下规范仅适用于合入本主仓库随安装包内置分发的路线 B）：
 
 | 规则项 | 要求说明 |
 | :--- | :--- |
