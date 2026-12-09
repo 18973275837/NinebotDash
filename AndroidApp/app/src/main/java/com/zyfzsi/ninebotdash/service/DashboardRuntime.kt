@@ -45,6 +45,7 @@ import com.zyfzsi.ninebotdash.core.ble.NinebotTFTNaviThemeAppearance
 import com.zyfzsi.ninebotdash.core.ble.NinebotTFTNaviThemeMode
 import com.zyfzsi.ninebotdash.core.ble.NinebotTFTProjectionMode
 import com.zyfzsi.ninebotdash.core.ble.NinebotTFTProjectionState
+import com.zyfzsi.ninebotdash.core.ble.NinebotVehicleBootGuard
 import com.zyfzsi.ninebotdash.core.ble.NinebotVehicleProfile
 import com.zyfzsi.ninebotdash.core.ble.VehicleBLETelemetry
 import com.zyfzsi.ninebotdash.core.bms.BMSConfig
@@ -539,6 +540,17 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     private var userCancelledStreamP2pRecovery: Boolean = false
     @Volatile
     private var needsTftReopenAfterP2pRecovery: Boolean = false
+    private val autoWakeDelayLock = Any()
+    private val vehicleBootGuard = NinebotVehicleBootGuard()
+    private var autoCastDelayRunnable: Runnable? = null
+    private var autoCastDelayTargetKey: String? = null
+    private var autoCastDelayTargetUptime: Double = Double.NEGATIVE_INFINITY
+    private var autoCastDelayEpoch: Long = 0L
+    private var autoBleP2pDelayRunnable: Runnable? = null
+    private var autoBleP2pDelayTargetUptime: Double = Double.NEGATIVE_INFINITY
+    private var autoBleP2pDelayEpoch: Long = 0L
+    @Volatile
+    private var lastManualStreamStartUptime: Double = Double.NEGATIVE_INFINITY
     @Volatile
     private var userManuallyDisconnectedBle: Boolean = false
     @Volatile
@@ -1669,6 +1681,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             } else {
                 maybeAutoConnectBleOnForeground("已开启自动联动")
             }
+        } else {
+            cancelPendingAutoCastDelay()
+            cancelPendingAutoBleP2pDelay()
         }
     }
 
@@ -1786,6 +1801,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     }
 
     fun cancelPendingP2pReconnect(userInitiated: Boolean = true) {
+        cancelPendingAutoBleP2pDelay()
         val wasActive = pendingStreamStartAfterP2pReconnect || _uiState.value.p2pState.isConnecting
         if (!wasActive) return
         if (userInitiated) {
@@ -1812,8 +1828,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
     }
 
-    fun startNinebotStreaming(forceUnverifiedP2p: Boolean = false) {
+    fun startNinebotStreaming(forceUnverifiedP2p: Boolean = false, isAutoInitiated: Boolean = false) {
         refreshLocalIp()
+        cancelPendingAutoCastDelay()
+        cancelPendingAutoBleP2pDelay()
         val model = _uiState.value.dashboardModel
         val endpoint = linkManager.resolveEndpoint()
         val p2pState = _uiState.value.p2pState
@@ -1860,6 +1878,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         stoppedByDashboardExitP2pKey = null
         confirmedPowerOffSinceDashboardExit = false
         lastIdle5013Reachable = null
+        lastManualStreamStartUptime = if (isAutoInitiated) Double.NEGATIVE_INFINITY else uptimeSec()
         wasStreamHeartbeatConnected = false
         userCancelledStreamP2pRecovery = false
         needsTftReopenAfterP2pRecovery = false
@@ -1939,10 +1958,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 }
             }
             wasStreamHeartbeatConnected = false
+            lastManualStreamStartUptime = Double.NEGATIVE_INFINITY
             lastNotifStatusText = null
             lastNotifModelTitle = null
             lastNotifUptimeSec = Double.NEGATIVE_INFINITY
             setPendingStreamAfterP2p(false)
+            cancelPendingAutoCastDelay()
+            cancelPendingAutoBleP2pDelay()
             cancelStreamP2pRecovery(resetAttempt = true)
             needsTftReopenAfterP2pRecovery = false
             if (!p2p.isGroupFormed && p2p.isConnecting) {
@@ -1987,6 +2009,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     }
     fun disconnectP2pGroup() {
         userCancelledStreamP2pRecovery = true
+        cancelPendingAutoCastDelay()
+        cancelPendingAutoBleP2pDelay()
         cancelStreamP2pRecovery(resetAttempt = true)
         needsTftReopenAfterP2pRecovery = false
         setPendingStreamAfterP2p(false)
@@ -2110,6 +2134,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             return
         }
         advancePairingSessionEpoch()
+        cancelPendingAutoCastDelay()
+        cancelPendingAutoBleP2pDelay()
         bleTransport.stopScan()
         userManuallyDisconnectedBle = false
         autoBleConnectInFlight = false
@@ -2139,6 +2165,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             return
         }
         advancePairingSessionEpoch()
+        cancelPendingAutoCastDelay()
+        cancelPendingAutoBleP2pDelay()
         bleTransport.stopScan()
         userManuallyDisconnectedBle = false
         autoBleConnectInFlight = false
@@ -2440,7 +2468,12 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         bleTransport.controllerChannel.stopScan()
     }
 
-    private fun maybeAutoConnectAndCastOnP2p(goIp: String, name: String, ifaceName: String?) {
+    private fun maybeAutoConnectAndCastOnP2p(
+        goIp: String,
+        name: String,
+        ifaceName: String?,
+        triggerReason: String = "检测到九号 Wi-Fi Direct"
+    ) {
         val s = _uiState.value
         if (s.dashboardModel.brand != DashboardBrand.NINEBOT) return
         if (!s.hasEverConnectedBle || !s.autoConnectAndCastOnP2p) return
@@ -2454,12 +2487,43 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
         if (s.bleState is NinebotBLEConnectionState.KeyInvalid) return
 
+        val isPoweredOff = synchronized(autoWakeDelayLock) { vehicleBootGuard.isConfirmedPoweredOff } ||
+            s.bleTelemetry.effectiveVehiclePoweredOn == false
+        if (isPoweredOff) {
+            cancelPendingAutoCastDelay()
+            appendLog("[$triggerReason] 已连仪表 $name，但车辆当前处于关机/锁车状态，等待开机后再自动投屏", "P2P")
+            return
+        }
+
+        val now = uptimeSec()
+        val (bootWaitSec, targetUptime) = synchronized(autoWakeDelayLock) {
+            vehicleBootGuard.observeDashboardLink(goKey, now, armSettleIfNew = true)
+            vehicleBootGuard.remainingDelay(now) to vehicleBootGuard.bootReadyAtUptime
+        }
+        if (bootWaitSec > 0.05) {
+            bleClient.deferTFTWrites(bootWaitSec, reason = "车机启动缓冲")
+            if (!s.isBleActive && AndroidBleTransport.hasPermissions(appContext)) {
+                connectBle(disableDemoImmediately = false, isAutoInitiated = true)
+            }
+            scheduleDelayedAutoCastOnP2p(
+                goKey = goKey,
+                goIp = goIp,
+                name = name,
+                ifaceName = ifaceName,
+                targetUptime = targetUptime,
+                delaySec = bootWaitSec,
+                triggerReason = triggerReason
+            )
+            return
+        }
+
+        cancelPendingAutoCastDelay()
         if (s.linkMode != LinkMode.WIFI_DIRECT_P2P) {
             setLinkMode(LinkMode.WIFI_DIRECT_P2P)
         }
         autoTriggeredP2pKey = goKey
-        appendLog("检测到已连接九号 Wi-Fi Direct（$name · $goIp）且存在有效蓝牙密钥，自动连接蓝牙并开启投屏", "P2P")
-        startNinebotStreaming()
+        appendLog("[$triggerReason] 检测到已连接九号 Wi-Fi Direct（$name · $goIp）且存在有效蓝牙密钥，自动连接蓝牙并开启投屏", "P2P")
+        startNinebotStreaming(isAutoInitiated = true)
     }
 
     private val bleCredentialLock = Any()
@@ -3673,14 +3737,20 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                         cur.hasEverConnectedBle &&
                         cur.bleProjectionTriggerEnabled &&
                         cur.bleState.isConnected &&
+                        cur.bleTelemetry.effectiveVehiclePoweredOn != false &&
                         (cur.tftProjectionState is NinebotTFTProjectionState.NoAckFallback || shouldReopenAfterRecovery)
                     ) {
                         needsTftReopenAfterP2pRecovery = false
-                        bleClient.requestTFTProjectionStart(cur.bleProjectionMode, resetDashboardExit = false)
+                        val settleDelay = NinebotVehicleBootGuard.DEFAULT_SETTLE_DELAY_SEC
+                        bleClient.requestTFTProjectionStart(
+                            cur.bleProjectionMode,
+                            resetDashboardExit = false,
+                            delaySec = settleDelay
+                        )
                         reopenNote = if (shouldReopenAfterRecovery) {
-                            "仪表 5013 心跳已随直连恢复上线，自动补发 0x23:0x71 开屏指令"
+                            String.format(Locale.US, "仪表 5013 心跳已随直连恢复上线，将在 %.1fs 后补发 0x23:0x71 开屏指令", settleDelay)
                         } else {
-                            "仪表 5013 心跳已上线，自动补发一次 0x23:0x71 开屏指令"
+                            String.format(Locale.US, "仪表 5013 心跳已上线，将在 %.1fs 后补发一次 0x23:0x71 开屏指令", settleDelay)
                         }
                     }
                 }
@@ -3748,7 +3818,18 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             appendLog("Wi-Fi Direct 已直连仪表 $name ($goIp$ifaceNote)", "P2P")
             val cur = _uiState.value
             val startFromPendingTap = pendingStreamStartAfterP2pReconnect
+            val startFromBleAuto = pendingAutoP2pTriggeredByBle
             setPendingStreamAfterP2p(false)
+            if (cur.dashboardModel.brand == DashboardBrand.NINEBOT) {
+                val goKey = "$goIp|${ifaceName ?: ""}"
+                synchronized(autoWakeDelayLock) {
+                    vehicleBootGuard.observeDashboardLink(
+                        sessionKey = goKey,
+                        now = uptimeSec(),
+                        armSettleIfNew = !(startFromPendingTap && startFromBleAuto)
+                    )
+                }
+            }
             if (cur.dashboardModel.brand == DashboardBrand.ZEEHO) {
                 streamer.setP2pGroupFormed(true)
                 if (cur.isStreamingToNinebot && cur.linkMode == LinkMode.WIFI_DIRECT_P2P) {
@@ -3776,26 +3857,45 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                         latest.isStreamingToNinebot &&
                         latest.hasEverConnectedBle &&
                         latest.bleProjectionTriggerEnabled &&
-                        latest.bleState.isConnected
+                        latest.bleState.isConnected &&
+                        latest.bleTelemetry.effectiveVehiclePoweredOn != false
                     ) {
                         needsTftReopenAfterP2pRecovery = false
-                        bleClient.requestTFTProjectionStart(latest.bleProjectionMode, resetDashboardExit = false)
+                        bleClient.requestTFTProjectionStart(
+                            latest.bleProjectionMode,
+                            resetDashboardExit = false,
+                            delaySec = NinebotVehicleBootGuard.DEFAULT_SETTLE_DELAY_SEC
+                        )
                         didReopenTft = true
                     }
                 }
                 if (didReopenTft) {
-                    appendLog("Wi-Fi Direct 已重连恢复，自动补发 0x23:0x71 开屏指令确保仪表画面恢复", "BLE")
+                    appendLog(
+                        String.format(
+                            Locale.US,
+                            "Wi-Fi Direct 已重连恢复，将在 %.1fs 后补发 0x23:0x71 开屏指令确保仪表画面恢复",
+                            NinebotVehicleBootGuard.DEFAULT_SETTLE_DELAY_SEC
+                        ),
+                        "BLE"
+                    )
                 }
-            } else if (startFromPendingTap) {
+            } else if (startFromPendingTap && !startFromBleAuto) {
                 streamer.setP2pGroupFormed(true)
                 appendLog("一键重连仪表就绪，自动启动仪表投屏", "P2P")
-                startNinebotStreaming()
+                startNinebotStreaming(isAutoInitiated = false)
+            } else if (startFromPendingTap && startFromBleAuto) {
+                streamer.setP2pGroupFormed(true)
+                maybeAutoConnectAndCastOnP2p(goIp, name, ifaceName, triggerReason = "蓝牙自动直连仪表就绪")
             } else {
                 streamer.setP2pGroupFormed(true)
                 maybeAutoConnectAndCastOnP2p(goIp, name, ifaceName)
             }
         }
         linkManager.p2pManager.onDisconnected = {
+            synchronized(autoWakeDelayLock) {
+                vehicleBootGuard.observeDashboardLink(null, uptimeSec())
+            }
+            cancelPendingAutoCastDelay()
             userManuallyStoppedP2pKey = null
             stoppedByDashboardExitP2pKey = null
             confirmedPowerOffSinceDashboardExit = false
@@ -3869,6 +3969,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 if (connectedSN.isNotEmpty() && lastObservedVehicleSn != connectedSN) {
                     lastObservedVehicleSn = connectedSN
                     lastObservedVehiclePoweredOn = null
+                    synchronized(autoWakeDelayLock) { vehicleBootGuard.resetPowerMemory() }
                 }
                 synchronized(bleCredentialLock) {
                     val snap = _uiState.value
@@ -3949,7 +4050,18 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                             needsTftReopenAfterP2pRecovery = true
                             shouldRecoverStreamP2p = true
                         } else if (cur.hasEverConnectedBle && cur.bleProjectionTriggerEnabled) {
-                            bleClient.requestTFTProjectionStart(cur.bleProjectionMode, resetDashboardExit = false)
+                            if (cur.bleTelemetry.effectiveVehiclePoweredOn != false) {
+                                val delaySec = if (isRecentManualStreamStart(uptimeSec())) {
+                                    0.0
+                                } else {
+                                    NinebotVehicleBootGuard.DEFAULT_SETTLE_DELAY_SEC
+                                }
+                                bleClient.requestTFTProjectionStart(
+                                    cur.bleProjectionMode,
+                                    resetDashboardExit = false,
+                                    delaySec = delaySec
+                                )
+                            }
                         }
                     } else if (cur.dashboardModel.brand == DashboardBrand.NINEBOT && !cur.isStreamingToNinebot) {
                         shouldAutoReconnectP2p = true
@@ -3957,8 +4069,22 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 }
                 if (shouldRecoverStreamP2p) {
                     cancelStreamP2pRecovery(resetAttempt = true)
-                    scheduleStreamP2pRecovery("车辆蓝牙已连上，恢复投屏直连", immediate = true)
+                    val remainingWaitSec = synchronized(autoWakeDelayLock) { vehicleBootGuard.remainingDelay(uptimeSec()) }
+                    if (remainingWaitSec > 0.05) {
+                        scheduleStreamP2pRecovery(
+                            "车辆蓝牙已连上，等待车机稳定后恢复投屏直连",
+                            immediate = false,
+                            delayOverrideMs = (remainingWaitSec * 1000.0).toLong()
+                        )
+                    } else {
+                        scheduleStreamP2pRecovery("车辆蓝牙已连上，恢复投屏直连", immediate = true)
+                    }
                 } else if (shouldAutoReconnectP2p) {
+                    val snapNow = _uiState.value
+                    if (snapNow.hasEverConnectedBle && snapNow.autoConnectAndCastOnP2p) {
+                        synchronized(autoWakeDelayLock) { vehicleBootGuard.armBootSettle(uptimeSec()) }
+                        bleClient.deferTFTWrites(NinebotVehicleBootGuard.DEFAULT_SETTLE_DELAY_SEC, reason = "车机启动缓冲")
+                    }
                     maybeAutoReconnectP2pAfterBleConnected("车辆蓝牙已连上")
                 }
             } else if (!st.isConnected) {
@@ -3968,6 +4094,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     // an off->on power transition after link recovery still triggers auto-cast.
                     lastObservedVehiclePoweredOn = null
                     lastObservedVehicleSn = null
+                    synchronized(autoWakeDelayLock) { vehicleBootGuard.resetPowerMemory() }
                     autoBleConnectInFlight = false
                     disableDemoOnceBleConnects = false
                     userCancelledBleAutoP2p = false
@@ -4556,7 +4683,138 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
     }
 
-    private fun scheduleStreamP2pRecovery(reason: String, immediate: Boolean = false) {
+    private fun isRecentManualStreamStart(nowSec: Double): Boolean =
+        lastManualStreamStartUptime.isFinite() &&
+            nowSec >= lastManualStreamStartUptime &&
+            (nowSec - lastManualStreamStartUptime) <= 8.0
+
+    private fun cancelPendingAutoCastDelay() {
+        synchronized(autoWakeDelayLock) {
+            autoCastDelayEpoch += 1L
+            autoCastDelayRunnable?.let { mainHandler.removeCallbacks(it) }
+            autoCastDelayRunnable = null
+            autoCastDelayTargetKey = null
+            autoCastDelayTargetUptime = Double.NEGATIVE_INFINITY
+        }
+    }
+
+    private fun cancelPendingAutoBleP2pDelay() {
+        synchronized(autoWakeDelayLock) {
+            autoBleP2pDelayEpoch += 1L
+            autoBleP2pDelayRunnable?.let { mainHandler.removeCallbacks(it) }
+            autoBleP2pDelayRunnable = null
+            autoBleP2pDelayTargetUptime = Double.NEGATIVE_INFINITY
+        }
+    }
+
+    private fun scheduleDelayedAutoCastOnP2p(
+        goKey: String,
+        goIp: String,
+        name: String,
+        ifaceName: String?,
+        targetUptime: Double,
+        delaySec: Double,
+        triggerReason: String
+    ) {
+        val delayMs = (delaySec.coerceAtLeast(0.05) * 1000.0).toLong() + 20L
+        var taskToPost: Runnable? = null
+        synchronized(autoWakeDelayLock) {
+            if (autoCastDelayRunnable != null &&
+                autoCastDelayTargetKey == goKey &&
+                autoCastDelayTargetUptime >= targetUptime - 0.05
+            ) {
+                return
+            }
+            autoCastDelayEpoch += 1L
+            val expectedEpoch = autoCastDelayEpoch
+            autoCastDelayRunnable?.let { mainHandler.removeCallbacks(it) }
+            autoCastDelayTargetKey = goKey
+            autoCastDelayTargetUptime = targetUptime
+            val task = Runnable {
+                val shouldProceed = synchronized(autoWakeDelayLock) {
+                    if (autoCastDelayEpoch != expectedEpoch || autoCastDelayTargetKey != goKey) {
+                        false
+                    } else {
+                        autoCastDelayRunnable = null
+                        autoCastDelayTargetKey = null
+                        autoCastDelayTargetUptime = Double.NEGATIVE_INFINITY
+                        true
+                    }
+                }
+                if (!shouldProceed) return@Runnable
+                val p2p = _uiState.value.p2pState
+                val liveIp = p2p.groupOwnerAddress
+                val liveKey = if (!liveIp.isNullOrBlank()) "$liveIp|${p2p.interfaceName ?: ""}" else null
+                if (p2p.isGroupFormed && p2p.isVerifiedNinebotGo && liveKey == goKey && !liveIp.isNullOrBlank()) {
+                    maybeAutoConnectAndCastOnP2p(
+                        goIp = liveIp,
+                        name = p2p.connectedDeviceName ?: name,
+                        ifaceName = p2p.interfaceName ?: ifaceName,
+                        triggerReason = "车机启动缓冲完成"
+                    )
+                }
+            }
+            autoCastDelayRunnable = task
+            taskToPost = task
+        }
+        appendLog(
+            String.format(Locale.US, "[%s] 检测到仪表启动，将在 %.1fs 后自动开启投屏（等待车机完全开机）", triggerReason, delaySec),
+            "P2P"
+        )
+        taskToPost?.let { mainHandler.postDelayed(it, delayMs) }
+    }
+
+    private fun scheduleDelayedAutoBleP2pReconnect(
+        targetUptime: Double,
+        delaySec: Double,
+        triggerReason: String
+    ) {
+        if (delaySec <= 0.05) {
+            maybeAutoReconnectP2pAfterBleConnected(triggerReason)
+            return
+        }
+        val delayMs = (delaySec.coerceAtLeast(0.05) * 1000.0).toLong() + 20L
+        var taskToPost: Runnable? = null
+        synchronized(autoWakeDelayLock) {
+            if (autoBleP2pDelayRunnable != null && autoBleP2pDelayTargetUptime >= targetUptime - 0.05) {
+                return
+            }
+            autoBleP2pDelayEpoch += 1L
+            val expectedEpoch = autoBleP2pDelayEpoch
+            autoBleP2pDelayRunnable?.let { mainHandler.removeCallbacks(it) }
+            autoBleP2pDelayTargetUptime = targetUptime
+            val task = Runnable {
+                val shouldProceed = synchronized(autoWakeDelayLock) {
+                    if (autoBleP2pDelayEpoch != expectedEpoch) {
+                        false
+                    } else {
+                        autoBleP2pDelayRunnable = null
+                        autoBleP2pDelayTargetUptime = Double.NEGATIVE_INFINITY
+                        true
+                    }
+                }
+                if (!shouldProceed) return@Runnable
+                val cur = _uiState.value
+                if (cur.bleTelemetry.effectiveVehiclePoweredOn == false) return@Runnable
+                val p2p = cur.p2pState
+                val goIp = p2p.groupOwnerAddress
+                if (p2p.isVerifiedNinebotGo && !goIp.isNullOrBlank()) {
+                    maybeAutoConnectAndCastOnP2p(goIp, p2p.connectedDeviceName ?: "Ninebot-P2P", p2p.interfaceName, triggerReason = "车机启动缓冲完成")
+                } else if (!p2p.isGroupFormed) {
+                    maybeAutoReconnectP2pAfterBleConnected("$triggerReason（已等待车机启动）")
+                }
+            }
+            autoBleP2pDelayRunnable = task
+            taskToPost = task
+        }
+        appendLog(
+            String.format(Locale.US, "%s，将在 %.1fs 后自动搜索直连仪表并开屏（等待车机完全开机）", triggerReason, delaySec),
+            "P2P"
+        )
+        taskToPost?.let { mainHandler.postDelayed(it, delayMs) }
+    }
+
+    private fun scheduleStreamP2pRecovery(reason: String, immediate: Boolean = false, delayOverrideMs: Long? = null) {
         val cur = _uiState.value
         val canSchedule = NinebotP2pManager.shouldAutoRecoverDuringStream(
             isNinebotBrand = cur.dashboardModel.brand == DashboardBrand.NINEBOT,
@@ -4576,7 +4834,11 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         lateinit var task: Runnable
         synchronized(streamP2pRecoveryLock) {
             streamP2pRecoveryRunnable?.let { mainHandler.removeCallbacks(it) }
-            delayMs = if (immediate) 0L else NinebotP2pManager.streamRecoveryDelayMs(streamP2pRecoveryAttempt)
+            delayMs = when {
+                delayOverrideMs != null -> delayOverrideMs.coerceAtLeast(0L)
+                immediate -> 0L
+                else -> NinebotP2pManager.streamRecoveryDelayMs(streamP2pRecoveryAttempt)
+            }
             task = Runnable {
                 synchronized(streamP2pRecoveryLock) {
                     if (streamP2pRecoveryRunnable === task) {
@@ -4618,9 +4880,16 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     }
 
     private fun handleObservedVehiclePowerState(isOn: Boolean) {
+        val now = uptimeSec()
         val prevOn = lastObservedVehiclePoweredOn
         lastObservedVehiclePoweredOn = isOn
+        val (bootWaitSec, targetUptime) = synchronized(autoWakeDelayLock) {
+            vehicleBootGuard.observeVehiclePowerState(isOn, now)
+            vehicleBootGuard.remainingDelay(now) to vehicleBootGuard.bootReadyAtUptime
+        }
         if (!isOn) {
+            cancelPendingAutoCastDelay()
+            cancelPendingAutoBleP2pDelay()
             if (stoppedByDashboardExitP2pKey != null) {
                 confirmedPowerOffSinceDashboardExit = true
             }
@@ -4653,12 +4922,19 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             ) {
                 userCancelledStreamP2pRecovery = false
                 cancelStreamP2pRecovery(resetAttempt = true)
-                scheduleStreamP2pRecovery("检测到车辆重新开机", immediate = true)
+                val delayMs = (bootWaitSec * 1000.0).toLong().coerceAtLeast(0L)
+                if (delayMs > 50L) {
+                    appendLog(
+                        String.format(Locale.US, "检测到车辆重新开机，将在 %.1fs 后恢复投屏直连（等待车机完全开机）", bootWaitSec),
+                        "P2P"
+                    )
+                }
+                scheduleStreamP2pRecovery("检测到车辆重新开机", immediate = false, delayOverrideMs = delayMs)
             } else if (cur.dashboardModel.brand == DashboardBrand.NINEBOT && cur.hasEverConnectedBle && cur.autoConnectAndCastOnP2p && !cur.isStreamingToNinebot) {
                 if (p2p.isVerifiedNinebotGo && !goIp.isNullOrBlank()) {
-                    maybeAutoConnectAndCastOnP2p(goIp, p2p.connectedDeviceName ?: "Ninebot-P2P", p2p.interfaceName)
+                    maybeAutoConnectAndCastOnP2p(goIp, p2p.connectedDeviceName ?: "Ninebot-P2P", p2p.interfaceName, triggerReason = "检测到车辆开机")
                 } else if (!p2p.isGroupFormed) {
-                    maybeAutoReconnectP2pAfterBleConnected("检测到车辆开机")
+                    scheduleDelayedAutoBleP2pReconnect(targetUptime, bootWaitSec, "检测到车辆开机")
                 }
             }
         }
@@ -4722,10 +4998,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     confirmedPowerOffSinceDashboardExit = false
                     lastIdle5013Reachable = null
                     autoTriggeredP2pKey = null
+                    synchronized(autoWakeDelayLock) {
+                        vehicleBootGuard.armBootSettle(uptimeSec())
+                    }
                     val p2p = cur.p2pState
                     val goIp = p2p.groupOwnerAddress
                     if (p2p.isVerifiedNinebotGo && !goIp.isNullOrBlank()) {
-                        maybeAutoConnectAndCastOnP2p(goIp, p2p.connectedDeviceName ?: "Ninebot-P2P", p2p.interfaceName)
+                        maybeAutoConnectAndCastOnP2p(goIp, p2p.connectedDeviceName ?: "Ninebot-P2P", p2p.interfaceName, triggerReason = "车机 5013 重启上线")
                     }
                 }
             }

@@ -2614,6 +2614,186 @@ final class NinebotDashCoreTests: XCTestCase {
         }
     }
 
+    func testVehicleBootGuardAndBLEBootSettleDelay() throws {
+        // 1. Default 3.0s settle delay constants
+        XCTAssertEqual(NinebotVehicleBootGuard.defaultSettleDelaySec, 3.0, accuracy: 0.001)
+        XCTAssertEqual(NinebotBLETelemetryClient.TimingConfig.standard.tftBootSettleDelaySec, 3.0, accuracy: 0.001)
+
+        // 2. Pure NinebotVehicleBootGuard state transitions
+        do {
+            var guardState = NinebotVehicleBootGuard()
+            XCTAssertEqual(guardState.remainingDelay(now: 10.0), 0.0, accuracy: 0.001)
+            XCTAssertFalse(guardState.isConfirmedPoweredOff)
+
+            // Initial ON reading without prior OFF does NOT force a manual boot delay
+            XCTAssertEqual(guardState.observeVehiclePowerState(isOn: true, now: 10.0), .initialPowerOn)
+            XCTAssertEqual(guardState.remainingDelay(now: 10.0), 0.0, accuracy: 0.001)
+            XCTAssertEqual(guardState.observeVehiclePowerState(isOn: true, now: 11.0), .unchanged)
+
+            // Power OFF -> ON opens a fresh 3.0s settle window
+            XCTAssertEqual(guardState.observeVehiclePowerState(isOn: false, now: 20.0), .poweredOff)
+            XCTAssertTrue(guardState.isConfirmedPoweredOff)
+            XCTAssertEqual(guardState.observeVehiclePowerState(isOn: true, now: 25.0), .booted(readyAt: 28.0))
+            XCTAssertFalse(guardState.isConfirmedPoweredOff)
+            XCTAssertEqual(guardState.remainingDelay(now: 25.5), 2.5, accuracy: 0.001)
+            XCTAssertEqual(guardState.remainingDelay(now: 28.0), 0.0, accuracy: 0.001)
+
+            // Brand-new dashboard link arms 3.0s once; repeated polls of same key do NOT reset countdown
+            XCTAssertTrue(guardState.observeDashboardLink(sessionKey: "192.168.49.1|en0", now: 30.0))
+            XCTAssertEqual(guardState.remainingDelay(now: 30.0), 3.0, accuracy: 0.001)
+            XCTAssertFalse(guardState.observeDashboardLink(sessionKey: "192.168.49.1|en0", now: 31.5))
+            XCTAssertEqual(guardState.remainingDelay(now: 31.5), 1.5, accuracy: 0.001)
+
+            // Link disconnect clears session key; armSettleIfNew=false avoids double-delaying BLE-initiated P2P
+            XCTAssertFalse(guardState.observeDashboardLink(sessionKey: nil, now: 35.0))
+            XCTAssertTrue(guardState.observeDashboardLink(sessionKey: "192.168.49.1|p2p0", now: 36.0, armSettleIfNew: false))
+            XCTAssertEqual(guardState.remainingDelay(now: 36.0), 0.0, accuracy: 0.001)
+
+            // Explicit armBootSettle (e.g. 5013 probe recovery) extends window cleanly
+            guardState.armBootSettle(now: 40.0)
+            XCTAssertEqual(guardState.remainingDelay(now: 41.0), 2.0, accuracy: 0.001)
+        }
+
+        // 3. Explicit delaySec + deferTFTWrites holds BOTH 0x23:0x71 and 0x23:0x06/0xF7 while telemetry keeps polling
+        do {
+            let transport = MockBLETransport()
+            let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+            vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 185)
+            vehicle.attach(to: transport)
+            let timing = NinebotBLETelemetryClient.TimingConfig(
+                authTimeoutSec: 1.0, requestTimeoutSec: 0.15, pollIntervalSec: 0.015,
+                registerCooldownSec: 5.0, maxRegisterCooldownSec: 30.0,
+                maxConsecutiveTimeouts: 4, maxConsecutiveMACErrors: 2,
+                reconnectBaseDelaySec: 0.1, reconnectMaxDelaySec: 0.2,
+                tftCommandTimeoutSec: 0.15, tftRetryDelaySec: 0.15, tftMaxStartAttempts: 2,
+                tftBootSettleDelaySec: 0.28
+            )
+            let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+            client.configureTFTProjection(enabled: true, mode: .simpleNavi)
+            client.configureTFTNaviTheme(.nightWhite)
+            client.deferTFTWrites(for: 0.28, reason: "测试启动缓冲")
+            client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+            let waitAuth = Date().addingTimeInterval(2.0)
+            while Date() < waitAuth && !client.state.isConnected {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            XCTAssertTrue(client.state.isConnected)
+            let requestIssuedAt = ProcessInfo.processInfo.systemUptime
+            client.requestTFTProjectionStart(mode: .simpleNavi, resetDashboardExit: true, delaySec: 0.28)
+            client.syncBarrier()
+
+            // Midway through settle delay: telemetry must keep advancing while ZERO 0x23 writes are emitted
+            Thread.sleep(forTimeInterval: 0.11)
+            XCTAssertGreaterThan(client.readStats.ok, 0, "Read-only telemetry polling must remain active during TFT boot settle")
+            XCTAssertEqual(client.tftProjectionState, .idle, "Deferred start must keep state .idle before wire transmission")
+            XCTAssertTrue(vehicle.auditedRequests.filter { $0.board == 0x23 }.isEmpty, "Zero 0x23 writes allowed during boot settle window")
+
+            // After settle window completes: 0x23:0x71 and 0x23:0x06/0xF7 must both flush cleanly
+            let waitFlush = Date().addingTimeInterval(2.0)
+            while Date() < waitFlush && (client.tftProjectionState != .active(mode: .simpleNavi, keepaliveReplies: 0) || client.tftNaviThemeStats.sentCount < 1) {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            XCTAssertEqual(client.tftProjectionState, .active(mode: .simpleNavi, keepaliveReplies: 0))
+            XCTAssertGreaterThanOrEqual(client.tftNaviThemeStats.sentCount, 1)
+            let firstStart = vehicle.auditedRequests.first(where: { $0.board == 0x23 && $0.command == 0x71 && $0.register == 0x00 })
+            XCTAssertNotNil(firstStart)
+            if let firstStart {
+                XCTAssertGreaterThanOrEqual(firstStart.receivedAtUptime - requestIssuedAt, 0.22, "0x23:0x71 start must wait for boot settle delay")
+            }
+
+            // Cancelling a deferred start before wire transmission emits ZERO 0x71 frames (not even 0x00 stop)
+            let tftCountBeforeCancel = vehicle.auditedRequests.filter { $0.board == 0x23 && $0.command == 0x71 }.count
+            client.requestTFTProjectionStop()
+            let waitStop = Date().addingTimeInterval(1.5)
+            while Date() < waitStop && client.tftProjectionState != .idle {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            let tftCountAfterStop = vehicle.auditedRequests.filter { $0.board == 0x23 && $0.command == 0x71 }.count
+            XCTAssertGreaterThan(tftCountAfterStop, tftCountBeforeCancel)
+
+            client.requestTFTProjectionStart(mode: .mapNavi, resetDashboardExit: true, delaySec: 0.40)
+            client.syncBarrier()
+            client.cancelPendingOrStopTFTProjection()
+            client.syncBarrier()
+            Thread.sleep(forTimeInterval: 0.12)
+            let tftCountAfterDeferredCancel = vehicle.auditedRequests.filter { $0.board == 0x23 && $0.command == 0x71 }.count
+            XCTAssertEqual(tftCountAfterDeferredCancel, tftCountAfterStop, "Cancelling a deferred start before transmission must send zero wire frames")
+
+            client.disconnect()
+            client.syncBarrier()
+        }
+
+        // 4. Observed DIS 0x01:0xB2 OFF -> ON transition auto-arms boot settle delay inside BLE client,
+        //    and flipping back to OFF during the settle window cancels pending 0x23:0x71 start automatically
+        do {
+            let transport = MockBLETransport()
+            let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+            vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 0)
+            vehicle.setRegister(board: 0x01, register: 0xB2, uint16LE: 0xD803) // locked / powered off
+            vehicle.attach(to: transport)
+            let timing = NinebotBLETelemetryClient.TimingConfig(
+                authTimeoutSec: 1.0, requestTimeoutSec: 0.15, pollIntervalSec: 0.012,
+                backgroundStandbyPollIntervalSec: 0.02,
+                registerCooldownSec: 5.0, maxRegisterCooldownSec: 30.0,
+                maxConsecutiveTimeouts: 4, maxConsecutiveMACErrors: 2,
+                reconnectBaseDelaySec: 0.1, reconnectMaxDelaySec: 0.2,
+                tftCommandTimeoutSec: 0.15, tftRetryDelaySec: 0.15, tftMaxStartAttempts: 2,
+                tftBootSettleDelaySec: 0.28
+            )
+            let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+            client.configureTFTProjection(enabled: true, mode: .simpleNavi)
+            client.setBackgroundStandbyMode(true) // polls DIS 0x01:0xB2 immediately
+            client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+            let waitOff = Date().addingTimeInterval(2.0)
+            while Date() < waitOff && client.telemetry.effectiveVehiclePoweredOn != false {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            XCTAssertEqual(client.telemetry.effectiveVehiclePoweredOn, false)
+
+            // Unlock vehicle -> DIS 0x01:0xB2 flips 0xD803 -> 0xD801
+            let bootTriggeredAt = ProcessInfo.processInfo.systemUptime
+            vehicle.setRegister(board: 0x01, register: 0xB2, uint16LE: 0xD801)
+            let waitOn = Date().addingTimeInterval(2.0)
+            while Date() < waitOn && client.telemetry.effectiveVehiclePoweredOn != true {
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+            XCTAssertEqual(client.telemetry.effectiveVehiclePoweredOn, true)
+
+            // Even with delaySec: 0, internal boot guard holds 0x23:0x71 for tftBootSettleDelaySec
+            client.requestTFTProjectionStart(mode: .simpleNavi, resetDashboardExit: true, delaySec: 0)
+            client.syncBarrier()
+            Thread.sleep(forTimeInterval: 0.10)
+            XCTAssertTrue(vehicle.auditedRequests.filter { $0.board == 0x23 && $0.command == 0x71 }.isEmpty, "Internal OFF->ON boot guard must defer 0x23:0x71")
+
+            let waitActive = Date().addingTimeInterval(2.0)
+            while Date() < waitActive && client.tftProjectionState != .active(mode: .simpleNavi, keepaliveReplies: 0) {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            XCTAssertEqual(client.tftProjectionState, .active(mode: .simpleNavi, keepaliveReplies: 0))
+            if let bootStart = vehicle.auditedRequests.first(where: { $0.board == 0x23 && $0.command == 0x71 && $0.register == 0x00 }) {
+                XCTAssertGreaterThanOrEqual(bootStart.receivedAtUptime - bootTriggeredAt, 0.22, "Boot-guarded 0x23:0x71 must fire only after settle window")
+            } else {
+                XCTFail("Expected 0x23:0x71 start after boot settle window")
+            }
+
+            // Second check: power OFF during a deferred start cancels it with zero wire transmission
+            let countBeforeOffCancel = vehicle.auditedRequests.filter { $0.board == 0x23 && $0.command == 0x71 }.count
+            client.requestTFTProjectionStart(mode: .mapNavi, resetDashboardExit: true, delaySec: 0.45)
+            client.syncBarrier()
+            vehicle.setRegister(board: 0x01, register: 0xB2, uint16LE: 0xD803)
+            let waitBackOff = Date().addingTimeInterval(2.0)
+            while Date() < waitBackOff && client.telemetry.effectiveVehiclePoweredOn != false {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            Thread.sleep(forTimeInterval: 0.50)
+            let countAfterOffCancel = vehicle.auditedRequests.filter { $0.board == 0x23 && $0.command == 0x71 }.count
+            XCTAssertEqual(countAfterOffCancel, countBeforeOffCancel, "Powering OFF during boot settle must cancel pending 0x23:0x71 start")
+
+            client.disconnect()
+            client.syncBarrier()
+        }
+    }
+
     func testSpeedFusionTurnRealignmentConflictGuardAndCalmCruiseBias() {
         // Part A: 90° right turn + acceleration WITH GPS course in an arbitrarily rotated horizontal IMU plane
         do {

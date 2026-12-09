@@ -73,6 +73,7 @@ public final class NinebotBLETelemetryClient {
         public var tftCommandTimeoutSec: TimeInterval
         public var tftRetryDelaySec: TimeInterval
         public var tftMaxStartAttempts: Int
+        public var tftBootSettleDelaySec: TimeInterval
 
         public static let standard = TimingConfig(
             authTimeoutSec: 2.5,
@@ -90,7 +91,8 @@ public final class NinebotBLETelemetryClient {
             reconnectMaxDelaySec: 15.0,
             tftCommandTimeoutSec: 1.5,
             tftRetryDelaySec: 1.5,
-            tftMaxStartAttempts: 3
+            tftMaxStartAttempts: 3,
+            tftBootSettleDelaySec: NinebotVehicleBootGuard.defaultSettleDelaySec
         )
 
         public init(
@@ -109,7 +111,8 @@ public final class NinebotBLETelemetryClient {
             reconnectMaxDelaySec: TimeInterval = 15.0,
             tftCommandTimeoutSec: TimeInterval = 1.5,
             tftRetryDelaySec: TimeInterval = 1.5,
-            tftMaxStartAttempts: Int = 3
+            tftMaxStartAttempts: Int = 3,
+            tftBootSettleDelaySec: TimeInterval = NinebotVehicleBootGuard.defaultSettleDelaySec
         ) {
             self.authTimeoutSec = authTimeoutSec
             self.requestTimeoutSec = requestTimeoutSec
@@ -127,6 +130,7 @@ public final class NinebotBLETelemetryClient {
             self.tftCommandTimeoutSec = max(0.05, tftCommandTimeoutSec)
             self.tftRetryDelaySec = max(0.05, tftRetryDelaySec)
             self.tftMaxStartAttempts = max(1, tftMaxStartAttempts)
+            self.tftBootSettleDelaySec = max(0, tftBootSettleDelaySec)
         }
     }
 
@@ -203,6 +207,9 @@ public final class NinebotBLETelemetryClient {
     private var nextPollWorkItem: DispatchWorkItem?
     private var reconnectWorkItem: DispatchWorkItem?
     private var tftRetryWorkItem: DispatchWorkItem?
+    private var tftBootDeferWorkItem: DispatchWorkItem?
+    private var tftBootDeferScheduledUntil: TimeInterval = -.infinity
+    private var tftBootGuard: NinebotVehicleBootGuard
 
     // Opt-in experimental BLE TFT projection trigger (`0x23:0x71`) state (default OFF -> 100% read-only)
     private var tftProjectionEnabled = false
@@ -476,6 +483,7 @@ public final class NinebotBLETelemetryClient {
         self.transport = transport
         self.timing = timing
         self.sessionFactory = sessionFactory
+        self.tftBootGuard = NinebotVehicleBootGuard(settleDelaySec: timing.tftBootSettleDelaySec)
         wireTransportCallbacks()
     }
 
@@ -650,6 +658,7 @@ public final class NinebotBLETelemetryClient {
             self.inFlight = nil
             self.handshakePhase = .idle
             self.isReconnectingDisconnect = false
+            self.tftBootGuard.resetPowerMemory()
             self.resetTFTProjectionSessionOnQueue()
             self.setState(.connecting)
             if validCandidates.count > 1 {
@@ -688,6 +697,7 @@ public final class NinebotBLETelemetryClient {
             self.setActiveCredentialSource(nil)
             self.setActiveProtocolKind(nil)
             self.isReconnectingDisconnect = false
+            self.tftBootGuard.resetAll()
             self.resetTFTProjectionSessionOnQueue()
             self.lastSpeedSuccessUptime = 0
             self.speedWindowStart = 0
@@ -738,11 +748,33 @@ public final class NinebotBLETelemetryClient {
         }
     }
 
+    /// Defers all outgoing writes to the TFT board `0x23` (`0x23:0x71` start & `0x23:0x06/0xF7` font color)
+    /// for at least `seconds` so a booting dashboard SoC is never disturbed mid-startup.
+    public func deferTFTWrites(for seconds: TimeInterval, reason: String? = nil) {
+        guard seconds > 0 else { return }
+        queue.async { [weak self] in
+            guard let self else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            let prevUntil = self.tftBootGuard.bootReadyAtUptime
+            self.tftBootGuard.armBootSettle(now: now, delayOverrideSec: seconds)
+            if self.tftBootGuard.bootReadyAtUptime > prevUntil + 0.05, let reason, !reason.isEmpty {
+                let remaining = self.tftBootGuard.remainingDelay(now: now)
+                self.emitLog(String(format: "TFT 0x23 写指令静默保护 %.1fs（%@）", remaining, reason))
+            }
+            if !self.pendingProjectionCommands.isEmpty || self.pendingTFTNaviTheme != nil {
+                self.scheduleTFTBootFlushIfNeededOnQueue(now: now)
+            }
+        }
+    }
+
     /// Enqueues a whitelisted TFT projection start command (`0x23:0x71 idx=0x00 data=[0x02|0x01]`).
     /// Safe to call anytime; only transmits when `tftProjectionEnabled == true` and V2 session is authenticated.
+    /// If `delaySec > 0` or the client is inside a post-boot settle window, the command is deferred while
+    /// keeping read-only telemetry polling active.
     public func requestTFTProjectionStart(
         mode: NinebotTFTProjectionMode? = nil,
-        resetDashboardExit: Bool = true
+        resetDashboardExit: Bool = true,
+        delaySec: TimeInterval = 0
     ) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -761,6 +793,17 @@ public final class NinebotBLETelemetryClient {
                 return
             }
             let targetMode = mode ?? self.tftProjectionDefaultMode
+            let now = ProcessInfo.processInfo.systemUptime
+            if delaySec > 0 {
+                self.tftBootGuard.armBootSettle(now: now, delayOverrideSec: delaySec)
+            }
+            let remaining = self.tftBootGuard.remainingDelay(now: now)
+            if remaining > 0.01 {
+                self.emitLog(String(
+                    format: "车机启动缓冲中，将在 %.1fs 后下发 0x23:0x71 开屏指令（%@）",
+                    remaining, targetMode.shortName
+                ))
+            }
             self.tftProjectionSessionEpoch &+= 1
             self.tftRetryWorkItem?.cancel()
             self.tftRetryWorkItem = nil
@@ -1462,6 +1505,10 @@ public final class NinebotBLETelemetryClient {
                         }
                         lastLoggedGearRaw = raw
                     }
+                } else if current.field == .disStatus || current.field == .mainPower {
+                    if let powerOn = stateLock.withLock({ _telemetry.effectiveVehiclePoweredOn }) {
+                        handleObservedPowerStateOnQueue(isOn: powerOn, now: nowUptime)
+                    }
                 }
             } else if current.field == .voltage {
                 advanceVoltageProbeCandidateOnQueue(reason: "返回值不在主电瓶区间 (25V..115V)")
@@ -1523,10 +1570,11 @@ public final class NinebotBLETelemetryClient {
         if let delayOverride {
             interval = max(0.001, delayOverride)
         } else {
-            let hasPendingTFT = !pendingProjectionCommands.isEmpty || pendingTFTNaviTheme != nil
-            if backgroundStandbyMode && !hasPendingTFT {
+            let now = ProcessInfo.processInfo.systemUptime
+            let hasReadyTFT = hasReadyTFTWritesOnQueue(now: now)
+            if backgroundStandbyMode && !hasReadyTFT {
                 interval = max(timing.pollIntervalSec, timing.backgroundStandbyPollIntervalSec)
-            } else if externalControllerYieldMode && !hasPendingTFT {
+            } else if externalControllerYieldMode && !hasReadyTFT {
                 interval = max(timing.pollIntervalSec, timing.externalControllerYieldPollIntervalSec)
             } else {
                 interval = timing.pollIntervalSec
@@ -1556,19 +1604,29 @@ public final class NinebotBLETelemetryClient {
             return
         }
 
+        let isTFTDeferred = tftBootGuard.remainingDelay(now: now) > 0
+
         // Priority 1: Whitelisted TFT projection commands (`0x23:0x71`) execute strictly serialized
         // ahead of normal telemetry polling so `txCounter` stays monotonic with zero race.
-        if !pendingProjectionCommands.isEmpty {
-            let pending = pendingProjectionCommands.removeFirst()
+        // `.start` commands are held until the vehicle boot settle window completes; `.stop`/`.keepaliveReply`/`.exitAck` never block.
+        if let readyIdx = pendingProjectionCommands.firstIndex(where: { item in
+            if case .start = item.command { return !isTFTDeferred }
+            return true
+        }) {
+            let pending = pendingProjectionCommands.remove(at: readyIdx)
             sendProjectionCommandOnQueue(pending, session: session)
             return
         }
 
         // Priority 2: Whitelisted 5-inch / 7-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`).
-        if let pending = pendingTFTNaviTheme {
+        if !isTFTDeferred, let pending = pendingTFTNaviTheme {
             pendingTFTNaviTheme = nil
             sendTFTNaviThemeOnQueue(pending.appearance, session: session)
             return
+        }
+
+        if isTFTDeferred && (!pendingProjectionCommands.isEmpty || pendingTFTNaviTheme != nil) {
+            scheduleTFTBootFlushIfNeededOnQueue(now: now)
         }
 
         guard let nextField = selectNextField(now: now) else {
@@ -1979,10 +2037,92 @@ public final class NinebotBLETelemetryClient {
         scheduleNextPollOnQueue()
     }
 
+    private func hasReadyTFTWritesOnQueue(now: TimeInterval) -> Bool {
+        let deferred = tftBootGuard.remainingDelay(now: now) > 0
+        if pendingProjectionCommands.contains(where: { item in
+            if case .start = item.command { return !deferred }
+            return true
+        }) {
+            return true
+        }
+        return pendingTFTNaviTheme != nil && !deferred
+    }
+
+    private func handleObservedPowerStateOnQueue(isOn: Bool, now: TimeInterval) {
+        switch tftBootGuard.observeVehiclePowerState(isOn: isOn, now: now) {
+        case .booted:
+            let wait = tftBootGuard.remainingDelay(now: now)
+            if wait > 0.01 {
+                emitLog(String(
+                    format: "检测到车辆开机，TFT 0x23 写指令静默保护 %.1fs（等待车机完成启动）",
+                    wait
+                ))
+                if !pendingProjectionCommands.isEmpty || pendingTFTNaviTheme != nil {
+                    scheduleTFTBootFlushIfNeededOnQueue(now: now)
+                }
+            }
+        case .poweredOff:
+            let hadPendingStart = pendingProjectionCommands.contains { item in
+                if case .start = item.command { return true }
+                return false
+            }
+            let hadRetry = tftRetryWorkItem != nil
+            if hadPendingStart || hadRetry {
+                tftProjectionSessionEpoch &+= 1
+                tftRetryWorkItem?.cancel()
+                tftRetryWorkItem = nil
+                pendingProjectionCommands.removeAll { item in
+                    if case .start = item.command { return true }
+                    return false
+                }
+                emitLog("检测到车辆关机/锁车，已取消待下发的 0x23:0x71 开屏指令")
+            }
+            if pendingTFTNaviTheme?.isPostOpenRefresh == true {
+                pendingTFTNaviTheme = nil
+            }
+            if pendingProjectionCommands.isEmpty && pendingTFTNaviTheme == nil {
+                tftBootDeferWorkItem?.cancel()
+                tftBootDeferWorkItem = nil
+                tftBootDeferScheduledUntil = -.infinity
+            }
+        case .initialPowerOn, .unchanged:
+            break
+        }
+    }
+
+    private func scheduleTFTBootFlushIfNeededOnQueue(now: TimeInterval) {
+        let remaining = tftBootGuard.remainingDelay(now: now)
+        guard remaining > 0 else { return }
+        let targetUntil = tftBootGuard.bootReadyAtUptime
+        if tftBootDeferWorkItem != nil && abs(tftBootDeferScheduledUntil - targetUntil) <= 0.02 {
+            return
+        }
+        tftBootDeferWorkItem?.cancel()
+        tftBootDeferScheduledUntil = targetUntil
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.tftBootDeferWorkItem = nil
+            self.tftBootDeferScheduledUntil = -.infinity
+            guard self.userWantsConnection,
+                  self.isCurrentGenerationConnectedOnQueue(),
+                  self.session?.isAuthenticated == true else { return }
+            if self.inFlight == nil {
+                self.nextPollWorkItem?.cancel()
+                self.nextPollWorkItem = nil
+                self.sendNextPollIfIdleOnQueue()
+            }
+        }
+        tftBootDeferWorkItem = item
+        queue.asyncAfter(deadline: .now() + remaining + 0.015, execute: item)
+    }
+
     private func resetTFTProjectionSessionOnQueue() {
         tftProjectionSessionEpoch &+= 1
         tftRetryWorkItem?.cancel()
         tftRetryWorkItem = nil
+        tftBootDeferWorkItem?.cancel()
+        tftBootDeferWorkItem = nil
+        tftBootDeferScheduledUntil = -.infinity
         pendingProjectionCommands.removeAll()
         pendingTFTNaviTheme = nil
         lastFireAndForgetTxUptime = -.infinity
@@ -2471,6 +2611,9 @@ public final class NinebotBLETelemetryClient {
         reconnectWorkItem = nil
         tftRetryWorkItem?.cancel()
         tftRetryWorkItem = nil
+        tftBootDeferWorkItem?.cancel()
+        tftBootDeferWorkItem = nil
+        tftBootDeferScheduledUntil = -.infinity
     }
 
     private func setState(_ newState: NinebotBLEConnectionState) {

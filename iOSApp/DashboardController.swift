@@ -1627,6 +1627,7 @@ final class DashboardController: ObservableObject {
                 evaluateDashboardWiFiAutoTrigger(reason: "开启自动联动开关")
             } else {
                 pendingAutoCastWiFiKey = nil
+                cancelPendingAutoCastDelay()
             }
         }
     }
@@ -1875,6 +1876,18 @@ final class DashboardController: ObservableObject {
             }
         }
     }
+    private var autoCastDelayTargetKey: String? {
+        didSet {
+            if oldValue != autoCastDelayTargetKey {
+                syncBackgroundPowerState()
+            }
+        }
+    }
+    private var autoCastDelayWorkItem: DispatchWorkItem?
+    private var autoCastDelayEpoch: UInt64 = 0
+    private var autoCastDelayTargetUptime: TimeInterval = -.infinity
+    private var vehicleBootGuard = NinebotVehicleBootGuard()
+    private var lastManualStreamStartUptime: TimeInterval = -.infinity
     private var lastBlockedAutoTriggerLogKey: String?
     private var lastObservedDisStatusRaw: UInt16?
     private var lastObservedVehiclePoweredOn: Bool?
@@ -1912,6 +1925,7 @@ final class DashboardController: ObservableObject {
     deinit {
         wifiMonitor.cancel()
         wifiPollTimer?.invalidate()
+        autoCastDelayWorkItem?.cancel()
         for token in lifecycleObservers {
             NotificationCenter.default.removeObserver(token)
         }
@@ -2201,13 +2215,15 @@ final class DashboardController: ObservableObject {
         }
     }
 
-    func startNinebotStreaming() {
+    func startNinebotStreaming(isAutoInitiated: Bool = false) {
         refreshLocalIP()
         let cleanedIP = targetIP.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanedIP.isEmpty || dashboardModel.brand == .zeeho else {
             appendLog("请先填写有效的仪表 IP 地址（默认 \(dashboardModel.defaultIP)）", category: "NINEBOT")
             return
         }
+        cancelPendingAutoCastDelay()
+        lastManualStreamStartUptime = isAutoInitiated ? -.infinity : ProcessInfo.processInfo.systemUptime
         userManuallyStoppedForWiFiKey = nil
         stoppedByDashboardExitForWiFiKey = nil
         confirmedPowerOffSinceDashboardExit = false
@@ -2256,6 +2272,8 @@ final class DashboardController: ObservableObject {
         }
         lastBlockedAutoTriggerLogKey = nil
         pendingAutoCastWiFiKey = nil
+        cancelPendingAutoCastDelay()
+        lastManualStreamStartUptime = -.infinity
         wasStreamHeartbeatConnected = false
         pipeline.update(streaming: false)
         isStreamingToNinebot = false
@@ -2398,6 +2416,7 @@ final class DashboardController: ObservableObject {
             return
         }
         advancePairingSessionEpoch()
+        cancelPendingAutoCastDelay()
         bleTransport.stopScan()
         bleClient.disconnect()
         bleTransportSwitch.setActiveMode(.pairing)
@@ -2418,6 +2437,7 @@ final class DashboardController: ObservableObject {
             return
         }
         advancePairingSessionEpoch()
+        cancelPendingAutoCastDelay()
         bleTransport.stopScan()
         bleClient.disconnect()
         bleTransportSwitch.setActiveMode(.pairing)
@@ -3128,8 +3148,9 @@ final class DashboardController: ObservableObject {
         smartBMSClient.setBackgroundStandbyMode(bleStandby)
         // Pause Xiaoha when backgrounded without HTTP viewers and without active streaming (or during cold-wait under Power Saving Mode).
         let pauseXiaoha = isInBackgroundState && !hasHTTPClients && (!isStreamingToNinebot || (powerSavingEnabled && !streamerReady))
-        // Allow brief background BLE scan when verifying a newly-joined ambiguous 192.168.1.x dashboard Wi-Fi.
-        let allowBgConnectScan = !bleStandby || (pendingAutoCastWiFiKey != nil)
+        // Allow brief background BLE scan when verifying a newly-joined ambiguous 192.168.1.x dashboard Wi-Fi
+        // or while waiting out the 3s vehicle boot settle window.
+        let allowBgConnectScan = !bleStandby || (pendingAutoCastWiFiKey != nil) || (autoCastDelayTargetKey != nil)
         bleTransport.setAppBackgroundState(
             inBackground: isInBackgroundState,
             pauseXiaoha: pauseXiaoha,
@@ -3193,14 +3214,17 @@ final class DashboardController: ObservableObject {
     /// For ambiguous `192.168.1.x` subnets (which can overlap with home routers), waits for BLE vehicle
     /// authentication before launching UDP streaming to avoid false triggers at home.
     func evaluateDashboardWiFiAutoTrigger(reason: String) {
+        let now = ProcessInfo.processInfo.systemUptime
         let detected = LocalNetworkAddress.detectDashboardWiFi(
             wifiIP: LocalNetworkAddress.wifiIPv4(),
             configuredTargetIP: targetIP
         )
         let prevKey = detectedDashboardWiFi?.sessionKey
         detectedDashboardWiFi = detected
+        vehicleBootGuard.observeDashboardLink(sessionKey: detected?.sessionKey, now: now, armSettleIfNew: true)
 
         guard let detected else {
+            cancelPendingAutoCastDelay()
             if let oldKey = prevKey {
                 userManuallyStoppedForWiFiKey = nil
                 stoppedByDashboardExitForWiFiKey = nil
@@ -3217,6 +3241,9 @@ final class DashboardController: ObservableObject {
         }
 
         let key = detected.sessionKey
+        if autoCastDelayTargetKey != nil && autoCastDelayTargetKey != key {
+            cancelPendingAutoCastDelay()
+        }
         if userManuallyStoppedForWiFiKey != nil && userManuallyStoppedForWiFiKey != key {
             userManuallyStoppedForWiFiKey = nil
         }
@@ -3238,6 +3265,7 @@ final class DashboardController: ObservableObject {
         guard hasEverConnectedBLE && autoConnectAndCastOnDashboardWiFi else { return }
         guard !isStreamingToNinebot else { return }
         if userManuallyStoppedForWiFiKey == key || stoppedByDashboardExitForWiFiKey == key {
+            cancelPendingAutoCastDelay()
             if reason == "回到前台" && lastBlockedAutoTriggerLogKey != key {
                 lastBlockedAutoTriggerLogKey = key
                 let blockWhy = userManuallyStoppedForWiFiKey == key
@@ -3253,24 +3281,50 @@ final class DashboardController: ObservableObject {
         guard hasValidBLECredentials else { return }
         if case .keyInvalid = bleState { return }
 
+        if vehicleBootGuard.isConfirmedPoweredOff || bleTelemetry.effectiveVehiclePoweredOn == false {
+            cancelPendingAutoCastDelay()
+            if lastBlockedAutoTriggerLogKey != key {
+                lastBlockedAutoTriggerLogKey = key
+                appendLog("[\(reason)] 检测到仪表 Wi-Fi（en0=\(detected.localIP)），但车辆当前处于关机/锁车状态，等待开机后再自动投屏", category: "NINEBOT")
+            }
+            return
+        }
+
         if NinebotDashboardModel.isKnownDefaultIP(targetIP) && targetIP != detected.gatewayIP {
             targetIP = detected.gatewayIP
             appendLog("检测到仪表 Wi-Fi（en0=\(detected.localIP)），已自动对齐目标 IP -> \(detected.gatewayIP)", category: "NINEBOT")
         }
 
-        if detected.isUnambiguousDashboardSubnet {
+        let bootWaitSec = vehicleBootGuard.remainingDelay(now: now)
+        if detected.isUnambiguousDashboardSubnet || bleState.isConnected {
+            if bootWaitSec > 0.05 {
+                bleClient.deferTFTWrites(for: bootWaitSec, reason: "车机启动缓冲")
+                if !isBLEActive && !bleState.isConnected {
+                    connectBLE(disableDemoImmediately: false)
+                }
+                scheduleDelayedAutoCast(
+                    forKey: key,
+                    targetUptime: vehicleBootGuard.bootReadyAtUptime,
+                    delaySec: bootWaitSec,
+                    reason: reason
+                )
+                return
+            }
+            cancelPendingAutoCastDelay()
             autoTriggeredForWiFiKey = key
             pendingAutoCastWiFiKey = nil
-            appendLog("[\(reason)] 检测到九号仪表专属 Wi-Fi（en0=\(detected.localIP) -> \(detected.gatewayIP)），自动连蓝牙并开启投屏", category: "NINEBOT")
-            startNinebotStreaming()
-        } else if bleState.isConnected {
-            autoTriggeredForWiFiKey = key
-            pendingAutoCastWiFiKey = nil
-            appendLog("[\(reason)] 检测到仪表 Wi-Fi（en0=\(detected.localIP) -> \(detected.gatewayIP)）且车辆蓝牙已在线，自动开启投屏", category: "NINEBOT")
-            startNinebotStreaming()
+            if detected.isUnambiguousDashboardSubnet {
+                appendLog("[\(reason)] 检测到九号仪表专属 Wi-Fi（en0=\(detected.localIP) -> \(detected.gatewayIP)），自动连蓝牙并开启投屏", category: "NINEBOT")
+            } else {
+                appendLog("[\(reason)] 检测到仪表 Wi-Fi（en0=\(detected.localIP) -> \(detected.gatewayIP)）且车辆蓝牙已在线，自动开启投屏", category: "NINEBOT")
+            }
+            startNinebotStreaming(isAutoInitiated: true)
         } else if pendingAutoCastWiFiKey != key {
             pendingAutoCastWiFiKey = key
             appendLog("[\(reason)] 检测到疑似仪表 Wi-Fi（en0=\(detected.localIP) -> \(detected.gatewayIP)），先自动连接蓝牙确认实车在线后再启动投屏（防家用路由器误触）", category: "NINEBOT")
+            if bootWaitSec > 0.05 {
+                bleClient.deferTFTWrites(for: bootWaitSec, reason: "车机启动缓冲")
+            }
             if !isBLEActive {
                 connectBLE(disableDemoImmediately: false)
             }
@@ -3407,9 +3461,17 @@ final class DashboardController: ObservableObject {
                    self.hasEverConnectedBLE,
                    self.bleProjectionTriggerEnabled,
                    self.bleState.isConnected,
+                   self.bleTelemetry.effectiveVehiclePoweredOn != false,
                    case .noAckFallback = self.tftProjectionState {
-                    self.appendLog("仪表 5013 心跳已上线，自动补发一次 0x23:0x71 开屏指令", category: "BLE")
-                    self.bleClient.requestTFTProjectionStart(mode: self.bleProjectionMode, resetDashboardExit: false)
+                    self.appendLog(String(
+                        format: "仪表 5013 心跳已上线，延迟 %.1fs 等待车机稳定后补发 0x23:0x71 开屏指令",
+                        NinebotVehicleBootGuard.defaultSettleDelaySec
+                    ), category: "BLE")
+                    self.bleClient.requestTFTProjectionStart(
+                        mode: self.bleProjectionMode,
+                        resetDashboardExit: false,
+                        delaySec: NinebotVehicleBootGuard.defaultSettleDelaySec
+                    )
                 }
             }
         }
@@ -3536,12 +3598,17 @@ final class DashboardController: ObservableObject {
                        self.userManuallyStoppedForWiFiKey != pendingKey,
                        self.stoppedByDashboardExitForWiFiKey != pendingKey,
                        self.detectedDashboardWiFi?.sessionKey == pendingKey {
-                        self.autoTriggeredForWiFiKey = pendingKey
-                        self.pendingAutoCastWiFiKey = nil
-                        self.appendLog("车辆蓝牙已确认在线，自动启动九号仪表投屏", category: "NINEBOT")
-                        self.startNinebotStreaming()
+                        self.evaluateDashboardWiFiAutoTrigger(reason: "车辆蓝牙已确认在线")
                     } else if self.dashboardModel.brand == .ninebot && self.isStreamingToNinebot && self.hasEverConnectedBLE && self.bleProjectionTriggerEnabled {
-                        self.bleClient.requestTFTProjectionStart(mode: self.bleProjectionMode, resetDashboardExit: false)
+                        if self.bleTelemetry.effectiveVehiclePoweredOn != false {
+                            let now = ProcessInfo.processInfo.systemUptime
+                            let delaySec = self.isRecentManualStreamStart(now: now) ? 0 : NinebotVehicleBootGuard.defaultSettleDelaySec
+                            self.bleClient.requestTFTProjectionStart(
+                                mode: self.bleProjectionMode,
+                                resetDashboardExit: false,
+                                delaySec: delaySec
+                            )
+                        }
                     }
                 } else if !newState.isConnected {
                     self.lastObservedDisStatusRaw = nil
@@ -3550,6 +3617,7 @@ final class DashboardController: ObservableObject {
                         // preserve across transient drops so subsequent OFF->ON auto-cast still triggers.
                         self.lastObservedVehiclePoweredOn = nil
                         self.lastObservedVehicleSN = nil
+                        self.vehicleBootGuard.resetPowerMemory()
                         self.disableDemoOnceBLEConnects = false
                     }
                 }
@@ -3557,6 +3625,7 @@ final class DashboardController: ObservableObject {
                     if let prevSN = self.lastObservedVehicleSN, prevSN != connectedSN {
                         self.lastObservedDisStatusRaw = nil
                         self.lastObservedVehiclePoweredOn = nil
+                        self.vehicleBootGuard.resetPowerMemory()
                     }
                     self.lastObservedVehicleSN = connectedSN
                 }
@@ -4581,11 +4650,61 @@ final class DashboardController: ObservableObject {
         }
     }
 
+    private func isRecentManualStreamStart(now: TimeInterval) -> Bool {
+        lastManualStreamStartUptime.isFinite && now >= lastManualStreamStartUptime && (now - lastManualStreamStartUptime) <= 8.0
+    }
+
+    private func cancelPendingAutoCastDelay() {
+        autoCastDelayEpoch &+= 1
+        autoCastDelayWorkItem?.cancel()
+        autoCastDelayWorkItem = nil
+        autoCastDelayTargetKey = nil
+        autoCastDelayTargetUptime = -.infinity
+    }
+
+    private func scheduleDelayedAutoCast(
+        forKey key: String,
+        targetUptime: TimeInterval,
+        delaySec: TimeInterval,
+        reason: String
+    ) {
+        if autoCastDelayWorkItem != nil,
+           autoCastDelayTargetKey == key,
+           autoCastDelayTargetUptime >= targetUptime - 0.05 {
+            return
+        }
+        autoCastDelayEpoch &+= 1
+        let expectedEpoch = autoCastDelayEpoch
+        autoCastDelayWorkItem?.cancel()
+        autoCastDelayTargetKey = key
+        autoCastDelayTargetUptime = targetUptime
+        appendLog(
+            String(format: "[%@] 检测到仪表启动，将在 %.1fs 后自动开启投屏（等待车机完全开机）", reason, delaySec),
+            category: "NINEBOT"
+        )
+        let workItem = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.autoCastDelayEpoch == expectedEpoch, self.autoCastDelayTargetKey == key else { return }
+                self.autoCastDelayWorkItem = nil
+                self.autoCastDelayTargetKey = nil
+                self.autoCastDelayTargetUptime = -.infinity
+                self.evaluateDashboardWiFiAutoTrigger(reason: "车机启动缓冲完成")
+            }
+        }
+        autoCastDelayWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, delaySec) + 0.02, execute: workItem)
+    }
+
     private func handleObservedVehiclePowerState(isOn: Bool, triggerReason: String) {
+        let now = ProcessInfo.processInfo.systemUptime
         let prevOn = lastObservedVehiclePoweredOn
         lastObservedVehiclePoweredOn = isOn
-        if !isOn && stoppedByDashboardExitForWiFiKey != nil {
-            confirmedPowerOffSinceDashboardExit = true
+        vehicleBootGuard.observeVehiclePowerState(isOn: isOn, now: now)
+        if !isOn {
+            cancelPendingAutoCastDelay()
+            if stoppedByDashboardExitForWiFiKey != nil {
+                confirmedPowerOffSinceDashboardExit = true
+            }
         }
         if prevOn == false && isOn {
             stoppedByDashboardExitForWiFiKey = nil
@@ -4696,6 +4815,7 @@ final class DashboardController: ObservableObject {
                         self.lastIdle5013Reachable = nil
                         self.autoTriggeredForWiFiKey = nil
                         self.lastBlockedAutoTriggerLogKey = nil
+                        self.vehicleBootGuard.armBootSettle(now: ProcessInfo.processInfo.systemUptime)
                         self.evaluateDashboardWiFiAutoTrigger(reason: "车机 5013 重启上线")
                     }
                 }

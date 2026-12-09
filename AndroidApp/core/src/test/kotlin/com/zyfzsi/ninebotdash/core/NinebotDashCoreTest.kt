@@ -1629,6 +1629,178 @@ class NinebotDashCoreTest {
     }
 
     @Test
+    fun testVehicleBootGuardAndBLEBootSettleDelay() {
+        // 1. Default 3.0s settle delay constants
+        assertEquals(3.0, NinebotVehicleBootGuard.DEFAULT_SETTLE_DELAY_SEC, 0.001)
+        assertEquals(3.0, NinebotBLETelemetryClient.TimingConfig.STANDARD.tftBootSettleDelaySec, 0.001)
+
+        // 2. Pure NinebotVehicleBootGuard state transitions
+        run {
+            val guardState = NinebotVehicleBootGuard()
+            assertEquals(0.0, guardState.remainingDelay(10.0), 0.001)
+            assertFalse(guardState.isConfirmedPoweredOff)
+
+            assertEquals(NinebotVehicleBootGuard.PowerTransition.InitialPowerOn, guardState.observeVehiclePowerState(true, 10.0))
+            assertEquals(0.0, guardState.remainingDelay(10.0), 0.001)
+            assertEquals(NinebotVehicleBootGuard.PowerTransition.Unchanged, guardState.observeVehiclePowerState(true, 11.0))
+
+            assertEquals(NinebotVehicleBootGuard.PowerTransition.PoweredOff, guardState.observeVehiclePowerState(false, 20.0))
+            assertTrue(guardState.isConfirmedPoweredOff)
+            assertEquals(NinebotVehicleBootGuard.PowerTransition.Booted(28.0), guardState.observeVehiclePowerState(true, 25.0))
+            assertFalse(guardState.isConfirmedPoweredOff)
+            assertEquals(2.5, guardState.remainingDelay(25.5), 0.001)
+            assertEquals(0.0, guardState.remainingDelay(28.0), 0.001)
+
+            assertTrue(guardState.observeDashboardLink("192.168.49.1|p2p0", 30.0))
+            assertEquals(3.0, guardState.remainingDelay(30.0), 0.001)
+            assertFalse(guardState.observeDashboardLink("192.168.49.1|p2p0", 31.5))
+            assertEquals(1.5, guardState.remainingDelay(31.5), 0.001)
+
+            assertFalse(guardState.observeDashboardLink(null, 35.0))
+            assertTrue(guardState.observeDashboardLink("192.168.49.1|p2p0", 36.0, armSettleIfNew = false))
+            assertEquals(0.0, guardState.remainingDelay(36.0), 0.001)
+
+            guardState.armBootSettle(40.0)
+            assertEquals(2.0, guardState.remainingDelay(41.0), 0.001)
+        }
+
+        // 3. Explicit delaySec + deferTFTWrites holds BOTH 0x23:0x71 and 0x23:0x06/0xF7 while telemetry keeps polling
+        run {
+            val transport = MockBLETransport()
+            val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16)
+            vehicle.setRegisterUInt16LE(0x01, 0x26, 185)
+            vehicle.attach(transport)
+            val timing = NinebotBLETelemetryClient.TimingConfig(
+                authTimeoutSec = 1.0, requestTimeoutSec = 0.15, pollIntervalSec = 0.015,
+                registerCooldownSec = 5.0, maxRegisterCooldownSec = 30.0,
+                maxConsecutiveTimeouts = 4, maxConsecutiveMACErrors = 2,
+                reconnectBaseDelaySec = 0.1, reconnectMaxDelaySec = 0.2,
+                tftCommandTimeoutSec = 0.15, tftRetryDelaySec = 0.15, tftMaxStartAttempts = 2,
+                tftBootSettleDelaySec = 0.28
+            )
+            val client = NinebotBLETelemetryClient(transport = transport, timing = timing)
+            client.configureTFTProjection(enabled = true, mode = NinebotTFTProjectionMode.SIMPLE_NAVI)
+            client.configureTFTNaviTheme(NinebotTFTNaviThemeAppearance.NIGHT_WHITE)
+            client.deferTFTWrites(0.28, reason = "测试启动缓冲")
+            client.connect(NinebotBLECredentials(sn = VEC_SN, bleKeyHex = VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+            val waitAuth = System.currentTimeMillis() + 2000L
+            while (System.currentTimeMillis() < waitAuth && !client.state.isConnected) {
+                Thread.sleep(10)
+            }
+            assertTrue(client.state.isConnected)
+            val requestIssuedAt = System.nanoTime() / 1_000_000_000.0
+            client.requestTFTProjectionStart(NinebotTFTProjectionMode.SIMPLE_NAVI, resetDashboardExit = true, delaySec = 0.28)
+            client.syncBarrier()
+
+            Thread.sleep(110)
+            assertTrue("Read-only telemetry polling must remain active during TFT boot settle", client.readStats.first > 0L)
+            assertEquals(NinebotTFTProjectionState.Idle, client.tftProjectionState)
+            assertTrue("Zero 0x23 writes allowed during boot settle window", vehicle.auditedRequests.none { it.board == 0x23 })
+
+            val waitFlush = System.currentTimeMillis() + 2000L
+            while (System.currentTimeMillis() < waitFlush &&
+                (client.tftProjectionState != NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.SIMPLE_NAVI, 0) ||
+                    client.tftNaviThemeStats.sentCount < 1L)
+            ) {
+                Thread.sleep(10)
+            }
+            assertEquals(NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.SIMPLE_NAVI, 0), client.tftProjectionState)
+            assertTrue(client.tftNaviThemeStats.sentCount >= 1L)
+            val firstStart = vehicle.auditedRequests.firstOrNull { it.board == 0x23 && it.command == 0x71 && it.register == 0x00 }
+            assertNotNull(firstStart)
+            assertTrue(
+                "0x23:0x71 start must wait for boot settle delay",
+                firstStart!!.receivedAtUptimeSec - requestIssuedAt >= 0.22
+            )
+
+            // Cancelling a deferred start before wire transmission emits ZERO 0x71 frames
+            client.requestTFTProjectionStop()
+            val waitStop = System.currentTimeMillis() + 1500L
+            while (System.currentTimeMillis() < waitStop && client.tftProjectionState != NinebotTFTProjectionState.Idle) {
+                Thread.sleep(10)
+            }
+            val tftCountAfterStop = vehicle.auditedRequests.count { it.board == 0x23 && it.command == 0x71 }
+            client.requestTFTProjectionStart(NinebotTFTProjectionMode.MAP_NAVI, resetDashboardExit = true, delaySec = 0.40)
+            client.syncBarrier()
+            client.cancelPendingOrStopTFTProjection()
+            client.syncBarrier()
+            Thread.sleep(120)
+            val tftCountAfterDeferredCancel = vehicle.auditedRequests.count { it.board == 0x23 && it.command == 0x71 }
+            assertEquals(tftCountAfterStop, tftCountAfterDeferredCancel)
+            client.shutdown()
+        }
+
+        // 4. Observed DIS 0x01:0xB2 OFF -> ON transition auto-arms boot settle delay inside BLE client,
+        //    and flipping back to OFF cancels pending deferred 0x23:0x71 start
+        run {
+            val transport = MockBLETransport()
+            val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16)
+            vehicle.setRegisterUInt16LE(0x01, 0x26, 0)
+            vehicle.setRegisterUInt16LE(0x01, 0xB2, 0xD803) // locked / powered off
+            vehicle.attach(transport)
+            val timing = NinebotBLETelemetryClient.TimingConfig(
+                authTimeoutSec = 1.0, requestTimeoutSec = 0.15, pollIntervalSec = 0.012,
+                backgroundStandbyPollIntervalSec = 0.02,
+                registerCooldownSec = 5.0, maxRegisterCooldownSec = 30.0,
+                maxConsecutiveTimeouts = 4, maxConsecutiveMACErrors = 2,
+                reconnectBaseDelaySec = 0.1, reconnectMaxDelaySec = 0.2,
+                tftCommandTimeoutSec = 0.15, tftRetryDelaySec = 0.15, tftMaxStartAttempts = 2,
+                tftBootSettleDelaySec = 0.28
+            )
+            val client = NinebotBLETelemetryClient(transport = transport, timing = timing)
+            client.configureTFTProjection(enabled = true, mode = NinebotTFTProjectionMode.SIMPLE_NAVI)
+            client.setBackgroundStandbyMode(true)
+            client.connect(NinebotBLECredentials(sn = VEC_SN, bleKeyHex = VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+            val waitOff = System.currentTimeMillis() + 2000L
+            while (System.currentTimeMillis() < waitOff && client.telemetry.effectiveVehiclePoweredOn != false) {
+                Thread.sleep(10)
+            }
+            assertEquals(false, client.telemetry.effectiveVehiclePoweredOn)
+
+            val bootTriggeredAt = System.nanoTime() / 1_000_000_000.0
+            vehicle.setRegisterUInt16LE(0x01, 0xB2, 0xD801) // unlocked / powered on
+            val waitOn = System.currentTimeMillis() + 2000L
+            while (System.currentTimeMillis() < waitOn && client.telemetry.effectiveVehiclePoweredOn != true) {
+                Thread.sleep(5)
+            }
+            assertEquals(true, client.telemetry.effectiveVehiclePoweredOn)
+
+            client.requestTFTProjectionStart(NinebotTFTProjectionMode.SIMPLE_NAVI, resetDashboardExit = true, delaySec = 0.0)
+            client.syncBarrier()
+            Thread.sleep(100)
+            assertTrue("Internal OFF->ON boot guard must defer 0x23:0x71", vehicle.auditedRequests.none { it.board == 0x23 && it.command == 0x71 })
+
+            val waitActive = System.currentTimeMillis() + 2000L
+            while (System.currentTimeMillis() < waitActive &&
+                client.tftProjectionState != NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.SIMPLE_NAVI, 0)
+            ) {
+                Thread.sleep(10)
+            }
+            assertEquals(NinebotTFTProjectionState.Active(NinebotTFTProjectionMode.SIMPLE_NAVI, 0), client.tftProjectionState)
+            val bootStart = vehicle.auditedRequests.firstOrNull { it.board == 0x23 && it.command == 0x71 && it.register == 0x00 }
+            assertNotNull(bootStart)
+            assertTrue(
+                "Boot-guarded 0x23:0x71 must fire only after settle window",
+                bootStart!!.receivedAtUptimeSec - bootTriggeredAt >= 0.22
+            )
+
+            // Powering OFF during a deferred start cancels it cleanly
+            val countBeforeOffCancel = vehicle.auditedRequests.count { it.board == 0x23 && it.command == 0x71 }
+            client.requestTFTProjectionStart(NinebotTFTProjectionMode.MAP_NAVI, resetDashboardExit = true, delaySec = 0.45)
+            client.syncBarrier()
+            vehicle.setRegisterUInt16LE(0x01, 0xB2, 0xD803)
+            val waitBackOff = System.currentTimeMillis() + 2000L
+            while (System.currentTimeMillis() < waitBackOff && client.telemetry.effectiveVehiclePoweredOn != false) {
+                Thread.sleep(10)
+            }
+            Thread.sleep(500)
+            val countAfterOffCancel = vehicle.auditedRequests.count { it.board == 0x23 && it.command == 0x71 }
+            assertEquals(countBeforeOffCancel, countAfterOffCancel)
+            client.shutdown()
+        }
+    }
+
+    @Test
     fun testSpeedFusionTurnRealignmentConflictGuardAndCalmCruiseBias() {
         // Part A: 90° right turn + acceleration WITH GPS course in an arbitrarily rotated horizontal IMU plane
         run {
