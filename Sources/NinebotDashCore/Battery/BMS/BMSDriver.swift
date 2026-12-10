@@ -94,6 +94,7 @@ public enum BMSDriverRegistry {
         case .yanyang: return YanyangBMSDriver()
         case .lanbao: return LanbaoBMSDriver(matchCode: lanbaoMatchCode)
         case .luxing: return LuxingBMSDriver()
+        case .dianling: return DianlingBMSDriver()
         }
     }
 
@@ -108,6 +109,7 @@ public enum BMSDriverRegistry {
         case .yanyang: return YanyangBMSDriver.bleProfileStatic
         case .lanbao: return LanbaoBMSDriver.bleProfileStatic
         case .luxing: return LuxingBMSDriver.bleProfileStatic
+        case .dianling: return DianlingBMSDriver.bleProfileStatic
         }
     }
 
@@ -211,7 +213,8 @@ public final class AutoDetectBMSDriver: BMSDriver {
             TianPowerBMSDriver(),
             YanyangBMSDriver(),
             LanbaoBMSDriver(matchCode: lanbaoMatchCode),
-            LuxingBMSDriver(requireActiveProbeBeforeLock: true)
+            LuxingBMSDriver(requireActiveProbeBeforeLock: true),
+            DianlingBMSDriver()
         ]
     }
 
@@ -224,6 +227,7 @@ public final class AutoDetectBMSDriver: BMSDriver {
         let upperName = rawName.uppercased()
         let normSvc = activeServiceUUID.map { BMSChecksum.normalizeUUID($0) } ?? ""
         let looksLuxing = LuxingBMSDriver.looksLikeLuxingDeviceName(rawName)
+        let looksDianling = DianlingBMSDriver.looksLikeDianlingDeviceName(rawName)
         let excludeLuxing = LuxingBMSDriver.isExcludedDeviceName(rawName)
         let looksLanbao = LanbaoBMSDriver.looksLikeLanbaoDeviceName(rawName)
         let looksYanyang = upperName.hasPrefix("YY-") || upperName.hasPrefix("YY_")
@@ -256,7 +260,9 @@ public final class AutoDetectBMSDriver: BMSDriver {
                 baseOrderedKinds = [.daly, .jbd, .yanyang, .ant, .lanbao, .jikong]
             }
         } else if BMSChecksum.uuidMatches(normSvc, expected: "FFE0") {
-            if looksLuxing {
+            if looksDianling {
+                baseOrderedKinds = [.dianling, .jikong, .ant, .daly, .yanyang, .lanbao, .luxing]
+            } else if looksLuxing {
                 baseOrderedKinds = [.luxing, .lanbao, .yanyang, .jikong, .ant, .daly]
             } else if looksLanbao {
                 baseOrderedKinds = [.lanbao, .yanyang, .jikong, .ant, .daly, .luxing]
@@ -267,10 +273,12 @@ public final class AutoDetectBMSDriver: BMSDriver {
             } else if upperName.hasPrefix("DL-") {
                 baseOrderedKinds = [.daly, .jikong, .ant, .yanyang, .lanbao, .luxing]
             } else {
-                baseOrderedKinds = [.jikong, .ant, .daly, .yanyang, .lanbao, .luxing]
+                baseOrderedKinds = [.jikong, .ant, .daly, .yanyang, .lanbao, .luxing, .dianling]
             }
         } else {
-            if looksLuxing {
+            if looksDianling {
+                baseOrderedKinds = [.dianling, .luxing, .lanbao, .jikong, .jbd, .ant, .daly, .tianpower, .yanyang]
+            } else if looksLuxing {
                 baseOrderedKinds = [.luxing, .lanbao, .jikong, .jbd, .ant, .daly, .tianpower, .yanyang]
             } else if looksLanbao {
                 baseOrderedKinds = [.lanbao, .jikong, .jbd, .ant, .daly, .tianpower, .yanyang, .luxing]
@@ -285,7 +293,7 @@ public final class AutoDetectBMSDriver: BMSDriver {
             } else if upperName.hasPrefix("TP_") {
                 baseOrderedKinds = [.tianpower, .jbd, .jikong, .ant, .daly, .yanyang, .lanbao, .luxing]
             } else {
-                baseOrderedKinds = [.jikong, .jbd, .ant, .daly, .tianpower, .yanyang, .lanbao, .luxing]
+                baseOrderedKinds = [.jikong, .jbd, .ant, .daly, .tianpower, .yanyang, .lanbao, .luxing, .dianling]
             }
         }
         let orderedKinds = excludeLuxing ? baseOrderedKinds.filter { $0 != .luxing } : baseOrderedKinds
