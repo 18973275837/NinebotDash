@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-ipa:
@@ -21,6 +21,7 @@ jobs:
         run: python3 Tools/generate_xcodeproj.py
 
       - name: Build Unsigned iOS App (Release / arm64)
+        id: build
         run: |
           set -o pipefail
           xcodebuild \
@@ -34,6 +35,28 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             build 2>&1 | tee xcodebuild.log
+
+      - name: Publish error log on failure
+        if: failure()
+        run: |
+          {
+            echo "# xcodebuild failure"
+            echo ""
+            echo '## error lines'
+            echo '```'
+            grep -n -E "error:|BUILD FAILED|The following build commands failed" xcodebuild.log | tail -n 150 || true
+            echo '```'
+            echo ""
+            echo '## tail of log'
+            echo '```'
+            tail -n 400 xcodebuild.log || true
+            echo '```'
+          } > build-error.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f build-error.md
+          git commit -m "ci: record xcodebuild errors [skip ci]" || true
+          git push origin HEAD:main || true
 
       - name: Package Unsigned IPA
         run: |
