@@ -1,0 +1,57 @@
+name: Build Dianling iOS IPA
+
+# 只做一件事：把含「电岭 DL-BMS」驱动的 iOS 未签名 IPA 编出来，产物在 Actions 的 Artifact 里。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Regenerate Xcode project
+        run: python3 Tools/generate_xcodeproj.py
+
+      - name: Build Unsigned iOS App (Release / arm64)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project NinebotDash.xcodeproj \
+            -scheme NinebotDash \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee xcodebuild.log
+
+      - name: Package Unsigned IPA
+        run: |
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" iOSApp/Info.plist)
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" iOSApp/Info.plist)
+          IPA_NAME="NinebotDash-${VERSION}-build${BUILD}-DL-unsigned.ipa"
+          mkdir -p Payload dist
+          cp -R build/Build/Products/Release-iphoneos/NinebotDash.app Payload/
+          zip -qry "dist/${IPA_NAME}" Payload
+          shasum -a 256 "dist/${IPA_NAME}" > "dist/${IPA_NAME}.sha256"
+          ls -lh dist/
+          cat "dist/${IPA_NAME}.sha256"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NinebotDash-DL-unsigned-ipa
+          path: |
+            dist/*.ipa
+            dist/*.sha256
+            xcodebuild.log
