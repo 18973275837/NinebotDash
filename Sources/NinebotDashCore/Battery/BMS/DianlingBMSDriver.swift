@@ -316,6 +316,8 @@ public final class DianlingBMSDriver: BMSDriver {
         }
 
         var output = [UInt8](repeating: 0, count: input.count + kCCBlockSizeAES128)
+        let outCapacity = output.count
+        let inputCount = input.count
         var moved = 0
         let status = output.withUnsafeMutableBytes { outPtr -> CCCryptorStatus in
             input.withUnsafeBytes { inPtr -> CCCryptorStatus in
@@ -327,8 +329,8 @@ public final class DianlingBMSDriver: BMSDriver {
                             CCOptions(0),
                             keyPtr.baseAddress, keyBytes.count,
                             ivPtr.baseAddress,
-                            inPtr.baseAddress, input.count,
-                            outPtr.baseAddress, output.count,
+                            inPtr.baseAddress, inputCount,
+                            outPtr.baseAddress, outCapacity,
                             &moved
                         )
                     }
